@@ -299,11 +299,18 @@ async fn drill(database: Database) -> Outcome_<()> {
     }
 
     // Asked for again while it waits, a job is one job with what was asked
-    // last; asked for while it runs, it runs once more.
-    for payload in [b"first".as_slice(), b"second", b"third"] {
-        let payload = payload.to_vec();
-        database.write(256, move |db| submit(db, &job("merge", "one", "unit", &payload))).await?;
-    }
+    // last; asked for while it runs, it runs once more. Submitting stirs the
+    // runner, whose next look goes through the writer after the submitting
+    // transaction: asked three times in one, the job is still waiting each
+    // time it is asked again.
+    database
+        .write(256, |db| {
+            for payload in [b"first".as_slice(), b"second", b"third"] {
+                submit(db, &job("merge", "one", "unit", payload))?;
+            }
+            Ok(())
+        })
+        .await?;
     jobs.stir("merge");
     let began = Instant::now();
     while merged.lock().expect("payloads").is_empty() {
