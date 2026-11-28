@@ -110,7 +110,11 @@ where
 {
     spawn(async move {
         if let Err(fault) = guarded(future).await {
-            eprintln!("{what} stopped on a fault, and the process ends for its keeper to start it anew: {fault}");
+            let said =
+                format!("{what} stopped on a fault, and the process ends for its keeper to start it anew: {fault}");
+            crate::process_log::line(&said);
+            crate::process_log::flush(Duration::from_millis(500));
+            eprintln!("{said}");
             std::process::exit(101);
         }
     })
@@ -263,13 +267,13 @@ fn stopped(started_at: &Location<'_>, ran: Duration) {
         LOST.add(1);
         crate::conduct::lost(&format!("a task started at {}:{}", started_at.file(), started_at.line()), ran);
     }
-    eprintln!(
+    crate::process_log::line(&format!(
         "a task started at {}:{} stopped on a fault after {} s{}",
         started_at.file(),
         started_at.line(),
         ran.as_secs(),
         if ran >= LASTING { "; what it served is not served until the process starts again" } else { "" }
-    );
+    ));
 }
 
 impl<P: Future + Unpin> Future for Timed<P> {

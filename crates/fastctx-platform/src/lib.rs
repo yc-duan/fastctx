@@ -41,12 +41,14 @@ pub mod image_usage;
 pub mod ipc;
 pub mod job_membership;
 pub mod lab;
+pub mod lasting;
 pub mod legacy_text;
 pub mod limits;
 pub mod local_path;
 pub mod lock;
 pub mod log_tail;
 pub mod log_writer;
+pub mod marked;
 pub mod materialize_directory;
 pub mod materialize_file;
 pub mod memory;
@@ -60,6 +62,7 @@ pub mod owned_images;
 pub mod parent;
 pub mod privacy;
 pub mod private;
+pub mod process_log;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod processes;
 #[cfg(target_os = "linux")]

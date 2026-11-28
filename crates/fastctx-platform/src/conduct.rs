@@ -3,7 +3,8 @@
 //! kept its thread too long at once, a runtime whose tasks waited too long
 //! for a thread, a lock over many units held too long, a thread holding a
 //! database's read connection asking for another, a task that served
-//! something for as long as the process runs stopping on a fault.
+//! something for as long as the process runs stopping on a fault, whether
+//! or not it was made again.
 //!
 //! Each kind at each place is counted, with its latest occurrence. A
 //! released build only counts: on someone's machine, stopping is worse than
@@ -31,6 +32,7 @@ enum Kind {
     HeldLong,
     NestedRead,
     Lost,
+    Restarted,
 }
 
 impl Kind {
@@ -44,6 +46,7 @@ impl Kind {
             Kind::HeldLong => "held-long",
             Kind::NestedRead => "nested-read",
             Kind::Lost => "lost",
+            Kind::Restarted => "restarted",
         }
     }
 }
@@ -165,6 +168,13 @@ pub fn nested_read(database: &str, at: &Location<'_>) {
 pub(crate) fn lost(task: &str, ran: Duration) {
     let doing = crate::doing::said_label().map(|label| label.to_string()).unwrap_or_default();
     note(Kind::Lost, task.to_string(), doing, ran);
+}
+
+/// A task that serves something for as long as the process runs, started at
+/// `at`, stopped on a fault after `ran` and is made again.
+pub(crate) fn restarted(at: &Location<'_>, ran: Duration) {
+    let doing = crate::doing::said_label().map(|label| label.to_string()).unwrap_or_default();
+    note(Kind::Restarted, format!("a task started at {}:{}", at.file(), at.line()), doing, ran);
 }
 
 /// Every violation since the process started.

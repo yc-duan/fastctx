@@ -49,7 +49,8 @@ impl LogWriter {
             crate::roles::set(crate::roles::Role::Blocking);
             let mut failing = false;
             while let Ok(message) = receiver.recv() {
-                match message {
+                // A line whose writing faults is lost alone: the log goes on.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match message {
                     Message::Line(line) => {
                         written.fetch_sub(1, Ordering::Relaxed);
                         let missed = lost.swap(0, Ordering::Relaxed);
@@ -65,7 +66,7 @@ impl LogWriter {
                     Message::Flush(done) => {
                         let _ = done.send(());
                     }
-                }
+                }));
             }
         })?;
         Ok(Self {
