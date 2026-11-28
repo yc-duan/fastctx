@@ -217,7 +217,12 @@ impl Replica {
         self.wakes.lock().entry(hub.clone()).or_default();
         self.called.lock().entry(hub.clone()).or_default().whole = true;
         let (replica, link) = (self.clone(), Arc::downgrade(link));
-        tokio::spawn(async move { replica.following(hub, link).await });
+        // Followed on, made again where it stops on a fault: the link stays
+        // marked as followed, and nothing else would follow it.
+        fastctx_platform::lasting::spawn(move || {
+            let (replica, hub, link) = (replica.clone(), hub.clone(), link.clone());
+            async move { replica.following(hub, link).await }
+        });
     }
 
     /// Whether `link` is the one followed for `hub`: one replaced, or left,

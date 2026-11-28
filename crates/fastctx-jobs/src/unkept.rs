@@ -152,16 +152,21 @@ impl Jobs {
 fn serve_once(runtime: &tokio::runtime::Handle, database: Database, unkept: Arc<Unkept>) {
     if !unkept.registered.served.swap(true, Ordering::AcqRel) {
         let _entered = runtime.enter();
-        fastctx_platform::task::spawn(async move {
-            unkept.adopt(&database).await;
-            serve(unkept).await;
+        // The places outlive a runner made again after a fault: the runs it
+        // began go on holding theirs.
+        let places = Arc::new(Semaphore::new(unkept.registered.kind.at_once));
+        fastctx_platform::lasting::spawn(move || {
+            let (unkept, database, places) = (unkept.clone(), database.clone(), places.clone());
+            async move {
+                unkept.adopt(&database).await;
+                serve(unkept, places).await;
+            }
         });
     }
 }
 
-async fn serve(unkept: Arc<Unkept>) {
+async fn serve(unkept: Arc<Unkept>, places: Arc<Semaphore>) {
     let registered = unkept.registered.clone();
-    let places = Arc::new(Semaphore::new(registered.kind.at_once));
     loop {
         let first = places.clone().acquire_owned().await.expect("the places are never closed");
         // Only this loop takes places, so those free now stay free until it does.

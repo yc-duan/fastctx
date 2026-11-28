@@ -75,17 +75,20 @@ impl Device {
                 return;
             }
             let device = Arc::downgrade(self);
-            tokio::spawn(async move {
-                let settled = tokio::time::Instant::now() + Duration::from_secs(60);
-                loop {
-                    let Some(device) = device.upgrade() else { return };
-                    let due = fastctx_update::github::wait(&device.updates.held.lock().looked).is_zero();
-                    if due && tokio::time::Instant::now() >= settled {
-                        device.look_for_versions();
+            let settled = tokio::time::Instant::now() + Duration::from_secs(60);
+            fastctx_platform::lasting::spawn(move || {
+                let device = device.clone();
+                async move {
+                    loop {
+                        let Some(device) = device.upgrade() else { return };
+                        let due = fastctx_update::github::wait(&device.updates.held.lock().looked).is_zero();
+                        if due && tokio::time::Instant::now() >= settled {
+                            device.look_for_versions();
+                        }
+                        device.report_versions();
+                        drop(device);
+                        tokio::time::sleep(Duration::from_secs(2)).await;
                     }
-                    device.report_versions();
-                    drop(device);
-                    tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             });
         });
@@ -114,7 +117,9 @@ impl Device {
                 let mut held = device.updates.held.lock();
                 let mut looked = looked;
                 looked.github_at = looked.github_at.max(held.looked.github_at);
+                // What was found takes the place of the mark, in one go.
                 held.looked = looked;
+                checking.disarm();
                 if let Err(error) = device.keep_update("looked.json", &held.looked) {
                     eprintln!("World device: keeping what was found of new versions: {error}");
                 }

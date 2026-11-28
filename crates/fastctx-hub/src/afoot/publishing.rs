@@ -55,35 +55,38 @@ pub(crate) fn start(hub: &Arc<Hub>) {
     let changed = publishing.changed.clone();
     let state = Arc::downgrade(&publishing);
     let weak = Arc::downgrade(hub);
-    fastctx_platform::task::spawn(async move {
-        let mut shown = HashMap::new();
-        loop {
-            changed.notified().await;
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            let Some(publishing) = state.upgrade() else { return };
-            let pending = std::mem::take(&mut *publishing.pending.lock());
-            let Some(hub) = weak.upgrade() else { return };
-            let log = hub.log.clone();
-            match fastctx_platform::task::spawn_blocking(move || {
-                if pending.all {
-                    super::tell(&hub, &mut shown, super::Scope::All);
-                } else {
-                    if !pending.came.is_empty() {
-                        super::tell(&hub, &mut shown, super::Scope::Come(&pending.came));
+    fastctx_platform::lasting::spawn(move || {
+        let (changed, state, weak) = (changed.clone(), state.clone(), weak.clone());
+        async move {
+            let mut shown = HashMap::new();
+            loop {
+                changed.notified().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let Some(publishing) = state.upgrade() else { return };
+                let pending = std::mem::take(&mut *publishing.pending.lock());
+                let Some(hub) = weak.upgrade() else { return };
+                let log = hub.log.clone();
+                match fastctx_platform::task::spawn_blocking(move || {
+                    if pending.all {
+                        super::tell(&hub, &mut shown, super::Scope::All);
+                    } else {
+                        if !pending.came.is_empty() {
+                            super::tell(&hub, &mut shown, super::Scope::Come(&pending.came));
+                        }
+                        if !pending.machines.is_empty() {
+                            super::tell(&hub, &mut shown, super::Scope::Machines(&pending.machines));
+                        }
                     }
-                    if !pending.machines.is_empty() {
-                        super::tell(&hub, &mut shown, super::Scope::Machines(&pending.machines));
+                    shown
+                })
+                .await
+                {
+                    Ok(next) => shown = next,
+                    Err(error) => {
+                        log.line(format_args!("publishing activity failed: {error}; rebuilding reader baselines"));
+                        shown = HashMap::new();
+                        publishing.all();
                     }
-                }
-                shown
-            })
-            .await
-            {
-                Ok(next) => shown = next,
-                Err(error) => {
-                    log.line(format_args!("publishing activity failed: {error}; rebuilding reader baselines"));
-                    shown = HashMap::new();
-                    publishing.all();
                 }
             }
         }

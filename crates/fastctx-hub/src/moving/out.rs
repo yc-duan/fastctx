@@ -46,13 +46,16 @@ pub(crate) fn drive(hub: &Arc<Hub>) {
         return;
     }
     let hub = hub.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            run(&hub).await;
-            hub.moving.driving.store(false, Ordering::SeqCst);
-            // Work that came while the task was ending would wait for no one.
-            if !driven(&hub) || hub.moving.driving.swap(true, Ordering::SeqCst) {
-                return;
+    fastctx_platform::lasting::spawn(move || {
+        let hub = hub.clone();
+        async move {
+            loop {
+                run(&hub).await;
+                hub.moving.driving.store(false, Ordering::SeqCst);
+                // Work that came while the task was ending would wait for no one.
+                if !driven(&hub) || hub.moving.driving.swap(true, Ordering::SeqCst) {
+                    return;
+                }
             }
         }
     });

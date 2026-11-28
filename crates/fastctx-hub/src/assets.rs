@@ -1660,45 +1660,61 @@ impl Assets {
 }
 
 /// Checkpoints the owner libraries every second, and closes the idle ones;
-/// every ten minutes deletes the libraries no one has read for a week.
-pub(crate) async fn checkpoints(hub: Weak<crate::Hub>) {
-    let mut rounds = 0u32;
-    let sweeping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+/// every ten minutes deletes the libraries no one has read for a week. What
+/// goes on beside the checkpoints is started once with them, and each is
+/// made again where it stops on a fault.
+pub(crate) fn checkpoints(hub: Weak<crate::Hub>) {
     // What the operator asks of the vouched objects, looked for every minute,
     // one round at a time (`reclaim`).
-    let reclaiming = hub.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let Some(running) = reclaiming.upgrade() else { return };
-            let (assets, log) = (running.assets.clone(), running.log.clone());
-            drop(running);
-            let (hub, judging) = (reclaiming.clone(), reclaiming.clone());
-            let enter = move || hub.upgrade().and_then(|hub| crate::moving::Moving::enter(&hub));
-            let directory = move || judging.upgrade().map(|hub| hub.store());
-            match fastctx_platform::task::spawn_blocking(move || assets.reclaim_round(&directory, &enter)).await {
-                Ok(Ok(None)) => {}
-                Ok(Ok(Some(said))) => log.line(format_args!("{said}")),
-                Ok(Err(error)) => log.line(format_args!("letting go vouched objects: {error}")),
-                Err(error) => log.line(format_args!("letting go vouched objects: {error}")),
-            }
-        }
+    fastctx_platform::lasting::spawn({
+        let hub = hub.clone();
+        move || reclaiming(hub.clone())
     });
     // What the hub's records hold goes into the asset library once after it
     // starts (design §28.17).
     if let Some(running) = hub.upgrade() {
         fastctx_platform::task::spawn(mirror::everything(running));
     }
-
     // What failed to be written is tried again every minute (AR15).
-    let again = hub.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let Some(running) = again.upgrade() else { return };
-            mirror::again(running).await;
-        }
+    fastctx_platform::lasting::spawn({
+        let hub = hub.clone();
+        move || written_again(hub.clone())
     });
+    // One sweep at a time, whichever round of the checkpoints began it.
+    let sweeping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    fastctx_platform::lasting::spawn(move || checkpointing(hub.clone(), sweeping.clone()));
+}
+
+/// Lets go of the vouched objects the operator asks to, a round a minute.
+async fn reclaiming(reclaiming: Weak<crate::Hub>) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let Some(running) = reclaiming.upgrade() else { return };
+        let (assets, log) = (running.assets.clone(), running.log.clone());
+        drop(running);
+        let (hub, judging) = (reclaiming.clone(), reclaiming.clone());
+        let enter = move || hub.upgrade().and_then(|hub| crate::moving::Moving::enter(&hub));
+        let directory = move || judging.upgrade().map(|hub| hub.store());
+        match fastctx_platform::task::spawn_blocking(move || assets.reclaim_round(&directory, &enter)).await {
+            Ok(Ok(None)) => {}
+            Ok(Ok(Some(said))) => log.line(format_args!("{said}")),
+            Ok(Err(error)) => log.line(format_args!("letting go vouched objects: {error}")),
+            Err(error) => log.line(format_args!("letting go vouched objects: {error}")),
+        }
+    }
+}
+
+/// Writes again, every minute, what failed to be written.
+async fn written_again(again: Weak<crate::Hub>) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let Some(running) = again.upgrade() else { return };
+        mirror::again(running).await;
+    }
+}
+
+async fn checkpointing(hub: Weak<crate::Hub>, sweeping: Arc<std::sync::atomic::AtomicBool>) {
+    let mut rounds = 0u32;
     loop {
         tokio::time::sleep(CHECKPOINT_EVERY).await;
         rounds = rounds.wrapping_add(1);

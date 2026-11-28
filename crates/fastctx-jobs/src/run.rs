@@ -113,12 +113,14 @@ pub(crate) async fn carried(registered: &Registered, taken: Taken) -> Outcome {
 pub(crate) fn serve_once(runtime: &tokio::runtime::Handle, database: Database, registered: Arc<Registered>) {
     if !registered.served.swap(true, Ordering::AcqRel) {
         let _entered = runtime.enter();
-        fastctx_platform::task::spawn(serve(database, registered));
+        // The places outlive a runner made again after a fault: the runs it
+        // began go on holding theirs.
+        let places = Arc::new(Semaphore::new(registered.kind.at_once));
+        fastctx_platform::lasting::spawn(move || serve(database.clone(), registered.clone(), places.clone()));
     }
 }
 
-async fn serve(database: Database, registered: Arc<Registered>) {
-    let places = Arc::new(Semaphore::new(registered.kind.at_once));
+async fn serve(database: Database, registered: Arc<Registered>, places: Arc<Semaphore>) {
     loop {
         let first = places.clone().acquire_owned().await.expect("the places are never closed");
         // Only this loop takes places, so those free now stay free until it does.

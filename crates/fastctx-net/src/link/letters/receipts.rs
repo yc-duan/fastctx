@@ -117,50 +117,53 @@ pub async fn acknowledge(net: &NetDir, epoch: u64, sequence: u64) -> io::Result<
 
 pub(in crate::link) fn start(inner: &std::sync::Arc<super::super::Inner>) {
     let weak = std::sync::Arc::downgrade(inner);
-    fastctx_platform::task::spawn(async move {
-        let mut migrated = false;
-        let mut previous = String::new();
-        loop {
-            let Some(inner) = weak.upgrade() else { return };
-            if matches!(*inner.status.borrow(), super::super::Status::Stopped { .. }) {
-                return;
-            }
-            if !migrated {
-                let net = inner.dir.clone();
-                match fastctx_platform::task::spawn_blocking(move || migrate::run(&net)).await {
-                    Ok(Ok(count)) => {
-                        if count != 0 {
-                            inner.node.log(format!("moved {count} letter receipts into the database"));
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            let mut migrated = false;
+            let mut previous = String::new();
+            loop {
+                let Some(inner) = weak.upgrade() else { return };
+                if matches!(*inner.status.borrow(), super::super::Status::Stopped { .. }) {
+                    return;
+                }
+                if !migrated {
+                    let net = inner.dir.clone();
+                    match fastctx_platform::task::spawn_blocking(move || migrate::run(&net)).await {
+                        Ok(Ok(count)) => {
+                            if count != 0 {
+                                inner.node.log(format!("moved {count} letter receipts into the database"));
+                            }
+                            migrated = true;
                         }
-                        migrated = true;
-                    }
-                    result => {
-                        let reason = match result {
-                            Ok(Err(error)) => error.to_string(),
-                            Err(error) => error.to_string(),
-                            _ => unreachable!(),
-                        };
-                        if reason != previous {
-                            inner.node.log(format!("moving letter receipts: {reason}"));
-                            previous = reason;
+                        result => {
+                            let reason = match result {
+                                Ok(Err(error)) => error.to_string(),
+                                Err(error) => error.to_string(),
+                                _ => unreachable!(),
+                            };
+                            if reason != previous {
+                                inner.node.log(format!("moving letter receipts: {reason}"));
+                                previous = reason;
+                            }
                         }
                     }
                 }
-            }
-            if let Err(error) = inner
-                .dir
-                .database()
-                .write(0, |connection| receipts::prune(connection, jiff::Timestamp::now().as_millisecond(), 4096))
-                .await
-            {
-                let reason = error.to_string();
-                if reason != previous {
-                    inner.node.log(format!("retiring letter receipts: {reason}"));
-                    previous = reason;
+                if let Err(error) = inner
+                    .dir
+                    .database()
+                    .write(0, |connection| receipts::prune(connection, jiff::Timestamp::now().as_millisecond(), 4096))
+                    .await
+                {
+                    let reason = error.to_string();
+                    if reason != previous {
+                        inner.node.log(format!("retiring letter receipts: {reason}"));
+                        previous = reason;
+                    }
                 }
+                drop(inner);
+                tokio::time::sleep(Duration::from_secs(if migrated { 60 } else { 10 })).await;
             }
-            drop(inner);
-            tokio::time::sleep(Duration::from_secs(if migrated { 60 } else { 10 })).await;
         }
     });
 }

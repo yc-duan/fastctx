@@ -62,35 +62,38 @@ pub(crate) fn start(hub: &Arc<Hub>) {
     let changed = publishing.changed.clone();
     let state = Arc::downgrade(&publishing);
     let weak = Arc::downgrade(hub);
-    fastctx_platform::task::spawn(async move {
-        let mut next = tokio::time::Instant::now();
-        loop {
-            changed.notified().await;
-            tokio::time::sleep_until(next).await;
-            let Some(hub) = weak.upgrade() else { return };
-            let Some(publishing) = state.upgrade() else { return };
-            let (revision, batch) = {
-                let mut pending = publishing.pending.lock();
-                (pending.revision, std::mem::take(&mut pending.batch))
-            };
-            let log = hub.log.clone();
-            let result = fastctx_platform::task::spawn_blocking(move || {
-                if batch.prepare {
-                    super::prefetch(&hub);
+    fastctx_platform::lasting::spawn(move || {
+        let (changed, weak, state) = (changed.clone(), weak.clone(), state.clone());
+        async move {
+            let mut next = tokio::time::Instant::now();
+            loop {
+                changed.notified().await;
+                tokio::time::sleep_until(next).await;
+                let Some(hub) = weak.upgrade() else { return };
+                let Some(publishing) = state.upgrade() else { return };
+                let (revision, batch) = {
+                    let mut pending = publishing.pending.lock();
+                    (pending.revision, std::mem::take(&mut pending.batch))
+                };
+                let log = hub.log.clone();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    if batch.prepare {
+                        super::prefetch(&hub);
+                    }
+                    super::announce::tell(&hub, batch.all, &batch.initial);
+                })
+                .await;
+                match result {
+                    Ok(()) => {
+                        publishing.written.send_replace(revision);
+                    }
+                    Err(error) => {
+                        log.line(format_args!("publishing network versions: {error}"));
+                        publishing.request(None, true);
+                    }
                 }
-                super::announce::tell(&hub, batch.all, &batch.initial);
-            })
-            .await;
-            match result {
-                Ok(()) => {
-                    publishing.written.send_replace(revision);
-                }
-                Err(error) => {
-                    log.line(format_args!("publishing network versions: {error}"));
-                    publishing.request(None, true);
-                }
+                next = tokio::time::Instant::now() + Duration::from_millis(20);
             }
-            next = tokio::time::Instant::now() + Duration::from_millis(20);
         }
     });
 }

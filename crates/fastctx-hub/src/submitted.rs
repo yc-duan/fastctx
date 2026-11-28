@@ -50,18 +50,21 @@ fn kept_as(name: &[u8; 32]) -> receipts::Key {
 /// prunes the shelf's receipts.
 pub(crate) fn upkeep(hub: &Arc<Hub>) {
     let serving = Arc::downgrade(hub);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let Some(hub) = serving.upgrade() else { return };
-            let now = jiff::Timestamp::now().as_millisecond();
-            match hub.durable_jobs.database().write(0, move |db| receipts::prune(db, now, PRUNED_AT_ONCE)).await {
-                // More may have had their time than one pass lets go.
-                Ok(pruned) if pruned == PRUNED_AT_ONCE => continue,
-                Ok(_) => {}
-                Err(error) => hub.log.line(format_args!("letting go of receipts past their time: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let serving = serving.clone();
+        async move {
+            loop {
+                let Some(hub) = serving.upgrade() else { return };
+                let now = jiff::Timestamp::now().as_millisecond();
+                match hub.durable_jobs.database().write(0, move |db| receipts::prune(db, now, PRUNED_AT_ONCE)).await {
+                    // More may have had their time than one pass lets go.
+                    Ok(pruned) if pruned == PRUNED_AT_ONCE => continue,
+                    Ok(_) => {}
+                    Err(error) => hub.log.line(format_args!("letting go of receipts past their time: {error}")),
+                }
+                drop(hub);
+                tokio::time::sleep(PRUNED_EVERY).await;
             }
-            drop(hub);
-            tokio::time::sleep(PRUNED_EVERY).await;
         }
     });
 }

@@ -54,14 +54,17 @@ impl Lines {
             return;
         };
         let lines = self.clone();
-        fastctx_platform::task::spawn_on(&runtime, async move {
-            loop {
-                tokio::time::sleep(KEPT_FOR / 3).await;
-                let mut unused = lines.unused.lock();
-                unused.retain(|(stream, since)| since.elapsed() < KEPT_FOR && !stream.ended_already());
-                if unused.is_empty() {
-                    lines.closing.store(false, Ordering::SeqCst);
-                    return;
+        fastctx_platform::lasting::spawn_on(&runtime, move || {
+            let lines = lines.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(KEPT_FOR / 3).await;
+                    let mut unused = lines.unused.lock();
+                    unused.retain(|(stream, since)| since.elapsed() < KEPT_FOR && !stream.ended_already());
+                    if unused.is_empty() {
+                        lines.closing.store(false, Ordering::SeqCst);
+                        return;
+                    }
                 }
             }
         });

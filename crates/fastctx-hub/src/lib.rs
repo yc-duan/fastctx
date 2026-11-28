@@ -1021,20 +1021,43 @@ async fn serving(
         hub.log.line(format_args!("revoking shares of the hub machine: {error}"));
     }
     fastctx_platform::task::spawn(health::keep(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(assets::checkpoints(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(assets::standing::every_minute(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(data::expire(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(purges::again(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(expiry::settle(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(updates::look_every(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(updates::watch_rollouts(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(presence::run(Arc::downgrade(&hub), hub.presence_pending.clone()));
-    fastctx_platform::task::spawn(telling::run(
-        Arc::downgrade(&hub),
-        hub.directory_changed.clone(),
-        hub.presence_changed.clone(),
-        hub.directory_authority.clone(),
-    ));
+    // What serves the whole network for as long as the hub runs is made
+    // again where it stops on a fault.
+    let weak = Arc::downgrade(&hub);
+    assets::checkpoints(weak.clone());
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || assets::standing::every_minute(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || data::expire(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || purges::again(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || expiry::settle(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || updates::look_every(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || updates::watch_rollouts(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let (weak, pending) = (weak.clone(), hub.presence_pending.clone());
+        move || presence::run(weak.clone(), pending.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let (directory, presence, authority) =
+            (hub.directory_changed.clone(), hub.presence_changed.clone(), hub.directory_authority.clone());
+        move || telling::run(weak.clone(), directory.clone(), presence.clone(), authority.clone())
+    });
     updates::start(&hub);
     afoot::start(&hub);
     if driven {
@@ -1054,13 +1077,18 @@ async fn serving(
     if let Err(error) = hub.durable_jobs.start().await {
         hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}"));
         let starting = Arc::downgrade(&hub);
-        fastctx_platform::task::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                let Some(hub) = starting.upgrade() else { return };
-                match hub.durable_jobs.start().await {
-                    Ok(()) => return,
-                    Err(error) => hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}")),
+        fastctx_platform::lasting::spawn(move || {
+            let starting = starting.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    let Some(hub) = starting.upgrade() else { return };
+                    match hub.durable_jobs.start().await {
+                        Ok(()) => return,
+                        Err(error) => {
+                            hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}"))
+                        }
+                    }
                 }
             }
         });
