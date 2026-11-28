@@ -98,7 +98,8 @@ fn registered(name: &str) -> Option<Vec<PathBuf>> {
     // Asked holding the login's start of its app-server: within a time,
     // past which the package is taken as not found.
     command.stdin(std::process::Stdio::null());
-    let output = fastctx_platform::bounded::output(command, "PowerShell's list of the package", PACKAGE_LISTED).ok()?;
+    let within = fastctx_platform::waits::within(PACKAGE_LISTED);
+    let output = fastctx_platform::bounded::output(command, "PowerShell's list of the package", within).ok()?;
     output.status.success().then(|| {
         String::from_utf8_lossy(&output.stdout)
             .lines()

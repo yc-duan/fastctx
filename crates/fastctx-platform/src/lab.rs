@@ -31,7 +31,12 @@
 //! And lab-only delays: with `FASTCTX_LAB_SLOW_AT` set to
 //! `<point>:<seconds>`, or several between commas, each pass of such a slow
 //! point is told to take that long, as work there does on a slow machine or
-//! a long record. Unset, passing one costs one load.
+//! a long record; with `FASTCTX_LAB_SLOW_WHILE` naming a file too, only while
+//! that file is there. Unset, passing one costs one load.
+
+// The lab's own record is the standard library's lock: the World's locks pass
+// its panic points.
+#![allow(clippy::disallowed_types)]
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -254,9 +259,14 @@ pub fn slow_at(point: &str) -> Option<std::time::Duration> {
         let value = std::env::var("FASTCTX_LAB_SLOW_AT").unwrap_or_default();
         let one = |named: &str| {
             let (point, seconds) = named.rsplit_once(':')?;
-            Some((point.to_string(), std::time::Duration::from_secs_f64(seconds.parse::<f64>().ok()?.max(0.0))))
+            Some((point.to_string(), std::time::Duration::try_from_secs_f64(seconds.parse::<f64>().ok()?).ok()?))
         };
         value.split(',').filter_map(one).collect()
     });
-    asked.iter().find(|(named, _)| named == point).map(|(_, took)| *took)
+    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let took = asked.iter().find(|(named, _)| named == point).map(|(_, took)| *took)?;
+    match WHILE.get_or_init(|| std::env::var_os("FASTCTX_LAB_SLOW_WHILE").map(std::path::PathBuf::from)) {
+        Some(flag) if !flag.exists() => None,
+        _ => Some(took),
+    }
 }

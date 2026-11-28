@@ -89,6 +89,9 @@ async fn next_piece(source: &mut FrameReader) -> Result<Option<Vec<u8>>, Failure
     // Waited for holding the place's gate, by design: a file arriving keeps
     // the place from being deleted under it.
     let _through = fastctx_platform::doing::held_through("upload");
+    if fastctx_platform::waits::waits_as_before() {
+        return source.recv_up_to(UPLOAD_CHUNK).await.map_err(broke);
+    }
     fastctx_platform::doing::outside(
         "the uploader's next piece of the file",
         PIECE_WITHIN,

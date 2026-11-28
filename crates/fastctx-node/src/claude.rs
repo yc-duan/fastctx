@@ -2434,6 +2434,8 @@ pub(super) async fn begin_launch(node: &Arc<Node>, id: &ResidentId, prepared: Pr
     // Until the World knows which session this is, a Claude session's MCP
     // connection it cannot place waits, rather than becoming someone new.
     let _birth = node.claude.births.read().await;
+    // Claude Code is asked to start it sharing that gate, by design.
+    let _through = fastctx_platform::doing::held_through("claude-birth");
     // Read again as Claude Code is about to be asked, after the waits for
     // memory and for the births gate: nothing is asked where it may no
     // longer be started, which goes back in line, as not asked

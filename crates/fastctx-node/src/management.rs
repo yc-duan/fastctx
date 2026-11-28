@@ -116,9 +116,11 @@ pub async fn here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Resu
     crate::submitted::submit(node, &FAMILY, id.as_str(), &Asked { resident: id.clone(), action }).await
 }
 
-/// How long archiving waits for the turn it stopped to end: the host ends a
-/// stopped turn in a second or so, and one that does not end is left as it is.
-const ARCHIVE_STOPS: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long archiving waits for the turn it stopped to end, the stop's own
+/// asking of the host within it (a Codex interrupt waits two minutes at
+/// most): the host ends a stopped turn in a second or so, and one that does
+/// not end is left as it is.
+const ARCHIVE_STOPS: std::time::Duration = std::time::Duration::from_secs(180);
 
 async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Result<Managed, Failure> {
     let _doing = fastctx_platform::doing::doing(format!("{action:?} of {id}"));
@@ -138,7 +140,8 @@ async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> R
     // A turn it runs is stopped before it is archived, outside the gate:
     // what ends a turn may wait on it, as a tool call it answers does.
     if matches!(action, Management::Archive) && node.residents.removed(id).is_none() {
-        tokio::time::timeout(ARCHIVE_STOPS, crate::talk::stop_and_wait(node, id)).await.map_err(|_| {
+        let within = fastctx_platform::waits::within(ARCHIVE_STOPS);
+        tokio::time::timeout(within, crate::talk::stop_and_wait(node, id)).await.map_err(|_| {
             Failure::new(format!(
                 "its turn did not end within {} s of being stopped; it was not archived",
                 ARCHIVE_STOPS.as_secs()

@@ -235,6 +235,9 @@ pub fn carried<R>(work: impl FnOnce() -> R) -> impl FnOnce() -> R {
         THREAD.with(|said| *said.borrow_mut() = Some(label));
         CARRIER.with(|carried| *carried.borrow_mut() = carrier);
         let _said = Said;
+        // The pool's task works for its asker, so work it hands on in turn
+        // is told against the asker's gates too.
+        let _working = working_for(carrier);
         work()
     }
 }

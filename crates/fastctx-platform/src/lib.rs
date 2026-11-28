@@ -100,6 +100,7 @@ pub mod unix_executable;
 mod unix_fds;
 pub mod unix_socket;
 pub mod viewed_cache;
+pub mod waits;
 #[cfg(windows)]
 pub mod win32_path;
 #[cfg(windows)]

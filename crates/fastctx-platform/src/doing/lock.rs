@@ -27,10 +27,6 @@ impl Identity {
         Self { id: registry::next(), rank, name, subject, held: registry::holds(name) }
     }
 
-    fn lock(&self) -> registry::Lock<'_> {
-        self.lock_at(None)
-    }
-
     /// The lock, taken at `at` in the code: a task that said nothing it does
     /// is told by where it took it.
     fn lock_at(&self, at: Option<&'static Location<'static>>) -> registry::Lock<'_> {
@@ -276,9 +272,13 @@ impl<T: ?Sized> RwLock<T> {
     }
 
     /// As `try_read`, held by a guard that owns its share of the lock.
+    #[track_caller]
     pub fn try_read_owned(&self) -> Result<OwnedRwLockReadGuard<T>, tokio::sync::TryLockError> {
         let guard = self.inner.clone().try_read_owned()?;
-        Ok(OwnedRwLockReadGuard { _guard: guard, _hold: registry::taken(self.identity.lock(), false) })
+        Ok(OwnedRwLockReadGuard {
+            _guard: guard,
+            _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), false),
+        })
     }
 }
 

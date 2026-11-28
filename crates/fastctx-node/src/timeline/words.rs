@@ -278,9 +278,13 @@ async fn keep(node: &Arc<Node>, to: &ResidentId, delivery: &Delivery) -> Result<
     let (op, said) = (op_of(delivery)?, delivery.clone());
     let (item, order) = (delivery.id.as_str().as_bytes().to_vec(), order(false, delivery.at));
     let refused = || fastctx_content::Error::Invalid(fastctx_content::v2::OP_REUSED.to_string());
+    // Held until the write ends, though its asker went away (CC02), and here
+    // until when the words went missing is forgotten too: a pass of their
+    // standing between the two would take them for let go (PP05).
+    let held = (writing, producing);
+    let holds = held.clone();
     let wrote = fastctx_platform::task::blocking(move || {
-        // Held until the write ends, though its asker went away (CC02).
-        let _held = (writing, producing);
+        let _held = holds;
         // Kept here before under this number as other words: refused,
         // whatever else holds (AR16, NN02, L01).
         if library.op_digest(&op.id)?.is_some_and(|digest| digest != op.digest) {
@@ -365,6 +369,7 @@ async fn keep(node: &Arc<Node>, to: &ResidentId, delivery: &Delivery) -> Result<
     if matches!(wrote, Wrote::Written) {
         MISSING.lock().remove(delivery.id.as_str());
     }
+    drop(held);
     Ok(wrote)
 }
 

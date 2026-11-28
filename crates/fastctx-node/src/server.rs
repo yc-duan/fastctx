@@ -860,16 +860,12 @@ async fn collect(
         return collect_notes(node, resident, answering, Vec::new(), None).await;
     }
     let gate = node.residents.management(&resident)?;
-    // An answer shares the gate with words handed over meanwhile and with
-    // other answers: what it tells of the context is reserved for one answer
-    // at a time (`context::reserve`), its receipts are records' transactions,
-    // and words are taken under the conversation's speech; only what changes
-    // the conversation's life keeps it out. Held alone, it waited for every
-    // handing over and kept every one after it waiting.
-    let (_collecting, _alone) =
-        if node.earlier.stop_earlier() { (None, Some(gate.write().await)) } else { (Some(gate.read().await), None) };
-    // Its context is brought up to date sharing the gate, by design: what
-    // changes its life waits for that.
+    // Alone: what an answer tells of the context is read, reserved and
+    // acknowledged in the order the answers go (`context::reserve`), and a
+    // new turn's context, told with its words, is acknowledged before an
+    // answer in that turn reads it.
+    let _collecting = gate.write().await;
+    // Its context is brought up to date holding the gate, by design.
     let _through = fastctx_platform::doing::held_through("context");
     // What the host did to its context, and the blocks kept for it, are read
     // from elsewhere; when that fails, the blocks wait for a later answer, and

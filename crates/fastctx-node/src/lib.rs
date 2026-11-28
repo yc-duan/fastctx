@@ -903,6 +903,7 @@ pub async fn run_prepared(
             // node they reach account records and context through.
             let earlier = earlier_ways::Ways::read(&world, &log);
             fastctx_platform::lasting::remaking(earlier.remakes_tasks());
+            fastctx_platform::waits::as_before(earlier.waits_earlier());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
@@ -1250,7 +1251,10 @@ pub async fn run_prepared(
         if let Err(error) = settled {
             integrating.log.line(format_args!("settling the World's tools in the logins: {error}"));
         }
-        logins::refresh::all(&integrating).await;
+        // The logins are watched however bringing them up to date went.
+        if let Err(fault) = fastctx_platform::task::guarded(logins::refresh::all(&integrating)).await {
+            integrating.log.line(format_args!("bringing the World's tools in the logins up to date: {fault}"));
+        }
         logins::watch::start(&integrating);
     });
 

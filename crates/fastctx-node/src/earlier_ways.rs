@@ -32,11 +32,12 @@
 //!   to start it anew (`crate::start_faults`).
 //! - `passes_in_table: true` makes the passes over everything of a sort
 //!   jobs in the table of jobs again, each asking a row (`crate::passes`).
-//! - `delivery: "earlier"` hands words over as before: the user's words wait
-//!   for a build of their conversation's timeline before they are kept, and
-//!   handing them to the host is done holding the conversation's gates.
-//! - `stop: "earlier"` has a stop and a World tool's answer take the
-//!   conversation's gates as before.
+//! - `delivery: "earlier"` keeps the user's words as before: after a build of
+//!   their conversation's timeline that is under way.
+//! - `waits: "earlier"` waits as before where this release set a limit: an
+//!   uploader's next piece, bash's check of a script, PowerShell's list of a
+//!   package and the end of a turn an archive stopped wait as long as they
+//!   take.
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -60,7 +61,7 @@ struct Asked {
     vital_start: Option<String>,
     passes_in_table: Option<bool>,
     delivery: Option<String>,
-    stop: Option<String>,
+    waits: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -112,8 +113,8 @@ impl Ways {
             (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
             (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
             (ways.passes_in_table(), "passes are jobs in the table of jobs"),
-            (ways.delivery_earlier(), "words are handed over as before this release"),
-            (ways.stop_earlier(), "stops and tools' answers take the conversation's gates as before this release"),
+            (ways.delivery_earlier(), "words are kept as before this release"),
+            (ways.waits_earlier(), "what this release set a limit to wait for waits as long as it takes"),
         ] {
             if earlier {
                 log.line(format_args!("{said}, as {FILE} asks"));
@@ -155,15 +156,15 @@ impl Ways {
         self.asked.passes_in_table == Some(true)
     }
 
-    /// Whether words are handed over as before this release.
+    /// Whether words are kept as before this release.
     pub(crate) fn delivery_earlier(&self) -> bool {
         self.asked.delivery.as_deref() == Some("earlier")
     }
 
-    /// Whether a stop and a World tool's answer take the conversation's
-    /// gates as before this release.
-    pub(crate) fn stop_earlier(&self) -> bool {
-        self.asked.stop.as_deref() == Some("earlier")
+    /// Whether what this release set a limit to wait for waits as long as it
+    /// takes, as before.
+    pub(crate) fn waits_earlier(&self) -> bool {
+        self.asked.waits.as_deref() == Some("earlier")
     }
 
     /// Whether a Claude Code login's record tells the week its ledger
