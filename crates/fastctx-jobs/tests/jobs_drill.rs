@@ -1,8 +1,8 @@
 //! Runs jobs through their queue on this machine: every piece of work asked
 //! for is done, one of a unit at a time in the order asked for, and a few of
 //! a kind at once; asking again merges; failures wait longer each time and
-//! are set aside; a run that overstays is dropped; what a stopped process
-//! left running runs again.
+//! are set aside; a run that overstays is dropped, and one that panics
+//! fails as any other; what a stopped process left running runs again.
 //!
 //! jobs_drill --root ABSOLUTE_DIRECTORY_THAT_DOES_NOT_EXIST
 
@@ -164,6 +164,18 @@ async fn drill(database: Database) -> Outcome_<()> {
         })
     });
     jobs.register(Kind { name: "slow", at_once: 1, within: Duration::from_millis(100), tries: 1, ready: None }, slow);
+
+    let faulted = Arc::new(AtomicUsize::new(0));
+    let faulting = faulted.clone();
+    let faulty: Run = Arc::new(move |taken: Taken| {
+        let runs = faulting.clone();
+        Box::pin(async move {
+            runs.fetch_add(1, Ordering::AcqRel);
+            assert!(taken.key != "first" || taken.attempt > 1, "the drill's first run stops on a fault, as meant");
+            Outcome::Done
+        })
+    });
+    jobs.register(Kind { name: "faulty", at_once: 1, within: Duration::from_secs(5), tries: 3, ready: None }, faulty);
 
     // What a stopped process left running runs again.
     database
@@ -402,6 +414,18 @@ async fn drill(database: Database) -> Outcome_<()> {
     }
     if operated.load(Ordering::Acquire) != 1 {
         return Err("an operation asked for three times was not done once".into());
+    }
+
+    // A run that panics failed: its end is recorded, it is tried again, and
+    // the job its unit was asked for after it runs too. The panic's own
+    // message on the drill's output is the first run's, as meant.
+    database.write(256, |db| submit(db, &job("faulty", "first", "unit", b""))).await?;
+    database.write(256, |db| submit(db, &job("faulty", "second", "unit", b""))).await?;
+    jobs.stir("faulty");
+    emptied(&database, "faulty", Duration::from_secs(10)).await?;
+    let runs = faulted.load(Ordering::Acquire);
+    if runs != 3 {
+        return Err(format!("a job whose first run panicked and the job after it ran {runs} times, not 3").into());
     }
 
     // A run that overstays is dropped and counts as a failure.

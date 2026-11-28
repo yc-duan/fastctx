@@ -192,9 +192,20 @@ async fn run(database: Database, registered: Arc<Registered>, next: Next, place:
     let (unit, attempt) = (taken.unit.clone(), taken.attempt);
     let kind = registered.kind;
     let began = std::time::Instant::now();
-    let outcome = match tokio::time::timeout(kind.within, (registered.run)(taken)).await {
-        Ok(outcome) => outcome,
-        Err(_) => Outcome::Failed(format!("{} did not finish within {:?}", kind.name, kind.within)),
+    // The run is a task of its own, so one that panics fails as any run
+    // fails and its end is recorded. Awaited here it took this task with it:
+    // the job stayed running and its unit busy until the process started
+    // again, and no later job of the unit ran.
+    let mut running = fastctx_platform::task::spawn((registered.run)(taken));
+    let outcome = match tokio::time::timeout(kind.within, &mut running).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(stopped)) => Outcome::Failed(format!("{} stopped on a fault: {}", kind.name, fault(stopped))),
+        Err(_) => {
+            // Its unit is free for the next run only once this one is gone.
+            running.abort();
+            let _ = running.await;
+            Outcome::Failed(format!("{} did not finish within {:?}", kind.name, kind.within))
+        }
     };
     registered.measures.ran.record(began.elapsed());
     if matches!(outcome, Outcome::Failed(_)) {
@@ -219,6 +230,18 @@ async fn run(database: Database, registered: Arc<Registered>, next: Next, place:
     registered.busy.lock().remove(&unit);
     drop(place);
     registered.stirred.notify_one();
+}
+
+/// What a run that did not come to its end stopped on.
+fn fault(stopped: tokio::task::JoinError) -> String {
+    match stopped.try_into_panic() {
+        Ok(panic) => panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|said| (*said).to_string()))
+            .unwrap_or_else(|| "a panic".to_string()),
+        Err(_) => "the run was let go".to_string(),
+    }
 }
 
 /// Records how a run ended. What was asked for while it ran comes first: the
