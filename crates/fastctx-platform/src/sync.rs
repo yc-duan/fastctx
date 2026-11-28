@@ -17,6 +17,9 @@
 //! `Condvar` waits on these locks the same way. The guards are the standard
 //! library's own.
 
+// The World's locks are made of the standard library's.
+#![allow(clippy::disallowed_types)]
+
 use std::fmt;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};

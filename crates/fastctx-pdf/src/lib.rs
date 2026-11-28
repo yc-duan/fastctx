@@ -1,5 +1,9 @@
 //! Extract positioned text and render individual PDF pages without external programs.
 
+// This crate does not depend on fastctx-platform: its locks are the standard
+// library's.
+#![allow(clippy::disallowed_types)]
+
 mod bidi;
 mod fonts;
 mod layout;
