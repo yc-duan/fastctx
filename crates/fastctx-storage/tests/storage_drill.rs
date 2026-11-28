@@ -1,5 +1,7 @@
 //! Storage performance and process-death drill. All state lives below --root.
 
+#[path = "storage_drill/faults.rs"]
+mod faults;
 #[path = "storage_drill/guards.rs"]
 mod guards;
 
@@ -41,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     checkpoints(root)?;
     crashes(root)?;
     corruption(root)?;
+    faults::run(root)?;
     println!("storage drill passed");
     Ok(())
 }
