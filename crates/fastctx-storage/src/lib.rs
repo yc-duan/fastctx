@@ -14,6 +14,7 @@ mod integrity;
 mod keeper;
 mod metrics;
 pub mod migration;
+mod pages;
 mod queue;
 mod readings;
 mod rows;
@@ -318,6 +319,8 @@ impl Database {
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "wal_autocheckpoint", shape.checkpoint_pages.unwrap_or(1000))?;
+        let page_bytes: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        readings.page_bytes.set(page_bytes);
         if let Some(cache) = shape.cache_bytes {
             connection.pragma_update(None, "cache_size", -i64::from(cache / 1024))?;
         }
@@ -575,8 +578,10 @@ impl Database {
         let reader = Reader { inner: &self.0, connection: Some(connection), _permit: permit };
         let _holding = Holding::begin();
         let start = Instant::now();
-        let result = read(reader.connection.as_ref().expect("leased connection"));
+        let connection = reader.connection.as_ref().expect("leased connection");
+        let result = read(connection);
         self.0.metrics.read(start.elapsed());
+        self.0.metrics.read_pages(pages::read_from_file(connection));
         if let Err(error) = &result {
             self.0.damage.notice(error);
         }

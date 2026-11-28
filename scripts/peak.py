@@ -290,10 +290,28 @@ def readings(lab):
     """The node's own counters, where its `doctor readings` tells them as name and number."""
     told = lab.fastctx("doctor", "readings", timeout=60, check=False)
     counted = {}
-    for name, value in re.findall(r"^\s*(storage\.[\w.\-]+(?:\.rows\.[\w\-]+|\.log_pages|\.commits|\.operations))\D+(\d+)\s*$",
+    for name, value in re.findall(r"^\s*((?:storage\.[\w.\-]+(?:\.rows\.[\w\-]+|\.log_pages|\.read_pages|\.page_bytes"
+                                  r"|\.commits|\.operations))|content\.(?:frame|object)_bytes)\D+(\d+)\s*$",
                                   told.stdout, re.M):
         counted[name] = int(value)
     return counted, told.stdout
+
+
+def amplification(counted, rows):
+    """What each database read from its files and wrote to its log for each byte of content made, from
+    the node's own counts over the drill (`rows`, what changed) and each one's page size (`counted`)."""
+    content = sum(rows.get(name, 0) for name in ("content.frame_bytes", "content.object_bytes"))
+    databases = {}
+    for name, page in counted.items():
+        if not name.endswith(".page_bytes"):
+            continue
+        base = name[: -len(".page_bytes")]
+        read, logged = rows.get(f"{base}.read_pages", 0) * page, rows.get(f"{base}.log_pages", 0) * page
+        if read or logged:
+            databases[base] = {"read_mb": round(read / 1e6, 2), "logged_mb": round(logged / 1e6, 2),
+                               "read_per_content": round(read / content, 1) if content else None,
+                               "logged_per_content": round(logged / content, 1) if content else None}
+    return {"content_bytes": content, "databases": databases}
 
 
 def main():
@@ -377,6 +395,7 @@ def main():
                    "per_step": {"cpu_ms": round(spent["cpu_seconds"] * 1000 / made, 2),
                                 "read_kb": round(spent["rchar"] / 1024 / made, 1),
                                 "written_to_disk_kb": round(spent["write_bytes"] / 1024 / made, 1)}}
+        summary["amplification"] = amplification(counted, rows)
         (lab.root / "peak.json").write_text(json.dumps(summary, indent=2))
         print(f"  {workers} subagents, {made} steps in {seconds:.0f} s; the stand-in was asked {Model.requests} times")
         print(f"  the node: {spent['cpu_seconds']:.1f} s of processor ({spent['cpu_seconds'] / seconds * 100:.0f}% of one), "
@@ -384,6 +403,9 @@ def main():
         print(f"  per step: {summary['per_step']}")
         print(f"  database writers, MB to disk: " + ", ".join(
             f"{name} {written / 1e6:.1f}" for name, written in sorted(spent["writers"].items(), key=lambda item: -item[1])))
+        amplified = summary["amplification"]
+        print(f"  content made {amplified['content_bytes'] / 1e6:.2f} MB; per byte of it, read and logged: " + ", ".join(
+            f"{name} {ratio['read_per_content']}/{ratio['logged_per_content']}" for name, ratio in amplified["databases"].items()))
         for name, value in sorted(rows.items(), key=lambda item: -item[1])[:24]:
             print(f"  {value:9d}  {name}")
     except Exception as error:  # noqa: BLE001 - a failed setup is a failed drill, told with what it left
@@ -395,16 +417,28 @@ def main():
                 print("\n".join(lab.node_log().splitlines()[-40:]))
             lab.close()
             print(f"lab: {lab.root}")
-        # Everything left in this network of its own is the drill's.
-        namespace = os.readlink("/proc/self/ns/net")
+        sweep()
+    return 0 if passed and all(passed) else 1
+
+
+def sweep():
+    """Ends everything left in this network of its own, which is the drill's: Claude Code's daemon among
+    it, which outlives the sessions it started and starts spare ones again, and the node."""
+    namespace = os.readlink("/proc/self/ns/net")
+    give_up = time.monotonic() + 10
+    while time.monotonic() < give_up:
+        left = 0
         for path in Path("/proc").iterdir():
             if path.name.isdigit() and int(path.name) != os.getpid():
                 try:
                     if os.readlink(path / "ns/net") == namespace:
-                        os.kill(int(path.name), signal.SIGTERM)
+                        os.kill(int(path.name), signal.SIGKILL)
+                        left += 1
                 except OSError:
                     pass
-    return 0 if passed and all(passed) else 1
+        if not left:
+            return
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,6 @@ import argparse
 import json
 import os
 import re
-import signal
 import statistics
 import subprocess
 import sys
@@ -256,14 +255,7 @@ def main():
                 print("\n".join(lab.node_log().splitlines()[-40:]))
             lab.close()
             print(f"lab: {lab.root}")
-        namespace = os.readlink("/proc/self/ns/net")
-        for path in Path("/proc").iterdir():
-            if path.name.isdigit() and int(path.name) != os.getpid():
-                try:
-                    if os.readlink(path / "ns/net") == namespace:
-                        os.kill(int(path.name), signal.SIGTERM)
-                except OSError:
-                    pass
+        peak.sweep()
     return 0 if passed and all(passed) else 1
 
 

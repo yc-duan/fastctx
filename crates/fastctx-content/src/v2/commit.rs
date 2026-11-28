@@ -190,6 +190,7 @@ impl Library {
                     signature,
                     frame.body
                 ])?;
+                super::produced::frame(frame.body.len());
                 let mut hashes = BTreeSet::new();
                 for record in &commit.records[frame.records.clone()] {
                     if let State::Is { objects, .. } = &record.record.state {

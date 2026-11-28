@@ -31,10 +31,16 @@ pub(crate) struct Readings {
     pub damaged: &'static Counter,
     pub queued: &'static Gauge,
     pub size: &'static Gauge,
+    /// The bytes of one of its pages, which its pages read and logged are
+    /// counted in.
+    pub page_bytes: &'static Gauge,
     pub log_size: &'static Gauge,
     /// Pages its commits added to the log, where a hook counts them
     /// (`crate::checkpointer`).
     pub log_pages: &'static Counter,
+    /// Pages its reads took from its files, the database's and its log's,
+    /// where the connection's cache did not hold them (`crate::pages`).
+    pub read_pages: &'static Counter,
     /// Rows changed, by table (`crate::rows`).
     rows: Mutex<HashMap<String, &'static Counter>>,
     /// The admission slots of the busiest priority.
@@ -75,8 +81,10 @@ impl Readings {
             damaged: counter(name("damaged")),
             queued: gauge(name("queued")),
             size: gauge(name("bytes")),
+            page_bytes: gauge(name("page_bytes")),
             log_size: gauge(name("log_bytes")),
             log_pages: counter(name("log_pages")),
+            read_pages: counter(name("read_pages")),
             rows: Mutex::new(HashMap::new()),
             writes: fastctx_platform::health::bound(name("writes")),
         }

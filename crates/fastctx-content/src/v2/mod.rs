@@ -45,6 +45,7 @@ mod networks;
 mod objects;
 mod ops;
 mod pending;
+mod produced;
 mod reads;
 mod receipts;
 mod rejected;
