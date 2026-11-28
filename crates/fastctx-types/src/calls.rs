@@ -38,8 +38,8 @@ pub enum Call {
     /// Never relayed through another machine.
     DoctorReadings,
     /// What the node of `machine`, this one where none is named, holds its
-    /// own work to and how it came out (`crate::checks`): asked of another
-    /// machine only for an account that may work on it.
+    /// own work to and how it came out (`crate::checks`): for the user, or a
+    /// conversation whose accounts may work on that machine.
     DoctorChecks {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<crate::access::Written>,

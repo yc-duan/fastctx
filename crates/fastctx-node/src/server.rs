@@ -1586,8 +1586,15 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             })
         }
         Call::DoctorChecks { machine } => {
-            users_voice(node, peer)?;
-            let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
+            // As work on the machine asked: a conversation reads the checks of
+            // one its accounts may work on, this one judged here, another by
+            // that machine (`Purpose::Hands`).
+            let caller = caller::of(node, peer)?;
+            let acting = crate::around::acting_of(node, &caller);
+            let here = machine.as_ref().is_none_or(|machine| node.is_here(machine));
+            if here && !matches!(caller, Caller::User) && !crate::around::works_here(node, &acting) {
+                return Err(Failure::refused("only who may work on this machine reads its checks"));
+            }
             crate::checks::query(node, &acting, machine)
                 .await
                 .map(|checks| Reply::DoctorChecks { checks: Box::new(checks) })
