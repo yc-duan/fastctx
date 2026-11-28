@@ -15,9 +15,18 @@
 //! drill in the process having armed one (`arm_panic`), the nth pass of a
 //! panic point panics, once, as a fault in the code there would: the holder
 //! of a lock while it holds it (`crate::sync`, the point `held`, its detail
-//! the name of the file that takes the lock). Unarmed, passing one costs one
-//! load. The locks here are the standard library's own: those of
-//! `crate::sync` pass a panic point each time they are taken.
+//! the name of the file that takes the lock). With `FASTCTX_LAB_PANIC_IN`
+//! set too, only a process whose first argument it is takes the panic from
+//! the environment: `node`, and not the commands and helpers a node starts
+//! with its environment. Unarmed, passing one costs one load. The locks here
+//! are the standard library's own: those of `crate::sync` pass a panic point
+//! each time they are taken.
+//!
+//! And lab-only losses: with `FASTCTX_LAB_DROP_AT` set to `<point>:<every>`,
+//! or several of them between commas, every `every`-th pass of such a drop
+//! point is told to leave undone what it was to do, for a drill of what must
+//! be found and done again though the asking for it was lost. Unset, passing
+//! one costs one load.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -110,8 +119,9 @@ pub fn fail_at(point: &str, detail: &str) -> std::io::Result<()> {
         return Ok(());
     }
     let mut faults = FAULTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(at) =
-        faults.iter().position(|fault| fault.point == point && fault.detail.as_deref().is_none_or(|wanted| wanted == detail))
+    let Some(at) = faults
+        .iter()
+        .position(|fault| fault.point == point && fault.detail.as_deref().is_none_or(|wanted| wanted == detail))
     else {
         return Ok(());
     };
@@ -142,6 +152,12 @@ pub fn arm_panic(point: &str, detail: Option<&str>, nth: u64) {
     PANICS_ARMED.store(SOME, Ordering::SeqCst);
 }
 
+/// Takes away every panic armed and not yet met.
+pub fn disarm_panics() {
+    PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    PANICS_ARMED.store(NONE, Ordering::SeqCst);
+}
+
 /// Passes the panic point `point`: panics where one is armed there and this
 /// is its pass. `detail` is asked for only while a panic is armed.
 pub fn panic_at(point: &str, detail: impl FnOnce() -> String) {
@@ -150,7 +166,9 @@ pub fn panic_at(point: &str, detail: impl FnOnce() -> String) {
         UNREAD => {
             static READ: OnceLock<()> = OnceLock::new();
             READ.get_or_init(|| {
-                let armed = std::env::var("FASTCTX_LAB_PANIC_AT").ok().map(|value| {
+                let here = std::env::var("FASTCTX_LAB_PANIC_IN")
+                    .map_or(true, |role| std::env::args().nth(1).is_some_and(|first| first == role));
+                let armed = std::env::var("FASTCTX_LAB_PANIC_AT").ok().filter(|_| here).map(|value| {
                     let (named, nth) = match value.rsplit_once(':') {
                         Some((named, nth)) => (named.to_string(), nth.parse::<u64>().unwrap_or(1)),
                         None => (value, 1),
@@ -203,4 +221,22 @@ fn end() -> ! {
 fn end() -> ! {
     // SAFETY: ends this process without running anything of it.
     unsafe { libc::_exit(DIED as i32) }
+}
+
+/// Passes the drop point `point`: whether what was to be done here is left
+/// undone this time.
+pub fn drop_at(point: &str) -> bool {
+    static ASKED: OnceLock<Vec<(String, u64, AtomicU64)>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_DROP_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, every) = named.rsplit_once(':')?;
+            Some((point.to_string(), every.parse::<u64>().ok()?.max(1), AtomicU64::new(0)))
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    asked
+        .iter()
+        .find(|(named, _, _)| named == point)
+        .is_some_and(|(_, every, passed)| (passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(*every))
 }
