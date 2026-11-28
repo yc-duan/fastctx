@@ -14,6 +14,19 @@ async fn work<T: Send + 'static>(
     fastctx_platform::task::spawn_blocking(move || action(&node)).await.map_err(io::Error::other)?
 }
 
+/// As `work`, for what a session's own adapter tells of its calls: this
+/// machine's record of them, promised to no one else, so none of its commits
+/// waits for the disk (`fastctx_storage::unwaited`). Whoever is about to let
+/// go of what would make the record again settles it first
+/// (`crate::records::settle`). What another machine sends is taken with
+/// `work`: it is told it was received.
+async fn noted<T: Send + 'static>(
+    node: &Arc<Node>,
+    action: impl FnOnce(&Node) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    work(node, move |node| fastctx_storage::unwaited(|| action(node))).await
+}
+
 pub(crate) async fn begin_for(
     node: &Arc<Node>,
     resident: &ResidentId,
@@ -23,17 +36,17 @@ pub(crate) async fn begin_for(
     script: &str,
 ) -> io::Result<()> {
     let (resident, id, script) = (resident.clone(), id.to_string(), script.to_string());
-    work(node, move |node| storage::begin(node, &resident, &id, machine, turn, &script)).await
+    noted(node, move |node| storage::begin(node, &resident, &id, machine, turn, &script)).await
 }
 
 pub(crate) async fn failed_for(node: &Arc<Node>, resident: &ResidentId, id: &str, error: &str) -> io::Result<()> {
     let (resident, id, error) = (resident.clone(), id.to_string(), error.to_string());
-    work(node, move |node| storage::failed(node, &resident, &id, &error)).await
+    noted(node, move |node| storage::failed(node, &resident, &id, &error)).await
 }
 
 pub(crate) async fn record_failure(node: &Arc<Node>, resident: &ResidentId, id: &str, error: &str) -> io::Result<()> {
     let (resident, id, error) = (resident.clone(), id.to_string(), error.to_string());
-    work(node, move |node| storage::record_failure(node, &resident, &id, &error)).await
+    noted(node, move |node| storage::record_failure(node, &resident, &id, &error)).await
 }
 
 pub(crate) async fn legacy_reply(
@@ -43,7 +56,7 @@ pub(crate) async fn legacy_reply(
     reply: &RunReply,
 ) -> io::Result<()> {
     let (resident, id, reply) = (resident.clone(), id.to_string(), reply.clone());
-    work(node, move |node| storage::legacy_reply(node, &resident, &id, &reply)).await
+    noted(node, move |node| storage::legacy_reply(node, &resident, &id, &reply)).await
 }
 
 pub(crate) async fn keep_for(node: &Arc<Node>, resident: &ResidentId, id: &str, facts: &RunFacts) -> io::Result<()> {
@@ -56,7 +69,7 @@ pub(crate) async fn keep_reply(node: &Arc<Node>, resident: &ResidentId, id: &str
 
 async fn keep(node: &Arc<Node>, resident: &ResidentId, id: &str, facts: &RunFacts, display: bool) -> io::Result<()> {
     let (resident, id, facts) = (resident.clone(), id.to_string(), facts.clone());
-    work(node, move |node| {
+    noted(node, move |node| {
         if !node.residents.knows(&resident) {
             return Err(io::Error::other("unknown resident"));
         }
