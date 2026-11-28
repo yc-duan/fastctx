@@ -413,53 +413,59 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
     });
     fastctx_platform::task::spawn(async move {
         while let Some(event) = events.recv().await {
-            let reports = match event {
-                HostEvent::Synchronized { thread, done } => {
-                    // In a task of its own: what goes wrong with one thread
-                    // stays with it, and listening goes on.
-                    let (draining, drained) = (node.clone(), thread.clone());
-                    if let Err(error) =
-                        fastctx_platform::task::spawn(async move { drain(&draining, &drained).await }).await
-                    {
-                        node.log.line(format_args!("applying what {thread} reported: {error}"));
-                    }
-                    let applied = match reports::empty(&node, &thread).await {
-                        Ok(true) => Ok(()),
-                        Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
-                        Err(error) => Err(error.to_string()),
-                    };
-                    if let Some(done) = done.lock().take() {
-                        let _ = done.send(applied);
-                    }
-                    continue;
-                }
-                HostEvent::Gone { how, turns, facts } => turns
-                    .into_iter()
-                    .map(|(thread, turn)| {
-                        let observed = facts.iter().filter(|(t, id, _)| t == &thread && id == &turn).cloned().collect();
-                        (
-                            thread.clone(),
-                            HostEvent::Gone { how: how.clone(), turns: vec![(thread, turn)], facts: observed },
-                        )
-                    })
-                    .collect(),
-                event @ (HostEvent::Happened { .. } | HostEvent::Desk { .. } | HostEvent::Unloaded { .. }) => {
-                    let thread = match &event {
-                        HostEvent::Happened { thread, .. }
-                        | HostEvent::Desk { thread, .. }
-                        | HostEvent::Unloaded { thread } => thread.clone(),
-                        _ => unreachable!(),
-                    };
-                    vec![(thread, event)]
-                }
-            };
-            for (thread, event) in reports {
-                if let Err(error) = enqueue(&node, thread, event) {
-                    node.log.line(format_args!("retaining a Codex report: {error}"));
-                }
+            // One report whose hearing faults is told, and listening goes on.
+            // Ended there, this task left everything any Codex conversation
+            // of the node said unheard until the node started again.
+            if let Err(fault) = fastctx_platform::task::guarded(heard(&node, event)).await {
+                node.log.line(format_args!("hearing a Codex report stopped on a fault: {fault}"));
             }
         }
     });
+}
+
+/// Hears one event of a Codex host: a barrier is answered once what came
+/// before it is applied, anything else is kept for its thread to apply.
+async fn heard(node: &Arc<Node>, event: HostEvent) {
+    let reports = match event {
+        HostEvent::Synchronized { thread, done } => {
+            // In a task of its own: what goes wrong with one thread
+            // stays with it, and listening goes on.
+            let (draining, drained) = (node.clone(), thread.clone());
+            if let Err(error) = fastctx_platform::task::spawn(async move { drain(&draining, &drained).await }).await {
+                node.log.line(format_args!("applying what {thread} reported: {error}"));
+            }
+            let applied = match reports::empty(node, &thread).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Some(done) = done.lock().take() {
+                let _ = done.send(applied);
+            }
+            return;
+        }
+        HostEvent::Gone { how, turns, facts } => turns
+            .into_iter()
+            .map(|(thread, turn)| {
+                let observed = facts.iter().filter(|(t, id, _)| t == &thread && id == &turn).cloned().collect();
+                (thread.clone(), HostEvent::Gone { how: how.clone(), turns: vec![(thread, turn)], facts: observed })
+            })
+            .collect(),
+        event @ (HostEvent::Happened { .. } | HostEvent::Desk { .. } | HostEvent::Unloaded { .. }) => {
+            let thread = match &event {
+                HostEvent::Happened { thread, .. }
+                | HostEvent::Desk { thread, .. }
+                | HostEvent::Unloaded { thread } => thread.clone(),
+                _ => unreachable!(),
+            };
+            vec![(thread, event)]
+        }
+    };
+    for (thread, event) in reports {
+        if let Err(error) = enqueue(node, thread, event) {
+            node.log.line(format_args!("retaining a Codex report: {error}"));
+        }
+    }
 }
 
 /// A name given to a conversation's thread, kept at once: Codex tells of it

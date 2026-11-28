@@ -2,7 +2,8 @@
 //! 规矩由机器守): work that blocked a thread that must not block, a task that
 //! kept its thread too long at once, a runtime whose tasks waited too long
 //! for a thread, a lock over many units held too long, a thread holding a
-//! database's read connection asking for another.
+//! database's read connection asking for another, a task that served
+//! something for as long as the process runs stopping on a fault.
 //!
 //! Each kind at each place is counted, with its latest occurrence. A
 //! released build only counts: on someone's machine, stopping is worse than
@@ -29,6 +30,7 @@ enum Kind {
     HeldUp,
     HeldLong,
     NestedRead,
+    Lost,
 }
 
 impl Kind {
@@ -41,6 +43,7 @@ impl Kind {
             Kind::HeldUp => "held-up",
             Kind::HeldLong => "held-long",
             Kind::NestedRead => "nested-read",
+            Kind::Lost => "lost",
         }
     }
 }
@@ -154,6 +157,14 @@ pub fn nested_read(database: &str, at: &Location<'_>) {
         panic!("{place}, while {doing}: a thread holding a read connection asked for another (specs/world-engine.md)");
     }
     note(Kind::NestedRead, place, doing, Duration::ZERO);
+}
+
+/// A task that had run for `ran`, long enough to be serving something for as
+/// long as the process runs, stopped on a fault: what it served is not
+/// served until the process starts again.
+pub(crate) fn lost(task: &str, ran: Duration) {
+    let doing = crate::doing::said_label().map(|label| label.to_string()).unwrap_or_default();
+    note(Kind::Lost, task.to_string(), doing, ran);
 }
 
 /// Every violation since the process started.

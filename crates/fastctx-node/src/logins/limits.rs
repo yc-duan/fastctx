@@ -23,7 +23,13 @@ pub(crate) fn listen(node: Arc<Node>, mut reports: mpsc::UnboundedReceiver<Limit
             let (keeping, home) = (node.clone(), report.home.clone());
             let kept = fastctx_platform::task::spawn_blocking(move || keep(&keeping, report)).await;
             match kept {
-                Ok(Ok(true)) => crate::usage::after_reading(&node, "codex", &home).await,
+                Ok(Ok(true)) => {
+                    // A fault here is this report's: the next is still kept.
+                    let read = crate::usage::after_reading(&node, "codex", &home);
+                    if let Err(fault) = fastctx_platform::task::guarded(read).await {
+                        node.log.line(format_args!("after reading Codex's limits: {fault}"));
+                    }
+                }
                 Ok(Ok(false)) => {}
                 Ok(Err(error)) => node.log.line(format_args!("keeping Codex's limits: {error}")),
                 Err(error) => node.log.line(format_args!("keeping Codex's limits: {error}")),
