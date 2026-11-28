@@ -107,6 +107,9 @@ impl Device {
         self.report_versions();
         let device = self.clone();
         tokio::spawn(async move {
+            // However the looking ends: one left marked as under way keeps
+            // every later one from beginning.
+            let checking = fastctx_platform::marked::Marked::new(|| device.updates.held.lock().looked.checking = false);
             let looked = fastctx_update::github::look_after(
                 Some(&running),
                 &previous,

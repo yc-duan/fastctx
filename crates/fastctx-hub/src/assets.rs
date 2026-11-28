@@ -1747,9 +1747,13 @@ async fn checkpointing(hub: Weak<crate::Hub>, sweeping: Arc<std::sync::atomic::A
             drop(running);
             let sweeping = sweeping.clone();
             fastctx_platform::task::spawn(async move {
+                // However the sweep ends, the next one may begin.
+                let mut under_way = fastctx_platform::marked::Marked::new(|| {
+                    sweeping.store(false, std::sync::atomic::Ordering::Release);
+                });
                 let swept = fastctx_platform::task::spawn_blocking(move || assets.sweep_owners(&store.indexed())).await;
                 drop(quiet);
-                sweeping.store(false, std::sync::atomic::Ordering::Release);
+                under_way.take_off();
                 match swept {
                     Ok(Ok(0)) => {}
                     Ok(Ok(dropped)) => {

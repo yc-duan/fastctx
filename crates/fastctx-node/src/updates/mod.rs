@@ -593,13 +593,18 @@ fn fetch(node: &Arc<Node>, version: String, target: String) -> Result<(), String
     node.topics.changed(fastctx_types::topics::UPDATE);
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
+        // However the bringing ends: a download left marked as under way
+        // holds back every later update.
+        let mut fetching = fastctx_platform::marked::Marked::new(|| {
+            node.updates.held.lock().fetching = None;
+            node.topics.changed(fastctx_types::topics::UPDATE);
+        });
         let outcome = match manifest_of(&node, &version).await {
             Ok(manifest) => bring(&node, &manifest, &target).await,
             Err(why) => Err(why.into()),
         };
         let outcome = withdrawal::check(&node, &version).and(outcome);
-        node.updates.held.lock().fetching = None;
-        node.topics.changed(fastctx_types::topics::UPDATE);
+        fetching.take_off();
         if let Err(why) = outcome {
             node.log.line(format_args!("bringing {target} of {version} here: {why}"));
             retry::failed(&node, Failed { version, target, why: why.why, reason: Some(why.reason) });

@@ -38,12 +38,17 @@ pub(crate) async fn scan(node: &Arc<Node>, stop: bool) -> Result<MachineLogins, 
     let scanning = node.clone();
     let scanned = fastctx_platform::task::spawn(async move {
         let node = scanning;
+        // However the scan ends: one left marked as under way answers every
+        // later asking with how it goes, and none begins.
+        let mut under_way = fastctx_platform::marked::Marked::new(|| {
+            node.logins.scanning.store(false, Ordering::Release);
+            crate::logins::changed(&node);
+        });
         let scanned = scan_once(&node).await;
         // What the scan finds is listed as this fastctx writes it.
         super::refresh::all(&node).await;
         super::snapshot::refresh(&node).await;
-        node.logins.scanning.store(false, Ordering::Release);
-        crate::logins::changed(&node);
+        under_way.take_off();
         scanned
     })
     .await

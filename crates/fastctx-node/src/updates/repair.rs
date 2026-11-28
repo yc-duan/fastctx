@@ -340,6 +340,17 @@ fn launch(node: &Arc<Node>, pending: Pending) {
     }
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
+        // However the preparing ends: a repair left marked as launching
+        // holds back every later repair and update.
+        let mut launching = fastctx_platform::marked::Marked::new(|| {
+            {
+                let mut held = node.updates.held.lock();
+                held.fetching = None;
+                held.activity = None;
+            }
+            node.topics.changed(fastctx_types::topics::UPDATE);
+            node.updates.repair_launching.store(false, Ordering::Release);
+        });
         let outcome = prepare(&node, &pending).await;
         if let Err(why) = outcome {
             let result = (|| -> anyhow::Result<()> {

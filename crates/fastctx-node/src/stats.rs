@@ -319,9 +319,10 @@ pub(crate) async fn gpus() -> Vec<Gpu> {
     }
     let reading = (!GPU_READING.swap(true, Ordering::AcqRel)).then(|| {
         fastctx_platform::task::spawn(async {
+            // However the reading ends, a later one may begin.
+            let _reading = fastctx_platform::marked::Marked::new(|| GPU_READING.store(false, Ordering::Release));
             let gpus = read_gpus().await;
             *GPUS.lock() = Some((Instant::now(), gpus));
-            GPU_READING.store(false, Ordering::Release);
         })
     });
     if let Some((_, gpus)) = kept {
