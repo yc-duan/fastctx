@@ -37,7 +37,7 @@ PORT = 18765
 QUIET = 5.0
 STARTED = int(time.time())
 WORK = re.compile(r"\[\[(agents|steps):\s*(\d+)\s*(?:\|\s*(.*?))?\]\]", re.S)
-BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|panicked at", re.I)
+BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|held outside:|panicked at", re.I)
 
 
 def texts(content):
@@ -188,9 +188,13 @@ class Server(ThreadingHTTPServer):
 
 
 class Lab:
-    """A World of its own with a Claude Code login that asks the stand-in."""
+    """A World of its own with a Claude Code login that asks the stand-in.
 
-    def __init__(self, args):
+    Another drill may give its own stand-in (`model`), more of the node's environment (`node_env`),
+    the World's `earlier-ways.json` (`earlier`) and a program to run in place of `claude` (`claude`,
+    a script that runs the real one, given as its path)."""
+
+    def __init__(self, args, model=None, node_env=None, earlier=None, claude=None):
         self.root = Path(args.root)
         self.root.mkdir()
         for name in ("bin", "home/.claude", "data/bin"):
@@ -198,7 +202,7 @@ class Lab:
         self.kernel = str(self.root / "data/bin/fastctx")
         shutil.copy2(args.kernel, self.kernel)
         (self.root / "bin/fastctx").symlink_to(self.kernel)
-        (self.root / "bin/claude").symlink_to(Path(args.claude).resolve())
+        (self.root / "bin/claude").symlink_to(Path(claude or args.claude).resolve())
         self.env = {
             "PATH": f"{self.root}/bin:/usr/bin:/bin", "HOME": str(self.root / "home"), "LANG": "C.UTF-8",
             "CLAUDE_CONFIG_DIR": str(self.root / "home/.claude"), "FASTCTX_HOME": str(self.root / "data"),
@@ -223,10 +227,14 @@ class Lab:
         environment = self.root / "environment"
         environment.write_text(f"PATH={self.env['PATH']}\n")
         subprocess.run(["mount", "--bind", str(environment), "/etc/environment"], check=True)
-        self.server = Server(("127.0.0.1", PORT), Model)
+        self.server = Server(("127.0.0.1", PORT), model or Model)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        if earlier is not None:
+            (self.root / "data/world").mkdir(parents=True, exist_ok=True)
+            (self.root / "data/world/earlier-ways.json").write_text(json.dumps(earlier))
         output = (self.root / "node-stdio.log").open("a")
-        self.node = subprocess.Popen([self.kernel, "node"], env=self.env, cwd=self.root, stdout=output, stderr=subprocess.STDOUT)
+        self.node = subprocess.Popen([self.kernel, "node"], env=dict(self.env, **(node_env or {})), cwd=self.root,
+                                     stdout=output, stderr=subprocess.STDOUT)
         output.close()
         end = time.monotonic() + 60
         while self.fastctx("nodes", timeout=5, check=False).returncode != 0:

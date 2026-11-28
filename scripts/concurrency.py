@@ -8,7 +8,8 @@ is ended at random moments and started again. Then the node is left to settle, a
 - sampled plain calls answered within a few seconds outside restarts;
 - after each restart, the node takes requests again within five seconds (`specs/world-foundation.md`);
 - commands left running end, and their ends go into their conversations as notices;
-- its log has no lock taken out of order, nothing stuck, no tasks waiting on each other in a circle;
+- its log has no lock taken out of order, nothing stuck, no tasks waiting on each other in a circle,
+  no task waiting on something outside the node while it holds a conversation's gate;
 - every conversation settles: none is left working, no words are left on their way in;
 - each confirmed deletion leaves no directory, data listing or Codex rollout file;
 - no deletion intent remains after the node has had time to recover.
@@ -76,7 +77,7 @@ RESTARTED_WITHIN = 5.0
 # Background deletion recovery retries every 300 s (fastctx-node/src/recovery.rs); allow its next attempt to finish.
 RECOVERY_OBSERVATION = 300 + 180
 # What the node's log must never say.
-BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|panicked at", re.I)
+BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|held outside:|panicked at", re.I)
 # Where the panic the drill asked for is raised: the only one the log may tell of.
 LAB_PANIC = re.compile(r"panicked at .*lab\.rs")
 
