@@ -16,6 +16,7 @@ mod metrics;
 pub mod migration;
 mod queue;
 mod readings;
+mod rows;
 pub mod receipts;
 mod recovery;
 mod settled;
@@ -350,11 +351,12 @@ impl Database {
         let ending = if shape.fold_inside {
             checkpointer::inside(path, kept.keeper.clone())
         } else {
-            checkpointer::install(&mut connection, path, shape.checkpoint_pages.unwrap_or(1000), kept.keeper.clone())?
+            let logged = metrics.readings.log_pages;
+            checkpointer::install(&mut connection, path, shape.checkpoint_pages.unwrap_or(1000), logged, kept.keeper.clone())?
         };
         let (queue, measurements, noticed, file, relaxed) =
             (writes.clone(), metrics.clone(), damage.clone(), path.to_path_buf(), unsettled.clone());
-        std::thread::Builder::new().name("sqlite-writer".into()).spawn(move || {
+        std::thread::Builder::new().name(writer::thread_name(path)).spawn(move || {
             // Dropped as the writer ends, unwinding too, after its connection
             // and with it the last checkpoint: the thread that folded the log
             // beside it is gone, then the file's keeper is let go.

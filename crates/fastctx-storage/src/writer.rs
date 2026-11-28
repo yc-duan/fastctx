@@ -150,6 +150,14 @@ where
     }
 }
 
+/// The name of the thread that writes the database at `path`: `sqlw-` and
+/// the file's name, as much as a thread's name holds, so that what each
+/// database's writer costs can be told apart from outside the process.
+pub(super) fn thread_name(path: &std::path::Path) -> String {
+    let file = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("database");
+    format!("sqlw-{file}").chars().take(15).collect()
+}
+
 pub(super) fn run(
     mut connection: Connection,
     queue: Arc<Queue>,
@@ -162,7 +170,7 @@ pub(super) fn run(
     fastctx_platform::roles::set(fastctx_platform::roles::Role::Blocking);
     WRITER.with(|writer| writer.set(true));
     // Off again as the writer ends, before its connection closes.
-    let _hooked = guard.as_ref().map(|guard| guard::install(&connection, guard.clone()));
+    let _hooked = guard::install(&connection, guard.clone());
     // The writer waits on the disk: one pass the disk keeps longer than a
     // caller waits for its answer is stuck work of this process, told with
     // the rest (`fastctx_platform::doing`).
@@ -201,6 +209,7 @@ pub(super) fn run(
         let result = synchronous(&connection, &mut full, durable).and_then(|()| {
             commit(&mut connection, &queue, &metrics, &damage, &mut batch, full, &mut carried, guard.as_ref(), &name)
         });
+        crate::rows::ended(&metrics.readings, result.is_ok());
         if let Some(guard) = &guard {
             guard::lock(guard).committed(result.is_ok());
         }
@@ -286,6 +295,7 @@ fn commit(
             }
             savepoint.rollback()?;
         }
+        crate::rows::stood(success);
         if let Some(guard) = guard {
             let _business = crate::authorization::transaction_control(false);
             guard::lock(guard).ended(success);

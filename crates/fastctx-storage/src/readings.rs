@@ -6,7 +6,7 @@
 use fastctx_platform::health::Bound;
 use fastctx_platform::readings::{Counter, Gauge, Timing};
 use fastctx_platform::sync::Mutex;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 pub(crate) struct Readings {
@@ -32,6 +32,11 @@ pub(crate) struct Readings {
     pub queued: &'static Gauge,
     pub size: &'static Gauge,
     pub log_size: &'static Gauge,
+    /// Pages its commits added to the log, where a hook counts them
+    /// (`crate::checkpointer`).
+    pub log_pages: &'static Counter,
+    /// Rows changed, by table (`crate::rows`).
+    rows: Mutex<HashMap<String, &'static Counter>>,
     /// The admission slots of the busiest priority.
     pub writes: &'static Bound,
 }
@@ -71,7 +76,23 @@ impl Readings {
             queued: gauge(name("queued")),
             size: gauge(name("bytes")),
             log_size: gauge(name("log_bytes")),
+            log_pages: counter(name("log_pages")),
+            rows: Mutex::new(HashMap::new()),
             writes: fastctx_platform::health::bound(name("writes")),
         }
+    }
+}
+
+impl Readings {
+    /// The count of rows changed in `table`: a database has the tables of
+    /// its schema, each counted under its name for the life of the process.
+    pub fn rows(&self, table: &str) -> &'static Counter {
+        let mut rows = self.rows.lock();
+        if let Some(counter) = rows.get(table) {
+            return counter;
+        }
+        let counter = fastctx_platform::readings::counter(interned(format!("{}.rows.{table}", self.name)));
+        rows.insert(table.to_string(), counter);
+        counter
     }
 }
