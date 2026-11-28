@@ -16,6 +16,7 @@ const FORWARDING: crate::passes::Pass = crate::passes::Pass {
     name: "receipts/forward",
     within: std::time::Duration::from_secs(30 * 60),
     rests: Some(std::time::Duration::from_secs(3600)),
+    apart: std::time::Duration::ZERO,
 };
 
 /// What the last pass that failed said, so the log does not repeat it.

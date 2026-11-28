@@ -16,13 +16,13 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The first wait after a failure; it doubles with each failure in a row.
-const BACKOFF: Duration = Duration::from_millis(250);
+pub(crate) const BACKOFF: Duration = Duration::from_millis(250);
 /// The longest wait between tries.
-const BACKOFF_AT_MOST: Duration = Duration::from_secs(60);
+pub(crate) const BACKOFF_AT_MOST: Duration = Duration::from_secs(60);
 /// How long a runner with nothing due sleeps when no one stirs it. Submitting
 /// stirs the kind's runners (`crate::stirred`) and a runner holding a later
 /// job sleeps until it falls due, so this only bounds a stir that was lost.
-const IDLE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const IDLE: Duration = Duration::from_secs(15 * 60);
 /// How many due jobs are looked at, at most, for those whose units are free.
 const LOOKED_AT: usize = 256;
 /// Bytes a bookkeeping write retains, beyond a payload.
@@ -59,8 +59,54 @@ impl Jobs {
         for registered in kinds {
             serve_once(runtime, self.database.clone(), registered);
         }
+        self.start_unkept(runtime);
         Ok(())
     }
+}
+
+/// Does a short piece of bookkeeping that must be done for the queue to go
+/// on, again where it stopped on a fault: left undone, a unit would stay
+/// busy or a kind's runner end, and no later job of theirs run. A piece
+/// that keeps stopping is let stop, with what it stopped on.
+pub(crate) fn surely<T>(mut piece: impl FnMut() -> T) -> T {
+    let mut stopped = 0;
+    loop {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut piece)) {
+            Ok(done) => return done,
+            Err(fault) if stopped == 3 => std::panic::resume_unwind(fault),
+            Err(_) => stopped += 1,
+        }
+    }
+}
+
+/// Runs a job taken, and says what the run came to. The run is a task of
+/// its own, so one that panics fails as any run fails and its end is
+/// recorded. Awaited where it was taken it took that task with it: the job
+/// stayed running and its unit busy until the process started again, and no
+/// later job of the unit ran.
+pub(crate) async fn carried(registered: &Registered, taken: Taken) -> Outcome {
+    let kind = registered.kind;
+    let attempt = taken.attempt;
+    let began = std::time::Instant::now();
+    let mut running = fastctx_platform::task::spawn((registered.run)(taken));
+    let outcome = match tokio::time::timeout(kind.within, &mut running).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(stopped)) => Outcome::Failed(format!("{} stopped on a fault: {}", kind.name, fault(stopped))),
+        Err(_) => {
+            // Its unit is free for the next run only once this one is gone.
+            running.abort();
+            let _ = running.await;
+            Outcome::Failed(format!("{} did not finish within {:?}", kind.name, kind.within))
+        }
+    };
+    registered.measures.ran.record(began.elapsed());
+    if matches!(outcome, Outcome::Failed(_)) {
+        registered.measures.failed.add(1);
+        if attempt >= kind.tries {
+            registered.measures.set_aside.add(1);
+        }
+    }
+    outcome
 }
 
 /// Starts a kind's runner unless it was started.
@@ -191,29 +237,7 @@ async fn run(database: Database, registered: Arc<Registered>, next: Next, place:
     let Next { id, taken } = next;
     let (unit, attempt) = (taken.unit.clone(), taken.attempt);
     let kind = registered.kind;
-    let began = std::time::Instant::now();
-    // The run is a task of its own, so one that panics fails as any run
-    // fails and its end is recorded. Awaited here it took this task with it:
-    // the job stayed running and its unit busy until the process started
-    // again, and no later job of the unit ran.
-    let mut running = fastctx_platform::task::spawn((registered.run)(taken));
-    let outcome = match tokio::time::timeout(kind.within, &mut running).await {
-        Ok(Ok(outcome)) => outcome,
-        Ok(Err(stopped)) => Outcome::Failed(format!("{} stopped on a fault: {}", kind.name, fault(stopped))),
-        Err(_) => {
-            // Its unit is free for the next run only once this one is gone.
-            running.abort();
-            let _ = running.await;
-            Outcome::Failed(format!("{} did not finish within {:?}", kind.name, kind.within))
-        }
-    };
-    registered.measures.ran.record(began.elapsed());
-    if matches!(outcome, Outcome::Failed(_)) {
-        registered.measures.failed.add(1);
-        if attempt >= kind.tries {
-            registered.measures.set_aside.add(1);
-        }
-    }
+    let outcome = carried(&registered, taken).await;
     // A run's end that is not recorded leaves the job running until the
     // process starts again, so it is written until it is.
     let mut wait = BACKOFF;
@@ -227,7 +251,7 @@ async fn run(database: Database, registered: Arc<Registered>, next: Next, place:
             }
         }
     }
-    registered.busy.lock().remove(&unit);
+    surely(|| registered.busy.lock().remove(&unit));
     drop(place);
     registered.stirred.notify_one();
 }

@@ -55,6 +55,7 @@ const MAINTAINING: crate::passes::Pass = crate::passes::Pass {
     name: "upkeep/hourly",
     within: Duration::from_secs(50 * 60),
     rests: Some(Duration::from_secs(60 * 60)),
+    apart: Duration::ZERO,
 };
 
 pub(crate) fn start(node: &Arc<Node>) -> io::Result<()> {

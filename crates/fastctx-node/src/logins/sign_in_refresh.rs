@@ -11,6 +11,7 @@ const PASS: passes::Pass = passes::Pass {
     name: "logins/sign-in",
     within: Duration::from_secs(10 * 60),
     rests: Some(Duration::from_secs(60 * 60)),
+    apart: Duration::ZERO,
 };
 const SETTLED: Duration = Duration::from_millis(200);
 

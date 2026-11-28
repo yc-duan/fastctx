@@ -245,6 +245,21 @@ pub(crate) async fn waiting_for_host(node: &Arc<Node>, id: &ResidentId) -> Resul
     .map_err(|error| Failure::new(error.to_string()))?
 }
 
+/// The first control that could begin now, by its id: one waits, none runs,
+/// and the conversation is not at work nor its queue being recovered. None
+/// where there is none or the queue cannot be read. What the conversation's
+/// owner holds against a drain being set (`crate::owners`).
+pub(crate) async fn startable(node: &Arc<Node>, id: &ResidentId) -> Option<String> {
+    if RECOVERING.lock().contains(id) || busy(node, id).await.unwrap_or(true) {
+        return None;
+    }
+    let rows = pending(node, id).await.ok()?;
+    if rows.iter().any(|row| row.state == ControlState::Running) {
+        return None;
+    }
+    rows.into_iter().find(|row| row.state == ControlState::Waiting).map(|row| row.id)
+}
+
 pub(crate) async fn run_pending(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     let actions = gate(node, id);
     let _action = actions.lock().await;
@@ -569,7 +584,7 @@ fn drain_now<'a>(
 }
 
 /// The kind of job that drains a conversation's waiting controls.
-const DRAINING: &str = "controls/drain";
+pub(crate) const DRAINING: &str = "controls/drain";
 /// Conversations drained at once. A drain mostly waits, for the
 /// conversation's gate or its host, so many may.
 const DRAINED_AT_ONCE: usize = 64;
@@ -596,7 +611,20 @@ static FAILING: std::sync::LazyLock<
 /// Asked while a drain waits to be tried again, that one is due now; asked
 /// while one runs, another follows it.
 pub(crate) fn schedule(node: &Arc<Node>, id: &ResidentId) {
+    crate::owners::tell(node, id);
+    // A drill loses askings, to see the work found and asked for again.
+    if !fastctx_platform::lab::drop_at("ask") {
+        ask(node, id);
+    }
+}
+
+/// Asks for the drain without telling the conversation's owner: what
+/// `schedule` asks with, and the owner itself.
+pub(crate) fn ask(node: &Arc<Node>, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: DRAINING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
+        return;
+    }
     let (database, jobs) = (node.database.clone(), node.durable_jobs.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;
@@ -611,6 +639,7 @@ pub(crate) fn register(node: &Arc<Node>) {
     use fastctx_jobs::{Kind, Outcome, Taken};
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -644,10 +673,11 @@ pub(crate) fn register(node: &Arc<Node>) {
             Outcome::Again { after: fastctx_net::again::backoff(failures) }
         })
     };
-    jobs.register(
-        Kind { name: DRAINING, at_once: DRAINED_AT_ONCE, within: DRAINS_WITHIN, tries: DRAIN_TRIES, ready: None },
-        Arc::new(run),
-    );
+    let kind =
+        Kind { name: DRAINING, at_once: DRAINED_AT_ONCE, within: DRAINS_WITHIN, tries: DRAIN_TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Whether words handed to the host (before `before`, where given) have not

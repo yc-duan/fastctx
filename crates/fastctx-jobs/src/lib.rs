@@ -16,12 +16,14 @@ mod operations;
 mod run;
 pub mod submitted;
 mod table;
+mod unkept;
 
 pub use operations::{Operation, RESULT_BYTES, Standing, accept, settle, standing};
 pub use table::{
-    KEY_BYTES, PAYLOAD_BYTES, SCHEMA, forget, rouse, submit, submit_after, submit_unless_waiting, submit_within,
-    withdraw,
+    KEY_BYTES, PAYLOAD_BYTES, SCHEMA, forget, retire, rouse, submit, submit_after, submit_unless_waiting,
+    submit_within, withdraw,
 };
+pub use unkept::When;
 
 use fastctx_platform::sync::Mutex;
 use fastctx_storage::Database;
@@ -121,6 +123,8 @@ pub type Run = Arc<dyn Fn(Taken) -> Pin<Box<dyn Future<Output = Outcome> + Send>
 pub struct Jobs {
     database: Database,
     kinds: Mutex<HashMap<&'static str, Arc<Registered>>>,
+    /// The kinds whose jobs are kept in memory alone (`unkept`).
+    unkept: Mutex<HashMap<&'static str, Arc<unkept::Unkept>>>,
     started: AtomicBool,
     /// The runtime the jobs run on, once they are started.
     runtime: std::sync::OnceLock<tokio::runtime::Handle>,
@@ -147,6 +151,7 @@ impl Jobs {
         Arc::new(Self {
             database,
             kinds: Mutex::default(),
+            unkept: Mutex::default(),
             started: AtomicBool::new(false),
             runtime: std::sync::OnceLock::new(),
             waited: Mutex::default(),
@@ -158,6 +163,16 @@ impl Jobs {
     /// the jobs were started on.
     pub fn register(&self, kind: Kind, run: Run) {
         assert!(kind.at_once > 0 && kind.tries > 0, "a kind runs at least one job, at least once");
+        let registered = self.registered(kind, run);
+        let known = self.kinds.lock().insert(kind.name, registered.clone());
+        assert!(known.is_none(), "the job kind {} is registered twice", kind.name);
+        if let Some(runtime) = self.runtime.get() {
+            run::serve_once(runtime, self.database.clone(), registered);
+        }
+    }
+
+    /// A kind and what runs it, among the runners that are stirred.
+    fn registered(&self, kind: Kind, run: Run) -> Arc<Registered> {
         let registered = Arc::new(Registered {
             kind,
             run,
@@ -166,17 +181,11 @@ impl Jobs {
             measures: measures::Measures::of(kind.name),
             served: AtomicBool::new(false),
         });
-        let known = self.kinds.lock().insert(kind.name, registered.clone());
-        assert!(known.is_none(), "the job kind {} is registered twice", kind.name);
-        {
-            let mut runners = RUNNERS.lock();
-            let of_kind = runners.entry(kind.name).or_default();
-            of_kind.retain(|runner| runner.strong_count() > 0);
-            of_kind.push(Arc::downgrade(&registered));
-        }
-        if let Some(runtime) = self.runtime.get() {
-            run::serve_once(runtime, self.database.clone(), registered);
-        }
+        let mut runners = RUNNERS.lock();
+        let of_kind = runners.entry(kind.name).or_default();
+        of_kind.retain(|runner| runner.strong_count() > 0);
+        of_kind.push(Arc::downgrade(&registered));
+        registered
     }
 
     /// The database the jobs are kept in.

@@ -332,6 +332,12 @@ async fn receive_here_locked(
     if !matches!(pending.delivery.notice, Notice::JobEnded { .. }) {
         node.words.raise(&fastctx_types::Address { machine: node.machine(), resident: to.clone() });
     }
+    // A drill leaves what would go in at once to the handing over that is
+    // asked for, to see it found where that asking is lost as well.
+    if fastctx_platform::lab::drop_at("direct") {
+        crate::lifecycle::retry::kick(node, to);
+        return Ok(Landed::Waiting { why: None, answered: answered(node, to, &about) });
+    }
     hand_over_locked(node, to, &about, &directory, pending).await
 }
 

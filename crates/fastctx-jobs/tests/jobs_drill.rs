@@ -2,12 +2,15 @@
 //! for is done, one of a unit at a time in the order asked for, and a few of
 //! a kind at once; asking again merges; failures wait longer each time and
 //! are set aside; a run that overstays is dropped, and one that panics
-//! fails as any other; what a stopped process left running runs again.
+//! fails as any other; what a stopped process left running runs again. Jobs
+//! kept in memory alone run by the same rules and write nothing.
 //!
 //! jobs_drill --root ABSOLUTE_DIRECTORY_THAT_DOES_NOT_EXIST
 
 #[path = "jobs_drill/submitting.rs"]
 mod submitting;
+#[path = "jobs_drill/unkept.rs"]
+mod unkept;
 
 use fastctx_jobs::{Job, Jobs, Kind, Operation, Outcome, Run, Standing, Taken, accept, settle, submit};
 use fastctx_platform::sync::Mutex;
@@ -453,5 +456,6 @@ async fn drill(database: Database) -> Outcome_<()> {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    submitting::drill(&jobs).await
+    submitting::drill(&jobs).await?;
+    unkept::drill(&jobs, &database).await
 }

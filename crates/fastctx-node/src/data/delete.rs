@@ -449,6 +449,8 @@ async fn records(
     // Its forks keep the small pictures of what they hold of it.
     crate::attachments::hand_previews(node, id);
     crate::conversation_store::begin(&directory).map_err(|error| Stop::Failed(error.to_string()))?;
+    // That dropped its jobs in the table; those kept in memory go with them.
+    node.durable_jobs.forget_unkept(id.as_str());
     crate::content_upkeep::forgetting(node);
     crate::conversation_store::purge(&node.database, id.as_str()).map_err(|error| Stop::Failed(error.to_string()))?;
     node.residents

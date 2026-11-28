@@ -384,8 +384,12 @@ pub(crate) fn start(node: &std::sync::Arc<Node>) {
 
 /// Retiring what remote completions can no longer settle is a pass
 /// (`crate::passes`) over every conversation here.
-const RETIRING: crate::passes::Pass =
-    crate::passes::Pass { name: "obligations/retire", within: Duration::from_secs(30 * 60), rests: None };
+const RETIRING: crate::passes::Pass = crate::passes::Pass {
+    name: "obligations/retire",
+    within: Duration::from_secs(30 * 60),
+    rests: None,
+    apart: Duration::ZERO,
+};
 
 /// How long after the ways changed obligations are looked at again.
 const WAYS_SETTLE: Duration = Duration::from_secs(5);

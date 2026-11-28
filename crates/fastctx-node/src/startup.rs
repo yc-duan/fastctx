@@ -162,6 +162,7 @@ pub(crate) async fn recover(node: &Arc<Node>) {
             crate::speech::recover(&node, vec![resident]).await;
             drop(finished);
             crate::control_queue::poke(&node, &id);
+            crate::lifecycle::retry::kick_at_start(&node, &id);
             if began.elapsed().as_secs() >= 1 {
                 node.log.line(format_args!("startup recovery for {id} finished in {:?}", began.elapsed()));
             }

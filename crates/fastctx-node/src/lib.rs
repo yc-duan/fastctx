@@ -64,6 +64,7 @@ pub use ending::flush_log;
 mod asset_preservation;
 mod content_upkeep;
 mod conversation_store;
+mod earlier_ways;
 mod elsewhere;
 mod facts;
 mod features;
@@ -130,6 +131,7 @@ mod on_steps;
 mod on_stop;
 mod outbox;
 mod own_collab;
+mod owners;
 mod passes;
 mod placement;
 mod plan;
@@ -221,9 +223,9 @@ mod world_program;
 mod write;
 mod write_command;
 
+use fastctx_platform::sync::RwLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use fastctx_platform::sync::RwLock;
 
 use anyhow::{Context as _, anyhow};
 use fastctx_hosts::codex::launch;
@@ -243,6 +245,10 @@ pub(crate) struct Node {
     database: fastctx_storage::Database,
     /// Durable service work submitted with its triggering state change.
     durable_jobs: Arc<fastctx_jobs::Jobs>,
+    /// The sorts of passes the node makes over what it keeps.
+    passes: passes::Passes,
+    /// The owners of the conversations at work.
+    owners: owners::Owners,
     submission_kinds: submission_fallback::Started,
     workers: workers::Pools,
     /// The content database: what this machine holds of conversations and
@@ -377,7 +383,8 @@ pub(crate) struct Node {
     ledger_updates: ledger::syncing::Updates,
     /// What went out with an answer of a World tool and is not yet known to
     /// have been taken: no other answer hands it over meanwhile.
-    taking: fastctx_platform::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
+    taking:
+        fastctx_platform::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
     /// Stops asked for while words were on their way, kept until the turn
     /// those words start is known (`stops`).
     stops: stops::Stops,
@@ -675,9 +682,9 @@ pub async fn run_prepared(
         // node before it to let the World go. One the guardian keeps asks a
         // holder nobody keeps to let it go (`world_holder`); a successor's
         // renewal hands the World on itself.
-        true if supervision.is_some() => world_holder::take(fastctx_root, &world, None)
-            .await?
-            .expect("a wait without a deadline ends with the lock"),
+        true if supervision.is_some() => {
+            world_holder::take(fastctx_root, &world, None).await?.expect("a wait without a deadline ends with the lock")
+        }
         true => {
             let lock = world.node_lock();
             fastctx_platform::task::spawn_blocking(move || FileLock::acquire(&lock)).await??
@@ -886,6 +893,8 @@ pub async fn run_prepared(
                 root: fastctx_root.to_path_buf(),
                 world,
                 durable_jobs: fastctx_jobs::Jobs::new(database.clone()),
+                passes: Default::default(),
+                owners: Default::default(),
                 submission_kinds: submission_fallback::Started::default(),
                 workers: Default::default(),
                 database,
@@ -1085,6 +1094,7 @@ pub async fn run_prepared(
         composer::compaction::register(&node);
         lifecycle::retry::register(&node);
         claude::register(&node);
+        owners::start(&node);
         let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
         fastctx_platform::task::spawn(async move {
             let (mut again, mut said) = (crate::again::Again::default(), String::new());

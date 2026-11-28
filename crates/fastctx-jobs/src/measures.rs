@@ -43,6 +43,15 @@ impl Measures {
             oldest_ms: gauge(named("oldest_ms")),
         }
     }
+
+    /// How many of the kind's jobs wait, run and are set aside now, and how
+    /// long the oldest due one has waited.
+    pub(crate) fn held(&self, waiting: i64, running: i64, aside: i64, oldest_ms: i64) {
+        self.waiting.set(waiting);
+        self.running.set(running);
+        self.aside.set(aside);
+        self.oldest_ms.set(oldest_ms);
+    }
 }
 
 impl Jobs {
@@ -75,6 +84,7 @@ impl Jobs {
             registered.measures.aside.set(of(ASIDE).0);
             registered.measures.oldest_ms.set(due.map_or(0, |due| (at - due).max(0)));
         }
+        self.measure_unkept();
         Ok(())
     }
 }

@@ -20,8 +20,15 @@ use std::{
 
 const BYTES: u32 = 16 * 1024 * 1024;
 const ROWS: usize = 4096;
-const PASS: passes::Pass =
-    passes::Pass { name: "logins/listing", within: Duration::from_secs(15), rests: Some(Duration::from_secs(60 * 60)) };
+/// A turn tells of what it used with every step, and each telling asks for
+/// the list again: made once a second at the most, however many turns and
+/// subagents are at work.
+const PASS: passes::Pass = passes::Pass {
+    name: "logins/listing",
+    within: Duration::from_secs(15),
+    rests: Some(Duration::from_secs(60 * 60)),
+    apart: Duration::from_secs(1),
+};
 /// How old a projection a read is content with. Past it the read still
 /// answers at once from what is held, and asks for a projection behind it:
 /// what the user changed outside the World, in a login's own files or its

@@ -131,6 +131,7 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
     tail::register_check(node);
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -141,7 +142,10 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
             }
         })
     };
-    jobs.register(Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None }, Arc::new(run));
+    let kind = Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Brings the timelines of the conversations whose history grew to it, read
@@ -290,6 +294,9 @@ pub(crate) fn wanted_content(node: &Arc<crate::Node>, resident: &ResidentId) {
         .map(Instant::elapsed)
         .filter(|since| *since < APART)
         .map_or(Duration::ZERO, |since| APART - since);
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::After(pause)) {
+        return;
+    }
     let (database, jobs, log) = (node.database.clone(), node.durable_jobs.clone(), node.log.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;
