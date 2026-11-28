@@ -6,6 +6,7 @@ pub use limited::{TaskWaits, task_waits_bounded};
 
 use crate::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
@@ -59,6 +60,12 @@ struct State {
     active: HashMap<u64, Active>,
     /// Out-of-order pairs already told, so each is told once.
     told: HashSet<(&'static str, &'static str)>,
+    /// The task each task works for while it does: one started to do work
+    /// that another waits for (`working_for`).
+    behalf: HashMap<tokio::task::Id, tokio::task::Id>,
+    /// Where a task waits outside holding a conversation's gate by design,
+    /// what it says of that, latest last (`held_through`).
+    through: HashMap<tokio::task::Id, Vec<(u64, &'static str)>>,
 }
 
 #[derive(Clone)]
@@ -71,8 +78,28 @@ struct Entry {
     /// Held or wanted alone: a writer, or a mutex.
     alone: bool,
     label: Arc<str>,
+    /// Where in the code its lock was taken, where that is known.
+    at: Option<&'static Location<'static>>,
     since: Instant,
     progress: Instant,
+}
+
+impl Entry {
+    /// Its task, as a line of what went wrong tells it: what it said it
+    /// does, else which task it is and where it took the lock.
+    fn named(&self) -> String {
+        named(&self.label, self.at)
+    }
+}
+
+/// `label`, and where a lock was taken (`at`) when the label says nothing
+/// done: for the lines told of what went wrong, never for whom it is asked
+/// of (`keeping`).
+fn named(label: &str, at: Option<&'static Location<'static>>) -> String {
+    match at {
+        Some(at) if !super::said(label) => format!("{label} at {}:{}", at.file(), at.line()),
+        _ => label.to_string(),
+    }
 }
 
 struct Outside {
@@ -97,6 +124,8 @@ pub(super) struct Lock<'a> {
     pub held: &'static Timing,
     /// Over many units at once (`SyncMutex::shared`).
     pub shared: bool,
+    /// Where in the code it is taken, where that is known.
+    pub at: Option<&'static Location<'static>>,
 }
 
 /// How long a lock over many units may be held at once before that is a
@@ -160,8 +189,12 @@ impl Wait {
                 VIOLATIONS.fetch_add(1, Ordering::Relaxed);
                 if state.told.insert((held.name, lock.name)) {
                     let line = format!(
-                        "lock order: {label} took {}({}) while holding {}({}), which comes at or after it",
-                        lock.name, lock.subject, held.name, held.subject
+                        "lock order: {} took {}({}) while holding {}({}), which comes at or after it",
+                        named(&label, lock.at),
+                        lock.name,
+                        lock.subject,
+                        held.name,
+                        held.subject
                     );
                     drop(state);
                     report(&line);
@@ -179,6 +212,7 @@ impl Wait {
                 subject: lock.subject.clone(),
                 alone,
                 label,
+                at: lock.at,
                 since: Instant::now(),
                 progress: Instant::now(),
             },
@@ -224,6 +258,7 @@ pub(super) fn taken(lock: Lock<'_>, alone: bool) -> Hold {
             subject: lock.subject.clone(),
             alone,
             label: super::label(),
+            at: lock.at,
             since,
             progress: since,
         },
@@ -326,13 +361,96 @@ pub struct OutsideWait {
     token: u64,
 }
 
+/// The gates of a conversation (`Rank`): a task that holds one while it
+/// waits on something outside the process has whoever needs the gate wait
+/// on that too.
+const GATES: [Rank; 4] = [Rank::ACTION, Rank::PLACE, Rank::BIRTHS, Rank::LIFECYCLE];
+
+/// How many tasks working for one another a wait outside is told against.
+const BEHALF_DEPTH: usize = 16;
+
+/// The current task works for `asker`, which waits for it, until the result
+/// is dropped (`super::working_for`).
+pub(super) fn behalf(task: tokio::task::Id, asker: tokio::task::Id) {
+    state().behalf.insert(task, asker);
+}
+
+pub(super) fn unbehalf(task: tokio::task::Id) {
+    state().behalf.remove(&task);
+}
+
+/// The current task waits outside holding a conversation's gate by design,
+/// as `key` names, until `unthrough` (`super::held_through`).
+pub(super) fn through(task: tokio::task::Id, token: u64, key: &'static str) {
+    state().through.entry(task).or_default().push((token, key));
+}
+
+pub(super) fn unthrough(task: tokio::task::Id, token: u64) {
+    let mut state = state();
+    if let Some(said) = state.through.get_mut(&task) {
+        said.retain(|(each, _)| *each != token);
+        if said.is_empty() {
+            state.through.remove(&task);
+        }
+    }
+}
+
+/// The tasks a wait outside begun now is a wait of: the current task, the
+/// task that handed the current blocking thread its work, and each task
+/// those work for in turn.
+fn whose(state: &State) -> Vec<tokio::task::Id> {
+    let mut whose = Vec::new();
+    for start in [tokio::task::try_id(), super::carrier()].into_iter().flatten() {
+        let mut at = Some(start);
+        while let Some(task) = at {
+            if whose.contains(&task) || whose.len() >= BEHALF_DEPTH {
+                break;
+            }
+            whose.push(task);
+            at = state.behalf.get(&task).copied();
+        }
+    }
+    whose
+}
+
 impl OutsideWait {
     pub(super) fn begin(what: String, within: Duration) -> Self {
         let token = next();
-        state().outside.insert(
-            token,
-            Outside { task: tokio::task::try_id(), what, within, label: super::label(), since: Instant::now() },
-        );
+        let label = super::label();
+        let mut state = state();
+        let mut told = Vec::new();
+        let whose = whose(&state);
+        // Said to be held through such a wait by the work that waits, or by
+        // the work it does it for: counted, and no violation.
+        let known =
+            whose.iter().find_map(|task| state.through.get(task).and_then(|said| said.last())).map(|(_, key)| *key);
+        if !whose.is_empty() {
+            let holding = state.held.values().filter(|held| {
+                GATES.contains(&held.rank) && matches!(held.who, Some(Who::Task(task)) if whose.contains(&task))
+            });
+            for held in holding {
+                if let Some(key) = known {
+                    crate::readings::counter_of("doing.held_through", key).add(1);
+                    continue;
+                }
+                let place = format!("{what} while holding {}", held.name);
+                if crate::conduct::held_outside(place, held.named()) {
+                    told.push(format!(
+                        "held outside: {} waits for {what} while it holds {}({})",
+                        held.named(),
+                        held.name,
+                        held.subject
+                    ));
+                }
+            }
+        }
+        state
+            .outside
+            .insert(token, Outside { task: tokio::task::try_id(), what, within, label, since: Instant::now() });
+        drop(state);
+        for line in told {
+            report(&line);
+        }
         Self { token }
     }
 }
@@ -420,12 +538,12 @@ pub fn snapshot(waits: Duration, holds: Duration) -> Snapshot {
             .held
             .values()
             .filter(|held| held.lock == wait.lock)
-            .map(|held| format!("{} since {} s ago", held.label, now.duration_since(held.since).as_secs()))
+            .map(|held| format!("{} since {} s ago", held.named(), now.duration_since(held.since).as_secs()))
             .collect();
         let held = if holders.is_empty() { "no one holds it now".to_string() } else { holders.join("; ") };
         stuck.push(Stuck {
             key: format!("waits {} {}({})", wait.label, wait.name, wait.subject),
-            doing: wait.label.to_string(),
+            doing: wait.named(),
             what: format!("waits for {}({}), held by {held}", wait.name, wait.subject),
             since,
         });
@@ -435,7 +553,7 @@ pub fn snapshot(waits: Duration, holds: Duration) -> Snapshot {
         if since >= holds {
             stuck.push(Stuck {
                 key: format!("holds {} {}({})", held.label, held.name, held.subject),
-                doing: held.label.to_string(),
+                doing: held.named(),
                 what: format!("holds {}({}) without progress", held.name, held.subject),
                 since,
             });
@@ -502,7 +620,7 @@ fn walk(
         let links = path[at..]
             .iter()
             .filter_map(|step| waits_on.get(step))
-            .map(|(_, wait)| format!("{} waits for {}({})", wait.label, wait.name, wait.subject))
+            .map(|(_, wait)| format!("{} waits for {}({})", wait.named(), wait.name, wait.subject))
             .collect();
         found.push(Cycle { links });
         return;

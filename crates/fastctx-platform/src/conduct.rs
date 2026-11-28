@@ -33,6 +33,7 @@ enum Kind {
     NestedRead,
     Lost,
     Restarted,
+    HeldOutside,
 }
 
 impl Kind {
@@ -47,6 +48,7 @@ impl Kind {
             Kind::NestedRead => "nested-read",
             Kind::Lost => "lost",
             Kind::Restarted => "restarted",
+            Kind::HeldOutside => "held-outside",
         }
     }
 }
@@ -119,6 +121,13 @@ pub(crate) fn blocked(role: Role, what: &'static str, at: &Location<'_>) {
             std::backtrace::Backtrace::force_capture()
         );
     }
+}
+
+/// A task began to wait on something outside the process, at `place`,
+/// while it held a gate of a conversation: whoever needs the gate waits on
+/// that too. Whether it is the first at its place.
+pub(crate) fn held_outside(place: String, doing: String) -> bool {
+    note(Kind::HeldOutside, place, doing, Duration::ZERO)
 }
 
 /// A task kept its thread for `took` at once.

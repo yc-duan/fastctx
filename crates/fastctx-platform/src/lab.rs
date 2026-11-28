@@ -27,6 +27,11 @@
 //! point is told to leave undone what it was to do, for a drill of what must
 //! be found and done again though the asking for it was lost. Unset, passing
 //! one costs one load.
+//!
+//! And lab-only delays: with `FASTCTX_LAB_SLOW_AT` set to
+//! `<point>:<seconds>`, or several between commas, each pass of such a slow
+//! point is told to take that long, as work there does on a slow machine or
+//! a long record. Unset, passing one costs one load.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -239,4 +244,19 @@ pub fn drop_at(point: &str) -> bool {
         .iter()
         .find(|(named, _, _)| named == point)
         .is_some_and(|(_, every, passed)| (passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(*every))
+}
+
+/// Passes the slow point `point`: how long the work there is to take this
+/// time, where a drill asks it to take long.
+pub fn slow_at(point: &str) -> Option<std::time::Duration> {
+    static ASKED: OnceLock<Vec<(String, std::time::Duration)>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_SLOW_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, seconds) = named.rsplit_once(':')?;
+            Some((point.to_string(), std::time::Duration::from_secs_f64(seconds.parse::<f64>().ok()?.max(0.0))))
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    asked.iter().find(|(named, _)| named == point).map(|(_, took)| *took)
 }

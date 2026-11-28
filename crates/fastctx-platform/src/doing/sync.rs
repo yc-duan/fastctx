@@ -63,6 +63,7 @@ impl<T: ?Sized> Ranked<T> {
             subject: &self.subject,
             held: self.held,
             shared: self.shared,
+            at: None,
         };
         let wait = Wait::begin_blocking(lock);
         let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -84,6 +85,7 @@ impl<T: ?Sized> Ranked<T> {
             subject: &self.subject,
             held: self.held,
             shared: self.shared,
+            at: None,
         };
         Some(RankedGuard { guard, _hold: Wait::begin_blocking(lock).held() })
     }

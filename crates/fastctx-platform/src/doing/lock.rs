@@ -1,7 +1,9 @@
 //! Tokio's mutex and read-write lock, each knowing its place in the order of
 //! locks and telling the registry who waits for it and who holds it.
 
+use std::future::Future;
 use std::ops::{Deref, DerefMut};
+use std::panic::Location;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +28,12 @@ impl Identity {
     }
 
     fn lock(&self) -> registry::Lock<'_> {
+        self.lock_at(None)
+    }
+
+    /// The lock, taken at `at` in the code: a task that said nothing it does
+    /// is told by where it took it.
+    fn lock_at(&self, at: Option<&'static Location<'static>>) -> registry::Lock<'_> {
         registry::Lock {
             id: self.id,
             rank: self.rank,
@@ -33,6 +41,7 @@ impl Identity {
             subject: &self.subject,
             held: self.held,
             shared: false,
+            at,
         }
     }
 }
@@ -51,36 +60,59 @@ impl<T> Mutex<T> {
 }
 
 impl<T: ?Sized> Mutex<T> {
-    pub async fn lock(&self) -> MutexGuard<'_, T> {
-        let wait = Wait::begin(self.identity.lock(), true);
+    #[track_caller]
+    pub fn lock(&self) -> impl Future<Output = MutexGuard<'_, T>> + '_ {
+        self.lock_at(Location::caller())
+    }
+
+    /// As `lock`, taken at `at` in the code: what takes it for its caller
+    /// names where it was asked for.
+    pub async fn lock_at(&self, at: &'static Location<'static>) -> MutexGuard<'_, T> {
+        let wait = Wait::begin(self.identity.lock_at(Some(at)), true);
         let guard = self.inner.lock().await;
         MutexGuard { guard, _hold: wait.held() }
     }
 
     /// As `lock`, waiting at most `within`.
-    pub async fn lock_within(&self, within: Duration) -> Result<MutexGuard<'_, T>, Busy> {
-        tokio::time::timeout(within, self.lock())
+    #[track_caller]
+    pub fn lock_within(&self, within: Duration) -> impl Future<Output = Result<MutexGuard<'_, T>, Busy>> + '_ {
+        self.lock_within_at(within, Location::caller())
+    }
+
+    /// As `lock_within`, taken at `at` in the code.
+    pub async fn lock_within_at(
+        &self,
+        within: Duration,
+        at: &'static Location<'static>,
+    ) -> Result<MutexGuard<'_, T>, Busy> {
+        tokio::time::timeout(within, self.lock_at(at))
             .await
             .map_err(|_| Busy { doing: registry::keeping(self.identity.id).filter(|label| super::said(label)) })
     }
 
+    #[track_caller]
     pub fn try_lock(&self) -> Result<MutexGuard<'_, T>, tokio::sync::TryLockError> {
         let guard = self.inner.try_lock()?;
-        Ok(MutexGuard { guard, _hold: registry::taken(self.identity.lock(), true) })
+        Ok(MutexGuard { guard, _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), true) })
     }
 
     /// As `try_lock`, held by a guard that owns its share of the mutex.
+    #[track_caller]
     pub fn try_lock_owned(&self) -> Result<OwnedMutexGuard<T>, tokio::sync::TryLockError> {
         let guard = self.inner.clone().try_lock_owned()?;
-        Ok(OwnedMutexGuard { guard, _hold: registry::taken(self.identity.lock(), true) })
+        Ok(OwnedMutexGuard { guard, _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), true) })
     }
 
     /// As `lock`, held by a guard that owns its share of the mutex, so it
     /// can outlive the borrow it was taken from.
-    pub async fn lock_owned(&self) -> OwnedMutexGuard<T> {
-        let wait = Wait::begin(self.identity.lock(), true);
-        let guard = self.inner.clone().lock_owned().await;
-        OwnedMutexGuard { guard, _hold: wait.held() }
+    #[track_caller]
+    pub fn lock_owned(&self) -> impl Future<Output = OwnedMutexGuard<T>> + '_ {
+        let at = Location::caller();
+        async move {
+            let wait = Wait::begin(self.identity.lock_at(Some(at)), true);
+            let guard = self.inner.clone().lock_owned().await;
+            OwnedMutexGuard { guard, _hold: wait.held() }
+        }
     }
 }
 
@@ -144,56 +176,103 @@ impl<T> RwLock<T> {
 }
 
 impl<T: ?Sized> RwLock<T> {
-    pub async fn read(&self) -> RwLockReadGuard<'_, T> {
-        let wait = Wait::begin(self.identity.lock(), false);
+    #[track_caller]
+    pub fn read(&self) -> impl Future<Output = RwLockReadGuard<'_, T>> + '_ {
+        self.read_at(Location::caller())
+    }
+
+    /// As `read`, taken at `at` in the code: what takes it for its caller
+    /// names where it was asked for.
+    pub async fn read_at(&self, at: &'static Location<'static>) -> RwLockReadGuard<'_, T> {
+        let wait = Wait::begin(self.identity.lock_at(Some(at)), false);
         let guard = self.inner.read().await;
         RwLockReadGuard { guard, _hold: wait.held() }
     }
 
-    pub async fn write(&self) -> RwLockWriteGuard<'_, T> {
-        let wait = Wait::begin(self.identity.lock(), true);
+    #[track_caller]
+    pub fn write(&self) -> impl Future<Output = RwLockWriteGuard<'_, T>> + '_ {
+        self.write_at(Location::caller())
+    }
+
+    /// As `write`, taken at `at` in the code.
+    pub async fn write_at(&self, at: &'static Location<'static>) -> RwLockWriteGuard<'_, T> {
+        let wait = Wait::begin(self.identity.lock_at(Some(at)), true);
         let guard = self.inner.write().await;
         RwLockWriteGuard { guard, _hold: wait.held() }
     }
 
     /// As `read`, held by a guard that owns its share of the lock.
-    pub async fn read_owned(&self) -> OwnedRwLockReadGuard<T> {
-        let wait = Wait::begin(self.identity.lock(), false);
+    #[track_caller]
+    pub fn read_owned(&self) -> impl Future<Output = OwnedRwLockReadGuard<T>> + '_ {
+        self.read_owned_at(Location::caller())
+    }
+
+    /// As `read_owned`, taken at `at` in the code.
+    pub async fn read_owned_at(&self, at: &'static Location<'static>) -> OwnedRwLockReadGuard<T> {
+        let wait = Wait::begin(self.identity.lock_at(Some(at)), false);
         let guard = self.inner.clone().read_owned().await;
         OwnedRwLockReadGuard { _guard: guard, _hold: wait.held() }
     }
 
     /// As `write`, held by a guard that owns its share of the lock.
-    pub async fn write_owned(&self) -> OwnedRwLockWriteGuard<T> {
-        let wait = Wait::begin(self.identity.lock(), true);
+    #[track_caller]
+    pub fn write_owned(&self) -> impl Future<Output = OwnedRwLockWriteGuard<T>> + '_ {
+        self.write_owned_at(Location::caller())
+    }
+
+    /// As `write_owned`, taken at `at` in the code.
+    pub async fn write_owned_at(&self, at: &'static Location<'static>) -> OwnedRwLockWriteGuard<T> {
+        let wait = Wait::begin(self.identity.lock_at(Some(at)), true);
         let guard = self.inner.clone().write_owned().await;
         OwnedRwLockWriteGuard { _guard: guard, _hold: wait.held() }
     }
 
     /// As `read`, waiting at most `within`.
-    pub async fn read_within(&self, within: Duration) -> Result<RwLockReadGuard<'_, T>, Busy> {
-        tokio::time::timeout(within, self.read()).await.map_err(|_| self.busy())
+    #[track_caller]
+    pub fn read_within(&self, within: Duration) -> impl Future<Output = Result<RwLockReadGuard<'_, T>, Busy>> + '_ {
+        self.read_within_at(within, Location::caller())
+    }
+
+    /// As `read_within`, taken at `at` in the code.
+    pub async fn read_within_at(
+        &self,
+        within: Duration,
+        at: &'static Location<'static>,
+    ) -> Result<RwLockReadGuard<'_, T>, Busy> {
+        tokio::time::timeout(within, self.read_at(at)).await.map_err(|_| self.busy())
     }
 
     /// As `write`, waiting at most `within`.
-    pub async fn write_within(&self, within: Duration) -> Result<RwLockWriteGuard<'_, T>, Busy> {
-        tokio::time::timeout(within, self.write()).await.map_err(|_| self.busy())
+    #[track_caller]
+    pub fn write_within(&self, within: Duration) -> impl Future<Output = Result<RwLockWriteGuard<'_, T>, Busy>> + '_ {
+        self.write_within_at(within, Location::caller())
+    }
+
+    /// As `write_within`, taken at `at` in the code.
+    pub async fn write_within_at(
+        &self,
+        within: Duration,
+        at: &'static Location<'static>,
+    ) -> Result<RwLockWriteGuard<'_, T>, Busy> {
+        tokio::time::timeout(within, self.write_at(at)).await.map_err(|_| self.busy())
     }
 
     fn busy(&self) -> Busy {
         Busy { doing: registry::keeping(self.identity.id).filter(|label| super::said(label)) }
     }
 
+    #[track_caller]
     pub fn try_write(&self) -> Result<RwLockWriteGuard<'_, T>, tokio::sync::TryLockError> {
         let guard = self.inner.try_write()?;
-        Ok(RwLockWriteGuard { guard, _hold: registry::taken(self.identity.lock(), true) })
+        Ok(RwLockWriteGuard { guard, _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), true) })
     }
 
     /// Reads at once, or not at all: not while it is held to write or a
     /// writer waits for it.
+    #[track_caller]
     pub fn try_read(&self) -> Result<RwLockReadGuard<'_, T>, tokio::sync::TryLockError> {
         let guard = self.inner.try_read()?;
-        Ok(RwLockReadGuard { guard, _hold: registry::taken(self.identity.lock(), false) })
+        Ok(RwLockReadGuard { guard, _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), false) })
     }
 
     /// As `try_read`, held by a guard that owns its share of the lock.
