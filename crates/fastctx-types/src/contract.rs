@@ -331,7 +331,9 @@ impl RemoteCall {
             | Self::ReadLineNotes { .. }
             | Self::CopyFetch { .. } => Contract::READ,
             Self::Place { .. } | Self::Upload { .. } | Self::CopyReceive { .. } => Contract::TRANSFER,
-            Self::AttachmentReferences { .. } | Self::Facts => Contract { cancellable: true, ..Contract::CONTROL },
+            Self::AttachmentReferences { .. } | Self::Facts | Self::Checks => {
+                Contract { cancellable: true, ..Contract::CONTROL }
+            }
             Self::WordsCame { .. } => Contract::CONTROL,
         };
         let max_request_bytes = match self {
@@ -427,6 +429,7 @@ impl Call {
             }
             Self::DoctorCalls { .. }
             | Self::DoctorReadings
+            | Self::DoctorChecks { .. }
             | Self::SyncStatus { .. }
             | Self::PlanRead { .. }
             | Self::Skill { .. } => Leaving::Stop,
@@ -630,7 +633,7 @@ impl Call {
             | Self::DoctorReadings
             | Self::Nodes
             | Self::Data(crate::data::DataCall::List { .. }) => 1024,
-            Self::SyncStatus { .. } | Self::AdoptConversation { .. } => 4096,
+            Self::SyncStatus { .. } | Self::AdoptConversation { .. } | Self::DoctorChecks { .. } => 4096,
             Self::Who { .. } | Self::Since { .. } | Self::Book { .. } => 4 * 1024,
             Self::Machines { .. } | Self::Stats { .. } => 32 * 1024,
             Self::Look { .. } => LOOK_REQUEST_BYTES,

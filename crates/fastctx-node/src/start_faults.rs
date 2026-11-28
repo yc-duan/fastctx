@@ -4,9 +4,11 @@
 //! would have it end and start again for ever. Each such fault is noted in
 //! the World's directory (`start-faults.json`), and the third within ten
 //! minutes keeps the process up with what its start left undone, as earlier
-//! releases did; so does a machine that asks for the earlier way.
+//! releases did; so does a machine that asks for the earlier way. Every such
+//! fault is counted too, for the node's checks (`crate::checks`).
 
 use fastctx_platform::Permissions;
+use fastctx_types::checks::StartChecks;
 use fastctx_types::layout::WorldDir;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,16 @@ const KEPT_UP_AT: usize = 3;
 struct Noted {
     /// When the start stopped on a fault, within the last `WITHIN`.
     at: Vec<Timestamp>,
+    /// Every such fault since counting began, those after which the process
+    /// stayed up, and the latest.
+    #[serde(default)]
+    since: Option<Timestamp>,
+    #[serde(default)]
+    faults: u64,
+    #[serde(default)]
+    stayed: u64,
+    #[serde(default)]
+    latest: Option<Timestamp>,
 }
 
 /// What decides, when the start stops on a fault, whether the process stays;
@@ -35,9 +47,23 @@ pub(crate) fn stays(world: WorldDir, earlier: bool) -> impl FnOnce(&str) -> bool
             .unwrap_or_default();
         noted.at.retain(|at| now.duration_since(*at) < WITHIN);
         noted.at.push(now);
+        let stays = earlier || noted.at.len() >= KEPT_UP_AT;
+        noted.since.get_or_insert(now);
+        noted.faults += 1;
+        noted.stayed += u64::from(stays);
+        noted.latest = Some(now);
         if let Ok(bytes) = serde_json::to_vec(&noted) {
             let _ = fastctx_platform::publish(&path, &bytes, Permissions::Private);
         }
-        earlier || noted.at.len() >= KEPT_UP_AT
+        stays
     }
+}
+
+/// What the file counted, for the node's checks.
+pub(crate) fn told(world: &WorldDir) -> StartChecks {
+    let noted: Noted = fastctx_platform::disk::read(world.path().join(FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    StartChecks { since: noted.since, faults: noted.faults, stayed: noted.stayed, latest: noted.latest }
 }

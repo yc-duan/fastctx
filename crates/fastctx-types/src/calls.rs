@@ -37,6 +37,13 @@ pub enum Call {
     /// The node's measures of itself, its health and the scenes it left.
     /// Never relayed through another machine.
     DoctorReadings,
+    /// What the node of `machine`, this one where none is named, holds its
+    /// own work to and how it came out (`crate::checks`): asked of another
+    /// machine only for an account that may work on it.
+    DoctorChecks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<crate::access::Written>,
+    },
     /// How `account`'s machines stand in syncing with `hub` over the last
     /// `hours` (design §28.9): what this machine sees itself, and what the
     /// hub reckons when it is reached. Never relayed through another machine.
@@ -1141,6 +1148,9 @@ pub enum Reply {
         /// The scenes kept, oldest first, as paths.
         scenes: Vec<String>,
     },
+    DoctorChecks {
+        checks: Box<crate::checks::Checks>,
+    },
     Plan {
         result: crate::plan::Result,
     },
@@ -1668,6 +1678,8 @@ impl Call {
             | Self::RemoteTopics { .. }
             | Self::SyncStatus { .. }
             | Self::TimelinePreview { .. } => Some(Purpose::Observation),
+            // What a node holds its own work to, here or on another machine.
+            Self::DoctorChecks { .. } => Some(Purpose::Observation),
             // Takes over the streams the lost device ordered (design §28.10).
             Self::AdoptConversation { .. } => Some(Purpose::AssetSync),
             // What a machine's owner asks of the copies its library holds.
@@ -1784,6 +1796,7 @@ impl Reply {
             Self::Timeline(_) | Self::MachineCopies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
             Self::Topics(_) | Self::RemoteTopics(_) | Self::SyncStatus { .. } => Some(Purpose::Observation),
+            Self::DoctorChecks { .. } => Some(Purpose::Observation),
         }
     }
 }

@@ -11,6 +11,7 @@ mod allocator;
 mod apply;
 mod ask;
 mod attach;
+mod checks;
 mod claude_context;
 mod claude_session_directory;
 mod claude_subagents;

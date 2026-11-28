@@ -15,9 +15,14 @@
 //! looks once; so nothing told can pile up or be refused. A look that stops
 //! on a fault costs that look alone: the next is taken anew, from what is
 //! recorded.
+//!
+//! Each look also holds what the conversation's state says against what its
+//! records say (`shadow`): the owner's shadow of the state it is to keep in
+//! the place of the conversation's locks, counted and never acted on.
 
 mod counted;
 mod laws;
+mod shadow;
 
 use crate::Node;
 use fastctx_platform::readings::{Counter, Gauge, counter, gauge};
@@ -56,6 +61,11 @@ struct Owner {
     told: tokio::sync::Notify,
     /// When it was last told.
     last: Mutex<Instant>,
+}
+
+/// What the owners counted, for the node's checks (`crate::checks`).
+pub(crate) fn checks(node: &Node) -> fastctx_types::checks::OwnerChecks {
+    counted::told(node)
 }
 
 /// Begins telling owners of the conversations that change.
@@ -164,12 +174,14 @@ async fn keep(node: Weak<Node>, id: ResidentId, owner: Arc<Owner>) {
 /// while something waits; its end once nothing waits and no one told it for
 /// a while.
 async fn life(node: &Weak<Node>, id: &ResidentId, owner: &Arc<Owner>) {
-    let mut laws = laws::Laws::default();
+    let (mut laws, mut shadow) = (laws::Laws::default(), shadow::Shadow::default());
+    let shadows = node.upgrade().is_some_and(|node| node.earlier.shadows());
     loop {
-        let wait = if laws.open() { laws::LOOKS_AGAIN } else { RESTS };
+        let open = laws.open() || shadow.open();
+        let wait = if open { laws::LOOKS_AGAIN } else { RESTS };
         let told = tokio::time::timeout(wait, owner.told.notified()).await.is_ok();
         let Some(node) = node.upgrade() else { return };
-        if !told && !laws.open() {
+        if !told && !open {
             if node.owners.retire(id, owner) {
                 counted::keep(&node);
                 return;
@@ -181,6 +193,9 @@ async fn life(node: &Weak<Node>, id: &ResidentId, owner: &Arc<Owner>) {
             LOOKS.add(1);
             counted::looked();
             laws.look(&node, id).await;
+            if shadows {
+                shadow.look(&node, id).await;
+            }
         }
         drop(node);
         tokio::time::sleep(APART).await;

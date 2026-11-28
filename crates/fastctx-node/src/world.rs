@@ -709,6 +709,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         upload_resumes: true,
         attachment_references: true,
         stats: true,
+        checks: true,
         mcp: true,
         mcp_import: true,
         attachment_places: true,
@@ -1435,6 +1436,9 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Book { query } => crate::activity_book::answer_here(&node, Some(&acting), query)
                         .await
                         .map(|answer| RemoteReply::Book(Box::new(answer))),
+                    RemoteCall::Checks => {
+                        crate::checks::local(&node).await.map(|checks| RemoteReply::Checks(Box::new(checks)))
+                    }
                     RemoteCall::Stats { after, seen } => {
                         // Where this machine's cards are reached is not told
                         // to a machine kept from linking with it directly.

@@ -20,6 +20,7 @@ pub mod attachments;
 pub mod authorization;
 pub mod call_diagnostics;
 pub mod calls;
+pub mod checks;
 pub mod closest;
 pub mod collab;
 pub mod collab_presets;

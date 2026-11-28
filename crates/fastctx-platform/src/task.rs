@@ -271,6 +271,7 @@ impl<P> Timed<P> {
 /// which nothing serves until the process starts again.
 fn stopped(started_at: &Location<'_>, ran: Duration) {
     FAULTS.add(1);
+    crate::conduct::stir();
     if ran >= LASTING {
         LOST.add(1);
         crate::conduct::lost(&format!("a task started at {}:{}", started_at.file(), started_at.line()), ran);

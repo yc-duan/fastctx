@@ -1585,6 +1585,13 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 scenes: scenes.into_iter().map(|scene| scene.display().to_string()).collect(),
             })
         }
+        Call::DoctorChecks { machine } => {
+            users_voice(node, peer)?;
+            let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
+            crate::checks::query(node, &acting, machine)
+                .await
+                .map(|checks| Reply::DoctorChecks { checks: Box::new(checks) })
+        }
         Call::Stats { machine, after, seen } => {
             users_voice(node, peer)?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);

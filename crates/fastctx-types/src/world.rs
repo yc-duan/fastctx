@@ -97,6 +97,9 @@ pub struct MachineFacts {
     /// itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stats: bool,
+    /// Answers `RemoteCall::Checks`: what its node holds its own work to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks: bool,
     /// Account configuration and command MCP service calls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp: bool,

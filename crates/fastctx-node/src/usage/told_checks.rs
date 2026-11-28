@@ -101,3 +101,21 @@ pub(super) fn note(
     let bytes = serde_json::to_vec(&kept).map_err(io::Error::other)?;
     fastctx_platform::publish(&file, &bytes, Permissions::Private)
 }
+
+/// What the file beside the ledger at `ledger` counted, for the node's checks
+/// (`crate::checks`): the whole login's Fable, and the accounts' parts.
+pub(super) fn told(ledger: &Path) -> Option<(fastctx_types::checks::Tally, fastctx_types::checks::Tally)> {
+    let counted: Counted = serde_json::from_slice(&fastctx_platform::disk::read(ledger.join(FILE)).ok()?).ok()?;
+    let since = counted.since;
+    let told = |tally: Tally| {
+        let older = tally.apart.len().saturating_sub(fastctx_types::checks::LATEST);
+        fastctx_types::checks::Tally {
+            since,
+            compared: tally.compared,
+            near: tally.near,
+            within: tally.within,
+            apart: tally.apart.into_iter().skip(older).map(|(at, told, read)| (at, told.into(), read.into())).collect(),
+        }
+    };
+    Some((told(counted.fable), told(counted.shares)))
+}

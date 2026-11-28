@@ -3,10 +3,11 @@
 //!
 //! Each law is the condition its own job goes on by, read from outside the
 //! job: handing over runs again for as long as words wait that may go in
-//! (`lifecycle::retry`), and a drain is asked for whenever a control could
-//! begin (`control_queue`). So work that could be done with nothing set to
-//! do it is not a state the conversation passes through; seen to last, the
-//! asking was lost, and it is asked for again.
+//! (`lifecycle::retry`), a drain is asked for whenever a control could
+//! begin (`control_queue`), and a build of the timeline whenever the history
+//! it is brought to moved (`timeline::tail`). So work that could be done
+//! with nothing set to do it is not a state the conversation passes
+//! through; seen to last, the asking was lost, and it is asked for again.
 
 use crate::Node;
 use fastctx_platform::readings::{Counter, counter};
@@ -24,12 +25,14 @@ const ASKS_AGAIN_AT_MOST: Duration = Duration::from_secs(300);
 
 static WORDS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.hand-over"));
 static CONTROLS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.controls"));
+static TIMELINE: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.timeline"));
 
 /// The laws of one conversation, as its owner last saw them.
 #[derive(Default)]
 pub(super) struct Laws {
     words: Watch,
     controls: Watch,
+    timeline: Watch,
 }
 
 /// One piece of work that could be done, watched from when it was first
@@ -80,7 +83,7 @@ impl Watch {
 impl Laws {
     /// Whether something waits that the owner looks at again by itself.
     pub(super) fn open(&self) -> bool {
-        self.words.item.is_some() || self.controls.item.is_some()
+        self.words.item.is_some() || self.controls.item.is_some() || self.timeline.item.is_some()
     }
 
     /// Looks at the conversation and asks for what nothing is set to do.
@@ -122,6 +125,22 @@ impl Laws {
                 );
                 CONTROLS.add(1);
                 crate::control_queue::ask(node, id);
+            }
+        }
+        // The history moved past the version its timeline was brought to,
+        // its item; the build that brings it there is set to run, or runs.
+        if let Some(set) = jobs.unkept_set(crate::timeline::BUILDING, id.as_str()) {
+            let waits = crate::timeline::behind(node, id).await;
+            if let Seen::Ask { first } = self.timeline.see(waits, set) {
+                asked_again(
+                    node,
+                    id,
+                    "timeline",
+                    "a history its timeline was not brought to waited with no build set",
+                    first,
+                );
+                TIMELINE.add(1);
+                crate::timeline::ask_history(node, id);
             }
         }
     }

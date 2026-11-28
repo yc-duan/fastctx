@@ -20,6 +20,8 @@
 //!   fetch the login's usage and reckon it themselves, as before.
 //! - `owners: "off"` starts no owner of conversations (`crate::owners`):
 //!   nothing looks for work that waits with no one to do it.
+//! - `shadow: "off"` has the owners hold no conversation's state against its
+//!   records (`crate::owners::shadow`).
 //! - `wait_for_disk` names the records whose commits wait for the disk
 //!   again, `"job_facts"` (the facts of jobs whose owner lives here) and
 //!   `"own_calls"` (what a conversation's own adapter tells of its calls),
@@ -56,6 +58,7 @@ struct Asked {
     jobs_in_table: Kinds,
     fable_in_logins: Option<bool>,
     owners: Option<String>,
+    shadow: Option<String>,
     wait_for_disk: Kinds,
     remake_tasks: Option<bool>,
     vital_start: Option<String>,
@@ -108,6 +111,7 @@ impl Ways {
         for (earlier, said) in [
             (!ways.ledger_in_logins(), "Claude Code logins' records leave out their ledger's week"),
             (!ways.owners(), "no owner of conversations starts"),
+            (ways.owners() && !ways.shadows(), "the owners hold no conversation's state against its records"),
             (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
             (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
             (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
@@ -131,6 +135,12 @@ impl Ways {
     /// Whether the owners of conversations start.
     pub(crate) fn owners(&self) -> bool {
         self.asked.owners.as_deref() != Some("off")
+    }
+
+    /// Whether the owners hold their conversations' state against its
+    /// records.
+    pub(crate) fn shadows(&self) -> bool {
+        self.asked.shadow.as_deref() != Some("off")
     }
 
     /// Whether commits of `records` (`"job_facts"`, `"own_calls"`) wait for

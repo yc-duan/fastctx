@@ -45,6 +45,7 @@ pub(crate) use assets::Early;
 #[cfg(feature = "bench")]
 pub use tail::bench;
 pub(crate) use tail::told_again;
+pub(crate) use tail::{KIND as BUILDING, ask_history, behind};
 pub(crate) use tail::{LEFT_MOST, forget_windows};
 pub(crate) mod timers;
 

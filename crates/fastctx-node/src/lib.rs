@@ -30,6 +30,7 @@ mod attachments;
 mod authorization;
 mod blocking;
 mod books;
+mod checks;
 mod claude;
 pub mod claude_control_claim;
 pub mod claude_native_goal;
@@ -1266,6 +1267,7 @@ pub async fn run_prepared(
 
     ending::start(node.log.clone()).context("starting node stop diagnostics")?;
     stuck::start(&node);
+    checks::start(&node);
     reopen::start(&node);
     memory_room::start(&node);
     limits::start(&node);

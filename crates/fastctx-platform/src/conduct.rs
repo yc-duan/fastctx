@@ -65,6 +65,21 @@ const PLACES: usize = 512;
 
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 static SEEN: LazyLock<Mutex<BTreeMap<(Kind, String), Seen>>> = LazyLock::new(Default::default);
+/// Stirred whenever something a process's checks count happens.
+static STIRRED: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+/// Tells whoever keeps this process's checks that a count of them moved
+/// that should not be lost to the process ending: a rule broken, a task's
+/// fault, a lock a panic left.
+pub(crate) fn stir() {
+    STIRRED.notify_one();
+}
+
+/// Returns once a count of this process's checks moved since it last
+/// returned, at once where one did already.
+pub async fn stirred() {
+    STIRRED.notified().await;
+}
 
 fn strict() -> bool {
     static STRICT: OnceLock<bool> = OnceLock::new();
@@ -82,6 +97,7 @@ fn traced() -> bool {
 /// Counts a violation; whether it is the first at its place.
 fn note(kind: Kind, place: String, doing: String, took: Duration) -> bool {
     TOTAL.fetch_add(1, Ordering::Relaxed);
+    stir();
     let mut seen = SEEN.lock();
     let full = seen.len() >= PLACES;
     let now = jiff::Timestamp::now();

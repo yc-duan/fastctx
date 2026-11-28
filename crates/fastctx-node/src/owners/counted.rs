@@ -1,13 +1,17 @@
 //! How often the owners looked and what they found, counted beside the
 //! World's records (`owner-checks.json`): the looks are the comparisons
-//! made, and each finding is work that waited with nothing set to do it.
-//! With every asking arriving, the findings stay at none; the file is how a
-//! machine that ran for weeks says so. Nothing of it leaves this machine.
+//! made, and each finding is work that waited with nothing set to do it
+//! (`laws`), or a conversation's state that said other than its records for
+//! a while (`shadow`, the findings named `shadow.…`). With every asking
+//! arriving and every change of state following what was recorded, the
+//! findings stay at none; the file is how a machine that ran for weeks says
+//! so. Nothing of it leaves this machine.
 
 use crate::Node;
 use fastctx_platform::Permissions;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
+use fastctx_types::checks::{Finding, OwnerChecks};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -54,6 +58,22 @@ pub(super) fn found(node: &Node, id: &ResidentId, law: &'static str) {
 /// Writes the looks counted so far: as an owner ends, so not at each look.
 pub(super) fn keep(node: &Node) {
     write(node, |_| {});
+}
+
+/// What the file counted, with the looks not written yet, for the node's
+/// checks.
+pub(super) fn told(node: &Node) -> OwnerChecks {
+    let counted: Counted = fastctx_platform::disk::read(node.world.path().join(FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let latest = counted.latest.into_iter().map(|(at, conversation, law)| Finding { at, conversation, law });
+    OwnerChecks {
+        since: counted.since,
+        looks: counted.looks + LOOKS.load(Ordering::Relaxed),
+        found: counted.found,
+        latest: latest.collect(),
+    }
 }
 
 fn write(node: &Node, change: impl FnOnce(&mut Counted)) {

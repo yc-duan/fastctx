@@ -338,6 +338,7 @@ fn nodes() -> Vec<NodesReply> {
         goal_reports: lifetime,
         sentinels: false,
         inspects: false,
+        checks: false,
         name: name.parse().unwrap(),
         os: os.into(),
         arch: if os == "windows" { "x86_64".into() } else { "aarch64".into() },

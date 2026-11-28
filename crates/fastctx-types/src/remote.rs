@@ -605,6 +605,11 @@ pub enum RemoteCall {
     },
     /// What that machine is like, for `fastctx nodes`.
     Facts,
+    /// What that machine's node holds its own work to and how it came out
+    /// (`crate::checks`): only for an account that may work on it, and only
+    /// asked of a machine whose facts say it answers (`MachineFacts::checks`),
+    /// through a hub whose view says it carries it.
+    Checks,
     /// Update that machine's World program from the newest release on its
     /// line, as `fastctx update` there does: only its owner's to ask, and the
     /// super administrator's but for a visitor's machine. What releases
@@ -621,16 +626,16 @@ pub enum RemoteCall {
     Book {
         query: crate::activity_book::BookQuery,
     },
-    /// How that machine is doing, for its details page: only for an account
-    /// that may work on it (`crate::stats`). With `after`, its lines bring
-    /// only the round trips and changes since then: a page that asks every
-    /// few seconds keeps what it was told.
     /// Waits until a piece of that machine's state a page reads from has
     /// changed (`crate::topics`), as `Call::Topics` does here. Only for an
     /// account that may look at it; the answer names only revisions.
     Topics {
         request: crate::topics::TopicsAsk,
     },
+    /// How that machine is doing, for its details page: only for an account
+    /// that may work on it (`crate::stats`). With `after`, its lines bring
+    /// only the round trips and changes since then: a page that asks every
+    /// few seconds keeps what it was told.
     Stats {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<jiff::Timestamp>,
@@ -773,6 +778,7 @@ impl RemoteCall {
             | RemoteCall::UpdateWorld
             | RemoteCall::Updates { .. }
             | RemoteCall::Stats { .. }
+            | RemoteCall::Checks
             | RemoteCall::Inspect { .. }
             | RemoteCall::MemoryRoom { .. }
             | RemoteCall::Book { .. } => Purpose::Hands,
@@ -944,6 +950,7 @@ pub enum RemoteReply {
         used: Vec<bool>,
     },
     Stats(Box<crate::stats::MachineStats>),
+    Checks(Box<crate::checks::Checks>),
     Topics(crate::topics::TopicsTold),
     Inspected(crate::inspect::Inspected),
     MemoryRoom {
@@ -974,6 +981,8 @@ impl RemoteCall {
         use crate::sync::transfer::Purpose;
         match self {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
+            // What a machine's node holds its own work to.
+            Self::Checks => Some(Purpose::Observation),
             // The asset lines, and what a machine's owner asks of the copies its
             // library holds.
             Self::Assets | Self::Copies { .. } => Some(Purpose::AssetSync),
@@ -1079,6 +1088,7 @@ impl RemoteReply {
         use crate::sync::transfer::Purpose;
         match self {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
+            Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
             Self::AgentActivity { .. }

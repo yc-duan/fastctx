@@ -52,6 +52,19 @@ pub enum Doctor {
         #[arg(long)]
         json: bool,
     },
+    /// What a node holds its own work to and how it came out: the faults it
+    /// outlived, the rules its work broke, and each comparison of one fact
+    /// kept in two places. This machine's in full, or another's.
+    Checks {
+        /// The machine whose checks are told in full.
+        machine: Option<String>,
+        /// One line for every machine this computer knows.
+        #[arg(long, conflicts_with = "machine")]
+        all: bool,
+        /// Print structured checks.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(command: Doctor) -> anyhow::Result<()> {
@@ -95,6 +108,7 @@ pub fn run(command: Doctor) -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Doctor::Checks { machine, all, json } => return crate::checks::run(machine, all, json),
         Doctor::Calls { json, after } => (fastctx_types::Call::DoctorCalls { after }, json),
         Doctor::Readings { json } => (fastctx_types::Call::DoctorReadings, json),
     };

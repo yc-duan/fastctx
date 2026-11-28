@@ -36,6 +36,12 @@ pub fn left() -> u64 {
     LEFT.load(Ordering::Relaxed)
 }
 
+/// Counts a lock found left by a holder that panicked.
+fn found_left() {
+    LEFT.fetch_add(1, Ordering::Relaxed);
+    crate::conduct::stir();
+}
+
 /// The name of the file that takes a lock, for a drill to choose where a
 /// holder panics (`crate::lab::panic_at`).
 fn taker(at: &Location<'_>) -> String {
@@ -65,7 +71,7 @@ impl<T: ?Sized> Mutex<T> {
             Ok(guard) => guard,
             Err(left) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 left.into_inner()
             }
         };
@@ -80,7 +86,7 @@ impl<T: ?Sized> Mutex<T> {
             Ok(guard) => Some(guard),
             Err(TryLockError::Poisoned(left)) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 Some(left.into_inner())
             }
             Err(TryLockError::WouldBlock) => None,
@@ -133,7 +139,7 @@ impl<T: ?Sized> RwLock<T> {
             Ok(guard) => guard,
             Err(left) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 left.into_inner()
             }
         }
@@ -146,7 +152,7 @@ impl<T: ?Sized> RwLock<T> {
             Ok(guard) => guard,
             Err(left) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 left.into_inner()
             }
         };
@@ -161,7 +167,7 @@ impl<T: ?Sized> RwLock<T> {
             Ok(guard) => Some(guard),
             Err(TryLockError::Poisoned(left)) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 Some(left.into_inner())
             }
             Err(TryLockError::WouldBlock) => None,
@@ -174,7 +180,7 @@ impl<T: ?Sized> RwLock<T> {
             Ok(guard) => Some(guard),
             Err(TryLockError::Poisoned(left)) => {
                 self.0.clear_poison();
-                LEFT.fetch_add(1, Ordering::Relaxed);
+                found_left();
                 Some(left.into_inner())
             }
             Err(TryLockError::WouldBlock) => None,
