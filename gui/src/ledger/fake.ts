@@ -178,6 +178,7 @@ function made(login: Login, page: number, size: number): Call[] {
       effort: model.effort,
       source,
       agent: source === "agent" ? pick(agents) : null,
+      purpose: source === "background" ? pick(["compact", "generate_session_title", "prompt_suggestion", "side_question"]) : source === "agent" ? "agent:custom" : null,
       times,
       fresh: none ? 0 : fresh,
       cacheRead: none ? 0 : cacheRead,

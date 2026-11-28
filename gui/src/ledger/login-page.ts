@@ -316,6 +316,38 @@ on("split", (anchor) => {
 // ---- 调用
 
 const sourceNames: Record<Source, string> = { main: "主循环", agent: "子代理", background: "后台" };
+/** What Claude Code made a request for, by its own name for it
+ *  (`query_source`), as the list says it; another name is shown as it is. */
+const purposeNames: Record<string, string> = {
+  compact: "压缩上下文",
+  generate_session_title: "起标题",
+  rename_generate_name: "起名",
+  prompt_suggestion: "提示建议",
+  side_question: "旁问",
+  away_summary: "离开时的摘要",
+  agent_summary: "子代理摘要",
+  tool_use_summary_generation: "工具结果摘要",
+  extract_memories: "提取记忆",
+  extract_memories_first_look: "提取记忆",
+  web_search_tool: "网页搜索",
+  web_fetch_apply: "网页读取",
+  hook_prompt: "钩子",
+  hook_agent: "钩子",
+  resume_cache_warm: "续接时预热缓存",
+  insights: "洞察",
+  model_validation: "校验型号",
+  mcp_datetime_parse: "解析时间",
+  feedback: "反馈",
+  agent_classifier: "子代理分类",
+  agent_namer: "子代理命名",
+  subagent_config_classifier: "子代理配置分类",
+  auto_mode: "自动模式",
+  auto_mode_critique: "自动模式",
+  auto_mode_setup_propose: "自动模式",
+};
+/** A background request's purpose as the list says it, where its host
+ *  named one. */
+const purposeOf = (row: Call): string | null => (row.purpose ? (purposeNames[row.purpose] ?? row.purpose) : null);
 const outcomeNames: Record<Outcome, string> = { done: "完成", failed: "出错", stopped: "中断", held: "拦截" };
 /** The ranges ready to choose; the ledger keeps a request's row 30 days. */
 const presets = ["全部", "今天", "昨天", "最近 7 天", "最近 30 天"];
@@ -372,7 +404,7 @@ function callsView(login: Login): string {
       const day = dated(row.at);
       const group = day === last ? "" : `<div class="lg-day">${day}</div>`;
       last = day;
-      const talk = row.who !== null ? "一段对话" : row.source === "background" ? "后台" : row.source === "agent" ? `${row.talk ?? ""}　子代理 ${row.agent ?? ""}` : (row.talk ?? "");
+      const talk = row.who !== null ? "一段对话" : row.source === "background" ? (purposeOf(row) ?? "后台") : row.source === "agent" ? `${row.talk ?? ""}　子代理 ${row.agent ?? ""}` : (row.talk ?? "");
       const mark =
         row.outcome === "failed"
           ? `<span class="lg-wrong" title="出错，未开始回答">${glyph("cross", 14)}</span>`
@@ -429,7 +461,7 @@ function detail(login: Login, row: Call, index: number): string {
   const codex = login.family === "codex";
   const speed = row.took > row.first ? `${Math.round(row.output / Math.max(row.took - row.first, 0.1))} token/s` : "";
   return `<div class="lg-detail">
-    <dl>${fact("来源", row.source === "agent" ? `子代理 ${escape(row.agent ?? "")}` : sourceNames[row.source])}${row.effort ? fact("推理强度", escape(row.effort)) : ""}${fact("结果", outcomeNames[row.outcome])}</dl>
+    <dl>${fact("来源", row.source === "agent" ? `子代理 ${escape(row.agent ?? "")}` : row.source === "background" && purposeOf(row) ? `后台 · ${escape(purposeOf(row)!)}` : sourceNames[row.source])}${row.effort ? fact("推理强度", escape(row.effort)) : ""}${fact("结果", outcomeNames[row.outcome])}</dl>
     <dl>${fact("新输入", count(row.fresh))}${fact(codex ? "缓存输入" : "缓存读", count(row.cacheRead))}${fact(codex ? "推理" : "缓存写", count(row.cacheWrite))}${fact("输出", count(row.output))}</dl>
     ${codex ? "" : `<dl>${fact("API 价", dollars(row.api))}${row.times === 1 ? "" : fact("Fable 倍率", `× ${row.times}`)}${fact("占周额度", part < 0.001 ? "< 0.001%" : `${part.toFixed(3)}%`)}</dl>`}
     <dl>${row.first ? fact("首字耗时", seconds(row.first)) : ""}${fact("总耗时", seconds(row.took))}${speed ? fact("输出速度", speed) : ""}</dl>

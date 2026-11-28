@@ -25990,7 +25990,8 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": "claude-abcd",
-            "turn": "turn-one"
+            "turn": "turn-one",
+            "purpose": "agent:worker"
           },
           {
             "cursor": {
@@ -26016,7 +26017,35 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": null,
-            "turn": null
+            "turn": null,
+            "purpose": "agent:worker"
+          },
+          {
+            "cursor": {
+              "at": "2026-10-20T12:00:00Z",
+              "key": "example-compaction"
+            },
+            "who": null,
+            "model": "claude-sonnet-5-5",
+            "effort": "medium",
+            "tokens": {
+              "input": 100,
+              "output": 50
+            },
+            "usd": 35,
+            "source": "background",
+            "agent": null,
+            "timing": {
+              "started_at": "2026-10-20T12:00:00Z",
+              "first_at": "2026-10-20T12:00:00Z",
+              "ended_at": "2026-10-20T12:00:00Z",
+              "approximate": false
+            },
+            "outcome": "completed",
+            "phase": "finished",
+            "conversation": "claude-abcd",
+            "turn": "turn-one",
+            "purpose": "compact"
           }
         ],
         "next": {
@@ -26076,7 +26105,8 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": "claude-abcd",
-            "turn": "turn-one"
+            "turn": "turn-one",
+            "purpose": "agent:worker"
           },
           {
             "cursor": {
@@ -26102,7 +26132,35 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": null,
-            "turn": null
+            "turn": null,
+            "purpose": "agent:worker"
+          },
+          {
+            "cursor": {
+              "at": "2026-10-20T12:00:00Z",
+              "key": "example-compaction"
+            },
+            "who": null,
+            "model": "claude-sonnet-5-5",
+            "effort": "medium",
+            "tokens": {
+              "input": 100,
+              "output": 50
+            },
+            "usd": 35,
+            "source": "background",
+            "agent": null,
+            "timing": {
+              "started_at": "2026-10-20T12:00:00Z",
+              "first_at": "2026-10-20T12:00:00Z",
+              "ended_at": "2026-10-20T12:00:00Z",
+              "approximate": false
+            },
+            "outcome": "completed",
+            "phase": "finished",
+            "conversation": "claude-abcd",
+            "turn": "turn-one",
+            "purpose": "compact"
           }
         ],
         "next": {

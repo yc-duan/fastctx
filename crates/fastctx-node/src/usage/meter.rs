@@ -39,6 +39,10 @@ pub(super) struct Priced {
     agent: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    /// What Claude Code made the request for, as it names it; none from a
+    /// plugin of before.
+    #[serde(default)]
+    purpose: Option<String>,
 }
 
 impl Meter {
@@ -118,6 +122,7 @@ pub(super) fn record(
             outcome: CallOutcome::Unknown,
             phase: CallPhase::Unknown,
             observed: false,
+            purpose: None,
         },
     });
     // Each request is for the accounts the conversation works for as it is
@@ -172,6 +177,7 @@ pub(super) fn record(
                 outcome: CallOutcome::Completed,
                 phase: CallPhase::Finished,
                 observed: true,
+                purpose: priced.purpose,
             }),
         });
     }

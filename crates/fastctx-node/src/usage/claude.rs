@@ -257,6 +257,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
                     outcome: *outcome,
                     phase: *phase,
                     observed: usage.is_some(),
+                    purpose: None,
                 }),
             ),
         };
@@ -285,6 +286,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
                 outcome: CallOutcome::Unknown,
                 phase: CallPhase::Unknown,
                 observed: false,
+                purpose: None,
             }),
         });
     }

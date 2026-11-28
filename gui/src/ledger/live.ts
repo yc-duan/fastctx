@@ -434,6 +434,7 @@ function callOf(row: UsageCall, codex: boolean, world: WorldNow | null, nameOf: 
     effort: row.effort ?? "",
     source: row.source,
     agent: row.agent,
+    purpose: row.purpose ?? null,
     times,
     fresh: tokens.input ?? 0,
     cacheRead: tokens.cache_read ?? 0,

@@ -51,6 +51,10 @@ export interface UsageCall {
   /** Null for another person's conversation, even to the machine owner. */
   conversation: ResidentId | null;
   turn: string | null;
+  /** What the host made the request for, as it names it (Claude Code's
+   *  `query_source`: `compact`, `generate_session_title`, `agent:…`);
+   *  absent where it named none and from a node of before. */
+  purpose?: string | null;
 }
 /** `total` is every row selected, where a page was asked for by number;
  *  an older Fastctx leaves it out. */

@@ -193,6 +193,9 @@ export interface Call {
   source: Source;
   /** A subagent's name. */
   agent: string | null;
+  /** What the host made the request for, as it names it; none where it
+   *  named none. */
+  purpose: string | null;
   /** The model's multiplier this request was reckoned by. */
   times: number;
   fresh: number;

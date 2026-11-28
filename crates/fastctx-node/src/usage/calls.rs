@@ -38,6 +38,12 @@ pub(super) struct Detail {
     pub outcome: CallOutcome,
     pub phase: CallPhase,
     pub observed: bool,
+    /// What the host made the request for, as it names it (Claude Code's
+    /// `query_source`: `compact`, `generate_session_title`, `agent:…`);
+    /// older rows and hosts that name none have none, and leaving it out
+    /// keeps their stored identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 /// The calls of each day's file, by where each one's row lies in it: kept in
@@ -252,6 +258,7 @@ fn row(cursor: CallCursor, who: Option<HubAccount>, usage: ledger::Use, detail: 
         phase: detail.phase,
         conversation: detail.conversation.filter(|_| owns),
         turn: if owns { detail.turn } else { None },
+        purpose: detail.purpose,
     }
 }
 
@@ -473,6 +480,7 @@ mod tests {
                 outcome: CallOutcome::Completed,
                 phase: CallPhase::Finished,
                 observed: true,
+                purpose: None,
             }),
         }
     }
