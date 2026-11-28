@@ -19,9 +19,11 @@ export interface TalkMenuWords {
   viewSaid: string;
   /** The panel beside it, from the same "⋯" on a phone. */
   panel: string;
-  /** The whole conversation onto the clipboard, and that it is there. */
-  copyMarkdown: string;
-  copied: string;
+  /** The whole conversation saved as Markdown where the user picks: while
+   *  it is put together, and once saved. */
+  exportMarkdown: string;
+  exporting: string;
+  exported: string;
   /** Opening it in its agent's own program on this computer, and that it
    *  opened. */
   openOwn(agent: string): string;
@@ -113,8 +115,9 @@ export const zhTalkMenu: TalkMenuWords = {
   viewSteps: "显示每一步",
   viewSaid: "只看对话",
   panel: "概览",
-  copyMarkdown: "复制为 Markdown",
-  copied: "已复制",
+  exportMarkdown: "导出为 Markdown",
+  exporting: "正在导出…",
+  exported: "已导出",
   openOwn: (agent) => `在 ${agent} 中打开`,
   openedOwn: "已在新终端窗口中打开",
   archive: "归档",
@@ -184,8 +187,9 @@ export const enTalkMenu: TalkMenuWords = {
   viewSteps: "Show every step",
   viewSaid: "Show only what was said",
   panel: "Overview",
-  copyMarkdown: "Copy as Markdown",
-  copied: "Copied",
+  exportMarkdown: "Export as Markdown",
+  exporting: "Exporting…",
+  exported: "Exported",
   openOwn: (agent) => `Open in ${agent}`,
   openedOwn: "Opened in a new terminal window",
   archive: "Archive",

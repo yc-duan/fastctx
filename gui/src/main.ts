@@ -214,7 +214,7 @@ import { LASTING, loginsOf, type AccountChange, type Login, type TokenSeen, type
 import { assistantOf, assistantsOf, fileHome, groupsOf, inNoNetwork, loginKey, loginLabel, machinesOf, residentIn } from "./app/reach";
 import { folders as foldersOf, type Folders } from "./world/focus";
 import { ComposerSession } from "./conversation/composer";
-import { allowPrivacy, attachmentThumbnail, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
+import { allowPrivacy, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
 import { askProgram } from "./app/program-sheet";
 import { enProgram, zhProgram } from "./app/program-words";
 import { specimenComposer, type SpecimenComposer } from "./specimen/composer";
@@ -256,7 +256,7 @@ import { HistoryForm } from "./project/history-form";
 import { ProjectPage } from "./project/page";
 import { enProject, zhProject } from "./project/words";
 import { specimenMap } from "./specimen/project";
-import { markdownOf } from "./conversation/export";
+import { markdownFileName, markdownOf } from "./conversation/export";
 import { specimens, type Specimen } from "./specimen/sessions";
 import { answering, playLater, playTimed, streamSpecimen } from "./specimen/streams";
 import { agentsSpecimen, specimenAgentRecord } from "./specimen/agents";
@@ -1248,13 +1248,18 @@ function talkManage(address: Address, page: () => ConversationPage, markdown?: (
         deleted: () => replacePlace(link({ kind: "home" })),
         ...(markdown
           ? {
-              copy: () =>
+              export: () => {
+                page().notify(talkMenuWords.exporting);
                 void markdown()
-                  .then((text) => navigator.clipboard.writeText(text))
+                  .then((text) => exportText(text, markdownFileName(text)))
                   .then(
-                    () => page().notify(talkMenuWords.copied),
+                    (saved) => {
+                      if (saved.kind === "saved") page().notify(talkMenuWords.exported);
+                      else if (saved.kind === "failed") page().notify(words.notDone(saved.reason), true, saved.reason);
+                    },
                     (error: unknown) => page().notify(words.notDone(String(error)), true, String(error)),
-                  ),
+                  );
+              },
             }
           : {}),
         ...(own

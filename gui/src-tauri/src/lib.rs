@@ -103,6 +103,7 @@ mod names;
 #[cfg(windows)]
 mod package_removal;
 mod reading;
+mod export_text;
 mod save_as;
 mod uploading;
 
@@ -963,6 +964,18 @@ async fn save_as(
     save_as::save(app, window, path, suggested_name).await
 }
 
+/// Save a text the page made, such as a conversation as Markdown, where the
+/// user chooses on this device.
+#[fastctx_gui_command::command]
+async fn export_text(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    text: String,
+    suggested_name: String,
+) -> save_as::Outcome {
+    export_text::export(app, window, text, suggested_name).await
+}
+
 /// The system's own folder picker on this computer; none when the user
 /// cancelled it.
 #[fastctx_gui_command::command]
@@ -1435,6 +1448,7 @@ pub fn run() {
             cancel_read,
             open_local,
             save_as,
+            export_text,
             pick_folder,
             reveal,
             allow_privacy,

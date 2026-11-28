@@ -20,6 +20,21 @@ export interface ExportNames {
   waiting: string;
 }
 
+/** A file's name for a conversation's Markdown: its title, the text's first
+ *  line, without what a file's name may not hold. */
+export function markdownFileName(markdown: string): string {
+  const end = markdown.indexOf("\n");
+  const title = (end < 0 ? markdown : markdown.slice(0, end)).replace(/^#\s*/, "");
+  const name = title
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 80)
+    .trim();
+  return `${name || "conversation"}.md`;
+}
+
 export async function markdownOf(conversation: Conversation, words: Words, names: ExportNames): Promise<string> {
   const out: string[] = [`# ${names.title}`];
   let speaker = "";
