@@ -5,6 +5,7 @@ use super::{
     records::{GENERATION, ORIGINS, REJECTIONS},
 };
 use crate::record_migration::scheduler;
+use fastctx_platform::sync::{Mutex, RwLock};
 use fastctx_platform::{Permissions, disk, publish};
 use fastctx_storage::Database;
 use fastctx_types::layout::{ConversationDir, WorldDir};
@@ -12,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::Arc,
 };
 
 #[derive(Default)]
@@ -114,9 +115,9 @@ impl Layout {
         let mut layout = Self::default();
         for kept in world.kept()? {
             match load_room(&kept.directory, &kept.name) {
-                Ok(maps) => layout.mappings.get_mut().expect("new layout").extend(maps),
+                Ok(maps) => layout.mappings.get_mut().extend(maps),
                 Err(fault) => {
-                    layout.pending.get_mut().expect("new layout").insert(kept.name, fault.damaged);
+                    layout.pending.get_mut().insert(kept.name, fault.damaged);
                 }
             }
         }
@@ -127,9 +128,8 @@ impl Layout {
         db: &fastctx_storage::rusqlite::Connection,
     ) -> fastctx_storage::Result<std::collections::HashSet<String>> {
         use fastctx_storage::rusqlite::OptionalExtension;
-        let mut excluded: std::collections::HashSet<_> =
-            self.pending.lock().expect("pending layout").keys().cloned().collect();
-        let generations = self.mappings.read().expect("record layout").generations.clone();
+        let mut excluded: std::collections::HashSet<_> = self.pending.lock().keys().cloned().collect();
+        let generations = self.mappings.read().generations.clone();
         for (conversation, generation) in generations {
             let prior = db
                 .query_row(
@@ -147,7 +147,7 @@ impl Layout {
 
     /// No filesystem resolution: live jobs can still write through an old path.
     pub(crate) fn logical(&self, path: &Path) -> PathBuf {
-        let maps = self.mappings.read().expect("record layout");
+        let maps = self.mappings.read();
         if let Some(canonical) = maps.routes.get(&path.with_extension(""))
             && !maps.rejected.contains(canonical)
         {
@@ -161,7 +161,7 @@ impl Layout {
         path.to_path_buf()
     }
     pub(crate) fn original(&self, path: &Path) -> PathBuf {
-        let maps = self.mappings.read().expect("record layout");
+        let maps = self.mappings.read();
         if maps.rejected.contains(&path.with_extension("")) {
             return path.to_path_buf();
         }
@@ -170,12 +170,12 @@ impl Layout {
             .map_or_else(|| path.to_path_buf(), |original| extension(original, path))
     }
     pub(crate) fn rejected_origin(&self, path: &Path) -> bool {
-        self.mappings.read().expect("record layout").rejected.contains(&path.with_extension(""))
+        self.mappings.read().rejected.contains(&path.with_extension(""))
     }
     pub(crate) fn reject_origin(&self, world: &Path, owner: &str, path: &Path) -> io::Result<()> {
         let stem = path.with_extension("");
         if path.extension().is_none_or(|extension| extension != "json")
-            || !self.mappings.read().expect("record layout").origins.contains_key(&stem)
+            || !self.mappings.read().origins.contains_key(&stem)
         {
             return Ok(());
         }
@@ -191,18 +191,18 @@ impl Layout {
                 origins.remove(relative);
             }
             publish(&file, &super::json(&origins)?, Permissions::Private)?;
-            self.mappings.write().expect("record layout").rejected.insert(stem);
+            self.mappings.write().rejected.insert(stem);
             Ok(())
         })
     }
     pub(crate) fn ensure(self: &Arc<Self>, world: &Path, database: &Database, conversation: &str) -> io::Result<()> {
-        let pending = self.pending.lock().expect("pending layout").contains_key(conversation);
+        let pending = self.pending.lock().contains_key(conversation);
         if pending {
             let (layout, root, database, scope) =
                 (self.clone(), world.to_path_buf(), database.clone(), conversation.to_string());
             scheduler::request(world, conversation, "layout-metadata", move || layout.retry(&root, &database, &scope))?;
         }
-        let generation = self.mappings.read().expect("record layout").generations.get(conversation).cloned();
+        let generation = self.mappings.read().generations.get(conversation).cloned();
         let Some(generation) = generation else {
             return Ok(());
         };
@@ -218,18 +218,18 @@ impl Layout {
                 .read_background_now(|db| crate::conversation_store::deleted(db, conversation))
                 .map_err(io::Error::other)?
             {
-                self.pending.lock().expect("pending layout").remove(conversation);
+                self.pending.lock().remove(conversation);
                 return Ok(());
             }
             match load_room(&directory, conversation) {
                 // Each remaining file is whole once a damaged one is set aside.
                 Ok(maps) => {
-                    self.pending.lock().expect("pending layout").remove(conversation);
-                    self.mappings.write().expect("record layout").extend(maps);
+                    self.pending.lock().remove(conversation);
+                    self.mappings.write().extend(maps);
                     return Ok(());
                 }
                 Err(fault) if fault.damaged => {
-                    self.pending.lock().expect("pending layout").insert(conversation.to_string(), true);
+                    self.pending.lock().insert(conversation.to_string(), true);
                     crate::record_migration::archive::layout_metadata(
                         world,
                         database,

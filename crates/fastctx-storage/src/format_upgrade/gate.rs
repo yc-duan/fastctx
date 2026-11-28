@@ -1,9 +1,10 @@
 //! Bounded waits distinguish a deadline from physical release of SQLite handles.
 use super::Record;
 use crate::{Error, ErrorKind, Result};
+use fastctx_platform::sync::{Condvar, Mutex};
 use std::{
     sync::{
-        Arc, Condvar, Mutex, Weak,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -53,16 +54,15 @@ impl MigrationGate {
         self.0.stop.clone()
     }
     pub(super) fn opened(&self, result: Result<()>) {
-        *self.0.startup.lock().expect("upgrade startup") = Some(result);
+        *self.0.startup.lock() = Some(result);
         self.0.opened.notify_all();
     }
     pub(super) fn wait_opened(&self) -> Result<()> {
-        let result = self.0.startup.lock().expect("upgrade startup");
+        let result = self.0.startup.lock();
         let (result, _) = self
             .0
             .opened
-            .wait_timeout_while(result, Duration::from_secs(35), |r| r.is_none())
-            .expect("upgrade startup");
+            .wait_timeout_while(result, Duration::from_secs(35), |r| r.is_none());
         result.clone().unwrap_or_else(|| {
             Err(Error::with_kind(ErrorKind::Busy, "another opener is still pinning the format snapshot"))
         })
@@ -70,10 +70,10 @@ impl MigrationGate {
     /// True only after the worker released its snapshot and returned. A timed-out
     /// waiter must not release bulk migration while this remains false.
     pub fn finished(&self) -> bool {
-        self.0.result.lock().expect("upgrade completion").is_some()
+        self.0.result.lock().is_some()
     }
     pub(super) fn needs_resume(&self) -> bool {
-        self.0.result.lock().expect("upgrade completion").as_ref().is_some_and(Result::is_err)
+        self.0.result.lock().as_ref().is_some_and(Result::is_err)
     }
     pub fn request_stop(&self) {
         self.0.stop.store(true, Ordering::Release);
@@ -82,9 +82,9 @@ impl MigrationGate {
     /// must defer destructive filesystem work rather than report successful release.
     pub fn drain(&self, within: Duration) -> Result<()> {
         self.request_stop();
-        let result = self.0.result.lock().expect("upgrade completion");
+        let result = self.0.result.lock();
         let (result, _) =
-            self.0.blocking.wait_timeout_while(result, within, |r| r.is_none()).expect("upgrade completion");
+            self.0.blocking.wait_timeout_while(result, within, |r| r.is_none());
         if result.is_none() {
             return Err(Error::with_kind(
                 ErrorKind::Busy,
@@ -96,10 +96,10 @@ impl MigrationGate {
     /// Returns by the configured backup deadline. Timeout does not mean SQLite's
     /// source handles were released: finished() remains false until that happens.
     pub fn wait_blocking(&self) -> Result<Record> {
-        let result = self.0.result.lock().expect("upgrade completion");
+        let result = self.0.result.lock();
         let remaining = self.0.deadline.saturating_duration_since(Instant::now());
         let (result, _) =
-            self.0.blocking.wait_timeout_while(result, remaining, |r| r.is_none()).expect("upgrade completion");
+            self.0.blocking.wait_timeout_while(result, remaining, |r| r.is_none());
         result.clone().unwrap_or_else(|| Err(wait_expired()))
     }
     pub async fn wait(&self) -> Result<Record> {
@@ -114,14 +114,14 @@ impl MigrationGate {
             let changed = self.0.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if let Some(result) = self.0.result.lock().expect("upgrade completion").clone() {
+            if let Some(result) = self.0.result.lock().clone() {
                 return result;
             }
             changed.await;
         }
     }
     pub(super) fn finish(&self, result: Result<Record>) {
-        *self.0.result.lock().expect("upgrade completion") = Some(result);
+        *self.0.result.lock() = Some(result);
         self.0.changed.notify_waiters();
         self.0.blocking.notify_all();
     }

@@ -16,10 +16,10 @@ impl Inner {
     /// The hub told how `machine` is connected now, its `rev`th change of
     /// who is online.
     pub(super) fn heard_presence(&self, machine: MachineName, mut presence: Presence, rev: u64) {
-        let _publishing = self.publishing_view.lock().expect("publishing view");
+        let _publishing = self.publishing_view.lock();
         presence.since = presence.since.map(|at| self.local(at));
         {
-            let mut presences = self.presences.lock().expect("never poisoned");
+            let mut presences = self.presences.lock();
             if presences.get(&machine).is_some_and(|(told, _)| *told >= rev) {
                 return;
             }
@@ -27,7 +27,7 @@ impl Inner {
         }
         // Whether anything changed, and whether more than its numbers did.
         let changed = {
-            let mut view = self.view.lock().expect("never poisoned");
+            let mut view = self.view.lock();
             let now =
                 view.directory.members.iter().find(|member| member.name == machine).map(|member| Presence::of(member));
             match now {
@@ -57,7 +57,7 @@ impl Inner {
     /// Puts in `view`, newly given, what was told of who is online after
     /// it was made; forgets what it holds already.
     pub(super) fn with_presences(&self, view: &mut View) {
-        let mut presences = self.presences.lock().expect("never poisoned");
+        let mut presences = self.presences.lock();
         presences.retain(|_, (rev, _)| *rev > view.presence);
         for (machine, (_, presence)) in presences.iter() {
             if let Some(member) = view.directory.members.iter_mut().find(|member| member.name == *machine) {

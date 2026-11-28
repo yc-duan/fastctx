@@ -668,7 +668,7 @@ fn owing(node: &Node) -> io::Result<OwedJobs> {
 /// A failed durable handover remains owed. Retry independently of the
 /// supervisor, which may already have exited after its final notification.
 pub(crate) fn retry_job(node: &Arc<Node>, path: &Path) {
-    if !node.notifying_jobs.lock().expect("never poisoned").insert(path.to_path_buf()) {
+    if !node.notifying_jobs.lock().insert(path.to_path_buf()) {
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
@@ -703,7 +703,7 @@ pub(crate) fn retry_job(node: &Arc<Node>, path: &Path) {
                 _ = ways.changed() => {}
             }
         }
-        node.notifying_jobs.lock().expect("never poisoned").remove(&path);
+        node.notifying_jobs.lock().remove(&path);
     });
 }
 

@@ -12,7 +12,6 @@ pub(super) fn register(node: &Arc<Node>, account: &HubAccount, name: &str) -> Ar
     node.skill_copies
         .held
         .lock()
-        .expect("never poisoned")
         .entry((account.clone(), name.into()))
         .or_insert_with(|| {
             Arc::new(Held {
@@ -55,13 +54,7 @@ fn request(node: &Arc<Node>, held: Arc<Held>) {
                         node.log.line(format_args!("synchronizing skill {}: {}", held.name, error.message));
                         previous = error.message;
                     }
-                    if !node
-                        .skill_copies
-                        .held
-                        .lock()
-                        .expect("never poisoned")
-                        .contains_key(&(held.account.clone(), held.name.clone()))
-                    {
+                    if !node.skill_copies.held.lock().contains_key(&(held.account.clone(), held.name.clone())) {
                         break;
                     }
                     drop(node);
@@ -89,7 +82,6 @@ pub(crate) fn changed(
         .skill_copies
         .held
         .lock()
-        .expect("never poisoned")
         .get(&(HubAccount { hub: hub.clone(), account: change.account.clone() }, change.metadata.key.clone()))
         .cloned();
     if let Some(held) = held {
@@ -97,15 +89,8 @@ pub(crate) fn changed(
     }
 }
 pub(crate) fn refresh(node: &Arc<Node>, hub: &fastctx_types::access::HubId) {
-    let held: Vec<_> = node
-        .skill_copies
-        .held
-        .lock()
-        .expect("never poisoned")
-        .values()
-        .filter(|held| held.account.hub == *hub)
-        .cloned()
-        .collect();
+    let held: Vec<_> =
+        node.skill_copies.held.lock().values().filter(|held| held.account.hub == *hub).cloned().collect();
     for held in held {
         request(node, held);
     }

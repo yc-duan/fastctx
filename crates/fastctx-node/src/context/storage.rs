@@ -163,7 +163,7 @@ fn set_mode(
     // block's migration originals, if it withdraws them, are withdrawn. A body
     // kept only in memory is put back, as after the node started again.
     let withdrawal = (directory(world, id), key.clone());
-    let withdrawn = !withdraw || WITHDRAWN.lock().expect("never poisoned").contains(&withdrawal);
+    let withdrawn = !withdraw || WITHDRAWN.lock().contains(&withdrawal);
     let (unchanged, looking) = (incoming.clone(), key.clone());
     let records = super::records::prepare(world, id)?;
     let written = crate::records::read(&records, move |rows| {
@@ -196,7 +196,7 @@ fn set_mode(
         },
     );
     if committed.is_ok() && withdraw {
-        let mut withdrawn = WITHDRAWN.lock().expect("never poisoned");
+        let mut withdrawn = WITHDRAWN.lock();
         if withdrawn.len() >= WITHDRAWN_KEPT {
             withdrawn.clear();
         }
@@ -208,8 +208,9 @@ fn set_mode(
 /// Blocks whose migration originals this process has withdrawn already. The
 /// originals are made only as a conversation's records move in, before any of
 /// its blocks is written, so a block withdraws them once and needs it no more.
-static WITHDRAWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(std::path::PathBuf, String)>>> =
-    std::sync::LazyLock::new(Default::default);
+static WITHDRAWN: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashSet<(std::path::PathBuf, String)>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Blocks remembered as withdrawn; past it, each withdraws once more.
 const WITHDRAWN_KEPT: usize = 1 << 16;

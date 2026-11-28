@@ -36,8 +36,9 @@ const GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// When this node first saw each of the words on their way nowhere in the
 /// inbox.
-static MISSING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
-    std::sync::LazyLock::new(Default::default);
+static MISSING: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
 
 fn failure(error: impl std::fmt::Display) -> Failure {
     Failure::new(error.to_string())
@@ -334,7 +335,7 @@ async fn keep(node: &Arc<Node>, to: &ResidentId, delivery: &Delivery) -> Result<
     }
     // Kept again: when they went missing before counts no more (PP05).
     if matches!(wrote, Wrote::Written) {
-        MISSING.lock().expect("missing words").remove(delivery.id.as_str());
+        MISSING.lock().remove(delivery.id.as_str());
     }
     Ok(wrote)
 }
@@ -429,13 +430,12 @@ pub(super) async fn produce(
         // meanwhile, and said again they are on their way again (NN03).
         let id = said.delivery.id.to_string();
         if stood == Stood::Gone {
-            let first =
-                *MISSING.lock().expect("missing words").entry(id.clone()).or_insert_with(std::time::Instant::now);
+            let first = *MISSING.lock().entry(id.clone()).or_insert_with(std::time::Instant::now);
             if first.elapsed() < GONE_AFTER {
                 continue;
             }
         }
-        MISSING.lock().expect("missing words").remove(&id);
+        MISSING.lock().remove(&id);
         // Not this machine's and nowhere here: whether they went in where
         // they were kept before is not known, never let go (M05, §3 N02).
         let stood = if stood == Stood::Gone && !ours { Stood::Uncertain } else { stood };

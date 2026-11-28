@@ -4,9 +4,10 @@
 mod limited;
 pub use limited::{TaskWaits, task_waits_bounded};
 
+use crate::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::Rank;
@@ -83,7 +84,7 @@ struct Outside {
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    STATE.lock()
 }
 
 /// A lock this registry knows of, as one of its acquisitions names it.
@@ -378,7 +379,7 @@ pub fn task_waits() -> HashMap<tokio::task::Id, String> {
 
 /// A final diagnostic never waits for a possibly stalled registry owner.
 pub fn try_task_waits() -> Option<HashMap<tokio::task::Id, String>> {
-    STATE.try_lock().ok().map(|state| waits_of(&state))
+    STATE.try_lock().map(|state| waits_of(&state))
 }
 
 fn waits_of(state: &State) -> HashMap<tokio::task::Id, String> {

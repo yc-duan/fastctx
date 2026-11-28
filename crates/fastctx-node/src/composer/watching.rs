@@ -9,21 +9,21 @@ pub async fn watch(node: &Arc<Node>, id: &ResidentId, name: String) -> Result<Le
 
 pub(super) fn register(node: &Arc<Node>, id: &ResidentId, name: String, legacy: bool) -> Result<Lease, Failure> {
     {
-        let mut watches = node.composers.watches.lock().expect("composer watches");
+        let mut watches = node.composers.watches.lock();
         if name.is_empty() || watches.contains_key(&name) {
             return Err(failure("a fresh nonempty composer watch ID is required"));
         }
         watches.insert(name.clone(), id.clone());
     }
     if legacy {
-        *node.composers.legacy_watchers.lock().expect("legacy composer watches").entry(id.clone()).or_default() += 1;
+        *node.composers.legacy_watchers.lock().entry(id.clone()).or_default() += 1;
     }
     let lease = Lease { node: node.clone(), id: id.clone(), name, cell: node.composers.cell(id), legacy };
     Ok(lease)
 }
 
 pub(super) fn legacy(node: &Node, id: &ResidentId) -> bool {
-    node.composers.legacy_watchers.lock().expect("legacy composer watches").contains_key(id)
+    node.composers.legacy_watchers.lock().contains_key(id)
 }
 
 pub async fn snapshot(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
@@ -45,7 +45,7 @@ pub struct Lease {
 }
 
 pub(super) fn restore(node: &Node, id: &ResidentId, state: &mut Stored) {
-    let editors = node.composers.editors.lock().expect("composer editors");
+    let editors = node.composers.editors.lock();
     for entry in &mut state.queue {
         entry.editors.clear();
         if let Some(watches) = editors.get(id) {
@@ -57,7 +57,7 @@ pub(super) fn restore(node: &Node, id: &ResidentId, state: &mut Stored) {
 }
 
 pub(super) fn editing(node: &Node, id: &ResidentId, watch: &str, entry: &fastctx_types::NoticeId, editing: bool) {
-    let mut editors = node.composers.editors.lock().expect("composer editors");
+    let mut editors = node.composers.editors.lock();
     if editing {
         editors.entry(id.clone()).or_default().entry(watch.into()).or_default().insert(entry.clone());
     } else if let Some(watches) = editors.get_mut(id) {
@@ -75,9 +75,9 @@ pub(super) fn editing(node: &Node, id: &ResidentId, watch: &str, entry: &fastctx
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.node.composers.watches.lock().expect("composer watches").remove(&self.name);
+        self.node.composers.watches.lock().remove(&self.name);
         if self.legacy {
-            let mut counts = self.node.composers.legacy_watchers.lock().expect("legacy composer watches");
+            let mut counts = self.node.composers.legacy_watchers.lock();
             if let Some(count) = counts.get_mut(&self.id) {
                 *count -= 1;
                 if *count == 0 {
@@ -86,7 +86,7 @@ impl Drop for Lease {
             }
         }
         let editing = {
-            let mut editors = self.node.composers.editors.lock().expect("composer editors");
+            let mut editors = self.node.composers.editors.lock();
             match editors.get_mut(&self.id) {
                 Some(watches) => {
                     let editing = watches.remove(&self.name).is_some();

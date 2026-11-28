@@ -1,6 +1,6 @@
 //! Node-wide monotonic online time, independent of any conversation's RPC latency.
 
-use std::sync::Mutex;
+use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::policy::ONLINE_GAP_MS;
@@ -20,7 +20,7 @@ pub(super) struct Reading {
 
 impl Uptime {
     pub(super) fn read(&self) -> Reading {
-        self.0.lock().expect("goal uptime").sample(Instant::now())
+        self.0.lock().sample(Instant::now())
     }
 }
 

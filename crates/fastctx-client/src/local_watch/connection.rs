@@ -26,7 +26,7 @@ pub(super) async fn run(shared: Arc<Shared>, connection: Connection, incoming: m
             },
         }
     };
-    let mut state = shared.state.lock().expect("local watch state");
+    let mut state = shared.state.lock();
     let failure = match result {
         Ok(()) => Failure::new("the local shared watch closed"),
         Err(error) => Failure::new(format!("the local shared watch ended: {error}")),
@@ -51,7 +51,7 @@ async fn write(
             () = shared.wake.notified() => {}
         }
         let acknowledgements = {
-            let mut state = shared.state.lock().expect("local watch state");
+            let mut state = shared.state.lock();
             if state.closed {
                 return Ok(());
             }
@@ -65,7 +65,7 @@ async fn write(
 
 fn receive(shared: &Shared, received: Received) -> io::Result<()> {
     let Received { packet, memory } = received;
-    let mut state = shared.state.lock().expect("local watch state");
+    let mut state = shared.state.lock();
     let Some(slot) = state.slots.get_mut(&packet.subscription) else {
         return Ok(());
     };

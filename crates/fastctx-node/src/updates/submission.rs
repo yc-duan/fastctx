@@ -73,7 +73,7 @@ pub(super) fn allowed(update: &UpdateCall) -> Result<(), String> {
 /// answered where it stands, as it was before it could be submitted, so a
 /// node in that state can still be moved, updated and uninstalled.
 fn started(node: &Node) -> bool {
-    node.updates.held.lock().expect("never poisoned").started
+    node.updates.held.lock().started
 }
 
 pub(crate) async fn local(node: &Arc<Node>, update: UpdateCall) -> Result<State, Failure> {

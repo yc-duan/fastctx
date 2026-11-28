@@ -5,8 +5,9 @@
 //! from what its destination holds: the reader gives the file whole, and
 //! what is held is skipped.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::Written;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::link::Feed;
 use fastctx_types::MachineName;
@@ -97,7 +98,7 @@ impl Device {
                 }
                 .await;
                 if let Err(error) = sending {
-                    *feeding_error.lock().expect("never poisoned") = Some(error);
+                    *feeding_error.lock() = Some(error);
                 }
                 // The destination can reject the digest or run out of disk while
                 // the stream closes. Preserve that signed explanation.
@@ -148,7 +149,7 @@ impl Device {
                     Err(error) => Failure::unanswered(error.to_string()),
                     Ok(Ok(_)) => unreachable!(),
                 };
-                let failure = match stream_error.lock().expect("never poisoned").take() {
+                let failure = match stream_error.lock().take() {
                     Some(error) => {
                         Failure { message: format!("{}; source stream: {error}", failure.message), ..failure }
                     }

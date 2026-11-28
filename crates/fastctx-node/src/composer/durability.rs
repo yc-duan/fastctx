@@ -2,9 +2,10 @@
 //! loss can discard at most the last second of typing. The barrier starts after
 //! 500 ms; a blocked or failed barrier is reported and remains pending.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{Database, Error, Priority};
 use std::{
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -43,7 +44,7 @@ impl Durability {
         failed: impl Fn(&Error) + Send + 'static,
     ) {
         {
-            let mut pending = self.pending.lock().expect("composer disk barriers");
+            let mut pending = self.pending.lock();
             pending.first.get_or_insert_with(Instant::now);
             if pending.running {
                 return;
@@ -55,7 +56,7 @@ impl Durability {
             let mut retry = RETRY;
             loop {
                 let due = {
-                    let mut pending = state.pending.lock().expect("composer disk barriers");
+                    let mut pending = state.pending.lock();
                     let Some(first) = pending.first else {
                         pending.running = false;
                         return;
@@ -63,7 +64,7 @@ impl Durability {
                     first + AFTER
                 };
                 tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
-                let first = state.pending.lock().expect("composer disk barriers").first.take().expect("pending edit");
+                let first = state.pending.lock().first.take().expect("pending edit");
                 let barrier = database.clone();
                 let mut writing =
                     fastctx_platform::task::spawn_blocking(move || barrier.settle_now(Priority::Interactive));
@@ -82,7 +83,7 @@ impl Durability {
                 };
                 if let Some(error) = error {
                     {
-                        let mut pending = state.pending.lock().expect("composer disk barriers");
+                        let mut pending = state.pending.lock();
                         pending.first = Some(pending.first.map_or(first, |next| next.min(first)));
                     }
                     failed(&error);

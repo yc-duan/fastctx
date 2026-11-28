@@ -11,12 +11,9 @@
 
 use super::{ReleaseReason, adapters::Adapter};
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, ipc::Failure, residents::Activity, session::control::ControlState};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 const IDLE: Duration = Duration::from_secs(75 * 60);
 const SWEEP: Duration = Duration::from_secs(60);
@@ -128,7 +125,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             };
             for id in ids {
                 {
-                    let mut running = running.lock().expect("never poisoned");
+                    let mut running = running.lock();
                     if let Some(again) = running.get_mut(&id) {
                         *again = true;
                         continue;
@@ -140,7 +137,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                     if let Err(error) = consider(&node, &id).await {
                         node.log.line(format_args!("lifecycle {id}: retaining host; {error}"));
                     }
-                    if running.lock().expect("never poisoned").remove(&id).unwrap_or(false) {
+                    if running.lock().remove(&id).unwrap_or(false) {
                         node.watchers.changed.tell(&id);
                     }
                 });

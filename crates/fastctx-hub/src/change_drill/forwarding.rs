@@ -13,7 +13,7 @@ fn activate(hub: &Hub) -> anyhow::Result<Receiver> {
         store.save_moves()?;
     }
     let (out, receiver) = mpsc::unbounded_channel();
-    hub.moving.olds.lock().expect("old hubs").insert("probe-move".into(), out);
+    hub.moving.olds.lock().insert("probe-move".into(), out);
     Ok(receiver)
 }
 fn take(receiver: &mut Receiver) -> anyhow::Result<Vec<Value>> {

@@ -38,7 +38,7 @@ impl Link {
         confirmed.version = version;
         {
             let _one = self.inner.refreshing.lock().await;
-            let _publishing = self.inner.publishing_view.lock().expect("publishing view");
+            let _publishing = self.inner.publishing_view.lock();
             let mut view = (*self.view()).clone();
             let found = view.directory.accounts.iter_mut().find(|found| found.name == *account).ok_or_else(|| {
                 format!("the hub committed collaboration version {version}, but this account left the view")
@@ -47,7 +47,7 @@ impl Link {
                 std::sync::Arc::make_mut(found).collab = Some(confirmed);
                 // Put in the view held now under the view's publishing, so a
                 // change the hub told meanwhile is not lost to this copy.
-                *self.inner.view.lock().expect("never poisoned") = std::sync::Arc::new(view);
+                *self.inner.view.lock() = std::sync::Arc::new(view);
                 self.inner.keep_view();
             }
         }

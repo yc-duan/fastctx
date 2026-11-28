@@ -13,8 +13,9 @@ mod diagnostics;
 mod occupancy;
 mod queue;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use fastctx_net::ids::HubId;
@@ -119,7 +120,7 @@ enum Phase {
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    STATE.lock()
 }
 
 fn count<K: Eq + std::hash::Hash>(map: &HashMap<K, usize>, key: &K) -> usize {

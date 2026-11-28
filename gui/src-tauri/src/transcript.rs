@@ -2,7 +2,8 @@
 
 mod core;
 pub(crate) use core::*;
-use std::sync::{Arc, Mutex};
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 
 fn shared(shell: &crate::Shell, id: u64) -> Result<Arc<Mutex<Transcript>>, String> {
     shell.transcripts.get(id).ok_or_else(|| "the conversation is no longer watched".to_string())
@@ -17,9 +18,7 @@ async fn on_transcript<R: Send + 'static>(
     work: impl FnOnce(&mut Transcript) -> R + Send + 'static,
 ) -> Result<R, String> {
     let transcript = shared(shell, id)?;
-    tauri::async_runtime::spawn_blocking(move || work(&mut transcript.lock().expect("transcript")))
-        .await
-        .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || work(&mut transcript.lock())).await.map_err(|error| error.to_string())
 }
 
 /// A part of a watched conversation; none when the page asked about an

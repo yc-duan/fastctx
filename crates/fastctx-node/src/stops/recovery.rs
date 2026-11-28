@@ -10,7 +10,7 @@ pub(super) fn notification(node: &Arc<Node>, resident: &ResidentId) -> Arc<dyn F
 
 pub(super) fn schedule(runtime: &tokio::runtime::Handle, node: &Arc<Node>, resident: &ResidentId) {
     {
-        let mut recovering = node.stops.recovering.lock().expect("input stop recovery");
+        let mut recovering = node.stops.recovering.lock();
         if let Some(dirty) = recovering.get_mut(resident) {
             *dirty = true;
             return;
@@ -22,7 +22,7 @@ pub(super) fn schedule(runtime: &tokio::runtime::Handle, node: &Arc<Node>, resid
         let mut problem = None;
         loop {
             if node.residents.about(&resident).is_none() {
-                node.stops.recovering.lock().expect("input stop recovery").remove(&resident);
+                node.stops.recovering.lock().remove(&resident);
                 return;
             }
             let result = super::store::ordered(node.world.conversation(&resident), |directory, _| {
@@ -51,7 +51,7 @@ pub(super) fn schedule(runtime: &tokio::runtime::Handle, node: &Arc<Node>, resid
                     continue;
                 }
             }
-            let mut recovering = node.stops.recovering.lock().expect("input stop recovery");
+            let mut recovering = node.stops.recovering.lock();
             if recovering.get_mut(&resident).is_some_and(std::mem::take) {
                 continue;
             }

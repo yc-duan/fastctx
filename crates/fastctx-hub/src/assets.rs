@@ -42,13 +42,14 @@ pub(crate) use owners::Owner;
 pub(crate) use witness::Witness;
 
 use fastctx_content::v2::{Head, HubSigner};
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::Database;
 use fastctx_storage::rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 /// The mark a backup of the hub carries and a live hub's directory never
@@ -301,7 +302,7 @@ impl Assets {
             // (§29, 2.2).
             assets.keep_seal(&why)?;
             assets.witness.freeze();
-            *assets.sealed.lock().expect("seal") = Some(why);
+            *assets.sealed.lock() = Some(why);
             return Ok(assets);
         }
         // Found put back before a stop, it stays sealed for its recovery
@@ -316,7 +317,7 @@ impl Assets {
             .map_err(io::Error::other)?;
         if let Some(why) = kept {
             assets.witness.freeze();
-            *assets.sealed.lock().expect("seal") = Some(why);
+            *assets.sealed.lock() = Some(why);
             return Ok(assets);
         }
         // What was brought and kept, the seal it showed not yet written as
@@ -324,7 +325,7 @@ impl Assets {
         if let Some(why) = brought::put_back(&assets)? {
             assets.keep_seal(&why)?;
             assets.witness.freeze();
-            *assets.sealed.lock().expect("seal") = Some(why);
+            *assets.sealed.lock() = Some(why);
             return Ok(assets);
         }
         assets.catch_up()?;
@@ -336,7 +337,7 @@ impl Assets {
                 Ok(rows.collect::<std::result::Result<_, _>>()?)
             })
             .map_err(io::Error::other)?;
-        let mut changed = assets.changed.lock().expect("changed scopes");
+        let mut changed = assets.changed.lock();
         for (owner, scope) in all {
             if let Some(owner) = Owner::from_key(&owner) {
                 changed.entry(owner).or_default().insert(scope);
@@ -774,7 +775,7 @@ impl Assets {
                 Ok(rows.collect::<std::result::Result<_, _>>()?)
             })
             .map_err(io::Error::other)?;
-        self.changed.lock().expect("changed scopes").entry(owner).or_default().extend(scopes);
+        self.changed.lock().entry(owner).or_default().extend(scopes);
         Ok(coming.libraries.len())
     }
 
@@ -1174,7 +1175,7 @@ impl Assets {
     pub(crate) fn seal(&self, why: &str) {
         // The witness is frozen under the seal: a grant that holds it while
         // it commits is witnessed before anything seals.
-        let mut sealed = self.sealed.lock().expect("seal");
+        let mut sealed = self.sealed.lock();
         self.sealing.store(true, std::sync::atomic::Ordering::SeqCst);
         // Sealed for its recovery from now on, kept so across a restart
         // (AK01): a seal for a recovery already there stays as it is.
@@ -1239,7 +1240,7 @@ impl Assets {
     /// Whether `stream` of `scope`, which a machine keeps, is said to stand
     /// further on than it was last said to: kept as where it stands now.
     pub(crate) fn stirred(&self, scope: &str, stream: &str, next: u64) -> bool {
-        let mut stirred = self.stirred.lock().expect("stirred");
+        let mut stirred = self.stirred.lock();
         let known = stirred.entry((scope.to_string(), stream.to_string())).or_insert(0);
         let further = next > *known;
         if further {
@@ -1265,12 +1266,12 @@ impl Assets {
     /// The seal, held: nothing seals the hub while a grant that checked it
     /// commits (design §17).
     pub(crate) fn seal_held(&self) -> std::sync::MutexGuard<'_, Option<String>> {
-        self.sealed.lock().expect("seal")
+        self.sealed.lock()
     }
 
     /// Why every asset is sealed, if it is.
     pub(crate) fn sealed(&self) -> Option<String> {
-        self.sealed.lock().expect("seal").clone()
+        self.sealed.lock().clone()
     }
 
     /// The least number the hub's sources hand out now (§29, 2.2).
@@ -1301,7 +1302,7 @@ impl Assets {
     /// no asset is given or taken until the super administrator opens them
     /// (`Change::OpenAssets`, with `openable`). A seal already there stays.
     pub(crate) fn seal_at_start(&self) {
-        let mut sealed = self.sealed.lock().expect("seal");
+        let mut sealed = self.sealed.lock();
         if sealed.is_none() {
             *sealed = Some(SEALED_AT_START.to_string());
         }
@@ -1331,24 +1332,24 @@ impl Assets {
 
     /// `scope` of `owner`'s library changed: the next checkpoint takes it.
     pub(crate) fn changed(&self, owner: Owner, scope: &str) {
-        self.changed.lock().expect("changed scopes").entry(owner).or_default().insert(scope.to_string());
+        self.changed.lock().entry(owner).or_default().insert(scope.to_string());
     }
 
     /// `machine` reads `scope`: it is told when a stream of it moves.
     pub(crate) fn holds(&self, scope: &str, machine: &fastctx_types::MachineName) {
-        self.holders.lock().expect("holders").entry(scope.to_string()).or_default().insert(machine.clone());
+        self.holders.lock().entry(scope.to_string()).or_default().insert(machine.clone());
     }
 
     /// `machine` was given a receipt of `scope`: it is told when a
     /// checkpoint covers it.
     pub(crate) fn receipted(&self, scope: &str, machine: &fastctx_types::MachineName) {
-        self.receipted.lock().expect("receipted").entry(scope.to_string()).or_default().insert(machine.clone());
+        self.receipted.lock().entry(scope.to_string()).or_default().insert(machine.clone());
     }
 
     /// `machine` asked what changed in the library `owner`: it is told when
     /// a stream of it moves.
     pub(crate) fn follows(&self, owner: &Owner, machine: &fastctx_types::MachineName) {
-        self.followers.lock().expect("followers").entry(owner.key()).or_default().insert(machine.clone());
+        self.followers.lock().entry(owner.key()).or_default().insert(machine.clone());
     }
 
     /// Whether `owner` has a library on this hub's disk.
@@ -1378,13 +1379,12 @@ impl Assets {
         by: Option<&fastctx_types::MachineName>,
     ) {
         self.standing.moved(&owner.key());
-        let mut told: BTreeSet<_> =
-            self.holders.lock().expect("holders").get(scope).into_iter().flatten().cloned().collect();
-        told.extend(self.followers.lock().expect("followers").get(&owner.key()).into_iter().flatten().cloned());
+        let mut told: BTreeSet<_> = self.holders.lock().get(scope).into_iter().flatten().cloned().collect();
+        told.extend(self.followers.lock().get(&owner.key()).into_iter().flatten().cloned());
         if let Some(by) = by {
             told.remove(by);
         }
-        let mut moves = self.moves.lock().expect("moves");
+        let mut moves = self.moves.lock();
         for machine in told {
             let furthest = moves.entry((machine, scope.to_string(), stream.to_string())).or_insert(next);
             *furthest = (*furthest).max(next);
@@ -1395,8 +1395,8 @@ impl Assets {
     /// in `directory` as it stands (design §6.4): one that no longer does
     /// is told nothing more of the scope until it reads it again.
     pub(crate) fn drain_pushes(&self) -> Vec<(fastctx_types::MachineName, fastctx_types::assets::Push)> {
-        let moves = std::mem::take(&mut *self.moves.lock().expect("moves"));
-        let mut pushes = std::mem::take(&mut *self.pushes.lock().expect("pushes"));
+        let moves = std::mem::take(&mut *self.moves.lock());
+        let mut pushes = std::mem::take(&mut *self.pushes.lock());
         pushes.extend(moves.into_iter().map(|((machine, scope, stream), next)| {
             (machine, fastctx_types::assets::Push::Moved { scope, stream, next })
         }));
@@ -1431,14 +1431,9 @@ impl Assets {
                 if !reads {
                     // Told instead that it reads the scope no more, once —
                     // one that only follows its library never read it.
-                    let held = self
-                        .holders
-                        .lock()
-                        .expect("holders")
-                        .get(&key)
-                        .is_some_and(|machines| machines.contains(machine));
+                    let held = self.holders.lock().get(&key).is_some_and(|machines| machines.contains(machine));
                     self.gone(&key, machine);
-                    if let Some(machines) = self.receipted.lock().expect("receipted").get_mut(&key) {
+                    if let Some(machines) = self.receipted.lock().get_mut(&key) {
                         machines.remove(machine);
                     }
                     if first && held {
@@ -1455,7 +1450,7 @@ impl Assets {
     /// `machine` is gone: it is told nothing of `scope` until it reads it
     /// again.
     pub(crate) fn gone(&self, scope: &str, machine: &fastctx_types::MachineName) {
-        if let Some(machines) = self.holders.lock().expect("holders").get_mut(scope) {
+        if let Some(machines) = self.holders.lock().get_mut(scope) {
             machines.remove(machine);
         }
     }
@@ -1470,8 +1465,8 @@ impl Assets {
             return Ok(None);
         }
         let batch = {
-            let mut changed = self.changed.lock().expect("changed scopes");
-            let mut turn = self.turn.lock().expect("checkpoint turn");
+            let mut changed = self.changed.lock();
+            let mut turn = self.turn.lock();
             // The owners after the one the last round stopped at first.
             let order: Vec<Owner> = match turn.as_ref() {
                 Some(last) => changed
@@ -1483,7 +1478,7 @@ impl Assets {
             };
             let mut batch: BTreeMap<Owner, BTreeSet<String>> = BTreeMap::new();
             let mut taken = 0;
-            let mut scope_turns = self.scope_turns.lock().expect("scope turns");
+            let mut scope_turns = self.scope_turns.lock();
             for owner in order {
                 if taken >= CHECKPOINT_AT_ONCE {
                     break;
@@ -1514,14 +1509,14 @@ impl Assets {
             batch
         };
         let done = {
-            let _one = self.checkpointing.lock().expect("checkpointing");
+            let _one = self.checkpointing.lock();
             // A witness write that failed after its commit is made good
             // first, under the lock: no checkpoint is taken as kept while the
             // witness holds less (AM02).
             self.catch_up().and_then(|()| if batch.is_empty() { Ok(None) } else { self.checkpoint_of(&batch) })
         };
         if done.is_err() {
-            let mut again = self.changed.lock().expect("changed scopes");
+            let mut again = self.changed.lock();
             for (owner, scopes) in batch {
                 again.entry(owner).or_default().extend(scopes);
             }
@@ -1539,7 +1534,7 @@ impl Assets {
             return Ok(());
         }
         let batch = BTreeMap::from([(owner.clone(), BTreeSet::from([scope.to_string()]))]);
-        let _one = self.checkpointing.lock().expect("checkpointing");
+        let _one = self.checkpointing.lock();
         // Made good under the lock: a checkpoint another round wrote while
         // this waited, its witness write failed, is in the witness before
         // this one is found to need none (AM02).
@@ -1554,12 +1549,7 @@ impl Assets {
             // One whose library is still coming from where the hub was is
             // looked at once it came, and failed no round meanwhile.
             if self.owners.is_coming(owner) {
-                self.changed
-                    .lock()
-                    .expect("changed scopes")
-                    .entry(owner.clone())
-                    .or_default()
-                    .extend(scopes.iter().cloned());
+                self.changed.lock().entry(owner.clone()).or_default().extend(scopes.iter().cloned());
                 continue;
             }
             let heads = (|| {
@@ -1583,12 +1573,7 @@ impl Assets {
                 // An owner that fails holds up none of the others: it goes
                 // to the next round alone.
                 Err(error) => {
-                    self.changed
-                        .lock()
-                        .expect("changed scopes")
-                        .entry(owner.clone())
-                        .or_default()
-                        .extend(scopes.iter().cloned());
+                    self.changed.lock().entry(owner.clone()).or_default().extend(scopes.iter().cloned());
                     failed.get_or_insert(error);
                 }
             }
@@ -1643,8 +1628,8 @@ impl Assets {
             return Err(io::Error::other("the witness was frozen as the checkpoint was written"));
         }
         // Who was given a receipt of a scope it covers hears so.
-        let mut receipted = self.receipted.lock().expect("receipted");
-        let mut pushes = self.pushes.lock().expect("pushes");
+        let mut receipted = self.receipted.lock();
+        let mut pushes = self.pushes.lock();
         let signer = self.signer();
         for (_, heads) in &owners {
             for covered in heads {
@@ -1719,7 +1704,7 @@ pub(crate) async fn checkpoints(hub: Weak<crate::Hub>) {
         rounds = rounds.wrapping_add(1);
         // And what they hold of each scope described since, into it.
         if let Some(running) = hub.upgrade() {
-            let described = std::mem::take(&mut *running.assets.described.lock().expect("described scopes"));
+            let described = std::mem::take(&mut *running.assets.described.lock());
             if ledger_views::take_directory_moved() {
                 ledger_views::look(&running);
             }
@@ -1829,5 +1814,5 @@ fn tell_described(hub: &Arc<crate::Hub>, described: &[String]) {
             }
         }
     }
-    hub.assets.pushes.lock().expect("pushes").extend(told);
+    hub.assets.pushes.lock().extend(told);
 }

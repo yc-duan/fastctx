@@ -19,7 +19,6 @@ pub(super) async fn head(
                 .account_records
                 .owners
                 .lock()
-                .expect("never poisoned")
                 .readable(&store.book.directory, actor)
                 .into_iter()
                 .filter(|conversation| conversation.address.resident == *resident);

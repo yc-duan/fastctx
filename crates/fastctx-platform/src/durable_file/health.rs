@@ -67,12 +67,12 @@ fn directory_publication_confirmation_lifecycle() {
         })
         .unwrap();
     assert_eq!(confirmations.load(Ordering::SeqCst), 2, "a fresh process must reconfirm an existing directory");
-    assert!(cache.state.lock().unwrap().inflight.is_empty());
+    assert!(cache.state.lock().inflight.is_empty());
     let refused = root.join("refused");
     fs::write(&refused, b"not a directory").unwrap();
     for _ in 0..32 {
         assert!(cache.prepare(&refused, &|_| {}).is_err());
-        let mut state = cache.state.lock().unwrap();
+        let mut state = cache.state.lock();
         assert!(state.inflight.is_empty());
         assert!(!state.confirmed.contains(&refused));
     }
@@ -87,18 +87,18 @@ fn directory_publication_confirmation_lifecycle() {
         }))
         .is_err()
     );
-    assert!(cache.state.lock().unwrap().inflight.is_empty());
+    assert!(cache.state.lock().inflight.is_empty());
     cache.prepare(&interrupted, &|_| {}).unwrap();
 
     let limited = Cache { limit: 8192, ..Cache::default() };
     for scope in 0..32 {
         let bucket = root.join(format!("scope-{scope}")).join("ab").join("cd");
         limited.prepare(&bucket, &|_| {}).unwrap();
-        let state = limited.state.lock().unwrap();
+        let state = limited.state.lock();
         assert!(state.inflight.is_empty());
         assert!(state.confirmed.bytes <= limited.limit);
     }
-    assert!(limited.state.lock().unwrap().confirmed.evictions > 0);
+    assert!(limited.state.lock().confirmed.evictions > 0);
     let evicted = root.join("scope-0").join("ab").join("cd");
     let refreshed = AtomicUsize::new(0);
     limited

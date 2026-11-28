@@ -6,7 +6,7 @@ use fastctx_types::ResidentId;
 use std::sync::Arc;
 
 fn unobserve(node: &Node, process: &fastctx_types::ProcessIdentity) {
-    let mut state = node.claude.state.lock().expect("never poisoned");
+    let mut state = node.claude.state.lock();
     state.observed.remove(process);
     if state.observed.is_empty() {
         state.observed = Default::default();
@@ -33,7 +33,7 @@ pub(super) async fn wait(node: &Node, process: &fastctx_types::ProcessIdentity) 
 
 pub(super) fn observe(node: &Arc<Node>, process: Option<fastctx_types::ProcessIdentity>) {
     let Some(process) = process else { return };
-    if !node.claude.state.lock().expect("never poisoned").observed.insert(process.clone()) {
+    if !node.claude.state.lock().observed.insert(process.clone()) {
         return;
     }
     let node = node.clone();
@@ -48,7 +48,6 @@ pub(super) fn observe(node: &Arc<Node>, process: Option<fastctx_types::ProcessId
                 .claude
                 .state
                 .lock()
-                .expect("never poisoned")
                 .sessions
                 .values()
                 .any(|session| session.registration.process.as_ref() == Some(&process))
@@ -62,7 +61,7 @@ pub(super) fn observe(node: &Arc<Node>, process: Option<fastctx_types::ProcessId
             }
         }
         let sessions: Vec<(String, ResidentId)> = {
-            let state = node.claude.state.lock().expect("never poisoned");
+            let state = node.claude.state.lock();
             state
                 .sessions
                 .iter()

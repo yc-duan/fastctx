@@ -1,7 +1,8 @@
 //! One agent session: who it is in the World, and its calls to the node.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use fastctx_client::{CallError, Client};
 use fastctx_hands::run::Content;
@@ -687,7 +688,7 @@ impl Session {
             let mut client = self.client(meta).await?;
             return match client.call(Call::Arrive { host, hints }).await {
                 Ok(Reply::Arrived(whereabouts)) => {
-                    self.were.lock().expect("never poisoned").insert(None, whereabouts.resident.clone());
+                    self.were.lock().insert(None, whereabouts.resident.clone());
                     Ok(whereabouts)
                 }
                 Ok(other) => Err(format!("the node answered something else: {other:?}")),
@@ -721,7 +722,7 @@ impl Session {
                 Ok(other) => return Err(format!("the node answered something else: {other:?}")),
             }
         }
-        let was = self.were.lock().expect("never poisoned").get(&thread).cloned();
+        let was = self.were.lock().get(&thread).cloned();
         let resident = self
             .resident
             .as_deref()
@@ -742,7 +743,7 @@ impl Session {
         let mut client = self.client_for(host.clone()).await?;
         match client.call(Call::Arrive { host, hints }).await {
             Ok(Reply::Arrived(whereabouts)) => {
-                self.were.lock().expect("never poisoned").insert(thread.clone(), whereabouts.resident.clone());
+                self.were.lock().insert(thread.clone(), whereabouts.resident.clone());
                 // The connection the resident arrived on stays open for as
                 // long as the session lives; if the node closes it, as when
                 // it restarts, the next call arrives again.
@@ -854,7 +855,7 @@ impl Session {
             return Some(conversation.clone());
         }
         let thread = meta.and_then(|meta| meta.get("threadId")).and_then(Value::as_str).map(str::to_string);
-        self.were.lock().expect("never poisoned").get(&thread).cloned()
+        self.were.lock().get(&thread).cloned()
     }
 
     /// Tells the host each time the tools this session lists may have
@@ -865,7 +866,7 @@ impl Session {
         let resident = self.known_resident(meta);
         let Ok(host) = self.host(meta) else { return };
         {
-            let mut watching = self.watching.lock().expect("never poisoned");
+            let mut watching = self.watching.lock();
             if watching.as_ref().is_some_and(|(watched, task)| *watched == resident && !task.is_finished()) {
                 return;
             }
@@ -927,7 +928,7 @@ impl Session {
     }
 
     pub fn stop_watching(&self) {
-        if let Some((_, task)) = self.watching.lock().expect("never poisoned").take() {
+        if let Some((_, task)) = self.watching.lock().take() {
             task.abort();
         }
     }
@@ -951,7 +952,7 @@ impl Session {
     async fn connect_holding(&self, host: Host) -> Result<Client, fastctx_client::ConnectError> {
         let client = Client::connect_or_start(&self.world, Peer::Session { host }).await?;
         if let Some(lifetime) = &client.node_lifetime {
-            let mut reported = self.lifetime_reported.lock().expect("never poisoned");
+            let mut reported = self.lifetime_reported.lock();
             if reported.as_ref() != Some(&lifetime.process) {
                 if let Some(warning) = lifetime.warning() {
                     eprintln!("fastctx: {warning}");

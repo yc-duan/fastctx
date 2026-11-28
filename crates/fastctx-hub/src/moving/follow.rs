@@ -96,7 +96,7 @@ pub(crate) fn settle(hub: &Hub) {
 }
 
 fn tell(hub: &Hub, id: &str, frame: ToOld) {
-    let out = hub.moving.olds.lock().expect("never poisoned").get(id).cloned();
+    let out = hub.moving.olds.lock().get(id).cloned();
     if let Some(out) = out {
         let _ = out.send(frame);
     }
@@ -208,7 +208,7 @@ pub(crate) async fn old_connected(
         Some(OldPlace::Forwarding | OldPlace::Deleted { .. }) | None => {}
     }
     let mine = out.downgrade();
-    hub.moving.olds.lock().expect("never poisoned").insert(id.clone(), out);
+    hub.moving.olds.lock().insert(id.clone(), out);
     hub.changed_async().await;
     let (mut sink, mut stream) = socket.split();
     let mut heard = Instant::now();
@@ -237,7 +237,7 @@ pub(crate) async fn old_connected(
         }
     };
     {
-        let mut olds = hub.moving.olds.lock().expect("never poisoned");
+        let mut olds = hub.moving.olds.lock();
         if olds.get(&id).is_some_and(|current| mine.upgrade().is_some_and(|mine| mine.same_channel(current))) {
             olds.remove(&id);
         }

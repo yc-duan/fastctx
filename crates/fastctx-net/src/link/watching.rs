@@ -6,6 +6,7 @@ mod receiving;
 
 use super::{Inner, Link};
 use crate::{watch_mux, watch_queue};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     AccountName, MachineName,
     ipc::Failure,
@@ -13,7 +14,7 @@ use fastctx_types::{
     watching::{Command, Subscription},
 };
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 type Key = (AccountName, crate::sign::PublicKey);
@@ -78,7 +79,7 @@ impl Input {
     /// packet, rather than this enqueue, acknowledges its accepted effect; it is not a disk-sync barrier.
     pub fn send(&self, input: fastctx_types::composer::sync::Input) -> Result<(), Failure> {
         {
-            let state = self.pool.state.lock().expect("never poisoned");
+            let state = self.pool.state.lock();
             if state.mode != Mode::Multiplexed || !state.slots.contains_key(&self.id) {
                 return Err(Failure::not_run("the shared document connection is unavailable"));
             }
@@ -127,7 +128,7 @@ impl Link {
         loop {
             let mut start = None;
             let (watching, opened) = {
-                let mut pools = self.inner.watching.lock().expect("never poisoned");
+                let mut pools = self.inner.watching.lock();
                 if let Some(pool) = pools.get(&key).cloned().filter(|_| !separate) {
                     drop(pools);
                     match pool.register(request.clone()) {
@@ -200,7 +201,7 @@ impl Pool {
         ))
     }
     fn mode(&self) -> Mode {
-        self.state.lock().expect("never poisoned").mode
+        self.state.lock().mode
     }
 
     fn register(
@@ -212,7 +213,7 @@ impl Pool {
             crate::reassembly::Reservation::new(size.saturating_mul(2).saturating_add(1024))
                 .map_err(|e| Opening::Failed(Failure::not_run(e)))?,
         );
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.mode == Mode::Legacy {
             return Err(Opening::Separate);
         }
@@ -280,11 +281,10 @@ impl Pool {
 
     fn command(&self, command: Command) -> Result<(), Failure> {
         if let Command::Consumed { id, number } = command {
-            let state = self.state.lock().expect("never poisoned");
+            let state = self.state.lock();
             if state.slots.contains_key(&id) {
                 self.acknowledgements
                     .lock()
-                    .expect("never poisoned")
                     .entry(id)
                     .and_modify(|previous| *previous = (*previous).max(number))
                     .or_insert(number);
@@ -305,7 +305,7 @@ impl Pool {
 
     fn remove(&self, id: u64) {
         let (mode, empty, removed) = {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             let removed = state.slots.remove(&id).is_some();
             let mode = state.mode;
             let empty = state.slots.is_empty();
@@ -314,7 +314,7 @@ impl Pool {
             }
             (mode, empty, removed)
         };
-        self.acknowledgements.lock().expect("never poisoned").remove(&id);
+        self.acknowledgements.lock().remove(&id);
         if empty {
             self.finish(None);
         } else if removed && mode == Mode::Multiplexed {
@@ -324,7 +324,7 @@ impl Pool {
 
     fn finish(&self, failure: Option<Failure>) {
         let (mode, slots) = {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             let mode = state.mode;
             state.mode = Mode::Closed;
             (mode, std::mem::take(&mut state.slots))
@@ -351,11 +351,11 @@ impl Pool {
                 let _ = slot.pieces.send(Err(failure.clone()));
             }
         }
-        self.acknowledgements.lock().expect("never poisoned").clear();
+        self.acknowledgements.lock().clear();
         if self.registered
             && let Some(owner) = self.owner.upgrade()
         {
-            let mut pools = owner.watching.lock().expect("never poisoned");
+            let mut pools = owner.watching.lock();
             if pools.get(&self.key).is_some_and(|pool| std::ptr::eq(Arc::as_ptr(pool), self)) {
                 pools.remove(&self.key);
             }

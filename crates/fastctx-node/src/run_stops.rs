@@ -178,7 +178,7 @@ pub(crate) fn resume(node: &Arc<Node>) {
 }
 
 fn start(node: &Arc<Node>, path: PathBuf, recovered: bool) {
-    if !node.on_delivering.lock().expect("never poisoned").insert(path.clone()) {
+    if !node.on_delivering.lock().insert(path.clone()) {
         return;
     }
     let node = node.clone();
@@ -207,7 +207,7 @@ fn start(node: &Arc<Node>, path: PathBuf, recovered: bool) {
                 _ = ways.changed() => {},
             }
         }
-        node.on_delivering.lock().expect("never poisoned").remove(&path);
+        node.on_delivering.lock().remove(&path);
     });
 }
 

@@ -80,7 +80,7 @@ pub(crate) struct Keep {
 }
 
 /// A reading kept on disk, shared by the steps that read into it.
-type Shared = Arc<std::sync::Mutex<kept::Reading>>;
+type Shared = Arc<fastctx_platform::sync::Mutex<kept::Reading>>;
 
 /// The record ids of a followed record's rows before its seam, as 8-byte
 /// digests in order: a row of one of them again past the seam reads the
@@ -261,7 +261,7 @@ pub(crate) fn turns(recorded: &[SessionEvent]) -> Vec<(Timestamp, Option<Timesta
 pub(crate) async fn window(
     node: &Arc<Node>,
     resident: &ResidentId,
-    world: &Arc<std::sync::Mutex<crate::timeline::world::World>>,
+    world: &Arc<fastctx_platform::sync::Mutex<crate::timeline::world::World>>,
     from: Option<(String, Seam, Vec<Stamp>)>,
     prefix: Arc<PrefixIds>,
     keep: Option<Keep>,
@@ -301,7 +301,7 @@ pub(crate) async fn window(
                     return Ok(None);
                 }
                 // As below (DD05).
-                seam.latest = held.lock().expect("never poisoned").latest();
+                seam.latest = held.lock().latest();
             }
             Some(_) => {}
             None if several => {
@@ -320,7 +320,7 @@ pub(crate) async fn window(
     }
     // A seam goes only where every turn the World saw begin before it ended
     // by then: before it, each event's turn is settled (`place`).
-    let turns = Arc::new(Accepting::of(&world.lock().unwrap_or_else(std::sync::PoisonError::into_inner).turn_spans()));
+    let turns = Arc::new(Accepting::of(&world.lock().turn_spans()));
     let asked: Vec<String> = kept.iter().cloned().collect();
     let mut unsteady = 0;
     let (tail, mut prefix_ids, passed, read_kept) = loop {
@@ -355,7 +355,7 @@ pub(crate) async fn window(
                     // by their digests, not held; what the rows before the
                     // place read through leave, held by its digests.
                     let mut passed = Vec::new();
-                    let read = held.lock().expect("never poisoned").tail(
+                    let read = held.lock().tail(
                         &path,
                         &from,
                         &accept,
@@ -460,10 +460,7 @@ pub(crate) async fn window(
         // merges a window held in memory.
         let (directory, session, world) = (node.world.conversation(resident), id.clone(), world.clone());
         let held = fastctx_platform::task::blocking(move || {
-            let mut reading = Arc::try_unwrap(held)
-                .map_err(|_| "the reading is held still".to_string())?
-                .into_inner()
-                .expect("never poisoned");
+            let mut reading = Arc::try_unwrap(held).map_err(|_| "the reading is held still".to_string())?.into_inner();
             // As above (EE04), the earlier sessions' ids as they stood
             // before the last's join them, kept with those the seam moved
             // past (`Placed`'s store: `Spill::moved_bytes`).
@@ -474,7 +471,7 @@ pub(crate) async fn window(
             // Merged with what the World recorded from where the window
             // begins (all of it, read whole), its names and keys kept beside
             // it; placed in all the turns it records.
-            let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut world = world.lock();
             world.view((!whole).then_some(since))?;
             let (names, sent) = world.name()?;
             let failed = std::cell::RefCell::new(None);
@@ -532,7 +529,7 @@ pub(crate) async fn window(
     let recorded = {
         let world = world.clone();
         fastctx_platform::task::blocking(move || {
-            let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut world = world.lock();
             world.view(None)?;
             world.events()
         })
@@ -748,7 +745,7 @@ async fn begin(
     let Some(Keep { spill, library, .. }) = keep.take() else { return Ok(None) };
     let reading = fastctx_platform::task::blocking(move || kept::Reading::new(spill)).await?;
     *early = Early::new(library, resident);
-    Ok(Some(Arc::new(std::sync::Mutex::new(reading))))
+    Ok(Some(Arc::new(fastctx_platform::sync::Mutex::new(reading))))
 }
 
 /// `sessions` read whole into `reading` and accepted there, as `earlier`
@@ -771,8 +768,7 @@ async fn earlier_kept(
             return Ok(false);
         }
         let holding = reading.clone();
-        fastctx_platform::task::blocking(move || holding.lock().expect("never poisoned").accept(&id, began, &read))
-            .await?;
+        fastctx_platform::task::blocking(move || holding.lock().accept(&id, began, &read)).await?;
     }
     Ok(true)
 }

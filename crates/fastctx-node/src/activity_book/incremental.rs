@@ -5,6 +5,7 @@
 //! it stops, with the job's record as it stands then.
 
 use super::*;
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
     Priority,
     rusqlite::{Connection, OptionalExtension},
@@ -13,7 +14,7 @@ use fastctx_types::run_facts::RunStep;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, MutexGuard};
 use std::{io, path::Path};
 
 /// The journals being read now, by path, each marked when its job was asked
@@ -21,7 +22,7 @@ use std::{io, path::Path};
 static READING: LazyLock<Mutex<HashMap<PathBuf, bool>>> = LazyLock::new(Default::default);
 
 fn reading() -> MutexGuard<'static, HashMap<PathBuf, bool>> {
-    READING.lock().unwrap_or_else(PoisonError::into_inner)
+    READING.lock()
 }
 
 /// A journal's reader: a reader that unwinds lets go of the journal, so the

@@ -7,12 +7,12 @@
 use fastctx_net::ids::HubId;
 use fastctx_net::sign::{Domain, PublicKey, heard_word};
 use fastctx_platform::Permissions;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::assets::{Bytes, Rotation, Seen};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Pinned {
@@ -87,17 +87,17 @@ impl Pins {
     }
 
     pub(super) fn pinned(&self, hub: &HubId) -> Option<Bytes> {
-        self.hubs.lock().expect("hubs").get(hub.as_str()).map(|pinned| pinned.key.clone())
+        self.hubs.lock().get(hub.as_str()).map(|pinned| pinned.key.clone())
     }
 
     pub(super) fn lineage(&self, hub: &HubId) -> Vec<Rotation> {
-        let hubs = self.hubs.lock().expect("hubs");
+        let hubs = self.hubs.lock();
         let Some(pinned) = hubs.get(hub.as_str()) else { return Vec::new() };
         pinned.lineage[pinned.lineage.len().saturating_sub(LINEAGE_SENT)..].to_vec()
     }
 
     pub(super) fn seen(&self, hub: &HubId) -> Option<Seen> {
-        self.hubs.lock().expect("hubs").get(hub.as_str()).and_then(|pinned| pinned.seen.clone())
+        self.hubs.lock().get(hub.as_str()).and_then(|pinned| pinned.seen.clone())
     }
 
     /// The hub's service key as pinned: `offered` the first time, or the key
@@ -110,7 +110,7 @@ impl Pins {
         rotations: &[Rotation],
     ) -> Result<PublicKey, String> {
         let offered_key: [u8; 32] = offered.array().ok_or("a service key is 32 bytes")?;
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         let pinned = hubs.get(hub.as_str()).and_then(|pinned| pinned.key.array());
         let error = |error: io::Error| error.to_string();
         let Some(mut at) = pinned else {
@@ -158,7 +158,7 @@ impl Pins {
 
     /// The hub set aside the history this device saw as it recovered.
     pub(super) fn forget_seen(&self, hub: &HubId) -> io::Result<()> {
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         self.change(&mut hubs, |hubs| {
             if let Some(pinned) = hubs.get_mut(hub.as_str()) {
                 pinned.seen = None;
@@ -171,7 +171,7 @@ impl Pins {
     /// kept on the disk counts for nothing.
     pub(super) fn heard(&self, hub: &HubId, key: &PublicKey, statement: &[u8], word: &[u8]) -> bool {
         let Some((seq, head)) = heard_word(key, statement, word) else { return false };
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         let latest = hubs.get(hub.as_str()).map(|pinned| pinned.seen.as_ref().map(|seen| seen.seq));
         match latest {
             None => false,

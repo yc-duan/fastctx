@@ -9,10 +9,11 @@
 //! the violation. A development build stops at the first violation when
 //! `FASTCTX_STRICT_ROLES=1`, as the drills run it.
 
+use crate::sync::Mutex;
 use std::collections::BTreeMap;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use fastctx_types::readings::Violation;
@@ -73,7 +74,7 @@ fn traced() -> bool {
 /// Counts a violation; whether it is the first at its place.
 fn note(kind: Kind, place: String, doing: String, took: Duration) -> bool {
     TOTAL.fetch_add(1, Ordering::Relaxed);
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut seen = SEEN.lock();
     let full = seen.len() >= PLACES;
     let now = jiff::Timestamp::now();
     match seen.get_mut(&(kind, place.clone())) {
@@ -162,7 +163,7 @@ pub fn total() -> u64 {
 
 /// Each kind at each place, the most frequent first.
 pub fn snapshot() -> Vec<Violation> {
-    let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let seen = SEEN.lock();
     let mut violations: Vec<Violation> = seen
         .iter()
         .map(|((kind, place), seen)| Violation {

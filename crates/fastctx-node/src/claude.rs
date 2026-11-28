@@ -72,10 +72,11 @@ pub(crate) use wake_once::in_flight as wake_in_flight;
 pub(crate) use wake_once::register;
 pub(crate) use wake_words::wake;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_hands::told;
 use fastctx_hosts::claude::{self, background, exchange};
@@ -185,12 +186,12 @@ impl Claude {
 
     /// The user's words `text` go to `resident`'s session as the user's.
     fn handing(&self, resident: &ResidentId, text: &str) {
-        self.handed.lock().expect("never poisoned").entry(resident.clone()).or_default().push(text.to_string());
+        self.handed.lock().entry(resident.clone()).or_default().push(text.to_string());
     }
 
     /// Takes back words `handing` told of that were not handed after all.
     fn unhanding(&self, resident: &ResidentId, text: &str) {
-        let mut handed = self.handed.lock().expect("never poisoned");
+        let mut handed = self.handed.lock();
         if let Some(texts) = handed.get_mut(resident) {
             if let Some(at) = texts.iter().rposition(|handed| handed == text) {
                 texts.remove(at);
@@ -209,7 +210,7 @@ impl Claude {
     /// between handing them and the report.
     pub(crate) fn said_by_world(&self, directory: &ConversationDir, resident: &ResidentId, text: &str) -> bool {
         {
-            let mut handed = self.handed.lock().expect("never poisoned");
+            let mut handed = self.handed.lock();
             if let Some(words) = handed.get_mut(resident)
                 && let Some(at) = words.iter().position(|words| words == text)
             {
@@ -339,7 +340,7 @@ pub fn start(node: &Arc<Node>) -> std::io::Result<()> {
 /// The sessions registered without a host process to watch, whose end is
 /// noticed only by looking.
 fn unwatched(node: &Node) -> Vec<String> {
-    let state = node.claude.state.lock().expect("never poisoned");
+    let state = node.claude.state.lock();
     state
         .sessions
         .iter()
@@ -373,7 +374,7 @@ fn own_write(within: Option<&std::ffi::OsStr>, removed: bool) -> bool {
 /// and a look that left something over is tried again later on its own.
 fn look_soon(node: &Arc<Node>, directory: PathBuf) {
     {
-        let mut looking = node.claude.looking.lock().expect("never poisoned");
+        let mut looking = node.claude.looking.lock();
         if let Some(again) = looking.get_mut(&directory) {
             *again = true;
             return;
@@ -389,7 +390,7 @@ fn look_soon(node: &Arc<Node>, directory: PathBuf) {
                 look_alone(&node, directory.clone()).await
             };
             {
-                let mut looking = node.claude.looking.lock().expect("never poisoned");
+                let mut looking = node.claude.looking.lock();
                 match looking.get_mut(&directory) {
                     Some(again) if *again && settled => {
                         *again = false;
@@ -671,7 +672,7 @@ async fn apply(
                         exchange::acknowledge_handover(directory, &ids, "")?;
                     }
                     exchange::Reported::Stored { uuid } => {
-                        node.claude.state.lock().expect("never poisoned").stored.insert(session.to_string(), uuid);
+                        node.claude.state.lock().stored.insert(session.to_string(), uuid);
                     }
                     exchange::Reported::Thought { uuid, turn, item } => match exchange::transcript(directory)? {
                         Some(path) => {
@@ -689,7 +690,6 @@ async fn apply(
                             .claude
                             .state
                             .lock()
-                            .expect("never poisoned")
                             .sessions
                             .get(session)
                             .is_some_and(|entry| instance.is_none() || entry.registration.instance == instance);
@@ -764,9 +764,8 @@ pub(crate) async fn receive(
     reports: Vec<(String, serde_json::Value)>,
 ) -> std::io::Result<Vec<String>> {
     let directory = exchange::sessions(node.world.path()).join(session);
-    let whose = |node: &Arc<Node>| {
-        node.claude.state.lock().expect("never poisoned").sessions.get(session).and_then(|entry| entry.resident.clone())
-    };
+    let whose =
+        |node: &Arc<Node>| node.claude.state.lock().sessions.get(session).and_then(|entry| entry.resident.clone());
     // A session's first reports can come before the node has read its
     // registration: a look reads it.
     let resident = match whose(node) {
@@ -876,17 +875,10 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
     }
     // What it reports stays where it is until it is someone's: a node that
     // stops before it knows whose loses none of it.
-    let resident = node
-        .claude
-        .state
-        .lock()
-        .expect("never poisoned")
-        .sessions
-        .get(&session)
-        .and_then(|entry| entry.resident.clone());
+    let resident = node.claude.state.lock().sessions.get(&session).and_then(|entry| entry.resident.clone());
     let Some(resident) = resident else {
         let _births = node.claude.births.write().await;
-        let mut state = node.claude.state.lock().expect("never poisoned");
+        let mut state = node.claude.state.lock();
         if state.sessions.get(&session).is_some_and(|entry| entry.resident.is_none()) {
             state.sessions.remove(&session);
             node.claude.changed.notify_waiters();
@@ -921,7 +913,7 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
     }
     if node.residents.removed(&resident).is_some() {
         let _births = node.claude.births.write().await;
-        node.claude.state.lock().expect("never poisoned").sessions.remove(&session);
+        node.claude.state.lock().sessions.remove(&session);
         node.claude.changed.notify_waiters();
         return settled;
     }
@@ -1024,14 +1016,7 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
     settle::consider(node, &resident, &session, directory);
     // Its end is settled under its own reading lock alone: it ends only the
     // activation it names, so one placed meanwhile is left as it is.
-    let registration = node
-        .claude
-        .state
-        .lock()
-        .expect("never poisoned")
-        .sessions
-        .get(&session)
-        .map(|entry| entry.registration.clone());
+    let registration = node.claude.state.lock().sessions.get(&session).map(|entry| entry.registration.clone());
     let Some(registration) = registration else { return settled };
     match pairing::present(node, &registration) {
         Ok(false) => {}
@@ -1051,7 +1036,7 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
     // registration let go under the gate unless another took its place.
     drop(_reading);
     let _births = node.claude.births.write().await;
-    let mut state = node.claude.state.lock().expect("never poisoned");
+    let mut state = node.claude.state.lock();
     if state.sessions.get(&session).is_some_and(|entry| entry.registration == registration) {
         state.sessions.remove(&session);
         node.claude.receipts.forget(directory);
@@ -1100,7 +1085,7 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
     }
     // Even known sessions recover their last incomplete reports after the
     // host exits. They need not wait for unrelated background births.
-    if node.claude.state.lock().expect("never poisoned").sessions.get(&session).is_some_and(|entry| {
+    if node.claude.state.lock().sessions.get(&session).is_some_and(|entry| {
         entry.resident.is_some() && (entry.registration == registration || entry.registration.at > registration.at)
     }) {
         return;
@@ -1108,7 +1093,7 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
     // The activation this one replaces, gone with its process, is ended
     // under its conversation's own locks, before the births gate is asked.
     let prior = {
-        let state = node.claude.state.lock().expect("never poisoned");
+        let state = node.claude.state.lock();
         state
             .sessions
             .get(&session)
@@ -1151,7 +1136,6 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
             .claude
             .state
             .lock()
-            .expect("never poisoned")
             .sessions
             .get(&session)
             .and_then(|entry| entry.resident.clone().filter(|_| entry.registration.process.is_some()));
@@ -1167,7 +1151,7 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
             },
             None => None,
         };
-        let mut state = node.claude.state.lock().expect("never poisoned");
+        let mut state = node.claude.state.lock();
         let changed = match state.sessions.get_mut(&session) {
             Some(entry) if entry.registration == registration || entry.registration.at > registration.at => false,
             Some(entry) => {
@@ -1186,14 +1170,7 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
     if changed {
         node.claude.changed.notify_waiters();
     }
-    let unpaired = node
-        .claude
-        .state
-        .lock()
-        .expect("never poisoned")
-        .sessions
-        .get(&session)
-        .is_some_and(|entry| entry.resident.is_none());
+    let unpaired = node.claude.state.lock().sessions.get(&session).is_some_and(|entry| entry.resident.is_none());
     if changed || unpaired {
         pair(node, &session).await;
     }
@@ -1364,8 +1341,7 @@ async fn ended_for_process(
         return Ok(());
     };
     let _speaking = speaking.lock().await;
-    let registration =
-        node.claude.state.lock().expect("never poisoned").sessions.get(session).map(|entry| entry.registration.clone());
+    let registration = node.claude.state.lock().sessions.get(session).map(|entry| entry.registration.clone());
     let registration = match registration {
         Some(registration) => Some(registration),
         None => exchange::registration(&exchange::sessions(node.world.path()).join(session))?,
@@ -1436,7 +1412,7 @@ async fn ended_for_process(
 
 /// Asks the paired mod to stop this resident's current turn.
 pub fn stop(node: &Node, resident: &ResidentId, turn: &str) -> Result<bool, Failure> {
-    let session: String = node.claude.state.lock().expect("never poisoned").paired.get(resident).ok_or_else(|| {
+    let session: String = node.claude.state.lock().paired.get(resident).ok_or_else(|| {
         Failure::new(format!("{resident}'s session has not been heard from the World's plugin, which is what stops it"))
     })?;
     if node.residents.now(resident).and_then(|now| now.turn).as_deref() != Some(turn) {
@@ -1450,11 +1426,11 @@ pub fn stop(node: &Node, resident: &ResidentId, turn: &str) -> Result<bool, Fail
 
 /// Whether the resident's Claude session is paired with its plugin now.
 pub fn paired(node: &Node, resident: &ResidentId) -> bool {
-    node.claude.state.lock().expect("never poisoned").paired.contains(resident)
+    node.claude.state.lock().paired.contains(resident)
 }
 
 pub fn removed(node: &Node, resident: &ResidentId) {
-    let mut state = node.claude.state.lock().expect("never poisoned");
+    let mut state = node.claude.state.lock();
     state.sessions.retain(|_, session| session.resident.as_ref() != Some(resident));
     state.paired.remove(resident);
     if state.sessions.is_empty() {
@@ -1475,15 +1451,8 @@ pub async fn identify(node: &Arc<Node>, tool_use_id: &str) -> Result<fastctx_typ
 async fn identify_now(node: &Arc<Node>, tool_use_id: &str) -> Result<fastctx_types::residents::Whereabouts, Failure> {
     let world = node.world.path().to_path_buf();
     let id = tool_use_id.to_string();
-    let sessions: Vec<_> = node
-        .claude
-        .state
-        .lock()
-        .expect("never poisoned")
-        .sessions
-        .keys()
-        .map(|session| exchange::sessions(&world).join(session))
-        .collect();
+    let sessions: Vec<_> =
+        node.claude.state.lock().sessions.keys().map(|session| exchange::sessions(&world).join(session)).collect();
     let proof = fastctx_platform::task::spawn_blocking(move || claude::calls::take_from(&world, &id, sessions))
         .await
         .map_err(|error| Failure::new(format!("reading Claude call evidence: {error}")))?
@@ -1515,7 +1484,7 @@ async fn pair(node: &Arc<Node>, session: &str) {
     let (registration, resident, _reading, guard, pairing_mark) = loop {
         let births = node.claude.births.write().await;
         let registration = {
-            let state = node.claude.state.lock().expect("never poisoned");
+            let state = node.claude.state.lock();
             match state.sessions.get(session) {
                 Some(entry) if entry.resident.is_none() => entry.registration.clone(),
                 _ => return,
@@ -1537,7 +1506,7 @@ async fn pair(node: &Arc<Node>, session: &str) {
         // Removed or deleted: its session is no one's to pair.
         let speaking = node.residents.speaking(&resident).filter(|_| node.residents.removed(&resident).is_none());
         let Some(speaking) = speaking else {
-            node.claude.state.lock().expect("never poisoned").sessions.remove(session);
+            node.claude.state.lock().sessions.remove(session);
             node.claude.changed.notify_waiters();
             return;
         };
@@ -1592,14 +1561,14 @@ async fn pair(node: &Arc<Node>, session: &str) {
         if let Some(inbox) = &registration.inbox_address {
             node.residents.set_inbox(&resident, inbox.clone());
         }
-        node.claude.state.lock().expect("never poisoned").paired.insert(resident.clone(), session.to_string());
+        node.claude.state.lock().paired.insert(resident.clone(), session.to_string());
     }
     // Publish the association only after both the durable alias and about
     // record are written, and while the registration it was decided for
     // still stands: one placed since, or the session let go, is paired anew
     // at its next look. A failed write can then be retried on the next look.
     {
-        let mut state = node.claude.state.lock().expect("never poisoned");
+        let mut state = node.claude.state.lock();
         match state.sessions.get_mut(session) {
             Some(entry) if entry.registration == registration && entry.resident.is_none() => {
                 entry.resident = Some(resident.clone());
@@ -1683,14 +1652,14 @@ struct Pairing<'a> {
 
 impl<'a> Pairing<'a> {
     fn new(node: &'a Node, resident: &ResidentId) -> Self {
-        *node.claude.state.lock().expect("never poisoned").pairing.entry(resident.clone()).or_default() += 1;
+        *node.claude.state.lock().pairing.entry(resident.clone()).or_default() += 1;
         Self { node, resident: resident.clone() }
     }
 }
 
 impl Drop for Pairing<'_> {
     fn drop(&mut self) {
-        let mut state = self.node.claude.state.lock().expect("never poisoned");
+        let mut state = self.node.claude.state.lock();
         if let Some(count) = state.pairing.get_mut(&self.resident) {
             *count -= 1;
             if *count == 0 {
@@ -1703,7 +1672,7 @@ impl Drop for Pairing<'_> {
 /// Whether a session was found to be `resident` and is being written as it:
 /// what the launch that started it may say of its failure waits for that.
 fn pairing(node: &Node, resident: &ResidentId) -> bool {
-    node.claude.state.lock().expect("never poisoned").pairing.contains_key(resident)
+    node.claude.state.lock().pairing.contains_key(resident)
 }
 
 /// The births gate, taken once no session found to be `resident` is still
@@ -1781,7 +1750,6 @@ pub async fn deliver(
         .claude
         .state
         .lock()
-        .expect("never poisoned")
         .paired
         .get(to)
         .or_else(|| (about.host.agent.as_str() == "claude").then(|| about.session.clone()).flatten())?;
@@ -1859,7 +1827,7 @@ pub async fn deliver(
                 let _speaking = speaking.lock().await;
 
                 (|| {
-                    let taking = node.taking.lock().expect("never poisoned");
+                    let taking = node.taking.lock();
                     if taking.contains(&(to.clone(), pending.delivery.id.clone())) {
                         return Ok(false);
                     }
@@ -1985,7 +1953,7 @@ async fn into_inbox(
     if let Some(why) = fork_ready::pending(node, resident)? {
         return Ok(Landed::Waiting { why: Some(why), answered: true });
     }
-    let taking = node.taking.lock().expect("never poisoned");
+    let taking = node.taking.lock();
     if taking.iter().any(|(_, id)| *id == pending.delivery.id) {
         return Ok(Landed::Waiting {
             why: Some("a World tool is handing these words over".to_string()),
@@ -2054,8 +2022,7 @@ fn words(notice: &Notice, here: Option<&fastctx_types::MachineName>) -> (String,
 /// Claude Code's daemon may have started it again, its mod not registered
 /// yet, and waking it then would start a copy.
 async fn alive(node: &Arc<Node>, home: Option<&Path>, session: &str) -> Result<bool, Failure> {
-    let registration =
-        node.claude.state.lock().expect("never poisoned").sessions.get(session).map(|entry| entry.registration.clone());
+    let registration = node.claude.state.lock().sessions.get(session).map(|entry| entry.registration.clone());
     if let Some(registration) = registration
         && pairing::present(node, &registration)
             .map_err(|error| Failure::new(format!("checking whether the Claude session runs: {error}")))?

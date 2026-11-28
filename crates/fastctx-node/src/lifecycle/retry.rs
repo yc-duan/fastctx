@@ -1,6 +1,7 @@
 //! Durable progress before a host accepts work. Waiting never owns a gate.
 
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     NoticeId, ResidentId,
     ipc::Failure,
@@ -9,12 +10,7 @@ use fastctx_types::{
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, io, sync::Arc, time::Duration};
 
 /// The conversations whose handing over waits to be tried again, each with
 /// the trouble last told of it, so the log does not repeat itself.
@@ -411,7 +407,7 @@ pub(crate) fn kick(node: &Node, id: &ResidentId) {
 /// immediately: a handing over that waits to be tried again is due now.
 /// Where none waits there is nothing to hurry.
 pub(crate) fn changed(node: &Node, id: &ResidentId) {
-    if node.retrying.0.lock().expect("never poisoned").contains_key(id) {
+    if node.retrying.0.lock().contains_key(id) {
         kick(node, id);
     }
 }
@@ -429,7 +425,7 @@ pub(crate) fn register(node: &Arc<Node>) {
             match step(&node, &id).await {
                 Some(after) => Outcome::Again { after },
                 None => {
-                    node.retrying.0.lock().expect("never poisoned").remove(&id);
+                    node.retrying.0.lock().remove(&id);
                     Outcome::Done
                 }
             }
@@ -444,7 +440,7 @@ pub(crate) fn register(node: &Arc<Node>) {
 /// Tells trouble with a conversation's waiting work once for as long as it
 /// stays the same.
 fn troubled(node: &Node, id: &ResidentId, error: String) {
-    let mut retrying = node.retrying.0.lock().expect("never poisoned");
+    let mut retrying = node.retrying.0.lock();
     let said = retrying.entry(id.clone()).or_default();
     if said.as_ref() != Some(&error) {
         node.log.line(format_args!("lifecycle {id}: reading pending work; retrying: {error}"));
@@ -468,7 +464,7 @@ async fn step(node: &Arc<Node>, id: &ResidentId) -> Option<Duration> {
     let directory = node.world.conversation(id);
     // Marked as waiting before anything is read: a host that becomes ready
     // meanwhile then hurries the step after this one.
-    node.retrying.0.lock().expect("never poisoned").entry(id.clone()).or_default();
+    node.retrying.0.lock().entry(id.clone()).or_default();
     let input = match first_ready(node, &about, &directory).await {
         Ok(Some(input)) => input,
         Ok(None) => match crate::control_queue::waiting_for_host(node, id).await {

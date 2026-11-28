@@ -113,7 +113,7 @@ pub(crate) async fn stop(node: &Arc<Node>, id: &ResidentId, turn: Option<String>
     let result = work(move || {
         let (directory, claude, fallback) = prepare(&working, &resident)?;
         intents::prepare(&directory)?;
-        let cached = working.goals.views.lock().expect("goal views").get(&resident).cloned();
+        let cached = working.goals.views.lock().get(&resident).cloned();
         let (committed, shown) = (working.clone(), resident.clone());
         records::write_then_at(
             &directory,

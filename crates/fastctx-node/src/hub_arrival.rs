@@ -9,8 +9,9 @@
 //! node deletes the directory it made. One called off later is the new
 //! hub's to give up, which the old hub tells it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::link::Link;
 use fastctx_net::moving::ArrivalReport;
@@ -42,7 +43,7 @@ pub fn check(node: &Arc<Node>, hub: &HubId) {
 }
 
 fn prepare(node: &Arc<Node>, link: &Arc<Link>, id: &str) {
-    if !PREPARING.lock().expect("never poisoned").insert(id.to_string()) {
+    if !PREPARING.lock().insert(id.to_string()) {
         return;
     }
     let (node, link, id) = (node.clone(), link.clone(), id.to_string());
@@ -77,7 +78,7 @@ fn prepare(node: &Arc<Node>, link: &Arc<Link>, id: &str) {
         if let Err(error) = link.hub_arrival(&id, report).await {
             node.log.line(format_args!("telling the hub how the move {id} stands here: {error}"));
         }
-        PREPARING.lock().expect("never poisoned").remove(&id);
+        PREPARING.lock().remove(&id);
     });
 }
 
@@ -114,14 +115,14 @@ fn called_off(node: &Arc<Node>, link: &Arc<Link>, id: &str) {
             return;
         }
     }
-    if !GONE.lock().expect("never poisoned").insert(id.to_string()) {
+    if !GONE.lock().insert(id.to_string()) {
         return;
     }
     let (node, link, id) = (node.clone(), link.clone(), id.to_string());
     fastctx_platform::task::spawn(async move {
         if let Err(error) = link.hub_arrival(&id, ArrivalReport::Gone).await {
             node.log.line(format_args!("telling the hub nothing of the move {id} is here: {error}"));
-            GONE.lock().expect("never poisoned").remove(&id);
+            GONE.lock().remove(&id);
         }
     });
 }

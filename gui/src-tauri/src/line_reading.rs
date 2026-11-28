@@ -3,18 +3,19 @@
 use crate::Shell;
 use fastctx_types::access::Written;
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ipc::Failure;
 use fastctx_types::lines::{Decoding, Direction, Extent, Match, Position, Request, Result as Answer};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::sync::{Arc, atomic::Ordering};
 use tauri::ipc::Channel;
 
 #[derive(Default)]
 pub(crate) struct Requests(Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>);
 impl Requests {
     pub(crate) fn cancel_all(&self) {
-        for (_, task) in self.0.lock().expect("line requests").drain() {
+        for (_, task) in self.0.lock().drain() {
             task.abort();
         }
     }
@@ -26,7 +27,7 @@ struct Pending {
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        let mut requests = self.requests.lock().expect("line requests");
+        let mut requests = self.requests.lock();
         if requests.get(&self.id).is_some_and(|handle| handle.id() == self.task)
             && let Some(task) = requests.remove(&self.id)
         {
@@ -117,7 +118,7 @@ async fn request(shell: &Shell, machine_name: String, request_id: String, reques
     let machine = Written::parse(&machine_name).map_err(|error| error.to_string())?;
     let world = shell.world();
     let task = {
-        let mut requests = shell.line_requests.0.lock().expect("line requests");
+        let mut requests = shell.line_requests.0.lock();
         if requests.contains_key(&request_id) {
             return Err("line request id is already in use".into());
         }
@@ -182,7 +183,7 @@ pub(crate) async fn lines_close(
     source: String,
     watch: u64,
 ) -> Result<(), String> {
-    if let Some(task) = shell.watches.lock().expect("watch table").remove(&watch) {
+    if let Some(task) = shell.watches.lock().remove(&watch) {
         task.abort();
     }
     let machine = Written::parse(&machine_name).map_err(|error| error.to_string())?;
@@ -191,7 +192,7 @@ pub(crate) async fn lines_close(
 
 #[tauri::command]
 pub(crate) fn cancel_line_request(shell: tauri::State<'_, Shell>, request_id: String) {
-    if let Some(task) = shell.line_requests.0.lock().expect("line requests").remove(&request_id) {
+    if let Some(task) = shell.line_requests.0.lock().remove(&request_id) {
         task.abort();
     }
 }

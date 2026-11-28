@@ -12,7 +12,7 @@ pub(crate) fn collect(database: &Database, scope: &str) -> Result<()> {
         return Ok(());
     }
     let key = (database.path().to_path_buf(), scope.to_string());
-    if !COLLECTING.lock().expect("payload collection").insert(key.clone()) {
+    if !COLLECTING.lock().insert(key.clone()) {
         return Ok(());
     }
     let _collecting = Collecting { key, started: std::time::Instant::now() };
@@ -25,7 +25,7 @@ pub(crate) fn collect(database: &Database, scope: &str) -> Result<()> {
         let Some(last) = leases.last() else { break };
         after = last.clone();
         let abandoned: Vec<_> = {
-            let live = LIVE.lock().expect("payload pins");
+            let live = LIVE.lock();
             leases.into_iter().filter(|id| live.get(id).is_none_or(|pin| pin.strong_count() == 0)).collect()
         };
         let scope = scope.to_string();

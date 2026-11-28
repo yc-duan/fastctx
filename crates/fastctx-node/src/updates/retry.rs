@@ -28,7 +28,7 @@ const UNCONNECTED: std::time::Duration = std::time::Duration::from_secs(120);
 pub(super) fn failed(node: &Node, failure: Failed) {
     let unconnected = matches!(&failure.reason, Some(FailureReason::Sources { sources })
         if sources.iter().any(|source| source.via == Via::Network && source.unconnected));
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     if held.attempt.version.as_deref() != Some(&failure.version) {
         held.attempt.version = Some(failure.version.clone());
         held.attempt.delay = Default::default();
@@ -43,7 +43,7 @@ pub(super) fn failed(node: &Node, failure: Failed) {
 }
 
 pub(super) fn begin(node: &Node, version: &str) -> Option<u32> {
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     if held.attempt.version.as_deref() == Some(version) {
         if !held.attempt.delay.ready(jiff::Timestamp::now()) {
             return None;
@@ -63,7 +63,7 @@ pub(super) fn begin(node: &Node, version: &str) -> Option<u32> {
 /// waits again, rather than an hour on. Only Windows waits for a sign-in.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn give_back(node: &Node, version: &str) {
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     if held.attempt.version.as_deref() == Some(version) && held.attempt.failed.is_none() {
         held.attempt.delay.next = None;
         save(node, &held.attempt);
@@ -71,7 +71,7 @@ pub(super) fn give_back(node: &Node, version: &str) {
 }
 
 pub(super) fn complete(node: &Node, version: &str) {
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     let taken = |candidate: &str| release(version).is_some() && release(version) >= release(candidate);
     let mut changed = false;
     if held.attempt.failed.as_ref().is_some_and(|failure| taken(&failure.version)) {

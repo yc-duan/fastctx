@@ -13,8 +13,9 @@
 //! the hub took not all of, or not all of which was read back yet, is told
 //! again at a later look.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::Link;
@@ -94,7 +95,7 @@ pub(super) fn start(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) {
         return;
     }
     {
-        let mut vouching = assets.vouched.lock().expect("vouched");
+        let mut vouching = assets.vouched.lock();
         if vouching.looking.contains(hub.as_str())
             || vouching.looked.get(hub.as_str()).is_some_and(|at| at.elapsed() < LOOK_EVERY)
         {
@@ -107,7 +108,7 @@ pub(super) fn start(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) {
     fastctx_platform::task::spawn(async move {
         let told = tell(&node, &hub, &link).await;
         if let Some(assets) = node.assets.as_ref() {
-            assets.vouched.lock().expect("vouched").looking.remove(hub.as_str());
+            assets.vouched.lock().looking.remove(hub.as_str());
         }
         if let Err(why) = told {
             node.log.line(format_args!("assets with {hub}: vouching for what this machine holds: {why}"));
@@ -185,7 +186,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
     let Some(assets) = node.assets.as_ref() else { return Ok(0) };
     let (hub_text, device) = (hub.to_string(), assets.device());
     let (after, forgotten) = {
-        let mut vouching = assets.vouched.lock().expect("vouched");
+        let mut vouching = assets.vouched.lock();
         vouching.read.retain(|_, (_, at)| at.elapsed() < READ_FOR);
         vouching.unread.retain(|_, (_, at)| at.elapsed() < UNREAD_FOR);
         let after = vouching.after.get(hub.as_str()).cloned();
@@ -197,7 +198,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
     // What this look heard is kept only where nothing was forgotten since
     // it began.
     let current = |vouching: &Vouching| vouching.forgotten.get(hub.as_str()).copied().unwrap_or(0) == forgotten;
-    let still = || link.asset_version() >= wire::VOUCH && current(&assets.vouched.lock().expect("vouched"));
+    let still = || link.asset_version() >= wire::VOUCH && current(&assets.vouched.lock());
     let longest = fastctx_types::asset_peers::OBJECT_BYTES;
     let found =
         blocking(&assets.library, move |library| library.vouchable(&hub_text, &device, after, STREAMS_A_LOOK, longest))
@@ -210,7 +211,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
     for one in found {
         let key = (hub.to_string(), one.scope.clone(), one.stream.clone());
         {
-            let mut vouching = assets.vouched.lock().expect("vouched");
+            let mut vouching = assets.vouched.lock();
             if current(&vouching) {
                 vouching.passed.entry(hub.to_string()).or_default().insert((one.scope.clone(), one.stream.clone()));
             }
@@ -225,7 +226,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             }
             hasher.finalize().into()
         };
-        let before = assets.vouched.lock().expect("vouched").told.get(&key).copied();
+        let before = assets.vouched.lock().told.get(&key).copied();
         // None of its objects here now: told withdrawn where some were told
         // — or may have been before this node last started, which keeps
         // nothing of what it told.
@@ -233,7 +234,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             if before.is_none_or(|told| told.any) {
                 match say(link, &still, (&one.scope, &one.stream, one.epoch), &[], &mut told, &mut failed).await {
                     Said::Whole => {
-                        let mut vouching = assets.vouched.lock().expect("vouched");
+                        let mut vouching = assets.vouched.lock();
                         if current(&vouching) {
                             vouching.told.insert(key, Told { digest, at: Instant::now(), any: false });
                         }
@@ -260,7 +261,6 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             let lately = assets
                 .vouched
                 .lock()
-                .expect("vouched")
                 .read
                 .get(&object.hash)
                 .filter(|(life, at)| *life == object.life && at.elapsed() < READ_FOR)
@@ -272,7 +272,6 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             let not_whole = assets
                 .vouched
                 .lock()
-                .expect("vouched")
                 .unread
                 .get(&object.hash)
                 .is_some_and(|(life, at)| *life == object.life && at.elapsed() < UNREAD_FOR);
@@ -291,11 +290,11 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             budget -= object.size;
             if read_back {
                 let at = Instant::now();
-                assets.vouched.lock().expect("vouched").read.insert(object.hash, (object.life, at));
+                assets.vouched.lock().read.insert(object.hash, (object.life, at));
                 whole.push((object.hash, at));
             } else {
                 {
-                    let mut vouching = assets.vouched.lock().expect("vouched");
+                    let mut vouching = assets.vouched.lock();
                     vouching.read.remove(&object.hash);
                     vouching.unread.insert(object.hash, (object.life, Instant::now()));
                 }
@@ -315,7 +314,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
         let said = say(link, &still, (&one.scope, &one.stream, one.epoch), &whole, &mut told, &mut failed).await;
         match said {
             Said::Whole if all && !cut => {
-                let mut vouching = assets.vouched.lock().expect("vouched");
+                let mut vouching = assets.vouched.lock();
                 if current(&vouching) {
                     vouching.told.insert(key, Told { digest, at: Instant::now(), any: !whole.is_empty() });
                 }
@@ -326,7 +325,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
             }
             _ => {
                 // Something of it is counted at the hub now, whole or not.
-                let mut vouching = assets.vouched.lock().expect("vouched");
+                let mut vouching = assets.vouched.lock();
                 if current(&vouching) && !whole.is_empty() {
                     let entry =
                         vouching.told.entry(key).or_insert(Told { digest: [0; 32], at: Instant::now(), any: true });
@@ -344,7 +343,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
     // withdrawn, as far as the hub takes it, and forgotten here.
     if to_the_end && !cut && !sealed {
         let gone: Vec<(String, String)> = {
-            let vouching = assets.vouched.lock().expect("vouched");
+            let vouching = assets.vouched.lock();
             let passed = vouching.passed.get(hub.as_str());
             vouching
                 .told
@@ -378,7 +377,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
                 }
                 None => true,
             };
-            let mut vouching = assets.vouched.lock().expect("vouched");
+            let mut vouching = assets.vouched.lock();
             if withdrawn && current(&vouching) {
                 vouching.told.remove(&(hub.to_string(), scope, stream));
             }
@@ -387,7 +386,7 @@ async fn tell(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) -> Result<
     // The next look goes on after the last stream gone through whole, or
     // starts over once all were.
     {
-        let mut vouching = assets.vouched.lock().expect("vouched");
+        let mut vouching = assets.vouched.lock();
         if current(&vouching) {
             match (cut || sealed, to_the_end, through) {
                 (false, true, _) => {

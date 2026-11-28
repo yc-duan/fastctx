@@ -722,7 +722,7 @@ pub(crate) fn close(hub: &Hub, name: &MachineName, generation: u64) {
 /// Ends every call this session made or was to answer.
 fn fail_calls_of(hub: &Hub, name: &MachineName, generation: u64) {
     let ended: Vec<(u64, Pending)> = {
-        let mut calls = hub.calls.lock().expect("never poisoned");
+        let mut calls = hub.calls.lock();
         let keys = calls.in_session(name, generation);
         keys.into_iter().filter_map(|key| calls.remove(&key).map(|pending| (key, pending))).collect()
     };
@@ -768,13 +768,8 @@ pub(crate) fn lapsed(hub: &Hub, store: &crate::store::Snapshot, standing: &Stand
 pub(crate) fn cut_calls(hub: &Hub) {
     // No lock is held while another is taken: the calls are copied out,
     // judged against the directory, and then taken out.
-    let standings: Vec<(u64, Standing)> = hub
-        .calls
-        .lock()
-        .expect("never poisoned")
-        .iter()
-        .map(|(key, pending)| (*key, pending.standing.clone()))
-        .collect();
+    let standings: Vec<(u64, Standing)> =
+        hub.calls.lock().iter().map(|(key, pending)| (*key, pending.standing.clone())).collect();
     // Judged under one look at the directory, not one for each call.
     let keys: Vec<(u64, String)> = {
         let store = hub.store();
@@ -784,7 +779,7 @@ pub(crate) fn cut_calls(hub: &Hub) {
             .collect()
     };
     let lapsed: Vec<(u64, Pending, String)> = {
-        let mut calls = hub.calls.lock().expect("never poisoned");
+        let mut calls = hub.calls.lock();
         keys.into_iter().filter_map(|(key, why)| calls.remove(&key).map(|pending| (key, pending, why))).collect()
     };
     for (key, pending, why) in lapsed {
@@ -1027,7 +1022,7 @@ fn handle(
         }
         Up::Cancel { id } => {
             let given_up: Vec<(u64, Pending)> = {
-                let mut calls = hub.calls.lock().expect("never poisoned");
+                let mut calls = hub.calls.lock();
                 calls
                     .asked_by(name, generation, id)
                     .and_then(|key| calls.remove(&key).map(|pending| (key, pending)))
@@ -1819,7 +1814,7 @@ fn call(
         at: tokio::time::Instant::now(),
     };
     {
-        let mut calls = hub.calls.lock().expect("never poisoned");
+        let mut calls = hub.calls.lock();
         if let Some(reason) = crowded(&calls, &pending) {
             drop(calls);
             if let Some(stream) = stream {
@@ -1847,7 +1842,7 @@ fn call(
         hub.log.line(format_args!("noting that {to} works for a resident: {error}"));
     }
     if target.send(Out::Frame(Down::Incoming { call: key, message })).is_err() {
-        hub.calls.lock().expect("never poisoned").remove(&key);
+        hub.calls.lock().remove(&key);
         if let Some(stream) = stream {
             crate::data::forget(hub, stream, &format!("{to} left the hub before it was called"));
         }
@@ -1858,7 +1853,7 @@ fn call(
 
 fn answer(hub: &Hub, name: &MachineName, generation: u64, call: u64, message: Envelope) {
     let pending = {
-        let mut calls = hub.calls.lock().expect("never poisoned");
+        let mut calls = hub.calls.lock();
         match calls.get(&call) {
             Some(pending) if pending.target == *name && pending.target_generation == generation => calls.remove(&call),
             _ => None,
@@ -1981,7 +1976,7 @@ fn ask(
         Question::LedgerTowns => {
             let store = hub.store();
             origin.check(&store.book.directory)?;
-            let towns = hub.ledgers.lock().expect("never poisoned").towns_of(&store.book.directory, name);
+            let towns = hub.ledgers.lock().towns_of(&store.book.directory, name);
             Ok(Told::Towns { towns })
         }
         Question::LedgerCatalog => {
@@ -1991,7 +1986,6 @@ fn ask(
             let towns = hub
                 .ledgers
                 .lock()
-                .expect("never poisoned")
                 .catalog()
                 .into_iter()
                 .filter(|(town, _)| directory.member_in_project(name, town))

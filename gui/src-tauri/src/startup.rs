@@ -1,8 +1,8 @@
 //! Window startup does not depend on opening the World. The page can inspect
 //! failure and retry while no connection or node exists.
 
+use fastctx_platform::sync::Mutex;
 use serde::Serialize;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use tauri::{Emitter as _, Manager as _};
 
@@ -34,7 +34,7 @@ fn changed(app: &tauri::AppHandle) {
 pub fn warning(app: &tauri::AppHandle, step: &str, error: String) {
     persist(step, &error);
     if let Some(state) = app.try_state::<Startup>() {
-        state.0.lock().unwrap_or_else(|e| e.into_inner()).warnings.push(Failure { step: step.into(), error });
+        state.0.lock().warnings.push(Failure { step: step.into(), error });
         changed(app);
     }
 }
@@ -81,13 +81,13 @@ pub async fn startup_frontend_failed(error: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn startup_state(state: tauri::State<'_, Startup>) -> Status {
-    state.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    state.0.lock().clone()
 }
 
 /// Starts one fresh attempt; repeated clicks while opening share that attempt.
 #[tauri::command]
 pub fn startup_retry(app: tauri::AppHandle, state: tauri::State<'_, Startup>) -> Status {
-    let mut status = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut status = state.0.lock();
     if status.phase == "failed" && app.try_state::<crate::Shell>().is_none() {
         status.phase = "starting";
         status.failure = None;
@@ -128,7 +128,7 @@ pub fn open(app: tauri::AppHandle) {
                 });
                 {
                     let state = app.state::<Startup>();
-                    let mut status = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut status = state.0.lock();
                     status.phase = "ready";
                     status.failure = None;
                 }
@@ -147,7 +147,7 @@ pub fn open(app: tauri::AppHandle) {
             Err(error) => {
                 persist("open_connection", &error);
                 let state = app.state::<Startup>();
-                let mut status = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                let mut status = state.0.lock();
                 status.phase = "failed";
                 status.failure = Some(Failure { step: "open_connection".into(), error });
                 drop(status);

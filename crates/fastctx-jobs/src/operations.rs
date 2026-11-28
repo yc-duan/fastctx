@@ -126,7 +126,7 @@ pub(crate) fn dropped(db: &Connection, kind: &str, id: &str, begun: bool) -> Res
 impl Jobs {
     /// Tells those who wait for an operation that it has settled.
     pub fn told(&self, operation: &Operation) {
-        let mut waited = self.waited.lock().expect("operations waited for");
+        let mut waited = self.waited.lock();
         if let Some(waiting) = waited.get(operation) {
             if waiting.receiver_count() == 0 {
                 waited.remove(operation);
@@ -141,7 +141,7 @@ impl Jobs {
     pub async fn settled(&self, operation: &Operation, within: Duration) -> Result<Option<Standing>> {
         // Watched before it is read, so a settling between the two is not missed.
         let mut watching = {
-            let mut waited = self.waited.lock().expect("operations waited for");
+            let mut waited = self.waited.lock();
             if waited.len() >= KEPT {
                 waited.retain(|_, waiting| waiting.receiver_count() > 0);
             }

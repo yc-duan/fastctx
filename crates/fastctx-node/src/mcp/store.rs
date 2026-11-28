@@ -42,7 +42,7 @@ fn write(path: &std::path::Path, entries: &BTreeMap<String, Kept>) -> Result<(),
 
 pub(super) fn get(node: &Node, hub: &HubId, account: &AccountName, name: &str) -> Result<CommandMcp, String> {
     fastctx_types::profile::name_of(name)?;
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     let link = node.link_of(hub).ok_or("the account's hub is no longer joined")?;
     let view = link.view();
     let listed = view
@@ -74,7 +74,7 @@ pub(super) async fn keep(
     super::process::validate(&server)?;
     let link = node.link_of(hub).ok_or("the account's hub is no longer joined")?;
     link.refresh_unless_current().await?;
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     let view = link.view();
     let profile =
         view.account(account).and_then(|account| account.profile.as_ref()).ok_or("the account has no profile")?;
@@ -94,7 +94,7 @@ pub(super) async fn keep(
 }
 
 pub(crate) fn sweep(node: &Node, hub: &HubId) -> Result<(), String> {
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     let Some(link) = node.link_of(hub) else { return Ok(()) };
     let view = link.view();
     if !view.profiles || view.me().is_none() {
@@ -160,7 +160,7 @@ fn delete_file(path: &std::path::Path) -> Result<(), String> {
 }
 
 pub(crate) fn leave(node: &Node, hub: &HubId) -> Result<(), String> {
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     match fastctx_platform::disk::remove_dir_all(node.world.path().join("mcp").join(hub.as_str())) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -175,7 +175,7 @@ pub(super) fn keep_log(
     name: &str,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     if !read(&path(node, hub, account))?.contains_key(name) {
         return Ok(());
     }
@@ -190,7 +190,7 @@ pub(super) fn status(
     account: &AccountName,
     names: &[String],
 ) -> Result<std::collections::BTreeSet<String>, String> {
-    let _one = node.mcp_keeping.lock().expect("never poisoned");
+    let _one = node.mcp_keeping.lock();
     let kept = read(&path(node, hub, account))?;
     let opened = node.link_of(hub).and_then(|link| link.view().account(account).map(|a| a.opened));
     Ok(names.iter().filter(|name| kept.get(*name).is_some_and(|k| Some(k.account_opened) == opened)).cloned().collect())

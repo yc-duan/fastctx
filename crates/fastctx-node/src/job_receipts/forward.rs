@@ -19,19 +19,19 @@ const FORWARDING: crate::passes::Pass = crate::passes::Pass {
 };
 
 /// What the last pass that failed said, so the log does not repeat it.
-static SAID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static SAID: fastctx_platform::sync::Mutex<Option<String>> = fastctx_platform::sync::Mutex::new(None);
 
 pub(crate) fn start(node: &std::sync::Arc<Node>) {
     use crate::passes::Left;
     crate::passes::register(node, FORWARDING, |node: Arc<Node>| async move {
         match forward(&node).await {
             Ok(pending) => {
-                *SAID.lock().expect("never poisoned") = None;
+                *SAID.lock() = None;
                 if pending { Left::Work } else { Left::Nothing }
             }
             Err(error) => {
                 let reason = error.to_string();
-                let mut said = SAID.lock().expect("never poisoned");
+                let mut said = SAID.lock();
                 if said.as_ref() != Some(&reason) {
                     node.log.line(format_args!("forwarding job receipts: {reason}"));
                     *said = Some(reason);

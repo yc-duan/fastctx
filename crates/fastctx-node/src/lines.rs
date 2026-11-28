@@ -5,11 +5,12 @@ pub(crate) mod drill;
 mod projection;
 pub(crate) mod reading;
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::Written;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex, Weak,
+    Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -209,7 +210,7 @@ fn gone(path: &str) -> bool {
 /// job's output read from the copy here goes on being read here, though the
 /// requests name the machine it ran on.
 fn held_here(node: &Node, from: &MachineName, source: &str) -> bool {
-    node.line_sources.0.lock().expect("line sources").contains_key(&(from.clone(), source.to_string()))
+    node.line_sources.0.lock().contains_key(&(from.clone(), source.to_string()))
 }
 
 /// Opens the line source at `path` on this machine: a file of its own, or a
@@ -369,7 +370,7 @@ async fn opened_here(
     let key = (from, id.clone());
     let lease = Lease::Here { node: Arc::downgrade(node), key: key.clone(), closed: source.closed.subscribe() };
     let watching = source.closed.subscribe();
-    node.line_sources.0.lock().expect("line sources").insert(key, source.clone());
+    node.line_sources.0.lock().insert(key, source.clone());
     fastctx_platform::task::spawn(monitor(Arc::downgrade(&source), event_rx, watching, source.again.clone()));
     // Catch appends racing the initial bounded snapshot, without waiting for
     // another filesystem event to happen after the monitor starts.
@@ -424,7 +425,7 @@ async fn refresh(
 ) -> std::result::Result<(), Failure> {
     fastctx_platform::task::spawn_blocking(move || {
         let _initializing = initializing;
-        let mut state = source.state.lock().expect("line source");
+        let mut state = source.state.lock();
         if let Some(error) = &state.error {
             return Err(failed(error));
         }
@@ -578,7 +579,6 @@ pub(crate) async fn call(
         .line_sources
         .0
         .lock()
-        .expect("line sources")
         .get(&key)
         .cloned()
         .ok_or_else(|| failed("line source is closed or belongs to another caller"))?;
@@ -595,7 +595,7 @@ pub(crate) async fn call(
     let cancelled = Cancel::default();
     let cancel = cancelled.0.clone();
     {
-        let mut requests = source.requests.lock().expect("line requests");
+        let mut requests = source.requests.lock();
         requests.retain(|request| request.strong_count() > 0);
         requests.push(Arc::downgrade(&cancel));
         if source.cancelled.load(Ordering::Relaxed) {
@@ -605,7 +605,7 @@ pub(crate) async fn call(
     let result = fastctx_platform::task::spawn_blocking(move || {
         let (mut state, result) = match request {
             Request::Read { start, count, .. } => {
-                let mut state = source.state.lock().expect("line source");
+                let mut state = source.state.lock();
                 let index = state.index.as_mut().ok_or_else(|| "line source closed".to_string())?;
                 let lines = index.read(start, count, &cancel)?;
                 (state, Answer::Lines { start, lines, notes: Vec::new() })
@@ -713,7 +713,7 @@ fn find<'a>(
     let mut version = None;
     let mut restarts = 0;
     loop {
-        let mut state = source.state.lock().expect("line source");
+        let mut state = source.state.lock();
         let now = state.extent.version;
         if let Some(seen) = version
             && seen != now
@@ -767,11 +767,11 @@ fn close(node: &Node, key: &Key) {
     // Out of the table before it is told: a source let go of for the last
     // time ends its watch and what was written out for it, waiting on
     // neither the table nor its readers.
-    let removed = node.line_sources.0.lock().expect("line sources").remove(key);
+    let removed = node.line_sources.0.lock().remove(key);
     if let Some(source) = removed {
         source.closed.send_replace(true);
         source.cancelled.store(true, Ordering::Relaxed);
-        for request in source.requests.lock().expect("line requests").iter().filter_map(Weak::upgrade) {
+        for request in source.requests.lock().iter().filter_map(Weak::upgrade) {
             request.store(true, Ordering::Relaxed);
         }
     }

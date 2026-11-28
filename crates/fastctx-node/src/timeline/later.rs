@@ -7,8 +7,9 @@
 //! when it grows again; each asking costs only a look at whether the record
 //! changed.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use fastctx_types::ResidentId;
@@ -25,7 +26,7 @@ static WATCHED: LazyLock<Mutex<HashMap<ResidentId, Instant>>> = LazyLock::new(De
 /// `resident`'s record grew now: it is looked at again after each step.
 pub(super) fn grew(node: &Arc<Node>, resident: &ResidentId) {
     let now = Instant::now();
-    let watching = WATCHED.lock().expect("never poisoned").insert(resident.clone(), now).is_some();
+    let watching = WATCHED.lock().insert(resident.clone(), now).is_some();
     if watching {
         return;
     }
@@ -35,7 +36,7 @@ pub(super) fn grew(node: &Arc<Node>, resident: &ResidentId) {
         let mut step = 0;
         loop {
             {
-                let mut watched = WATCHED.lock().expect("never poisoned");
+                let mut watched = WATCHED.lock();
                 let Some(last) = watched.get(&resident).copied() else { return };
                 if last != from {
                     from = last;
@@ -52,7 +53,7 @@ pub(super) fn grew(node: &Arc<Node>, resident: &ResidentId) {
                 continue;
             }
             let Some(node) = node.upgrade() else {
-                WATCHED.lock().expect("never poisoned").remove(&resident);
+                WATCHED.lock().remove(&resident);
                 return;
             };
             super::tail::wanted(&node, &resident);

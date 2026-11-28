@@ -27,7 +27,7 @@ impl Inner {
         // The view the change starts from is read and replaced under one hold,
         // so a whole view taken meanwhile is never overwritten by a change made
         // to the view it replaced.
-        let publishing = self.publishing_view.lock().expect("publishing view");
+        let publishing = self.publishing_view.lock();
         let current = self.view();
         let applied = (current.revision == delta.base).then(|| crate::view_delta::apply(&current, &delta));
         let error = match applied {
@@ -68,7 +68,7 @@ impl Inner {
     /// Takes `view`, its times by this machine's clock, as this member's
     /// view now.
     pub(super) fn adopt(&self, view: View) -> Result<(), String> {
-        let publishing = self.publishing_view.lock().expect("publishing view");
+        let publishing = self.publishing_view.lock();
         self.adopt_held(view, &publishing)
     }
 
@@ -96,7 +96,7 @@ impl Inner {
         if changed {
             self.keep_view();
             self.follow_addresses(&view);
-            let mut current = self.view.lock().expect("never poisoned");
+            let mut current = self.view.lock();
             // Who came or went while it was being taken goes in with it: a
             // change told meanwhile went into the view it replaces.
             self.with_presences(&mut view);
@@ -119,7 +119,7 @@ impl Inner {
         } else if revision != current.revision {
             // The same view under the hub's new number, which its next
             // change starts from.
-            let mut current = self.view.lock().expect("never poisoned");
+            let mut current = self.view.lock();
             let mut next = View::clone(&current);
             next.revision = revision;
             *current = Arc::new(next);
@@ -134,17 +134,13 @@ impl Inner {
         if self.keeping.swap(true, Ordering::SeqCst) {
             return;
         }
-        let wait = self
-            .kept_at
-            .lock()
-            .expect("never poisoned")
-            .map_or(Duration::ZERO, |at| KEEPING.saturating_sub(at.elapsed()));
+        let wait = self.kept_at.lock().map_or(Duration::ZERO, |at| KEEPING.saturating_sub(at.elapsed()));
         let this = self.this.clone();
         fastctx_platform::task::spawn(async move {
             tokio::time::sleep(wait).await;
             let Some(inner) = this.upgrade() else { return };
             inner.keeping.store(false, Ordering::SeqCst);
-            *inner.kept_at.lock().expect("never poisoned") = Some(std::time::Instant::now());
+            *inner.kept_at.lock() = Some(std::time::Instant::now());
             let view = inner.view();
             let path = inner.dir.view();
             match fastctx_platform::task::spawn_blocking(move || state::write(&path, &*view)).await {

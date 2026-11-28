@@ -80,7 +80,6 @@ pub(crate) fn start(node: &Arc<Node>) {
                 .goals
                 .views
                 .lock()
-                .expect("goal views")
                 .iter()
                 .filter(|(id, view)| {
                     (everyone || moved.has(id)) && view.goal.as_ref().is_some_and(|goal| goal.retired.is_none())
@@ -93,7 +92,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                 others = Some(tokio::time::Instant::now() + OTHERS_AFTER);
             }
             for id in candidates {
-                if !node.goals.lifecycle.lock().expect("goal lifecycle").insert(id.clone()) {
+                if !node.goals.lifecycle.lock().insert(id.clone()) {
                     continue;
                 }
                 let node = node.clone();
@@ -101,7 +100,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                     if let Err(error) = reconcile(&node, &id).await {
                         node.log.line(format_args!("reconciling {id}'s goal lifecycle: {}", error.message));
                     }
-                    node.goals.lifecycle.lock().expect("goal lifecycle").remove(&id);
+                    node.goals.lifecycle.lock().remove(&id);
                 });
             }
             let rest = async {
@@ -128,7 +127,7 @@ async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     if node.residents.is_deleting(id) {
         return Ok(());
     }
-    let Some(view) = node.goals.views.lock().expect("goal views").get(id).cloned() else { return Ok(()) };
+    let Some(view) = node.goals.views.lock().get(id).cloned() else { return Ok(()) };
     let mut held = hold(node, id).await.map_err(failure)?;
     let view = if let Some(held) = &held {
         let directory = node.world.conversation(id);

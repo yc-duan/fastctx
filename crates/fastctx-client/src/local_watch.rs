@@ -8,6 +8,7 @@ use fastctx_net::{
     watch_ipc::{self, PendingCommand},
     watch_queue,
 };
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     Call,
     ipc::{ClientFrame, Failure},
@@ -16,7 +17,7 @@ use fastctx_types::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -127,11 +128,11 @@ struct Shared {
 }
 impl Shared {
     fn closed(&self) -> bool {
-        self.state.lock().expect("local watch state").closed
+        self.state.lock().closed
     }
 
     fn full(&self) -> bool {
-        self.state.lock().expect("local watch state").slots.len() >= watch_ipc::SUBSCRIPTIONS
+        self.state.lock().slots.len() >= watch_ipc::SUBSCRIPTIONS
     }
 
     fn subscribe(self: &Arc<Self>, request: Subscription) -> Result<Watching, CallError> {
@@ -144,7 +145,7 @@ impl Shared {
         if request.collaboration && !self.collaboration_watch {
             return Err(older_collaboration());
         }
-        let mut state = self.state.lock().expect("local watch state");
+        let mut state = self.state.lock();
         if state.closed {
             return Err(CallError::Failed(Failure::new("the local shared watch closed")));
         }
@@ -172,7 +173,7 @@ impl Shared {
     }
 
     fn remove(&self, id: u64) {
-        let mut state = self.state.lock().expect("local watch state");
+        let mut state = self.state.lock();
         if state.slots.remove(&id).is_some() {
             state.acknowledged.remove(&id);
             if state.slots.is_empty() {
@@ -188,7 +189,7 @@ impl Shared {
     }
 
     fn consumed(&self, id: u64, number: u64) {
-        let mut state = self.state.lock().expect("local watch state");
+        let mut state = self.state.lock();
         if state.slots.contains_key(&id) {
             state.acknowledged.entry(id).and_modify(|through| *through = (*through).max(number)).or_insert(number);
             self.wake.notify_one();
@@ -216,7 +217,7 @@ pub(crate) struct Input {
 }
 impl Input {
     pub fn send(&self, input: fastctx_types::composer::sync::Input) -> Result<(), CallError> {
-        if !self.shared.state.lock().expect("local watch state").slots.contains_key(&self.id) {
+        if !self.shared.state.lock().slots.contains_key(&self.id) {
             return Err(CallError::Failed(Failure::not_run("the document subscription is closed")));
         }
         let command = PendingCommand::new(&Command::Composer { id: self.id, input: Box::new(input) })

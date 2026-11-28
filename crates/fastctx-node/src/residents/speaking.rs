@@ -1,10 +1,11 @@
 //! A speech worker retains the same permit after its initiating future is
 //! cancelled. The registry lease stays alive until the actual work ends.
 use fastctx_platform::doing::{Mutex, MutexGuard, OwnedMutexGuard};
+use fastctx_platform::sync::Mutex as MemoryMutex;
 use fastctx_types::ResidentId;
 use std::{
     io,
-    sync::{Arc, Mutex as MemoryMutex, Weak},
+    sync::{Arc, Weak},
 };
 
 pub struct Speaking {
@@ -23,7 +24,7 @@ impl Lease {
     }
     pub async fn lock(&self) -> Arc<Held> {
         let permit = Arc::new(self.0.mutex.lock_owned().await);
-        *self.0.active.lock().expect("speech permit") = Arc::downgrade(&permit);
+        *self.0.active.lock() = Arc::downgrade(&permit);
         Arc::new(Held { _permit: permit, _lease: self.0.clone() })
     }
     pub async fn lock_owned(&self) -> Arc<Held> {
@@ -35,7 +36,7 @@ impl Lease {
     /// As `lock`, at once or not at all.
     pub fn try_held(&self) -> Option<Arc<Held>> {
         let permit = Arc::new(self.0.mutex.try_lock_owned().ok()?);
-        *self.0.active.lock().expect("speech permit") = Arc::downgrade(&permit);
+        *self.0.active.lock() = Arc::downgrade(&permit);
         Some(Arc::new(Held { _permit: permit, _lease: self.0.clone() }))
     }
 }
@@ -50,7 +51,6 @@ impl Held {
         let permit = lease
             .active
             .lock()
-            .expect("speech permit")
             .upgrade()
             .ok_or_else(|| io::Error::other("speech worker started without its permit"))?;
         Ok(Arc::new(Self { _permit: permit, _lease: lease }))

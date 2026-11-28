@@ -149,16 +149,16 @@ struct Inner {
     /// Held to read by every write of an object's bytes and by every
     /// transfer, to write by a clearing (`clear_unrooted`): while a machine
     /// clears for a new holder, no write is under way and none begins.
-    clearing: std::sync::RwLock<()>,
+    clearing: fastctx_platform::sync::RwLock<()>,
     /// The kinds this library knows, when it was told (`know`): a record of
     /// another, or of a later schema, stays in its frame and out of the
     /// index until it knows it (§2.3).
-    kinds: std::sync::RwLock<Option<Arc<dyn Authorizer>>>,
+    kinds: fastctx_platform::sync::RwLock<Option<Arc<dyn Authorizer>>>,
     /// Whether it is a hub's owner library, with the hub's own tables.
     hub: bool,
     /// The scopes committed to here since `committed` was last asked: the
     /// ones with something of this device's own to upload.
-    committed: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    committed: fastctx_platform::sync::Mutex<std::collections::BTreeSet<String>>,
     /// Counts the writes that may move what a reader reads (`view.rs`).
     moved: tokio::sync::watch::Sender<u64>,
 }
@@ -232,10 +232,10 @@ impl Library {
             database,
             bytes,
             objects: directory.join(OBJECTS_DIRECTORY),
-            clearing: std::sync::RwLock::new(()),
-            kinds: std::sync::RwLock::new(None),
+            clearing: fastctx_platform::sync::RwLock::new(()),
+            kinds: fastctx_platform::sync::RwLock::new(None),
             hub,
-            committed: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            committed: fastctx_platform::sync::Mutex::new(std::collections::BTreeSet::new()),
             moved: tokio::sync::watch::channel(0).0,
         }));
         Ok(library)
@@ -258,32 +258,32 @@ impl Library {
     /// of this device's own records went in: what may have something to
     /// upload. Kept in memory alone; after a start every scope is looked at.
     pub fn committed(&self) -> std::collections::BTreeSet<String> {
-        std::mem::take(&mut *self.0.committed.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        std::mem::take(&mut *self.0.committed.lock())
     }
 
     /// Held while bytes of an object are written: no clearing comes between.
     pub(super) fn writing(&self) -> std::sync::RwLockReadGuard<'_, ()> {
-        self.0.clearing.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.clearing.read()
     }
 
     /// Tells the library the kinds it knows: from now, a record of another
     /// kind, or of a later schema, that comes in a frame is kept out of the
     /// index until it does (`reconsider`).
     pub fn know(&self, kinds: Arc<dyn Authorizer>) {
-        *self.0.kinds.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kinds);
+        *self.0.kinds.write() = Some(kinds);
     }
 
     /// Whether records of `kind` at `schema` are known here: every one when
     /// the library was told no kinds.
     pub(super) fn knowing(&self) -> impl Fn(u16, u16) -> bool + Send + 'static {
-        let kinds = self.0.kinds.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let kinds = self.0.kinds.read().clone();
         move |kind, schema| kinds.as_ref().is_none_or(|kinds| kinds.knows(kind, schema))
     }
 
     /// The kinds this library knows, when it was told: what judges a
     /// record of them.
     pub(super) fn judging(&self) -> Option<Arc<dyn Authorizer>> {
-        self.0.kinds.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.0.kinds.read().clone()
     }
 
     /// Whether a clone of this library is held anywhere but by this one.

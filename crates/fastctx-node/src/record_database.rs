@@ -7,12 +7,13 @@ pub(crate) fn start_upgrade(database: &Database, log: std::sync::Arc<crate::log:
     format::start(database, log)
 }
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{Database, WeakDatabase};
 use fastctx_types::layout::{ConversationDir, WorldDir};
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 struct Open {
     database: WeakDatabase,
@@ -22,7 +23,7 @@ static OPEN: LazyLock<Mutex<HashMap<PathBuf, Open>>> = LazyLock::new(Default::de
 
 pub(crate) fn register(world: &WorldDir, database: &Database) -> io::Result<crate::record_migration::Service> {
     let layout = std::sync::Arc::new(crate::gather::records::Layout::load(world)?);
-    let mut open = OPEN.lock().expect("record database registry");
+    let mut open = OPEN.lock();
     open.retain(|_, entry| entry.database.upgrade().is_some());
     open.insert(world.path().to_path_buf(), Open { database: database.downgrade(), layout: layout.clone() });
     drop(open);
@@ -42,12 +43,7 @@ pub(crate) fn get(directory: &ConversationDir) -> io::Result<(Database, String)>
         .and_then(std::path::Path::parent)
         .ok_or_else(|| io::Error::other("conversation has no world"))?;
     crate::conversation_store::transfer::ensure(world, &database, &key)?;
-    let layout = OPEN
-        .lock()
-        .expect("record database registry")
-        .get(world)
-        .map(|entry| entry.layout.clone())
-        .expect("registered layout");
+    let layout = OPEN.lock().get(world).map(|entry| entry.layout.clone()).expect("registered layout");
     layout.ensure(world, &database, &key)?;
     Ok((database, key))
 }
@@ -64,7 +60,6 @@ pub(crate) fn registered(directory: &ConversationDir) -> io::Result<(Database, S
         .to_string();
     let database = OPEN
         .lock()
-        .expect("record database registry")
         .get(world)
         .and_then(|entry| entry.database.upgrade())
         .ok_or_else(|| io::Error::other("the conversation's database is not open"))?;
@@ -74,7 +69,7 @@ pub(crate) fn registered(directory: &ConversationDir) -> io::Result<(Database, S
 /// The database `world`'s conversations keep their records in, where it is
 /// open.
 pub(crate) fn opened(world: &WorldDir) -> Option<Database> {
-    OPEN.lock().expect("record database registry").get(world.path()).and_then(|entry| entry.database.upgrade())
+    OPEN.lock().get(world.path()).and_then(|entry| entry.database.upgrade())
 }
 
 /// Resolve a node-owned metadata item's logical path, never an arbitrary file.
@@ -84,7 +79,7 @@ pub(crate) fn item(path: &std::path::Path) -> io::Result<(ConversationDir, Strin
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a record item needs an absolute normalized path"));
     }
     let (root, layout) = {
-        let open = OPEN.lock().expect("record database registry");
+        let open = OPEN.lock();
         open.iter()
             .filter(|(root, _)| path.starts_with(root))
             .max_by_key(|(root, _)| root.components().count())
@@ -118,7 +113,7 @@ pub(crate) fn item(path: &std::path::Path) -> io::Result<(ConversationDir, Strin
 
 /// Queue envelopes retain their original path-bound delivery identity.
 pub(crate) fn original(path: &std::path::Path) -> PathBuf {
-    let open = OPEN.lock().expect("record database registry");
+    let open = OPEN.lock();
     open.iter()
         .filter(|(root, _)| path.starts_with(root))
         .max_by_key(|(root, _)| root.components().count())
@@ -126,14 +121,14 @@ pub(crate) fn original(path: &std::path::Path) -> PathBuf {
 }
 
 pub(crate) fn reject_origin(world: &std::path::Path, owner: &str, path: &std::path::Path) -> io::Result<()> {
-    let layout = OPEN.lock().expect("record database registry").get(world).map(|entry| entry.layout.clone());
+    let layout = OPEN.lock().get(world).map(|entry| entry.layout.clone());
     if let Some(layout) = layout {
         layout.reject_origin(world, owner, path)?;
     }
     Ok(())
 }
 pub(crate) fn rejected_origin(path: &std::path::Path) -> bool {
-    OPEN.lock().expect("record database registry").values().any(|entry| entry.layout.rejected_origin(path))
+    OPEN.lock().values().any(|entry| entry.layout.rejected_origin(path))
 }
 
 /// The release before the World's format marker opens this database on every

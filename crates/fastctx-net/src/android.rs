@@ -35,7 +35,7 @@ pub trait Platform: Send + Sync {
 
 /// The bridge last installed: a start that failed after installing it is
 /// tried again with a new one.
-static PLATFORM: std::sync::RwLock<Option<Arc<dyn Platform>>> = std::sync::RwLock::new(None);
+static PLATFORM: fastctx_platform::sync::RwLock<Option<Arc<dyn Platform>>> = fastctx_platform::sync::RwLock::new(None);
 static CHANGES: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
 
@@ -51,11 +51,11 @@ pub(crate) fn changes() -> tokio::sync::watch::Receiver<u64> {
 }
 
 pub fn install(platform: Arc<dyn Platform>) {
-    *PLATFORM.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(platform);
+    *PLATFORM.write() = Some(platform);
 }
 
 pub(crate) fn choices(target: SocketAddr) -> Result<Choices, String> {
-    let platform = PLATFORM.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let platform = PLATFORM.read().clone();
     platform.ok_or("the Android network bridge has not started")?.choices(target)
 }
 

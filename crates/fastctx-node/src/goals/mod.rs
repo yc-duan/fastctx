@@ -37,12 +37,13 @@ mod words;
 pub(crate) use words::older_goal_waits;
 
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::HubAccount;
 use fastctx_types::goals::View;
 use fastctx_types::layout::Here;
 use fastctx_types::{Address, ResidentId};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub(crate) struct Services {
     pub records: Arc<dyn records::Records>,

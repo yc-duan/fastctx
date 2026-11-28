@@ -5,9 +5,9 @@
 //! The counts live for one run of the node. A reader that kept counts of an
 //! earlier run is told every topic it asked for, and reads them all again.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::topics::{MAP_PREFIX, NAMES, TopicAt, TopicsAsk, TopicsTold};
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 /// How long one asking waits for a change before it is answered with none.
@@ -41,14 +41,14 @@ impl Topics {
         if !fastctx_types::topics::known(topic) {
             return;
         }
-        *self.revisions.lock().expect("never poisoned").entry(topic.to_owned()).or_insert(1) += 1;
+        *self.revisions.lock().entry(topic.to_owned()).or_insert(1) += 1;
         self.moved.send_modify(|moves| *moves = moves.wrapping_add(1));
     }
 
     /// Where `topic` stands now: for a loop of the node's own that follows a
     /// topic with `watch` instead of looking on a timer.
     pub(crate) fn revision(&self, topic: &str) -> u64 {
-        self.revisions.lock().expect("never poisoned").get(topic).copied().unwrap_or(1)
+        self.revisions.lock().get(topic).copied().unwrap_or(1)
     }
 
     /// Where `topic` stands, as told to other machines (`Numbers`): its
@@ -77,7 +77,7 @@ impl Topics {
     /// Where the topics of `known` stand: all of them, or only those past
     /// where the reader read them.
     fn standing(&self, known: &[TopicAt], all: bool) -> Vec<TopicAt> {
-        let revisions = self.revisions.lock().expect("never poisoned");
+        let revisions = self.revisions.lock();
         known
             .iter()
             .filter_map(|known| {

@@ -304,7 +304,7 @@ pub(crate) struct Hub {
     directory_changed: Arc<tokio::sync::Notify>,
     /// What the directory changes since `telling` last told touched
     /// (`telling::Scope`); set before `directory_changed` is told.
-    directory_scope: std::sync::Mutex<Option<telling::Scope>>,
+    directory_scope: fastctx_platform::sync::Mutex<Option<telling::Scope>>,
     /// Set with `directory_changed` when what members may do changed: every
     /// session is told at once, none spaced out (`telling`).
     directory_authority: Arc<std::sync::atomic::AtomicBool>,
@@ -428,7 +428,7 @@ impl Hub {
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<MachineName, Session>> {
-        self.sessions.lock().expect("never poisoned")
+        self.sessions.lock()
     }
 
     fn next(&self) -> u64 {
@@ -611,7 +611,6 @@ impl Hub {
         let rev = self.presence.fetch_add(1, Ordering::SeqCst) + 1;
         self.pending_presence
             .lock()
-            .expect("presence changes")
             .entry(name.clone())
             .and_modify(|pending| *pending = (pending.0.max(rev), pending.1 || more_than_numbers))
             .or_insert((rev, more_than_numbers));
@@ -659,7 +658,7 @@ impl Hub {
     /// one of them are made again (`telling::Scope`).
     fn configuration_changed_for(&self, accounts: Vec<AccountName>, machines: Vec<MachineName>) {
         {
-            let mut scope = self.directory_scope.lock().expect("never poisoned");
+            let mut scope = self.directory_scope.lock();
             let scope = scope.get_or_insert_with(Default::default);
             scope.accounts.extend(accounts);
             scope.machines.extend(machines);
@@ -673,13 +672,13 @@ impl Hub {
 
     /// A change that may touch every member's view is to be told.
     pub(crate) fn directory_moved_all(&self) {
-        self.directory_scope.lock().expect("never poisoned").get_or_insert_with(Default::default).all = true;
+        self.directory_scope.lock().get_or_insert_with(Default::default).all = true;
     }
 
     /// What the directory changes since the last call touched; none when
     /// none was recorded.
     pub(crate) fn take_directory_scope(&self) -> Option<telling::Scope> {
-        self.directory_scope.lock().expect("never poisoned").take()
+        self.directory_scope.lock().take()
     }
 
     /// A relation changed (`manage_edit::relation`): every member is told to
@@ -857,7 +856,7 @@ fn open(dir: &Path, log: Arc<log::Log>) -> anyhow::Result<Opened> {
     // A body's conversations keep their records with their opener's account
     // removed: those incarnations are loaded too (§29, 2.6).
     assets.bodies.load_conversations()?;
-    account_records.owners.lock().expect("never poisoned").attach(assets.bodies.clone());
+    account_records.owners.lock().attach(assets.bodies.clone());
     for (opener, opened) in assets.bodies.conversation_openers() {
         if store.book.directory.account(&opener).is_none_or(|account| account.opened != opened) {
             account_records.load(&opener, opened)?;
@@ -985,7 +984,7 @@ async fn serving(
         updates: Mutex::new("hub updates", Rank::HUB_UPDATES, updates),
         dissolution: tokio::sync::Notify::new(),
         directory_changed: Arc::new(tokio::sync::Notify::new()),
-        directory_scope: std::sync::Mutex::new(None),
+        directory_scope: fastctx_platform::sync::Mutex::new(None),
         directory_authority: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         presence_changed: Arc::new(tokio::sync::Notify::new()),
         presence: AtomicU64::new(0),

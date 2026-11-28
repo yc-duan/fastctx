@@ -8,9 +8,10 @@
 //! before every user plugin where a machine has managed settings, and it
 //! sent the World's hooks on past (`ops-production`, 11-10 to 11-25).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_hosts::claude::{exchange, projects};
 use fastctx_types::world::HooksSkipped;
@@ -32,16 +33,14 @@ static RAN: LazyLock<Mutex<Option<jiff::Timestamp>>> = LazyLock::new(Default::de
 /// The World's hooks Claude Code skips here, as the latest session that
 /// told said; none while they run.
 pub(crate) fn skipped() -> Option<HooksSkipped> {
-    SKIPPED.lock().expect("never poisoned").clone()
+    SKIPPED.lock().clone()
 }
 
 /// Reads, in the background, what the start of `session`'s record says of
 /// the World's hooks, until it tells: each report of the session asks again
 /// while it has not. `home` is the Claude Code login it runs in.
 pub(crate) fn look(node: &Arc<Node>, session: &str, directory: &Path, home: Option<PathBuf>) {
-    if TOLD.lock().expect("never poisoned").contains(session)
-        || !READING.lock().expect("never poisoned").insert(session.to_string())
-    {
+    if TOLD.lock().contains(session) || !READING.lock().insert(session.to_string()) {
         return;
     }
     let (node, session, directory) = (node.clone(), session.to_string(), directory.to_path_buf());
@@ -60,13 +59,13 @@ pub(crate) fn look(node: &Arc<Node>, session: &str, directory: &Path, home: Opti
             Ok(Some((projects::hooks_seen(&path, PLUGIN)?, registration.at)))
         })
         .await;
-        READING.lock().expect("never poisoned").remove(&session);
+        READING.lock().remove(&session);
         let Ok(Ok(Some((seen, began)))) = read else { return };
         if seen.skipped.is_empty() && !seen.answered {
             return;
         }
         {
-            let mut told = TOLD.lock().expect("never poisoned");
+            let mut told = TOLD.lock();
             // A long-running node lets go of what it told long ago.
             if told.len() >= 16_384 {
                 told.clear();
@@ -74,8 +73,8 @@ pub(crate) fn look(node: &Arc<Node>, session: &str, directory: &Path, home: Opti
             told.insert(session.clone());
         }
         let changed = {
-            let mut skipped = SKIPPED.lock().expect("never poisoned");
-            let mut ran = RAN.lock().expect("never poisoned");
+            let mut skipped = SKIPPED.lock();
+            let mut ran = RAN.lock();
             let before = skipped.clone();
             if !seen.skipped.is_empty() {
                 let since_ran = match (*ran, began) {

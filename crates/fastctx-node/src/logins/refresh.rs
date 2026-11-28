@@ -32,7 +32,7 @@ pub(crate) async fn all(node: &Arc<Node>) {
     let refreshing = node.clone();
     match fastctx_platform::task::spawn_blocking(move || every(&refreshing)).await {
         Ok(Some((waiting, again))) => {
-            *node.logins.drift.lock().expect("never poisoned") = waiting;
+            *node.logins.drift.lock() = waiting;
             crate::logins::changed(node);
             if again {
                 later(Arc::downgrade(node));
@@ -199,7 +199,7 @@ fn every(node: &Node) -> Option<(Waiting, bool)> {
 
 /// What the login `dir` of `agent` waits for, if anything.
 pub(crate) fn of(node: &Node, agent: &str, dir: &Path) -> Option<Drift> {
-    let waiting = node.logins.drift.lock().expect("never poisoned");
+    let waiting = node.logins.drift.lock();
     waiting
         .iter()
         .find(|(owner, path, _)| owner.as_str() == agent && crate::homes::same_dir(path, dir))
@@ -208,10 +208,6 @@ pub(crate) fn of(node: &Node, agent: &str, dir: &Path) -> Option<Drift> {
 
 /// A change of the login settled what it waited for.
 pub(crate) fn settled(node: &Node, agent: &AgentName, dir: &Path) {
-    node.logins
-        .drift
-        .lock()
-        .expect("never poisoned")
-        .retain(|(owner, path, _)| !(owner == agent && crate::homes::same_dir(path, dir)));
+    node.logins.drift.lock().retain(|(owner, path, _)| !(owner == agent && crate::homes::same_dir(path, dir)));
     crate::logins::changed(node);
 }

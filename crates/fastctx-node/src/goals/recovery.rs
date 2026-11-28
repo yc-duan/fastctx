@@ -38,7 +38,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 }
 
 pub(crate) fn schedule(node: &Arc<Node>, resident: Address) {
-    if node.goals.recovering.lock().expect("goal recovery").insert(resident.clone(), true).is_some() {
+    if node.goals.recovering.lock().insert(resident.clone(), true).is_some() {
         return;
     }
     let node = node.clone();
@@ -46,13 +46,13 @@ pub(crate) fn schedule(node: &Arc<Node>, resident: Address) {
         let mut again = crate::again::Again::default();
         let mut previous = None;
         loop {
-            if let Some(dirty) = node.goals.recovering.lock().expect("goal recovery").get_mut(&resident) {
+            if let Some(dirty) = node.goals.recovering.lock().get_mut(&resident) {
                 *dirty = false;
             }
             let result = settle(&node, &resident).await;
             match result {
                 Ok(()) => {
-                    let mut working = node.goals.recovering.lock().expect("goal recovery");
+                    let mut working = node.goals.recovering.lock();
                     if working.get(&resident).copied().unwrap_or(false) {
                         continue;
                     }
@@ -83,7 +83,7 @@ async fn settle(node: &Arc<Node>, resident: &Address) -> Result<(), fastctx_type
             .map_err(|error| fastctx_types::ipc::Failure::new(error.to_string()))?
             .is_some()
     {
-        let cached = node.goals.views.lock().expect("goal views").get(&resident.resident).cloned();
+        let cached = node.goals.views.lock().get(&resident.resident).cloned();
         if let Some(view) = cached {
             super::operations::apply(node, &resident.resident, &view).await?;
         } else {

@@ -10,9 +10,10 @@
 //! Code stores them and the node applies its reports in that order, so once
 //! a later row is claimed, an unclaimed earlier one never will be.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_hosts::claude::thoughts::Thought;
 use fastctx_types::ResidentId;
@@ -48,7 +49,7 @@ impl Thoughts {
     /// The mod says the row `uuid` of the session file at `path` ended the
     /// live item the claim names.
     pub(super) fn claim(&self, path: &Path, uuid: String, claim: Claim) -> Option<Ready> {
-        let mut files = self.0.lock().expect("never poisoned");
+        let mut files = self.0.lock();
         let file = files.entry(path.to_path_buf()).or_default();
         match file.unclaimed.iter().position(|thought| thought.uuid == uuid) {
             Some(at) => {
@@ -64,7 +65,7 @@ impl Thoughts {
     /// The follower read a row of thinking from the file at `path`; `new`
     /// says it was written while the file was followed, not before.
     pub(super) fn read(&self, path: &Path, thought: Thought, new: bool) -> Option<Ready> {
-        let mut files = self.0.lock().expect("never poisoned");
+        let mut files = self.0.lock();
         let file = files.entry(path.to_path_buf()).or_default();
         match file.claimed.remove(&thought.uuid) {
             Some(claim) => {
@@ -82,7 +83,7 @@ impl Thoughts {
 
     /// The file was rewritten: what it held is read again from its start.
     pub(super) fn restarted(&self, path: &Path) {
-        if let Some(file) = self.0.lock().expect("never poisoned").get_mut(path) {
+        if let Some(file) = self.0.lock().get_mut(path) {
             file.unclaimed.clear();
         }
     }

@@ -157,11 +157,11 @@ async fn ended_or_gone(path: &std::path::Path) -> Result<JobRecord, Failure> {
 /// Followers are counted by the job's record path: short job ids are only
 /// unique within one owner's directory.
 fn hold(node: &Node, record: &Path) {
-    *node.following.lock().expect("never poisoned").entry(record.to_path_buf()).or_default() += 1;
+    *node.following.lock().entry(record.to_path_buf()).or_default() += 1;
 }
 
 fn release(node: &Node, record: &Path) {
-    let mut following = node.following.lock().expect("never poisoned");
+    let mut following = node.following.lock();
     if let Some(count) = following.get_mut(record) {
         *count -= 1;
         if *count == 0 {

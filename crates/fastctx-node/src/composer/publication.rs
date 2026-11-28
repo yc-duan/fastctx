@@ -28,7 +28,7 @@ pub(super) fn invalidate(node: &Node, runtime: &tokio::runtime::Handle, id: &Res
 }
 
 fn replace(snapshots: &Snapshots, runtime: &tokio::runtime::Handle, id: &ResidentId, next: Cached) -> bool {
-    let mut snapshots = snapshots.lock().expect("composer snapshots");
+    let mut snapshots = snapshots.lock();
     if snapshots.get(id).is_some_and(|kept| kept.revision > next.revision) {
         return false;
     }
@@ -85,7 +85,7 @@ pub(super) fn committed(
         crate::timeline::draft::changed(node, id);
     }
     {
-        let mut pending = node.composers.publications.0.lock().expect("composer publications");
+        let mut pending = node.composers.publications.0.lock();
         match pending.entry(id.clone()) {
             Entry::Occupied(mut entry) => {
                 if entry.get().as_ref().is_some_and(|(previous, _)| previous.revision > view.revision) {
@@ -104,7 +104,7 @@ pub(super) fn committed(
     fastctx_platform::task::spawn_on(runtime, async move {
         loop {
             let next = {
-                let mut pending = node.composers.publications.0.lock().expect("composer publications");
+                let mut pending = node.composers.publications.0.lock();
                 let next = pending.get_mut(&id).and_then(Option::take);
                 if next.is_none() {
                     pending.remove(&id);

@@ -3,9 +3,10 @@
 //! is tried again at every change, and otherwise its failure is kept only
 //! with the job (`fastctx-jobs`), where nothing reads it.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The last failure told of each conversation's timeline.
 static FAILED: LazyLock<Mutex<HashMap<ResidentId, String>>> = LazyLock::new(Mutex::default);
@@ -17,7 +18,7 @@ const HELD_MOST: usize = 4096;
 const WORDS_MOST: usize = 1024;
 
 fn held() -> std::sync::MutexGuard<'static, HashMap<ResidentId, String>> {
-    FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    FAILED.lock()
 }
 
 /// `resident`'s timeline failed with `message`: told unless it is the last

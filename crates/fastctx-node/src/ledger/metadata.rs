@@ -12,14 +12,15 @@ use fastctx_types::memory::ProjectIndex;
 use crate::Node;
 
 type Indices = std::collections::HashMap<std::path::PathBuf, ProjectIndex>;
-static INDICES: std::sync::LazyLock<std::sync::Mutex<Indices>> = std::sync::LazyLock::new(Default::default);
+static INDICES: std::sync::LazyLock<fastctx_platform::sync::Mutex<Indices>> =
+    std::sync::LazyLock::new(Default::default);
 
 pub(crate) fn read(world: &WorldDir, town: &TownName) -> io::Result<Option<ProjectIndex>> {
-    Ok(INDICES.lock().expect("never poisoned").get(world.town(town).path()).cloned())
+    Ok(INDICES.lock().get(world.town(town).path()).cloned())
 }
 
 pub(crate) fn forget(world: &WorldDir, town: &TownName) {
-    INDICES.lock().expect("never poisoned").remove(world.town(town).path());
+    INDICES.lock().remove(world.town(town).path());
 }
 
 /// Fetches without local gates, then applies under the synchronization gate.
@@ -71,7 +72,7 @@ pub(crate) async fn refresh(node: &Arc<Node>, link: &Arc<Link>, wanted: Option<&
         }
         let (node, world) = (node.clone(), node.world.clone());
         fastctx_platform::task::spawn_blocking(move || {
-            INDICES.lock().expect("never poisoned").insert(world.town(&town).path().to_path_buf(), index);
+            INDICES.lock().insert(world.town(&town).path().to_path_buf(), index);
             node.topics.changed(&format!("{}{town}", fastctx_types::topics::MAP_PREFIX));
             crate::town::instructions::refresh(&node, &town);
             crate::context::invalidations::project(&node, &town);

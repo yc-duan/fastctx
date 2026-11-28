@@ -9,10 +9,10 @@
 //! and the hub keeps serving them all. A scope is pulled whole once the
 //! rest of it is: what waits of these is not owed (`unpulled`).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use crate::Node;
 
@@ -46,7 +46,7 @@ impl Wanted {
     }
 
     fn with<T>(&self, change: impl FnOnce(&mut Asked) -> (T, bool)) -> T {
-        let mut wanted = self.wanted.lock().expect("never poisoned");
+        let mut wanted = self.wanted.lock();
         let wanted = wanted.get_or_insert_with(|| {
             let read = || -> io::Result<Vec<(String, String, Option<i64>)>> {
                 Ok(serde_json::from_slice(&fastctx_platform::disk::read(&self.path)?)?)
@@ -137,12 +137,12 @@ pub(crate) fn held(node: &Node, scope: &fastctx_content::v2::HeldScope, stream: 
     if assets.lazy.want(&scope.key, stream) {
         node.log.line(format_args!("taking {stream} of {} here: it was read", scope.key));
     }
-    assets.relook.lock().expect("relook").insert(scope.key.clone());
+    assets.relook.lock().insert(scope.key.clone());
     // Its hub's driver comes round for it; none runs while the hub is away,
     // and it is taken once one does.
     if let Some(link) =
         node.links().into_iter().find(|link| Some(link.membership().id.as_str()) == scope.hub.as_deref())
-        && let Some(wake) = assets.drivers.lock().expect("drivers").get(&link.membership().id)
+        && let Some(wake) = assets.drivers.lock().get(&link.membership().id)
     {
         wake.notify_one();
     }

@@ -22,9 +22,10 @@
 //! they say for them all. One past either waits for one of them to end, as
 //! its words wait. Each machine counts the colleagues that live on it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_types::ResidentId;
@@ -168,7 +169,7 @@ pub(crate) fn admit(node: &Arc<Node>, id: &ResidentId, about: &About) -> Result<
     let assisted = assisted(node, about);
     let lines = colleague_lines(node, about);
     let now = Instant::now();
-    let mut slots = node.turn_slots.0.lock().expect("never poisoned");
+    let mut slots = node.turn_slots.0.lock();
     // Its own lines first, where only the colleagues one conversation asked
     // for wait: its callee's, then its asker's.
     let mut others = Vec::new();
@@ -337,7 +338,7 @@ fn most(node: &Node, about: &About) -> Option<u32> {
 /// it waits in a line of its own, its callee's or its asker's, rather than
 /// its login's.
 pub(crate) fn ahead(node: &Node, id: &ResidentId) -> Option<(u32, bool)> {
-    let slots = node.turn_slots.0.lock().expect("never poisoned");
+    let slots = node.turn_slots.0.lock();
     // A turn its own lines hold back waits there, though its login's may
     // hold a place of its from before; one past its callee's line waits in
     // its asker's, while its place in its callee's is within the room there.
@@ -383,7 +384,7 @@ pub(crate) fn ended(node: &Arc<Node>, id: &ResidentId, about: &About, end: &Turn
     let hard = hard(node, about, &dir, &defaults);
     let lines = colleague_lines(node, about);
     let now = Instant::now();
-    let mut slots = node.turn_slots.0.lock().expect("never poisoned");
+    let mut slots = node.turn_slots.0.lock();
     // Its own lines let the next go.
     let mut next = Vec::new();
     for (most, line_key, _) in &lines {

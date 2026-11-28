@@ -38,7 +38,8 @@ const SEARCHED: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What each machine last answered whole of one kind, by hub and machine
 /// key: how it is written, what the answer stood on, and the answer.
-pub(super) type Kept<T> = std::sync::Mutex<std::collections::HashMap<(String, String), (Written, Standing, T)>>;
+pub(super) type Kept<T> =
+    fastctx_platform::sync::Mutex<std::collections::HashMap<(String, String), (Written, Standing, T)>>;
 
 /// What a machine's answer stands on: its logins number, and the accounts
 /// of this device that ask it with what each may do there and the logins
@@ -99,7 +100,7 @@ fn by_machine(asked: Vec<Reachable>) -> ByMachine {
 /// The answers of `kept` still standing for the machines of `asked`; and
 /// the machines to ask, with what an answer of each will stand on.
 fn kept_or_asked<T: Clone>(kept: &Kept<T>, asked: Vec<Reachable>) -> (Vec<(Written, T)>, ByMachine) {
-    let kept = kept.lock().expect("never poisoned");
+    let kept = kept.lock();
     let mut standing: Vec<(Written, T)> = Vec::new();
     let mut ask = Vec::new();
     for (at, questions, now) in by_machine(asked) {
@@ -336,10 +337,7 @@ impl Device {
                 (standings.remove(&at), &answer)
                 && whole(observation.as_ref())
             {
-                self.agents_kept
-                    .lock()
-                    .expect("never poisoned")
-                    .insert(at, (written.clone(), standing, answer.clone()));
+                self.agents_kept.lock().insert(at, (written.clone(), standing, answer.clone()));
             }
             machines.push((written, answer));
         }
@@ -382,10 +380,7 @@ impl Device {
                 (standings.remove(&at), &answer)
                 && whole(observation.as_ref())
             {
-                self.logins_kept
-                    .lock()
-                    .expect("never poisoned")
-                    .insert(at, (written.clone(), standing, answer.clone()));
+                self.logins_kept.lock().insert(at, (written.clone(), standing, answer.clone()));
             }
             machines.push((written, answer));
         }

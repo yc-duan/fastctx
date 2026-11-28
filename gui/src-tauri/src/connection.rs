@@ -1,7 +1,7 @@
 //! The shell selects a transport once; every page keeps the same World API.
 
+use fastctx_platform::sync::RwLock;
 use std::path::PathBuf;
-use std::sync::RwLock;
 
 use fastctx_client::World;
 #[cfg(not(target_os = "android"))]
@@ -56,16 +56,16 @@ impl Connection {
     }
 
     pub fn world(&self) -> World {
-        self.current.read().expect("shell connection").world.clone()
+        self.current.read().world.clone()
     }
 
     pub fn state(&self) -> State {
-        let selected = self.current.read().expect("shell connection");
+        let selected = self.current.read();
         State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }
     }
 
     pub fn select(&self, mode: Mode) -> Result<(State, bool), String> {
-        let mut selected = self.current.write().expect("shell connection");
+        let mut selected = self.current.write();
         let changed = selected.mode != mode;
         if changed {
             if let Some(device) = selected.world.device()
@@ -86,7 +86,6 @@ impl Connection {
     pub fn local_program(&self) -> Result<PathBuf, String> {
         self.current
             .read()
-            .expect("shell connection")
             .program
             .clone()
             .ok_or_else(|| "this interface is a device; there is no local node or agent host".into())
@@ -97,7 +96,7 @@ impl Connection {
     /// more is written under the fastctx root.
     #[cfg(desktop)]
     pub fn forget_kept(&self) {
-        let mut selected = self.current.write().expect("shell connection");
+        let mut selected = self.current.write();
         selected.world = selected.world.clone().without_cache();
     }
 
@@ -105,7 +104,7 @@ impl Connection {
     /// must never pass a device World to code that installs a node service.
     #[cfg(desktop)]
     pub fn local_world(&self) -> Result<World, String> {
-        let selected = self.current.read().expect("shell connection");
+        let selected = self.current.read();
         if selected.mode != Mode::Local {
             return Err("this interface is a device; it does not join a local node".into());
         }

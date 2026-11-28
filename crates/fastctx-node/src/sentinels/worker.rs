@@ -1,5 +1,6 @@
 //! Account watches dispatch bounded work; sleeping sentinels have no resident task.
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_sentinel::{lifecycle, ports::Fired, resident::Host};
 use fastctx_types::{
     SentinelId,
@@ -7,7 +8,7 @@ use fastctx_types::{
 };
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::sync::Semaphore;
@@ -276,7 +277,7 @@ fn start_timers(node: &Arc<Node>) {
 async fn enqueue(node: &Arc<Node>, scope: HubAccount, id: SentinelId, fired: Option<Fired>) {
     let key = (scope.clone(), id.clone());
     let told = |fired: Option<Fired>| {
-        let mut active = node.sentinels.worker.active.lock().expect("never poisoned");
+        let mut active = node.sentinels.worker.active.lock();
         match active.get_mut(&key) {
             Some(again) => {
                 again.tell(fired);
@@ -291,7 +292,7 @@ async fn enqueue(node: &Arc<Node>, scope: HubAccount, id: SentinelId, fired: Opt
     };
     // Begun meanwhile by another telling: told to it.
     let fired = {
-        let mut active = node.sentinels.worker.active.lock().expect("never poisoned");
+        let mut active = node.sentinels.worker.active.lock();
         match active.entry(key.clone()) {
             std::collections::hash_map::Entry::Occupied(mut begun) => {
                 begun.get_mut().tell(fired);
@@ -311,7 +312,7 @@ async fn enqueue(node: &Arc<Node>, scope: HubAccount, id: SentinelId, fired: Opt
             let result = work(&node, &scope, &id, fired).await;
             report(&node, &format!("{} {:?}", id, scope), result.err());
             let next = {
-                let mut active = node.sentinels.worker.active.lock().expect("never poisoned");
+                let mut active = node.sentinels.worker.active.lock();
                 let next = active.get_mut(&key).and_then(Again::next);
                 if next.is_none() {
                     active.remove(&key);
@@ -377,7 +378,7 @@ async fn delete_if_owner_deleted(node: &Node, host: &Host, scope: &HubAccount, i
 }
 pub(crate) fn report(node: &Node, key: &str, error: Option<String>) {
     let changed = {
-        let mut errors = node.sentinels.worker.errors.lock().expect("never poisoned");
+        let mut errors = node.sentinels.worker.errors.lock();
         match error {
             Some(error) if errors.get(key) != Some(&error) => {
                 errors.insert(key.into(), error.clone());

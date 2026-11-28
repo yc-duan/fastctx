@@ -11,11 +11,12 @@
 
 use super::{Ask, kept_file, read, write};
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::HubId;
 use fastctx_types::assets::{Descriptor, Readers};
 use fastctx_types::{Address, ResidentId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How often the library is looked through at most, and the askings one
@@ -37,7 +38,7 @@ static MORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 pub(super) async fn look(node: &Arc<Node>) -> bool {
     let Some(assets) = node.assets.as_ref() else { return false };
     {
-        let mut looked = LOOKED.lock().expect("never poisoned");
+        let mut looked = LOOKED.lock();
         if looked.is_some_and(|at| at.elapsed() < EVERY) {
             return MORE.load(std::sync::atomic::Ordering::Relaxed);
         }
@@ -80,7 +81,7 @@ pub(super) async fn look(node: &Arc<Node>) -> bool {
         };
         let (Some(account), Ok(hub)) = (account, HubId::try_from(described.hub.clone())) else { continue };
         {
-            let mut asked = ASKED.lock().expect("never poisoned");
+            let mut asked = ASKED.lock();
             if asked.get(&scope.key) == Some(&today) {
                 continue;
             }

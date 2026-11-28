@@ -2,8 +2,9 @@
 
 use super::{dependencies, parts::Part};
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, TownName, residents::About};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct Reading(Mutex<BTreeMap<ResidentId, Input>>);
@@ -19,7 +20,7 @@ fn signature(node: &Node, about: &About, town: Option<&TownName>, part: Part) ->
 }
 impl Reading {
     pub(super) fn start<'a>(&'a self, node: &Node, about: &About, town: Option<&TownName>, part: Part) -> Guard<'a> {
-        let mut inputs = self.0.lock().expect("context reads");
+        let mut inputs = self.0.lock();
         inputs.insert(
             about.id.clone(),
             Input {
@@ -33,7 +34,7 @@ impl Reading {
         Guard { reading: self, id: about.id.clone() }
     }
     pub(crate) fn changed(&self, node: &Node) {
-        let mut inputs = self.0.lock().expect("context reads");
+        let mut inputs = self.0.lock();
         let mut sources = dependencies::Scan::default();
         for input in inputs.values_mut().filter(|input| !input.changed) {
             input.changed = sources.observed_inputs(node, &input.about, input.town.as_ref())[input.part as usize]
@@ -47,13 +48,13 @@ pub(super) struct Guard<'a> {
 }
 impl Guard<'_> {
     pub(super) fn current(&self, node: &Node) -> bool {
-        let inputs = self.reading.0.lock().expect("context reads");
+        let inputs = self.reading.0.lock();
         let input = inputs.get(&self.id).expect("reading source");
         !input.changed && signature(node, &input.about, input.town.as_ref(), input.part) == input.signature
     }
 }
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
-        self.reading.0.lock().expect("context reads").remove(&self.id);
+        self.reading.0.lock().remove(&self.id);
     }
 }

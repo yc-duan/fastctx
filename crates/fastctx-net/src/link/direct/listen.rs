@@ -10,9 +10,10 @@
 //! (`Member::relay`) takes forwards alone. A connection that does not get
 //! that far is logged, with where it came from and why.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -119,7 +120,7 @@ async fn connected(inner: Weak<Inner>, tcp: tokio::net::TcpStream, from: SocketA
     let path = Arc::new(Mutex::new(String::new()));
     let seen = path.clone();
     let callback = move |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-        *seen.lock().expect("never poisoned") = request.uri().path().to_string();
+        *seen.lock() = request.uri().path().to_string();
         Ok(response)
     };
     let config = crate::dial::config(peer::MAX_FORWARD_MESSAGE);
@@ -133,7 +134,7 @@ async fn connected(inner: Weak<Inner>, tcp: tokio::net::TcpStream, from: SocketA
         Ok(Err(error)) => return log(format!("the WebSocket did not open: {error}")),
         Err(_) => return log(format!("no WebSocket within {} s", SILENCE.as_secs())),
     };
-    let path = path.lock().expect("never poisoned").clone();
+    let path = path.lock().clone();
     let forward = format!("{}/{}", peer::FORWARD_PATH, inner.hub);
     if path == forward {
         return forward_to_hub(inner, socket, from).await;

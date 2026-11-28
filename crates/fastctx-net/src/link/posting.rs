@@ -27,7 +27,7 @@ fn refused_path(inner: &Inner, posted: Posted) -> std::path::PathBuf {
 }
 
 pub(super) fn refused(inner: &Inner, seq: u64, reason: &str) -> io::Result<()> {
-    let epoch = inner.letters.lock().expect("never poisoned").file.epoch;
+    let epoch = inner.letters.lock().file.epoch;
     let path = refused_path(inner, Posted { epoch, seq });
     ensure_private_dir(path.parent().expect("posting refusals directory"))?;
     let bytes = serde_json::to_vec(&(jiff::Timestamp::now(), reason)).map_err(io::Error::other)?;
@@ -38,7 +38,7 @@ impl Link {
     /// The hub's persisted outcome for a locally posted letter. A refusal
     /// never becomes success merely because the transport advanced past it.
     pub fn posting(&self, posted: Posted) -> io::Result<Posting> {
-        let file = self.inner.letters.lock().expect("never poisoned").file;
+        let file = self.inner.letters.lock().file;
         if file.epoch != posted.epoch {
             return Ok(Posting::Replaced);
         }

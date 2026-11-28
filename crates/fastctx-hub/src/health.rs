@@ -5,8 +5,9 @@
 //! of members is of the few with the most waiting, so it stays small however
 //! large the network.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::VecDeque;
-use std::sync::{Mutex, Weak};
+use std::sync::Weak;
 use std::time::Duration;
 
 use fastctx_platform::{Permissions, publish};
@@ -48,7 +49,7 @@ pub(crate) struct Health {
 impl Health {
     /// A letter was kept, taking `took`.
     pub(crate) fn kept(&self, took: Duration) {
-        let mut kept = self.kept.lock().expect("never poisoned");
+        let mut kept = self.kept.lock();
         if kept.len() == TIMED {
             kept.pop_front();
         }
@@ -58,7 +59,7 @@ impl Health {
     /// A member's session opened.
     pub(crate) fn opened(&self) {
         let now = Instant::now();
-        let mut opened = self.opened.lock().expect("never poisoned");
+        let mut opened = self.opened.lock();
         while opened.front().is_some_and(|at| now.duration_since(*at) > RECENT) {
             opened.pop_front();
         }
@@ -120,10 +121,10 @@ fn now(hub: &Hub) -> serde_json::Value {
     let (waiting, live, registered) = crate::data::counts(hub);
     let letters = crate::mailbox::backlog(hub);
     let behind: usize = letters.iter().map(|waiting| waiting.pending).sum();
-    let kept: Vec<u32> = hub.health.kept.lock().expect("never poisoned").iter().copied().collect();
+    let kept: Vec<u32> = hub.health.kept.lock().iter().copied().collect();
     let opened = {
         let now = Instant::now();
-        let opened = hub.health.opened.lock().expect("never poisoned");
+        let opened = hub.health.opened.lock();
         opened.iter().filter(|at| now.duration_since(**at) <= RECENT).count()
     };
 

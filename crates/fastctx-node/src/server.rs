@@ -825,7 +825,7 @@ struct Arrived<'a> {
 
 impl Drop for Arrived<'_> {
     fn drop(&mut self) {
-        let mut taking = self.node.taking.lock().expect("never poisoned");
+        let mut taking = self.node.taking.lock();
         for (resident, id, _) in &self.collected {
             taking.remove(&(resident.clone(), id.clone()));
         }
@@ -893,7 +893,7 @@ async fn collect(
     present(node, &resident)?;
     let mut notices = Vec::new();
     {
-        let mut taking = node.taking.lock().expect("never poisoned");
+        let mut taking = node.taking.lock();
         for pending in kept {
             let key = (resident.clone(), pending.delivery.id.clone());
             if taking.insert(key.clone()) {
@@ -1063,7 +1063,7 @@ async fn taken(
     }
     for id in ids {
         collected.retain(|(owner, notice, _)| *owner != resident || *notice != id);
-        node.taking.lock().expect("never poisoned").remove(&(resident.clone(), id));
+        node.taking.lock().remove(&(resident.clone(), id));
     }
     for (owner, heard) in collected_notes.iter_mut().filter(|(owner, _)| *owner == resident) {
         let (working, owner, mut receipt) = (node.clone(), owner.clone(), heard.clone());
@@ -1145,9 +1145,10 @@ struct Looked {
 /// call meanwhile taking the last answer, so that none waits on the disk for
 /// it. A node does not start in a World being uninstalled.
 fn uninstalling(node: &Node) -> bool {
-    static LOOKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Looked>>> =
-        std::sync::LazyLock::new(Default::default);
-    let mut looked = LOOKED.lock().expect("never poisoned");
+    static LOOKED: std::sync::LazyLock<
+        fastctx_platform::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Looked>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut looked = LOOKED.lock();
     let seen = looked.entry(node.root.clone()).or_insert_with(|| Looked {
         uninstalling: false,
         at: std::time::Instant::now(),
@@ -1158,7 +1159,7 @@ fn uninstalling(node: &Node) -> bool {
         let root = node.root.clone();
         fastctx_platform::task::spawn_blocking(move || {
             let uninstalling = fastctx_platform::disk::is_there(root.join("uninstalled.json"));
-            let mut looked = LOOKED.lock().expect("never poisoned");
+            let mut looked = LOOKED.lock();
             looked.insert(root, Looked { uninstalling, at: std::time::Instant::now(), looking: false });
         });
     }

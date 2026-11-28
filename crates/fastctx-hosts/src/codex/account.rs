@@ -44,12 +44,12 @@ impl super::CodexHost {
     /// Where this host's app-server tells what it reads or hears of its
     /// login's limits.
     pub fn report_limits_to(&self, sink: tokio::sync::mpsc::UnboundedSender<LimitsReport>) {
-        *self.limits.lock().expect("never poisoned") = Some(sink);
+        *self.limits.lock() = Some(sink);
     }
 
     pub(super) fn limits_heard(&self, at: Timestamp, how: LimitsHow) {
-        let owner = self.limits_owner.lock().expect("never poisoned").identity.clone();
-        if let Some(sink) = self.limits.lock().expect("never poisoned").as_ref() {
+        let owner = self.limits_owner.lock().identity.clone();
+        if let Some(sink) = self.limits.lock().as_ref() {
             let _ = sink.send(LimitsReport { home: self.codex_home.clone(), at, how, owner });
         }
     }

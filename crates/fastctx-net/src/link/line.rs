@@ -7,7 +7,6 @@
 //! running.
 
 use std::collections::VecDeque;
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use fastctx_types::stats::{LineChange, LineKept, Trip};
@@ -48,7 +47,7 @@ impl Inner {
             Vec::new()
         });
         {
-            let mut line = self.line.lock().expect("never poisoned");
+            let mut line = self.line.lock();
             line.kept.changes = changes.len() as u64;
             line.changes = changes;
         }
@@ -60,7 +59,7 @@ impl Inner {
     /// thread; a write that a later change outdated is left to the later one.
     pub(super) fn line_changed(&self, change: LineChange) {
         {
-            let mut line = self.line.lock().expect("never poisoned");
+            let mut line = self.line.lock();
             line.changes.push(change);
             line.kept.changes += 1;
             let since = Timestamp::now() - SignedDuration::from_hours(24 * DAYS);
@@ -71,11 +70,11 @@ impl Inner {
         let change = self.line_changes.fetch_add(1, Ordering::AcqRel) + 1;
         let Some(inner) = self.this.upgrade() else { return };
         self.blocking(move || {
-            let _writing = inner.line_writing.lock().unwrap_or_else(PoisonError::into_inner);
+            let _writing = inner.line_writing.lock();
             if inner.line_changes.load(Ordering::Acquire) != change {
                 return;
             }
-            let changes = inner.line.lock().expect("never poisoned").changes.clone();
+            let changes = inner.line.lock().changes.clone();
             if let Err(error) = state::write(&inner.dir.path().join("line.json"), &changes) {
                 inner.node.log(format!("keeping how the line to the hub held: {error}"));
             }
@@ -90,7 +89,7 @@ impl Inner {
     /// while the machine wakes or its network changes. Before any round
     /// trip is measured, it is the silence.
     pub(super) fn check_within(&self) -> std::time::Duration {
-        let longest = self.line.lock().expect("never poisoned").trips.iter().map(|trip| trip.ms).max();
+        let longest = self.line.lock().trips.iter().map(|trip| trip.ms).max();
         longest.map_or(crate::wire::SILENCE, |ms| {
             std::time::Duration::from_millis(u64::from(ms) * CHECK_TIMES).clamp(CHECK_AT_LEAST, crate::wire::SILENCE)
         })
@@ -99,7 +98,7 @@ impl Inner {
     /// Keeps one heartbeat's round trip.
     pub(super) fn trip(&self, ms: u32) {
         let at = Timestamp::now();
-        let mut line = self.line.lock().expect("never poisoned");
+        let mut line = self.line.lock();
         line.trips.push_back(Trip { at, ms });
         line.kept.trips += 1;
         let since = at - TRIPS;
@@ -112,20 +111,20 @@ impl Inner {
 impl super::Link {
     /// The round trips to the hub over the last hour, oldest first.
     pub fn trips(&self) -> Vec<Trip> {
-        self.inner.line.lock().expect("never poisoned").trips.iter().copied().collect()
+        self.inner.line.lock().trips.iter().copied().collect()
     }
 
     /// When the line came up and went down over the last 30 days, oldest
     /// first.
     pub fn line_changes(&self) -> Vec<LineChange> {
-        self.inner.line.lock().expect("never poisoned").changes.clone()
+        self.inner.line.lock().changes.clone()
     }
 
     /// The round trips and changes kept after the first `seen` of each in
     /// this run, and how many there have been; every one kept where `seen`
     /// is more than this run kept, as of a line made anew.
     pub fn line_after(&self, seen: Option<LineKept>) -> (Vec<Trip>, Vec<LineChange>, LineKept) {
-        let line = self.inner.line.lock().expect("never poisoned");
+        let line = self.inner.line.lock();
         let seen = seen.filter(|seen| seen.trips <= line.kept.trips && seen.changes <= line.kept.changes);
         let after = |kept: u64, len: usize, seen: Option<u64>| -> usize {
             let first = kept - len as u64;

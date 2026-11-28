@@ -10,12 +10,13 @@
 use super::assets::placed;
 use crate::Node;
 use fastctx_content::v2::{ConversationAttachment, Kind as _, LEASE, Write, Writer};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::attachments::Attachment;
 use fastctx_types::ipc::Failure;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 /// How many times an attachment was placed in each conversation since this
 /// node began.
@@ -35,7 +36,7 @@ fn failure(error: impl std::fmt::Display) -> Failure {
 
 /// An attachment was placed in `resident`'s directory: looked at again.
 pub(crate) fn placed_here(node: &Node, resident: &ResidentId) {
-    *PLACED.lock().expect("placed attachments").entry(resident.clone()).or_default() += 1;
+    *PLACED.lock().entry(resident.clone()).or_default() += 1;
     super::tail::wanted(node, resident);
 }
 
@@ -131,7 +132,7 @@ pub(super) async fn produce(
     resident: &ResidentId,
     producing: &super::serial::Serial,
 ) -> Result<usize, Failure> {
-    let placed_count = PLACED.lock().expect("placed attachments").get(resident).copied().unwrap_or(0);
+    let placed_count = PLACED.lock().get(resident).copied().unwrap_or(0);
     // Held by each piece of blocking work too (LL16).
     let held = producing.hold(resident).await;
     let Some(assets) = node.assets.as_ref() else { return Ok(0) };
@@ -156,7 +157,7 @@ pub(super) async fn produce(
     // Not before the scope is held here; for one from elsewhere, not before
     // the hub described it (AG10); ordered elsewhere, taken over first.
     let Some(holding) = holding else { return Ok(0) };
-    if LOOKED.lock().expect("looked attachments").get(resident) == Some(&(placed_count, holding)) {
+    if LOOKED.lock().get(resident) == Some(&(placed_count, holding)) {
         return Ok(0);
     }
     let born_elsewhere = node.residents.birth_machine(resident).is_some_and(|born| !node.is_me(&born));
@@ -231,6 +232,6 @@ pub(super) async fn produce(
     if unread {
         return Err(failure(format!("{resident}'s attachments: some could not be read now; {written} written")));
     }
-    LOOKED.lock().expect("looked attachments").insert(resident.clone(), (placed_count, holding));
+    LOOKED.lock().insert(resident.clone(), (placed_count, holding));
     Ok(written)
 }

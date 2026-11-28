@@ -5,7 +5,7 @@ use fastctx_types::{access::HubAccount, history::Scope};
 
 /// Importers maintain this small index; each tool avoids scanning every conversation's disk.
 pub(crate) fn scopes(node: &Node) -> Vec<Scope> {
-    node.history_imports.copies.lock().expect("never poisoned").values().cloned().collect()
+    node.history_imports.copies.lock().values().cloned().collect()
 }
 
 pub(crate) fn enabled(node: &Node, scope: &Scope) -> Result<bool, String> {

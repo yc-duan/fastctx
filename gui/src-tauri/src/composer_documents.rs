@@ -1,23 +1,20 @@
 //! Native document frames are never coalesced: losing one requires a fresh
 //! state-vector exchange. The WebView retains the replica and exact outbox.
 use fastctx_client::composer::documents::{Documents, Input};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{composer::sync, ipc::FailureCode};
 use serde::Serialize;
-use std::{
-    collections::HashMap,
-    sync::atomic::Ordering,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc, sync::atomic::Ordering};
 use tauri::ipc::Channel;
 
 #[derive(Default, Clone)]
 pub(crate) struct Inputs(Arc<Mutex<HashMap<u64, Input>>>);
 impl Inputs {
     pub fn close(&self, id: u64) {
-        self.0.lock().expect("composer inputs").remove(&id);
+        self.0.lock().remove(&id);
     }
     pub fn clear(&self) {
-        self.0.lock().expect("composer inputs").clear();
+        self.0.lock().clear();
     }
 }
 #[derive(Serialize)]
@@ -65,7 +62,7 @@ pub async fn composer_watch_documents(
     };
     let id = shell.next.fetch_add(1, Ordering::Relaxed);
     let inputs = shell.composer_inputs.clone();
-    inputs.0.lock().expect("composer inputs").insert(id, documents.input().ok_or("the document stream is read-only")?);
+    inputs.0.lock().insert(id, documents.input().ok_or("the document stream is read-only")?);
     let mut initial = Some((documents, name.clone()));
     let cleanup = inputs.clone();
     shell
@@ -122,7 +119,7 @@ pub async fn composer_watch_documents(
                                     let Some(input) = documents.input() else {
                                         return;
                                     };
-                                    inputs.0.lock().expect("composer inputs").insert(id, input);
+                                    inputs.0.lock().insert(id, input);
                                     watching = Some((documents, name));
                                 }
                                 Err(error) => {
@@ -189,7 +186,7 @@ pub async fn composer_document_input(
     id: u64,
     input: sync::Input,
 ) -> Result<(), crate::NotSaid> {
-    let sender = shell.composer_inputs.0.lock().expect("composer inputs").get(&id).cloned();
+    let sender = shell.composer_inputs.0.lock().get(&id).cloned();
     let sender = sender
         .ok_or_else(|| crate::NotSaid { again: true, message: "the document subscription is unavailable".into() })?;
     sender.send(input).map_err(|error| crate::NotSaid { again: true, message: error.to_string() })

@@ -3,10 +3,11 @@
 //! (`expire`), once its output is kept for good where its conversation lives.
 
 use fastctx_platform::disk as fs;
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_hands::run::{program, record};
@@ -177,9 +178,9 @@ const READY_AGAIN_MOST: Duration = Duration::from_secs(30 * 60);
 /// Failed jobs stay eligible for the next maintenance round; one does not stop others.
 /// One whose activity the book took is not read again but by `maintenance`.
 fn recover_book(node: &Arc<Node>, maintenance: bool) {
-    let paths: Vec<_> = node.job_files.due.lock().expect("never poisoned").iter().cloned().collect();
+    let paths: Vec<_> = node.job_files.due.lock().iter().cloned().collect();
     for path in paths {
-        if !maintenance && CONSUMED.lock().expect("never poisoned").contains(&path) {
+        if !maintenance && CONSUMED.lock().contains(&path) {
             continue;
         }
         let Some(lease) = crate::job_reader::hold(node, &path) else {
@@ -189,10 +190,10 @@ fn recover_book(node: &Arc<Node>, maintenance: bool) {
             Ok(record) if record.end.is_some() => record,
             _ => continue,
         };
-        node.job_files.due.lock().expect("never poisoned").remove(&path);
+        node.job_files.due.lock().remove(&path);
         match crate::activity_book::consumed(node, &record) {
             Ok(true) => {
-                CONSUMED.lock().expect("never poisoned").insert(path.clone());
+                CONSUMED.lock().insert(path.clone());
             }
             Ok(false) => {
                 if let Err(error) = crate::activity_book::observe(node, &path) {
@@ -202,7 +203,7 @@ fn recover_book(node: &Arc<Node>, maintenance: bool) {
             Err(error) => node.log.line(format_args!("checking activity for job {}: {error}", record.id)),
         }
         drop(lease);
-        node.job_files.due.lock().expect("never poisoned").insert(path);
+        node.job_files.due.lock().insert(path);
     }
 }
 
@@ -210,38 +211,38 @@ fn recover_book(node: &Arc<Node>, maintenance: bool) {
 /// again after a while, longer each time, but by `maintenance`, which looks
 /// at every one.
 fn collect_immediate(node: &Arc<Node>, maintenance: bool) -> io::Result<()> {
-    let paths: Vec<_> = node.job_files.due.lock().expect("never poisoned").drain().collect();
+    let paths: Vec<_> = node.job_files.due.lock().drain().collect();
     let now = Instant::now();
     let mut failures = Vec::new();
     for path in paths {
-        let resting = NOT_READY.lock().expect("never poisoned").get(&path).is_some_and(|(at, _)| *at > now);
+        let resting = NOT_READY.lock().get(&path).is_some_and(|(at, _)| *at > now);
         if resting && !maintenance {
-            node.job_files.due.lock().expect("never poisoned").insert(path);
+            node.job_files.due.lock().insert(path);
             continue;
         }
         match collect_due(node, &path) {
             Ok(true) => {
-                NOT_READY.lock().expect("never poisoned").remove(&path);
-                CONSUMED.lock().expect("never poisoned").remove(&path);
+                NOT_READY.lock().remove(&path);
+                CONSUMED.lock().remove(&path);
             }
             Ok(false) => {
-                let mut not_ready = NOT_READY.lock().expect("never poisoned");
+                let mut not_ready = NOT_READY.lock();
                 let wait = not_ready.get(&path).map_or(READY_AGAIN, |(_, waited)| (*waited * 2).min(READY_AGAIN_MOST));
                 not_ready.insert(path.clone(), (now + wait, wait));
                 drop(not_ready);
-                node.job_files.due.lock().expect("never poisoned").insert(path);
+                node.job_files.due.lock().insert(path);
             }
             Err(error) => {
                 failures.push(format!("{}: {error}", path.display()));
-                node.job_files.due.lock().expect("never poisoned").insert(path);
+                node.job_files.due.lock().insert(path);
             }
         }
     }
     // What is no longer due is not kept for it.
     {
-        let due = node.job_files.due.lock().expect("never poisoned");
-        NOT_READY.lock().expect("never poisoned").retain(|path, _| due.contains(path));
-        CONSUMED.lock().expect("never poisoned").retain(|path| due.contains(path));
+        let due = node.job_files.due.lock();
+        NOT_READY.lock().retain(|path, _| due.contains(path));
+        CONSUMED.lock().retain(|path| due.contains(path));
     }
     if failures.is_empty() { Ok(()) } else { Err(io::Error::other(failures.join("\n"))) }
 }

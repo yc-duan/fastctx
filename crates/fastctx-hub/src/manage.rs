@@ -1064,7 +1064,7 @@ fn apply(
                 !replaces && directory.by_key(&kept.key).is_some()
             });
             if let Some(version) = version {
-                let manifest = hub.updates.lock().expect("never poisoned").manifest(&version);
+                let manifest = hub.updates.lock().manifest(&version);
                 let problem = manifest.is_none().then(|| fastctx_types::update::Problem {
                     reason: fastctx_types::update::FailureReason::Other,
                     why: format!("the manifest of {version} is not available yet"),

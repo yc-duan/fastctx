@@ -1,8 +1,9 @@
 //! Conversation controls and pending human requests for the Claude bridge.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::control_outcome;
 use fastctx_hosts::claude::control::{self as files, Answer, Host, Waiting};
@@ -36,14 +37,14 @@ struct Offering<'a> {
 impl Bridge {
     /// Begins asking what `resident`'s mod offers, unless an asking is out already.
     fn offering(&self, resident: &ResidentId) -> Option<Offering<'_>> {
-        let begun = self.offering.lock().expect("never poisoned").insert(resident.clone());
+        let begun = self.offering.lock().insert(resident.clone());
         begun.then(|| Offering { bridge: self, resident: resident.clone() })
     }
 }
 
 impl Drop for Offering<'_> {
     fn drop(&mut self) {
-        self.bridge.offering.lock().expect("never poisoned").remove(&self.resident);
+        self.bridge.offering.lock().remove(&self.resident);
     }
 }
 
@@ -367,8 +368,7 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
     if about.session.is_some() && super::command(node, about.home.as_deref()).is_ok() {
         offers.controls.push(ControlKind::Fork);
     }
-    if node.claude.bridge.requests.lock().expect("never poisoned").values().any(|request| &request.resident == resident)
-    {
+    if node.claude.bridge.requests.lock().values().any(|request| &request.resident == resident) {
         offers.controls.push(ControlKind::Answer);
     }
     if crate::assists::assisting(node, &about.acting) {
@@ -453,14 +453,14 @@ pub(super) async fn invoke(node: &Arc<Node>, resident: &ResidentId, control: Val
     let handoff = host.handoff_contract == Some(1);
     let mut evidence = control_outcome::Evidence::capture(&directory, &control)
         .map_err(|error| Failure::not_run(format!("preparing Claude control evidence: {error}")))?;
-    node.claude.bridge.calls.lock().expect("never poisoned").insert(key.clone());
+    node.claude.bridge.calls.lock().insert(key.clone());
     struct Pending<'a> {
         node: &'a Node,
         key: &'a str,
     }
     impl Drop for Pending<'_> {
         fn drop(&mut self) {
-            let mut calls = self.node.claude.bridge.calls.lock().expect("never poisoned");
+            let mut calls = self.node.claude.bridge.calls.lock();
             calls.remove(self.key);
             if calls.is_empty() {
                 *calls = HashSet::new();
@@ -472,7 +472,7 @@ pub(super) async fn invoke(node: &Arc<Node>, resident: &ResidentId, control: Val
         files::write_message(&path, &json!({"instance":host.instance,"controller":controller,"control":control,"handoff_contract":if handoff {1} else {0}}))
     });
     if let Err(error) = result {
-        node.claude.bridge.calls.lock().expect("never poisoned").remove(&key);
+        node.claude.bridge.calls.lock().remove(&key);
         return Err(failure(error));
     }
     super::channel::wake(node, &host.session);
@@ -565,7 +565,6 @@ async fn answer_request(
         .bridge
         .requests
         .lock()
-        .expect("never poisoned")
         .get(&address.to_string())
         .filter(|request| &request.resident == resident)
         .cloned()
@@ -619,7 +618,7 @@ pub async fn look(node: &Arc<Node>, resident: &ResidentId, session_directory: &P
     for path in crate::retention::entries(&directory.join("replies"))? {
         if path.extension().is_some_and(|extension| extension == "done")
             && let Some(key) = path.file_stem().and_then(|key| key.to_str())
-            && !node.claude.bridge.calls.lock().expect("never poisoned").contains(key)
+            && !node.claude.bridge.calls.lock().contains(key)
         {
             super::goal_compaction::capture(node, resident, &directory, key)?;
             collect_invocation(&directory, key)?;
@@ -657,7 +656,7 @@ pub async fn look(node: &Arc<Node>, resident: &ResidentId, session_directory: &P
         let (completed, _) = tokio::sync::watch::channel(None);
         let request = Request { resident: resident.clone(), directory: path, waiting, completed: Arc::new(completed) };
         let fresh = {
-            let mut requests = node.claude.bridge.requests.lock().expect("never poisoned");
+            let mut requests = node.claude.bridge.requests.lock();
             if requests.contains_key(&key) {
                 false
             } else {
@@ -701,7 +700,7 @@ pub(super) fn collect_invocation(directory: &Path, key: &str) -> std::io::Result
 
 fn observe_activation(node: &Arc<Node>, host: &Host, directory: &Path) {
     let key = (host.session.clone(), host.instance.clone(), host.process.clone());
-    if !node.claude.bridge.observed.lock().expect("never poisoned").insert(key.clone()) {
+    if !node.claude.bridge.observed.lock().insert(key.clone()) {
         return;
     }
     let process = host.process.clone();
@@ -744,7 +743,7 @@ fn observe_activation(node: &Arc<Node>, host: &Host, directory: &Path) {
             }
             result => node.log.line(format_args!("observing Claude's control activation: {result:?}")),
         }
-        let mut observed = node.claude.bridge.observed.lock().expect("never poisoned");
+        let mut observed = node.claude.bridge.observed.lock();
         observed.remove(&key);
         if observed.is_empty() {
             *observed = HashSet::new();
@@ -805,7 +804,7 @@ fn resolved(node: &Node, key: &str, answer: Answer) -> std::io::Result<()> {
 
 fn settled(node: &Node, key: &str, answer: Result<Answer, Failure>) -> std::io::Result<()> {
     let request = {
-        let mut requests = node.claude.bridge.requests.lock().expect("never poisoned");
+        let mut requests = node.claude.bridge.requests.lock();
         let request = requests.remove(key);
         if requests.is_empty() {
             *requests = HashMap::new();
@@ -833,7 +832,7 @@ fn settled(node: &Node, key: &str, answer: Result<Answer, Failure>) -> std::io::
 /// Whether the resident waits on the user, and for what: the latest of its
 /// requests still open.
 fn waiting_state(node: &Node, resident: &ResidentId) -> std::io::Result<()> {
-    let requests = node.claude.bridge.requests.lock().expect("never poisoned");
+    let requests = node.claude.bridge.requests.lock();
     let latest =
         requests.values().filter(|request| &request.resident == resident).max_by_key(|request| request.waiting.at);
     let waiting = latest.is_some();
@@ -874,7 +873,6 @@ pub fn ended(node: &Node, session: &str) {
         .bridge
         .requests
         .lock()
-        .expect("never poisoned")
         .iter()
         .filter(|(_, request)| request.waiting.question.host.session == session)
         .map(|(key, request)| (key.clone(), request.clone()))

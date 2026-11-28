@@ -70,7 +70,8 @@ mod user_path;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 
 #[cfg(not(target_os = "android"))]
 use fastctx_client::Conversation;
@@ -151,7 +152,7 @@ impl Shell {
         self.world().close_line_sources();
         self.line_requests.cancel_all();
         self.held_reads.release_all();
-        for (_, watch) in self.watches.lock().expect("watch table").drain() {
+        for (_, watch) in self.watches.lock().drain() {
             watch.abort();
         }
         self.transcripts.close_all();
@@ -167,7 +168,7 @@ impl Shell {
         id: u64,
         work: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> Result<(), String> {
-        let mut watches = self.watches.lock().expect("watch table");
+        let mut watches = self.watches.lock();
         if self.page.load(Ordering::Relaxed) != page {
             return Err("the conversation's page closed".into());
         }
@@ -180,7 +181,7 @@ impl Shell {
             impl Drop for Finished {
                 fn drop(&mut self) {
                     if let Some(registry) = self.registry.upgrade() {
-                        registry.lock().expect("watch table").remove(&self.id);
+                        registry.lock().remove(&self.id);
                     }
                 }
             }
@@ -436,7 +437,7 @@ async fn watch(
 
 #[tauri::command]
 fn unwatch(shell: tauri::State<'_, Shell>, id: u64) {
-    if let Some(task) = shell.watches.lock().expect("watch table").remove(&id) {
+    if let Some(task) = shell.watches.lock().remove(&id) {
         task.abort();
     }
     shell.transcripts.close(id);

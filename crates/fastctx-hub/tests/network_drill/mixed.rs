@@ -3,11 +3,11 @@
 //! machines, then updated in place, and an earlier node on this release's
 //! hub.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fastctx_net::wire::Change;
@@ -354,7 +354,7 @@ impl Earlier {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
         let mut command = earlier(&self.program, &self.home);
         command.arg("node").arg("--dir").arg(&self.home);
-        let mut owned = self.child.lock().expect("never poisoned");
+        let mut owned = self.child.lock();
         anyhow::ensure!(owned.is_none(), "the earlier node already owns a child process");
         *owned = Some(command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()?);
         Ok(())
@@ -414,7 +414,7 @@ impl Earlier {
     }
 
     fn kill(&self) -> anyhow::Result<()> {
-        crate::process::stop(&mut self.child.lock().expect("never poisoned"))
+        crate::process::stop(&mut self.child.lock())
     }
 }
 

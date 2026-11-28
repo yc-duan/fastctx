@@ -1,9 +1,10 @@
 //! Indexed records of work performed for a conversation. One writer owns
 //! durable changes; readers take only a shard's short in-memory guard.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::{Address, MachineName};
 use tokio::sync::{mpsc, oneshot};
@@ -107,7 +108,7 @@ impl Worked {
                     runtime.block_on(shelf.write_async(changes))?;
                     for (machine, address) in removed {
                         rows.remove(&(machine.clone(), address.clone()));
-                        let mut index = worker[shard(&address)].lock().expect("work index");
+                        let mut index = worker[shard(&address)].lock();
                         if let Some(relations) = index.get_mut(&address.resident) {
                             relations.remove(&(machine, address.clone()));
                             if relations.is_empty() {
@@ -119,7 +120,6 @@ impl Worked {
                         rows.insert((machine.clone(), address.clone()));
                         worker[shard(&address)]
                             .lock()
-                            .expect("work index")
                             .entry(address.resident.clone())
                             .or_default()
                             .insert((machine, address));
@@ -135,7 +135,6 @@ impl Worked {
     pub(crate) fn contains(&self, (machine, address): &Relation) -> bool {
         self.index[shard(address)]
             .lock()
-            .expect("work index")
             .get(&address.resident)
             .is_some_and(|relations| relations.contains(&(machine.clone(), address.clone())))
     }
@@ -143,7 +142,6 @@ impl Worked {
     pub(crate) fn for_resident(&self, address: &Address) -> Vec<Relation> {
         self.index[shard(address)]
             .lock()
-            .expect("work index")
             .get(&address.resident)
             .map(|relations| relations.iter().cloned().collect())
             .unwrap_or_default()

@@ -222,7 +222,8 @@ mod write;
 mod write_command;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use fastctx_platform::sync::RwLock;
 
 use anyhow::{Context as _, anyhow};
 use fastctx_hosts::codex::launch;
@@ -264,7 +265,7 @@ pub(crate) struct Node {
     goals: goals::Services,
     sentinel_waits: Arc<dyn turn_evidence::waiting::SentinelWaits>,
     sentinels: sentinels::Services,
-    mcp_keeping: std::sync::Mutex<()>,
+    mcp_keeping: fastctx_platform::sync::Mutex<()>,
     job_watches: job_watch::Watches,
     plan_files: plan_file::PlanFiles,
     copies: placement::copies::Copies,
@@ -376,13 +377,13 @@ pub(crate) struct Node {
     ledger_updates: ledger::syncing::Updates,
     /// What went out with an answer of a World tool and is not yet known to
     /// have been taken: no other answer hands it over meanwhile.
-    taking: std::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
+    taking: fastctx_platform::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
     /// Stops asked for while words were on their way, kept until the turn
     /// those words start is known (`stops`).
     stops: stops::Stops,
     /// The `on` jobs here whose sender is following them now: their end
     /// goes to it, not in a letter, unless it leaves first (`on`).
-    following: std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
+    following: fastctx_platform::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
     /// Each job's end is claimed and told by one at a time.
     job_ends: gates::Gates,
     /// Each destination of a copy is written by one copy at a time (`copy`).
@@ -405,9 +406,9 @@ pub(crate) struct Node {
     control_letters: control_letters::Receiving,
     outbox: outbox::Outbox,
     delivery_work: delivery::work::Work,
-    on_stopping: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
-    on_delivering: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
-    notifying_jobs: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    on_stopping: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    on_delivering: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    notifying_jobs: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
     startup: startup::Recovery,
     effects_ready: std::sync::atomic::AtomicBool,
     effects_changed: tokio::sync::Notify,
@@ -474,32 +475,32 @@ impl Node {
     }
 
     pub(crate) fn machine(&self) -> MachineName {
-        self.machine.read().expect("never poisoned").name.clone()
+        self.machine.read().name.clone()
     }
 
     /// Whether `machine` names this computer: its name now, or one it had.
     /// What was written under a name it had, a conversation's records, a
     /// job's, a letter, is this computer's all the same.
     pub(crate) fn is_me(&self, machine: &MachineName) -> bool {
-        self.machine.read().expect("never poisoned").is(machine)
+        self.machine.read().is(machine)
     }
 
     /// Takes the name and the names it had that `machine.json` keeps now.
     pub(crate) fn set_names(&self, names: machine::MachineFile) {
         self.residents.set_here(names.name.clone());
-        *self.machine.write().expect("never poisoned") = names;
+        *self.machine.write() = names;
     }
 
     /// This computer's name and the names it had.
     pub(crate) fn machine_names(&self) -> machine::MachineFile {
-        self.machine.read().expect("never poisoned").clone()
+        self.machine.read().clone()
     }
 
     /// The names machines answer to, as this computer knows them: its own,
     /// and the names the machines on its hubs had (`world-network.md`, 机器的
     /// 名字).
     pub(crate) fn names(&self) -> fastctx_types::layout::Names {
-        let own = self.machine.read().expect("never poisoned").clone();
+        let own = self.machine.read().clone();
         let mut renamed: Vec<Vec<MachineName>> = Vec::new();
         for link in self.links() {
             for member in link.view().members.iter().filter(|member| !member.was.is_empty()) {
@@ -900,7 +901,7 @@ pub async fn run_prepared(
                 goals: goals::connected(weak.clone()),
                 sentinel_waits: Arc::new(sentinels::goal_seams::Waits(weak.clone())),
                 sentinels: sentinels::connected(weak.clone()),
-                mcp_keeping: std::sync::Mutex::new(()),
+                mcp_keeping: fastctx_platform::sync::Mutex::new(()),
                 job_watches: Default::default(),
                 plan_files: Default::default(),
                 copies: Default::default(),

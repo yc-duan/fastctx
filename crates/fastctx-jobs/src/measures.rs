@@ -66,7 +66,7 @@ impl Jobs {
         for (kind, state, count, due) in rows {
             held.insert((kind, state), (count, due));
         }
-        let kinds: Vec<Arc<Registered>> = self.kinds.lock().expect("job kinds").values().cloned().collect();
+        let kinds: Vec<Arc<Registered>> = self.kinds.lock().values().cloned().collect();
         for registered in kinds {
             let of = |state: i64| held.get(&(registered.kind.name.to_string(), state)).copied().unwrap_or((0, None));
             let (waiting, due) = of(WAITING);

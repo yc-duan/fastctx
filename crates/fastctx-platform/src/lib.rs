@@ -79,6 +79,7 @@ pub mod service_channel;
 pub mod shell_process;
 pub mod shell_quote;
 pub mod space;
+pub mod sync;
 pub mod system;
 pub mod system_home;
 pub mod task;

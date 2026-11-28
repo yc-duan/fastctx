@@ -1341,7 +1341,7 @@ impl Follower {
     }
 
     fn with_reader(node: &Arc<Node>, path: &Path, reader: crate::job_reader::Lease) -> Self {
-        *node.following.lock().expect("never poisoned").entry(path.to_path_buf()).or_default() += 1;
+        *node.following.lock().entry(path.to_path_buf()).or_default() += 1;
         Self { node: node.clone(), path: path.to_path_buf(), _reader: reader }
     }
 
@@ -1375,7 +1375,7 @@ impl Follower {
 impl Drop for Follower {
     fn drop(&mut self) {
         {
-            let mut following = self.node.following.lock().expect("never poisoned");
+            let mut following = self.node.following.lock();
             let count = following.get_mut(&self.path).expect("registered follower");
             *count -= 1;
             if *count == 0 {
@@ -1388,7 +1388,7 @@ impl Drop for Follower {
 
 /// Whether nobody follows `job` now, so its end goes in a letter.
 pub fn unfollowed(node: &Node, record: &Path) -> bool {
-    !node.following.lock().expect("never poisoned").contains_key(record)
+    !node.following.lock().contains_key(record)
 }
 
 /// Where a job's output is handed: the network, or this machine's own

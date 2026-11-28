@@ -23,7 +23,7 @@ impl Hint {
         let conversation = replica
             .then(|| {
                 let opened = directory.account(account)?.opened;
-                let owners = hub.account_records.owners.lock().expect("never poisoned");
+                let owners = hub.account_records.owners.lock();
                 owners.of_record(account, opened, &metadata.kind, &metadata.key).cloned().map(|owner| (opened, owner))
             })
             .flatten();

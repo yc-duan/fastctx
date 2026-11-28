@@ -1,19 +1,20 @@
 //! Direct paths remain available when late submission families cannot be served.
 
 use crate::submitted::Family;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ipc::Failure;
-use std::{collections::HashSet, sync::Mutex};
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(crate) struct Started(Mutex<HashSet<&'static str>>);
 
 impl Started {
     pub(crate) fn has(&self, family: &Family) -> bool {
-        self.0.lock().expect("submission registrations").contains(family.name)
+        self.0.lock().contains(family.name)
     }
 
     pub(crate) fn registered(&self, family: &Family) {
-        self.0.lock().expect("submission registrations").insert(family.name);
+        self.0.lock().insert(family.name);
     }
 }
 

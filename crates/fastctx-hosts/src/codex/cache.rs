@@ -6,11 +6,11 @@
 //! memory, and one that cannot be read back is taken as unknown, and said.
 
 use super::Thread;
+use fastctx_platform::sync::Mutex;
 use fastctx_platform::{aside::Aside, ensure_private_dir};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque, hash_map};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 /// The bytes of dormant threads kept in memory before the oldest are put
 /// aside on disk: hundreds of conversations' threads, at their usual size.
@@ -199,12 +199,12 @@ impl Finished {
         digest[..16].try_into().expect("a digest is longer than 16 bytes")
     }
     pub fn contains(&self, thread: &str, turn: &str) -> bool {
-        self.0.lock().expect("never poisoned").0.contains(&Self::key(thread, turn))
+        self.0.lock().0.contains(&Self::key(thread, turn))
     }
     /// Whether the end of `turn` was not reported before.
     pub fn insert(&self, thread: &str, turn: &str) -> bool {
         let key = Self::key(thread, turn);
-        let mut finished = self.0.lock().expect("never poisoned");
+        let mut finished = self.0.lock();
         if !finished.0.insert(key) {
             return false;
         }

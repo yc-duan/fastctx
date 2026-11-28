@@ -11,9 +11,10 @@ mod references;
 pub(crate) mod sent;
 pub(crate) use references::{hand_previews, inherit, inherit_texts, preview};
 
+use fastctx_platform::sync::Mutex;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::data::Stream;
 use fastctx_net::link::Feed;
@@ -259,7 +260,7 @@ async fn relay(
     let feed: Feed = Box::new(move |stream| {
         Box::pin(async move {
             if let Err(reason) = forward(source, stream, size, resumes).await {
-                *feeding_error.lock().expect("never poisoned") = Some(reason);
+                *feeding_error.lock() = Some(reason);
             }
             // Keep the destination's verified receipt or explicit failure authoritative.
             Ok(())
@@ -276,7 +277,7 @@ async fn relay(
         Ok(Err(error)) => Failure { message: format!("on {machine}: {}", error.message), ..error },
         Err(error) => broke(error),
     };
-    match source_error.lock().expect("never poisoned").take() {
+    match source_error.lock().take() {
         Some(reason) => Err(Failure { message: format!("{}; source stream: {reason}", result.message), ..result }),
         None => Err(result),
     }

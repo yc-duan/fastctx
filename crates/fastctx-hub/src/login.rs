@@ -99,7 +99,7 @@ pub(crate) async fn with_password(
     account: AccountName,
     request: Bytes,
 ) {
-    let begun = hub.limits.lock().expect("never poisoned").begin(&account, peer.ip());
+    let begun = hub.limits.lock().begin(&account, peer.ip());
     if let Err(reason) = begun {
         hub.log.line(format_args!("{peer}: a login to {account} waits: {reason}"));
         refuse(&mut socket, Refusal::Login { reason }).await;
@@ -137,7 +137,7 @@ pub(crate) async fn with_password(
         refuse(&mut socket, Refusal::Login { reason }).await;
         return;
     }
-    hub.limits.lock().expect("never poisoned").succeeded(&account, peer.ip());
+    hub.limits.lock().succeeded(&account, peer.ip());
     let enrolled = Enrolled { register: member.register, managed: false };
     let owner = account.clone();
     let outcome = hub

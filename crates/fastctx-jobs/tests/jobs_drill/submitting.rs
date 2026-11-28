@@ -5,11 +5,12 @@
 use crate::Outcome_;
 use fastctx_jobs::Jobs;
 use fastctx_jobs::submitted::{Family, Kept, Service, register, submit, withdraw};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ipc::Failure;
 use fastctx_types::submission::Submission;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Lab {
@@ -38,7 +39,7 @@ impl Service for Lab {
     }
     fn keep(&self, bytes: Vec<u8>) -> Kept<'_, [u8; 32]> {
         Box::pin(async move {
-            let mut kept = self.kept.lock().expect("kept");
+            let mut kept = self.kept.lock();
             let mut name = [0u8; 32];
             name[..8].copy_from_slice(&(kept.len() as u64 + 1).to_le_bytes());
             kept.insert(name, bytes);
@@ -46,7 +47,7 @@ impl Service for Lab {
         })
     }
     fn kept(&self, name: [u8; 32]) -> Kept<'_, Option<Vec<u8>>> {
-        Box::pin(async move { Ok(self.kept.lock().expect("kept").get(&name).cloned()) })
+        Box::pin(async move { Ok(self.kept.lock().get(&name).cloned()) })
     }
     fn begins(&self) -> Option<Box<dyn Send>> {
         self.serving.load(Ordering::Acquire).then(|| Box::new(()) as Box<dyn Send>)
@@ -102,18 +103,18 @@ pub(crate) async fn drill(jobs: &Arc<Jobs>) -> Outcome_<()> {
         gate: tokio::sync::Semaphore::new(0),
     });
     register(&lab, QUICK, |lab: Arc<Lab>, asked: String, _: Submission| async move {
-        *lab.done.lock().expect("done").entry(asked.clone()).or_insert(0) += 1;
+        *lab.done.lock().entry(asked.clone()).or_insert(0) += 1;
         Ok::<_, Failure>(format!("did {asked}"))
     });
     register(&lab, SLOW, |lab: Arc<Lab>, asked: String, _: Submission| async move {
         lab.gate.acquire().await.expect("the gate stays").forget();
-        *lab.done.lock().expect("done").entry(asked.clone()).or_insert(0) += 1;
+        *lab.done.lock().entry(asked.clone()).or_insert(0) += 1;
         if asked == "what fails" {
             return Err(Failure::refused("it may not be done"));
         }
         Ok::<_, Failure>(format!("did {asked}"))
     });
-    let done = |asked: &str| lab.done.lock().expect("done").get(asked).copied().unwrap_or(0);
+    let done = |asked: &str| lab.done.lock().get(asked).copied().unwrap_or(0);
     let expect = |what: &str, came: String, wanted: &str| -> Outcome_<()> {
         if came.starts_with(wanted) { Ok(()) } else { Err(format!("{what}: {came}, not {wanted}").into()) }
     };
@@ -144,7 +145,7 @@ pub(crate) async fn drill(jobs: &Arc<Jobs>) -> Outcome_<()> {
     // What was asked and what is answered are kept apart when they are large.
     let large = "x".repeat(200_000);
     let answer = ask(&lab, &QUICK, "u1", &large, Some("large")).await.map_err(|failure| failure.message)?;
-    if answer.len() != large.len() + 4 || lab.kept.lock().expect("kept").len() != 2 {
+    if answer.len() != large.len() + 4 || lab.kept.lock().len() != 2 {
         return Err("a large asking or its large answer was not kept apart and read back whole".into());
     }
 

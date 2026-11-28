@@ -472,16 +472,15 @@ pub(crate) async fn write_as(
     })
     .await
     .map_err(|error| format!("checking the ledger entry: {error}"))??;
-    let writing = hub.ledgers.lock().expect("never poisoned").writing.entry(town.clone()).or_default().clone();
+    let writing = hub.ledgers.lock().writing.entry(town.clone()).or_default().clone();
     let _one = writing.lock().await;
     let checked = {
         let store = hub.store();
         prepared.check_author(hub, &store, from)?;
-        hub.ledgers.lock().expect("never poisoned").check(&store, from, &town, &prepared)?
+        hub.ledgers.lock().check(&store, from, &town, &prepared)?
     };
     let (seq, proposed) = (checked.seq, prepared.clone());
-    let library =
-        hub.ledgers.lock().expect("never poisoned").library.clone().ok_or("the hub's ledgers are not open")?;
+    let library = hub.ledgers.lock().library.clone().ok_or("the hub's ledgers are not open")?;
     let (keeping, author, project) = (hub.clone(), from.clone(), town.clone());
     // Checked again under the directory as it is kept, as nothing that
     // changed meanwhile lets an entry in that it would not now; kept with the
@@ -492,7 +491,7 @@ pub(crate) async fn write_as(
         let recheck = || -> Result<(), String> {
             let store = keeping.edit_store();
             proposed.check_author(&keeping, &store, &author)?;
-            keeping.ledgers.lock().expect("never poisoned").check(&store, &author, &project, &proposed)?;
+            keeping.ledgers.lock().check(&store, &author, &project, &proposed)?;
             Ok(())
         };
         recheck()?;
@@ -515,12 +514,12 @@ pub(crate) async fn write_as(
         let directory = &store.book.directory;
         // Deleted while its entry was written: the entry goes with it.
         if directory.project(&town).is_none() && !store.book.archived.iter().any(|project| project.town == town) {
-            let library = hub.ledgers.lock().expect("never poisoned").forget(&town);
+            let library = hub.ledgers.lock().forget(&town);
             drop(store);
             remove_later(hub, town.clone(), library);
             return Err(format!("the project {town} was deleted"));
         }
-        let seq = hub.ledgers.lock().expect("never poisoned").commit(&town, checked);
+        let seq = hub.ledgers.lock().commit(&town, checked);
         let tell: Vec<_> =
             store.indexed().project_readers(&town).into_iter().map(|at| directory.members[at].name.clone()).collect();
         (seq, tell)
@@ -553,7 +552,7 @@ pub(crate) async fn write_as(
 /// holds, so no machine is told of it or reads it again, and its entries
 /// off the hub's locks.
 pub(crate) fn delete(hub: &Hub, town: TownId) {
-    let library = hub.ledgers.lock().expect("never poisoned").forget(&town);
+    let library = hub.ledgers.lock().forget(&town);
     remove_later(hub, town, library);
 }
 

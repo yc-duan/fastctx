@@ -22,24 +22,24 @@ pub(crate) const OLD_HUB: &str = "update the hub to place and synchronize this c
 
 #[derive(Default)]
 pub(crate) struct Locations {
-    chosen: std::sync::Mutex<std::collections::HashMap<ResidentId, String>>,
+    chosen: fastctx_platform::sync::Mutex<std::collections::HashMap<ResidentId, String>>,
     /// Computers found unable to keep plan copies, by when they came online:
     /// asked again only once they connect anew, as after an update.
-    outdated: std::sync::Mutex<
+    outdated: fastctx_platform::sync::Mutex<
         std::collections::HashMap<(fastctx_types::access::HubId, MachineName), Option<jiff::Timestamp>>,
     >,
     /// What was last logged of each conversation's placement failing.
-    told: std::sync::Mutex<std::collections::HashMap<ResidentId, String>>,
+    told: fastctx_platform::sync::Mutex<std::collections::HashMap<ResidentId, String>>,
 }
 impl Locations {
     pub(crate) fn invalidate(&self, id: &ResidentId) {
-        self.chosen.lock().expect("never poisoned").remove(id);
+        self.chosen.lock().remove(id);
     }
 
     /// Whether `failure` (none once placing works) is news for `id`, worth a
     /// line in the log.
     pub(crate) fn tell(&self, id: &ResidentId, failure: Option<&str>) -> bool {
-        let mut told = self.told.lock().expect("never poisoned");
+        let mut told = self.told.lock();
         match failure {
             Some(failure) if told.get(id).is_some_and(|said| said == failure) => false,
             Some(failure) => {
@@ -209,7 +209,7 @@ pub(crate) async fn prepare_for(
     let owner = Address { machine: node.machine(), resident: id.clone() };
     let names: Vec<&fastctx_types::access::Written> = candidates.iter().map(|choice| &choice.machine).collect();
     let signature = serde_json::to_string(&(&scope, &owner, names)).map_err(failure)?;
-    let known = node.locations.chosen.lock().expect("never poisoned").get(id) == Some(&signature);
+    let known = node.locations.chosen.lock().get(id) == Some(&signature);
     if known && let Some(location) = read::<Option<Location>>(&receipt)? {
         return Ok(location);
     }
@@ -295,7 +295,7 @@ pub(crate) async fn prepare_for(
         },
     );
     if settled {
-        node.locations.chosen.lock().expect("never poisoned").insert(id.clone(), signature);
+        node.locations.chosen.lock().insert(id.clone(), signature);
     }
     Ok(location)
 }
@@ -317,17 +317,17 @@ async fn usable(
         }
         let known = (scope.hub.clone(), candidate.machine.name.clone());
         let since = link.view().member(&candidate.machine.name).and_then(|member| member.since);
-        if node.locations.outdated.lock().expect("never poisoned").get(&known) == Some(&since) {
+        if node.locations.outdated.lock().get(&known) == Some(&since) {
             passed.get_or_insert(failure(OLD_COMPUTER));
             continue;
         }
         let failed = match link.call(&candidate.machine.name, &scope.account, Purpose::Look, RemoteCall::Facts).await {
             Ok(Ok(RemoteReply::Facts(facts))) if facts.plan_copies => {
-                node.locations.outdated.lock().expect("never poisoned").remove(&known);
+                node.locations.outdated.lock().remove(&known);
                 return Ok((Some(candidate), passed.is_none()));
             }
             Ok(Ok(_)) => {
-                node.locations.outdated.lock().expect("never poisoned").insert(known, since);
+                node.locations.outdated.lock().insert(known, since);
                 failure(OLD_COMPUTER)
             }
             Ok(Err(error)) => error,

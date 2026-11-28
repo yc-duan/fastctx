@@ -47,8 +47,9 @@ pub use submissions::{
 };
 pub use watching::{Lease, snapshot, watch};
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::{Acting, Purpose};
 use fastctx_types::composer::{Change, Request, Updated};
@@ -91,7 +92,7 @@ pub struct Composers {
 }
 
 pub fn removed(node: &Node, id: &ResidentId) {
-    node.composers.snapshots.lock().expect("composer snapshots").remove(id);
+    node.composers.snapshots.lock().remove(id);
 }
 
 /// Forgets everything held in memory of the composer of `id`, whose
@@ -103,12 +104,12 @@ pub async fn deleted(node: &Node, id: &ResidentId) -> Result<(), Failure> {
     *cell = None;
     removed(node, id);
     recovery::finished(node, id);
-    node.composers.watches.lock().expect("composer watches").retain(|_, watched| watched != id);
-    node.composers.editors.lock().expect("composer editors").remove(id);
-    node.composers.upload_failures.lock().expect("composer upload failures").remove(id);
-    node.composers.holds.lock().expect("composer checkpoint failures").remove(id);
-    node.composers.stopping.lock().expect("composer stops").remove(id);
-    node.composers.restored.lock().expect("composer stops").remove(id);
+    node.composers.watches.lock().retain(|_, watched| watched != id);
+    node.composers.editors.lock().remove(id);
+    node.composers.upload_failures.lock().remove(id);
+    node.composers.holds.lock().remove(id);
+    node.composers.stopping.lock().remove(id);
+    node.composers.restored.lock().remove(id);
     settling::forget(node, id);
     Ok(())
 }
@@ -185,13 +186,7 @@ fn accepting<'a>(
         node.startup.wait_for_input(id).await;
         if matches!(request, Request::Read) {
             node.residents.active(id)?;
-            let snapshot = node
-                .composers
-                .snapshots
-                .lock()
-                .expect("composer snapshots")
-                .get(id)
-                .and_then(|snapshot| snapshot.view.clone());
+            let snapshot = node.composers.snapshots.lock().get(id).and_then(|snapshot| snapshot.view.clone());
             if let Some(composer) = snapshot.filter(|_| !recovery::pending(node, id)) {
                 return Ok((
                     answer::Answer::legacy(Updated { composer: (*composer).clone(), landed: None, delivery: None }),
@@ -330,7 +325,7 @@ fn accepting<'a>(
             }
             Change::Withdraw { send } => withdrawing::withdraw(node, id, &mut next, send).await?,
             Change::Editing { id: entry, watch, editing } => {
-                if node.composers.watches.lock().expect("composer watches").get(watch) != Some(id) {
+                if node.composers.watches.lock().get(watch) != Some(id) {
                     return Err(failure("the composer watch is no longer open"));
                 }
                 let entry = next.entry(entry)?;

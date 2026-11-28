@@ -18,12 +18,12 @@ pub(super) fn read(root: &Path) -> Result<Looked, String> {
 
 pub(super) async fn check(hub: &Arc<Hub>, force: bool) -> Looked {
     let (gate, observed) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.check.clone(), updates.looked.at)
     };
     let _checking = gate.lock().await;
     let (previous, root) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         if updates.looked.at != observed || (!force && !fastctx_update::github::wait(&updates.looked).is_zero()) {
             return updates.looked.clone();
         }
@@ -45,7 +45,7 @@ pub(super) async fn check(hub: &Arc<Hub>, force: bool) -> Looked {
     if let Err(why) = saved {
         hub.log.line(format_args!("keeping discovered releases: {why}"));
     }
-    hub.updates.lock().expect("never poisoned").looked = looked.clone();
+    hub.updates.lock().looked = looked.clone();
     hub.blocking(|hub| super::prefetch(&hub)).await;
     super::tell(hub, None);
     looked

@@ -11,8 +11,9 @@
 //! anew. Nothing goes in the hour after the node starts, within a rule's
 //! grace, or for a day after this machine's clock jumped ahead.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_types::access::{Acting, HubAccount, HubId};
@@ -74,7 +75,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 /// not to be trusted.
 fn jumped() -> bool {
     let (wall, steady) = (Timestamp::now(), Instant::now());
-    let mut clock = CLOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut clock = CLOCK.lock();
     let held = match clock.as_ref() {
         Some(last) => {
             let passed = jiff::SignedDuration::try_from(steady.duration_since(last.steady)).unwrap_or(JUMP);
@@ -93,14 +94,14 @@ fn jumped() -> bool {
 /// Whether `id` was found busy lately; those let be long enough are let go.
 fn let_be(id: &ResidentId) -> bool {
     let now = Instant::now();
-    let mut found = LET_BE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut found = LET_BE_UNTIL.lock();
     let found = found.get_or_insert_with(HashMap::new);
     found.retain(|_, until| *until > now);
     found.contains_key(id)
 }
 
 fn found_busy(id: &ResidentId) {
-    let mut found = LET_BE_UNTIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut found = LET_BE_UNTIL.lock();
     found.get_or_insert_with(HashMap::new).insert(id.clone(), Instant::now() + LET_BE);
 }
 
@@ -316,7 +317,6 @@ pub(crate) async fn busy_here(node: &Arc<Node>, id: &ResidentId) -> bool {
         .goals
         .views
         .lock()
-        .expect("goal views")
         .get(id)
         .is_some_and(|view| view.pending.is_some() || view.goal.as_ref().is_some_and(crate::goals::waiting::continues))
     {

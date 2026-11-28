@@ -643,12 +643,7 @@ async fn asked_of(
                     } else {
                         Some(serde_json::from_value(record.body.clone()).map_err(|error| error.to_string())?)
                     };
-                    hub.account_records.owners.lock().expect("never poisoned").take(
-                        &account,
-                        opened,
-                        &record.metadata.key,
-                        ownership,
-                    );
+                    hub.account_records.owners.lock().take(&account, opened, &record.metadata.key, ownership);
                 }
                 if projected {
                     records.bytes = total;
@@ -859,13 +854,8 @@ pub(crate) fn hint(hub: &Hub, account: &AccountName, opened: Timestamp, metadata
     if directory.account(account).is_none_or(|owner| owner.opened != opened) {
         return;
     }
-    let conversation = hub
-        .account_records
-        .owners
-        .lock()
-        .expect("never poisoned")
-        .of_record(account, opened, &metadata.kind, &metadata.key)
-        .cloned();
+    let conversation =
+        hub.account_records.owners.lock().of_record(account, opened, &metadata.kind, &metadata.key).cloned();
     let mut candidates = directory.acting_members(account);
     if let Some(conversation) = &conversation {
         candidates.extend(directory.record_readers(

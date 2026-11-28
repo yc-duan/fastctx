@@ -235,7 +235,7 @@ impl Library {
             self.database().write_relaxed_now_at(Priority::Normal, bytes, write)?
         };
         if !committed.duplicate {
-            self.0.committed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(scope_key);
+            self.0.committed.lock().insert(scope_key);
         }
         self.wrote();
         Ok(committed)

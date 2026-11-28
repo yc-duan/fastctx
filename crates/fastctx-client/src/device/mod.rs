@@ -25,11 +25,12 @@ mod upload;
 pub(crate) mod watch;
 mod world_now;
 
+use fastctx_platform::sync::RwLock;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use fastctx_net::directory::Kind;
 use fastctx_net::ids::HubId;
@@ -277,7 +278,7 @@ impl Device {
     async fn left_dissolved(&self, hub: &HubId, name: &HubName) -> io::Result<()> {
         let _changing = self.lifecycle.lock().await;
         self.store.note_dissolved(name)?;
-        let Some(session) = self.sessions.write().expect("device sessions").remove(hub) else { return Ok(()) };
+        let Some(session) = self.sessions.write().remove(hub) else { return Ok(()) };
         drop(session);
         #[cfg(feature = "replica")]
         if let Some(replica) = self.replica.get() {
@@ -306,7 +307,7 @@ impl Device {
                 answer.map_err(failed)?;
             }
             let id = session.link.membership().id.clone();
-            device.sessions.write().expect("device sessions").remove(&id);
+            device.sessions.write().remove(&id);
             drop(session);
             // What it held of the network goes with it.
             #[cfg(feature = "replica")]
@@ -337,11 +338,11 @@ impl Device {
             ways: self.ways.clone(),
             shown: self.shown_changes.clone(),
             towns_stale: self.shown.stale.clone(),
-            projects: std::sync::Mutex::new(None),
+            projects: fastctx_platform::sync::Mutex::new(None),
         });
         let link = Arc::new(start(self.store.net(&id), membership, key, handler.clone())?);
         let _ = handler.link.set(Arc::downgrade(&link));
-        self.sessions.write().expect("device sessions").insert(id, Arc::new(Session { link: link.clone() }));
+        self.sessions.write().insert(id, Arc::new(Session { link: link.clone() }));
         // Among the sessions first: a copy kept from now on follows it either
         // here or as it is asked for (`replicate`), never not at all.
         #[cfg(feature = "replica")]
@@ -375,11 +376,11 @@ impl Device {
     }
 
     fn sessions(&self) -> Vec<Arc<Session>> {
-        self.sessions.read().expect("device sessions").values().cloned().collect()
+        self.sessions.read().values().cloned().collect()
     }
 
     fn session(&self, hub: &HubId) -> Option<Arc<Session>> {
-        self.sessions.read().expect("device sessions").get(hub).cloned()
+        self.sessions.read().get(hub).cloned()
     }
 
     /// The session of the hub named `hub`, or of the one hub.
@@ -477,7 +478,7 @@ struct Handler {
     /// The device's, set when its projects are to be listed again.
     towns_stale: Arc<std::sync::atomic::AtomicBool>,
     /// The projects the view named when it was last seen.
-    projects: std::sync::Mutex<Option<Vec<(fastctx_types::access::TownId, fastctx_types::TownName)>>>,
+    projects: fastctx_platform::sync::Mutex<Option<Vec<(fastctx_types::access::TownId, fastctx_types::TownName)>>>,
 }
 
 impl Handler {
@@ -561,7 +562,7 @@ impl fastctx_net::link::Node for Handler {
         }
         let projects: Vec<_> =
             view.projects.iter().map(|project| (project.town.clone(), project.name.clone())).collect();
-        let renamed = self.projects.lock().expect("never poisoned").replace(projects.clone()) != Some(projects);
+        let renamed = self.projects.lock().replace(projects.clone()) != Some(projects);
         if renamed {
             self.towns_changed();
         } else {

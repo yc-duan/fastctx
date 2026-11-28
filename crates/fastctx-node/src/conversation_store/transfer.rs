@@ -3,13 +3,14 @@
 use super::{bundle, schema};
 use crate::record_migration::scheduler;
 use fastctx_platform::disk;
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{Database, Error, Result, rusqlite::Connection};
 use fastctx_types::layout::{ConversationDir, WorldDir};
 use std::{
     collections::{HashMap, HashSet},
     io,
     path::Path,
-    sync::{LazyLock, Mutex},
+    sync::LazyLock,
 };
 
 mod cursors;
@@ -125,14 +126,14 @@ pub(crate) fn prepare(db: &Connection, world: &WorldDir) -> Result<()> {
         db.execute("DELETE FROM migration_born WHERE name=?1", [conversation])?;
         scheduler::invalidate(world.path(), conversation);
     }
-    PENDING.lock().expect("conversation transfers").insert(world.path().to_path_buf(), pending);
+    PENDING.lock().insert(world.path().to_path_buf(), pending);
     fastctx_platform::readings::gauge("migration.rejected_imports").set(rejected.len() as i64);
-    REJECTED.lock().expect("rejected imports").insert(world.path().to_path_buf(), rejected);
+    REJECTED.lock().insert(world.path().to_path_buf(), rejected);
     Ok(())
 }
 
 pub(crate) fn pending(world: &Path, conversation: &str) -> bool {
-    PENDING.lock().expect("conversation transfers").get(world).is_some_and(|names| names.contains(conversation))
+    PENDING.lock().get(world).is_some_and(|names| names.contains(conversation))
 }
 
 pub(crate) fn ensure(world: &Path, database: &Database, conversation: &str) -> io::Result<()> {
@@ -179,8 +180,7 @@ pub(crate) async fn wait(
 }
 
 pub(crate) fn scan(node: &crate::Node) -> io::Result<bool> {
-    let names: Vec<_> =
-        PENDING.lock().expect("conversation transfers").get(node.world.path()).into_iter().flatten().cloned().collect();
+    let names: Vec<_> = PENDING.lock().get(node.world.path()).into_iter().flatten().cloned().collect();
     let mut done = true;
     for name in names {
         match ensure(node.world.path(), &node.database, &name) {
@@ -207,24 +207,24 @@ pub(super) fn directory(world: &Path, conversation: &str) -> Result<Conversation
 }
 
 pub(super) fn cancelled(world: &Path, conversation: &str) {
-    if let Some(pending) = PENDING.lock().expect("conversation transfers").get_mut(world) {
+    if let Some(pending) = PENDING.lock().get_mut(world) {
         pending.remove(conversation);
     }
-    if let Some(rejected) = REJECTED.lock().expect("rejected imports").get_mut(world) {
+    if let Some(rejected) = REJECTED.lock().get_mut(world) {
         rejected.remove(conversation);
         fastctx_platform::readings::gauge("migration.rejected_imports").set(rejected.len() as i64);
     }
 }
 
 pub(crate) fn rejection(world: &Path, conversation: &str) -> Option<String> {
-    REJECTED.lock().expect("rejected imports").get(world)?.get(conversation).cloned()
+    REJECTED.lock().get(world)?.get(conversation).cloned()
 }
 
 fn record_rejection(world: &Path, conversation: &str, reason: String) {
-    if let Some(pending) = PENDING.lock().expect("conversation transfers").get_mut(world) {
+    if let Some(pending) = PENDING.lock().get_mut(world) {
         pending.remove(conversation);
     }
-    let mut all = REJECTED.lock().expect("rejected imports");
+    let mut all = REJECTED.lock();
     let rejected = all.entry(world.to_path_buf()).or_default();
     rejected.insert(conversation.to_string(), reason);
     fastctx_platform::readings::gauge("migration.rejected_imports").set(rejected.len() as i64);

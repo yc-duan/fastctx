@@ -21,7 +21,7 @@ pub(super) fn overlay(node: &Node, value: &mut MachineLogins) {
     for folder in &mut value.folders {
         let key = walk::key(&folder.dir);
         let Some(running) = node.logins.searches.get(&key) else { continue };
-        let found = running.found.lock().expect("never poisoned");
+        let found = running.found.lock();
         let overflow = found.len() > remaining;
         let mut shown: Vec<_> = found.iter().take(remaining).cloned().collect();
         remaining -= shown.len();
@@ -59,7 +59,7 @@ pub(super) fn follow(node: &Arc<Node>, key: &str, searching: &Arc<Searching>) {
             let now = (
                 searching.counters.directories.load(Ordering::Relaxed),
                 searching.counters.unreadable.load(Ordering::Relaxed),
-                searching.found.lock().expect("never poisoned").len(),
+                searching.found.lock().len(),
                 searching.stop.load(Ordering::Relaxed),
             );
             if last != Some(now) {

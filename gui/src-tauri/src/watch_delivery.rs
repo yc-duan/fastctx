@@ -11,7 +11,8 @@ pub(crate) use mailbox::{Mailbox, Sender};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 use tauri::ipc::Channel;
 
 /// What a page stream's Channel carries.
@@ -31,7 +32,7 @@ pub(crate) enum Push {
 pub(crate) struct Deliveries(Mutex<HashMap<u64, Arc<Mailbox>>>);
 impl Deliveries {
     pub fn open(&self, id: u64, channel: Channel<Push>) -> Result<Arc<Mailbox>, String> {
-        let mut entries = self.0.lock().expect("WebView deliveries");
+        let mut entries = self.0.lock();
         // What the streams hold is bounded on its own (`watch_queue`); this
         // only stops a page gone wrong.
         if entries.len() >= 16_384 {
@@ -42,17 +43,17 @@ impl Deliveries {
         Ok(mailbox)
     }
     pub fn close(&self, id: u64) {
-        if let Some(mailbox) = self.0.lock().expect("WebView deliveries").remove(&id) {
+        if let Some(mailbox) = self.0.lock().remove(&id) {
             mailbox.close();
         }
     }
     pub fn close_all(&self) {
-        for (_, mailbox) in self.0.lock().expect("WebView deliveries").drain() {
+        for (_, mailbox) in self.0.lock().drain() {
             mailbox.close();
         }
     }
     fn get(&self, id: u64) -> Option<Arc<Mailbox>> {
-        self.0.lock().expect("WebView deliveries").get(&id).cloned()
+        self.0.lock().get(&id).cloned()
     }
 }
 

@@ -3,8 +3,9 @@
 //! Everything that asks Windows is done on the notification thread
 //! (`apartment`), never on the caller's.
 
+use fastctx_platform::sync::Mutex;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -139,7 +140,7 @@ impl Notifications {
                 Ok(())
             }))
             .map_err(|e| e.to_string())?;
-        let _records = self.records.lock().expect("notification records");
+        let _records = self.records.lock();
         std::fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
         let path = self.directory.join(format!("{id}.json"));
         let mut file =
@@ -185,7 +186,7 @@ impl Notifications {
         let (id, selected) = value.split_once('/').ok_or("missing notification action")?;
         validate_id(id)?;
         let selected: usize = selected.parse().map_err(|_| "invalid notification action")?;
-        let _records = self.records.lock().expect("notification records");
+        let _records = self.records.lock();
         let path = self.directory.join(format!("{id}.json"));
         let notice: Notice =
             serde_json::from_slice(&std::fs::read(&path).map_err(|e| format!("reading notification {id}: {e}"))?)
@@ -208,7 +209,7 @@ impl Notifications {
 
     fn forget(&self, id: &str) -> Result<(), String> {
         validate_id(id)?;
-        let _records = self.records.lock().expect("notification records");
+        let _records = self.records.lock();
         self.remove_history(id)?;
         match std::fs::remove_file(self.directory.join(format!("{id}.json"))) {
             Ok(()) => (),

@@ -305,7 +305,7 @@ async fn resume_pending_stops(node: &Arc<Node>) -> std::io::Result<()> {
             let Some(last) = paths.last() else { break };
             after = last.file_name().and_then(|name| name.to_str()).expect("stop identity").to_string();
             for path in paths {
-                if node.on_delivering.lock().expect("never poisoned").contains(&path) {
+                if node.on_delivering.lock().contains(&path) {
                     continue;
                 }
                 let reading = path.clone();
@@ -320,7 +320,7 @@ async fn resume_pending_stops(node: &Arc<Node>) -> std::io::Result<()> {
                         continue;
                     }
                 };
-                if !node.on_delivering.lock().expect("never poisoned").insert(path.clone()) {
+                if !node.on_delivering.lock().insert(path.clone()) {
                     continue;
                 }
                 let node = node.clone();
@@ -332,7 +332,7 @@ async fn resume_pending_stops(node: &Arc<Node>) -> std::io::Result<()> {
                         }
                         Err(error) => node.log.line(format_args!("{} remains pending: {error}", path.display())),
                     }
-                    node.on_delivering.lock().expect("never poisoned").remove(&path);
+                    node.on_delivering.lock().remove(&path);
                 });
             }
         }
@@ -442,7 +442,7 @@ fn accept(
 }
 
 fn stop_worker(node: &Arc<Node>, path: &Path, request: fastctx_types::run::StopRequest) {
-    if !node.on_stopping.lock().expect("never poisoned").insert(path.to_path_buf()) {
+    if !node.on_stopping.lock().insert(path.to_path_buf()) {
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
@@ -472,7 +472,7 @@ fn stop_worker(node: &Arc<Node>, path: &Path, request: fastctx_types::run::StopR
             }
             tokio::time::sleep(again.next()).await;
         }
-        node.on_stopping.lock().expect("never poisoned").remove(&path);
+        node.on_stopping.lock().remove(&path);
     });
 }
 

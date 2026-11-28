@@ -21,6 +21,7 @@ use fastctx_content::v2::{EpochFact, Signed};
 use fastctx_net::data::Stream;
 use fastctx_net::link::{Feed, Link};
 use fastctx_net::sign::PublicKey;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::{HubId, Purpose};
 use fastctx_types::asset_lines::{FRAME_BYTES, FRAMES, RUN_BYTES};
 use fastctx_types::asset_peers::{Ask, Head, Permit, SCOPES, Told};
@@ -28,7 +29,7 @@ use fastctx_types::assets::{self as wire, APART_FRAME_BYTES, DIRECT, Reply, Requ
 use fastctx_types::remote::RemoteCall;
 use fastctx_types::{AccountName, MachineName};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
@@ -140,28 +141,28 @@ fn now_ms() -> i64 {
 impl Direct {
     /// The hub said what its clock shows, as a session opened.
     pub(super) fn hub_clock(&self, hub: &HubId, clock: i64) {
-        self.clocks.lock().expect("clocks").insert(hub.clone(), clock.saturating_sub(now_ms()));
+        self.clocks.lock().insert(hub.clone(), clock.saturating_sub(now_ms()));
     }
 
     /// What the hub's clock shows now, as far as this machine knows.
     pub(super) fn hub_now(&self, hub: &HubId) -> i64 {
-        now_ms().saturating_add(self.clocks.lock().expect("clocks").get(hub).copied().unwrap_or(0))
+        now_ms().saturating_add(self.clocks.lock().get(hub).copied().unwrap_or(0))
     }
 
     /// The hub was put back to an earlier time: what it was told of the
     /// streams kept here is told again, and begun again where it lost that.
     pub(super) fn put_back(&self, hub: &HubId) {
-        self.told.lock().expect("told").retain(|(of, _, _), _| of != hub);
+        self.told.lock().retain(|(of, _, _), _| of != hub);
     }
 
     fn is_left_alone(&self, hub: &HubId, machine: &MachineName) -> bool {
-        let mut left = self.left_alone.lock().expect("left alone");
+        let mut left = self.left_alone.lock();
         left.retain(|_, since| since.elapsed() < LEFT_ALONE);
         left.contains_key(&(hub.clone(), machine.clone()))
     }
 
     fn leave_alone(&self, hub: &HubId, machine: &MachineName) {
-        self.left_alone.lock().expect("left alone").insert((hub.clone(), machine.clone()), Instant::now());
+        self.left_alone.lock().insert((hub.clone(), machine.clone()), Instant::now());
     }
 
     /// Whether what `stream` of `scope` took from `at` took it nowhere
@@ -170,7 +171,6 @@ impl Direct {
     pub(super) fn stalled(&self, scope: &str, stream: &str, at: u64) -> bool {
         self.stalled
             .lock()
-            .expect("stalled")
             .get(&(scope.to_string(), stream.to_string()))
             .is_some_and(|stall| stall.from == at && stall.since.elapsed() < STALLED_FOR * 2u32.pow(stall.times.min(6)))
     }
@@ -178,16 +178,12 @@ impl Direct {
     /// Whether the frames of `stream` of `scope` from `at` took it nowhere
     /// before: asked for again, one frame comes, not a line's worth.
     pub(super) fn stalled_before(&self, scope: &str, stream: &str, at: u64) -> bool {
-        self.stalled
-            .lock()
-            .expect("stalled")
-            .get(&(scope.to_string(), stream.to_string()))
-            .is_some_and(|stall| stall.from == at)
+        self.stalled.lock().get(&(scope.to_string(), stream.to_string())).is_some_and(|stall| stall.from == at)
     }
 
     /// `stream` of `scope` took nothing from `at`.
     pub(super) fn stall(&self, scope: &str, stream: &str, at: u64) {
-        let mut stalled = self.stalled.lock().expect("stalled");
+        let mut stalled = self.stalled.lock();
         let key = (scope.to_string(), stream.to_string());
         let times = stalled.get(&key).filter(|stall| stall.from == at).map_or(0, |stall| stall.times + 1);
         stalled.insert(key, Stall { from: at, since: Instant::now(), times });
@@ -195,13 +191,13 @@ impl Direct {
 
     /// `stream` of `scope` went on.
     pub(super) fn went_on(&self, scope: &str, stream: &str) {
-        self.stalled.lock().expect("stalled").remove(&(scope.to_string(), stream.to_string()));
+        self.stalled.lock().remove(&(scope.to_string(), stream.to_string()));
     }
 
     /// `stream` of `scope` was said to stand at `next` on the machine that
     /// keeps it, by that machine or by the hub it told.
     pub(super) fn heard(&self, scope: &str, stream: &str, next: u64) {
-        let mut heard = self.heard.lock().expect("heard");
+        let mut heard = self.heard.lock();
         let key = (scope.to_string(), stream.to_string());
         if heard.get(&key).is_none_or(|(stands, _)| *stands < next) {
             heard.insert(key, (next, Instant::now()));
@@ -214,7 +210,7 @@ impl Direct {
     /// the machines are asked again where their streams stand in time
     /// (`look`).
     pub(super) fn owed(&self, scope: &str, here: &HashMap<String, u64>) -> bool {
-        let mut heard = self.heard.lock().expect("heard");
+        let mut heard = self.heard.lock();
         heard.retain(|(of, stream), (next, at)| {
             of != scope || (here.get(stream).copied().unwrap_or(0) < *next && at.elapsed() < OWED_FOR)
         });
@@ -224,7 +220,7 @@ impl Direct {
     /// Whether the machines of `hub` are to be asked where their streams
     /// stand now: not asked for a while, or never; noted as asked.
     pub(super) fn look_due(&self, hub: &HubId) -> bool {
-        let mut looked = self.looked.lock().expect("looked");
+        let mut looked = self.looked.lock();
         if looked.get(hub).is_some_and(|at| at.elapsed() < LOOKED_EVERY) {
             return false;
         }
@@ -234,14 +230,14 @@ impl Direct {
 
     /// The objects wanted of `hub` now that a machine keeps are `kept`.
     pub(super) fn keeps_elsewhere(&self, hub: &HubId, kept: impl IntoIterator<Item = [u8; 32]>) {
-        let mut elsewhere = self.kept_elsewhere.lock().expect("kept elsewhere");
+        let mut elsewhere = self.kept_elsewhere.lock();
         elsewhere.retain(|(of, _)| of != hub);
         elsewhere.extend(kept.into_iter().map(|hash| (hub.clone(), hash)));
     }
 
     /// Whether the object `hash`, wanted of `hub`, is one a machine keeps.
     pub(super) fn is_kept_elsewhere(&self, hub: &HubId, hash: &[u8; 32]) -> bool {
-        self.kept_elsewhere.lock().expect("kept elsewhere").contains(&(hub.clone(), *hash))
+        self.kept_elsewhere.lock().contains(&(hub.clone(), *hash))
     }
 }
 
@@ -352,7 +348,7 @@ async fn permits(assets: &Assets, hub: &HubId, link: &Arc<Link>, scopes: Vec<Str
     };
     let permit = Arc::new(Permit { until, granted, word });
     if alone {
-        let mut kept = assets.direct.permits.lock().expect("permits");
+        let mut kept = assets.direct.permits.lock();
         let now = assets.direct.hub_now(hub);
         kept.retain(|_, permit| permit.until > now);
         for scope in &permit.granted {
@@ -365,7 +361,7 @@ async fn permits(assets: &Assets, hub: &HubId, link: &Arc<Link>, scopes: Vec<Str
 /// The hub's word that this machine holds `scope`, one kept that stands a
 /// while yet or one asked for now.
 async fn permit(assets: &Assets, hub: &HubId, link: &Arc<Link>, scope: &str) -> Result<Arc<Permit>, String> {
-    let kept = assets.direct.permits.lock().expect("permits").get(&(hub.clone(), scope.to_string())).cloned();
+    let kept = assets.direct.permits.lock().get(&(hub.clone(), scope.to_string())).cloned();
     if let Some(kept) = kept
         && kept.until.saturating_sub(assets.direct.hub_now(hub)) > RENEWED_BEFORE
     {
@@ -384,7 +380,7 @@ async fn permit(assets: &Assets, hub: &HubId, link: &Arc<Link>, scope: &str) -> 
 /// it yet: another word is asked for the next time.
 fn word_refused(assets: &Assets, hub: &HubId, scope: &str, why: &str) {
     if why.contains(REFUSED) {
-        assets.direct.permits.lock().expect("permits").remove(&(hub.clone(), scope.to_string()));
+        assets.direct.permits.lock().remove(&(hub.clone(), scope.to_string()));
     }
 }
 
@@ -398,7 +394,7 @@ struct Line {
 type Moving = Arc<Mutex<Instant>>;
 
 fn moves(moving: &Moving) {
-    *moving.lock().expect("moving") = Instant::now();
+    *moving.lock() = Instant::now();
 }
 
 /// One exchange asked on a line, and where its answer goes.
@@ -555,7 +551,7 @@ async fn carry(mut stream: Stream, mut jobs: mpsc::Receiver<Job>) -> Result<(), 
 /// A line to `to`: one open that nothing is asked on, or a new one; whether
 /// it was kept from before.
 fn line(assets: &Assets, hub: &HubId, link: &Arc<Link>, to: &MachineName) -> Result<(Line, bool), String> {
-    let kept = assets.direct.lines.lock().expect("lines").get_mut(&(hub.clone(), to.clone())).and_then(|lines| {
+    let kept = assets.direct.lines.lock().get_mut(&(hub.clone(), to.clone())).and_then(|lines| {
         lines.retain(|line| !line.jobs.is_closed());
         lines.pop()
     });
@@ -589,7 +585,7 @@ async fn asked_on<T>(
         tokio::select! {
             done = &mut answered => return done.unwrap_or_else(|_| Err(format!("{to} did not take the line"))),
             () = tokio::time::sleep(LOOKED_AT_EVERY) => {
-                let still = moving.lock().expect("moving").elapsed();
+                let still = moving.lock().elapsed();
                 // Waited for no more, the exchange is let go on the line
                 // (`carry`), and the line with it.
                 if still > quiet {
@@ -620,9 +616,7 @@ async fn exchange<T>(
         let began = Instant::now();
         let done = asked_on(&line, to, quiet, &job).await;
         match &done {
-            Ok(_) => {
-                assets.direct.lines.lock().expect("lines").entry((hub.clone(), to.clone())).or_default().push(line)
-            }
+            Ok(_) => assets.direct.lines.lock().entry((hub.clone(), to.clone())).or_default().push(line),
             // One that refused this ask answers others: only one that did
             // not answer, or is busy, is left alone a while.
             Err(why) if why.starts_with(REFUSED) => {}
@@ -631,7 +625,7 @@ async fn exchange<T>(
                 once_more = false;
                 // The others kept from before ended with it, as likely as
                 // not: it is asked on a line made now.
-                assets.direct.lines.lock().expect("lines").remove(&(hub.clone(), to.clone()));
+                assets.direct.lines.lock().remove(&(hub.clone(), to.clone()));
                 continue;
             }
             Err(_) => assets.direct.leave_alone(hub, to),
@@ -810,7 +804,7 @@ async fn begin(
     match begun {
         fastctx_content::v2::Begun::InForce => Ok(()),
         fastctx_content::v2::Begun::Opened => {
-            assets.taken_over.lock().expect("taken over").push(scope.to_string());
+            assets.taken_over.lock().push(scope.to_string());
             Ok(())
         }
         fastctx_content::v2::Begun::Refused(why) => Err(format!(
@@ -862,13 +856,7 @@ pub(super) async fn announce(
         };
         let epoch_now = in_force().await?.map(|fact| fact.epoch);
         if let Some(epoch) = epoch_now
-            && assets
-                .direct
-                .told
-                .lock()
-                .expect("told")
-                .get(&place)
-                .is_some_and(|(said, in_epoch)| *said >= next && *in_epoch == epoch)
+            && assets.direct.told.lock().get(&place).is_some_and(|(said, in_epoch)| *said >= next && *in_epoch == epoch)
         {
             continue;
         }
@@ -898,7 +886,7 @@ pub(super) async fn announce(
         match said {
             Ok(Reply::Noted) => {
                 if let Some(epoch) = in_force().await?.map(|fact| fact.epoch) {
-                    assets.direct.told.lock().expect("told").insert(place, (next, epoch));
+                    assets.direct.told.lock().insert(place, (next, epoch));
                 }
             }
             Ok(_) => {

@@ -7,7 +7,7 @@ use std::{io, sync::Arc, time::Duration};
 
 #[derive(Default)]
 pub(crate) struct Stops {
-    recovering: std::sync::Mutex<std::collections::HashMap<ResidentId, bool>>,
+    recovering: fastctx_platform::sync::Mutex<std::collections::HashMap<ResidentId, bool>>,
 }
 
 mod recovery;

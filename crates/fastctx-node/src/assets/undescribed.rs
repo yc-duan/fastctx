@@ -7,10 +7,10 @@
 //! then describes it for that one alone (`fastctx_types::assets::BORN`); and
 //! go with their conversation (`let_go`).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +46,7 @@ pub(crate) fn read(dir: &Path) -> BTreeMap<String, Undescribed> {
 
 /// Changes what is kept; nothing is written over a file that cannot be read.
 fn change(dir: &Path, change: impl FnOnce(&mut BTreeMap<String, Undescribed>)) -> io::Result<()> {
-    let _changing = CHANGING.lock().expect("never poisoned");
+    let _changing = CHANGING.lock();
     let scopes = match fastctx_platform::durable_file::read_bounded(&path(dir), 4 << 20) {
         Ok(bytes) => {
             serde_json::from_slice::<Kept>(&bytes)

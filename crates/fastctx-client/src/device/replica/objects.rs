@@ -30,7 +30,7 @@ pub(super) async fn fetch(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> (
     let library = &replica.library;
     let at_most = super::tiers::fetched_at_most(replica.tier());
     let skipped: Vec<[u8; 32]> = {
-        let unreached = replica.unreached.lock().expect("unreached");
+        let unreached = replica.unreached.lock();
         unreached
             .iter()
             .filter(|((of, _), (at, failed))| of == hub && at.elapsed() < ASK_AGAIN * 2u32.pow((*failed).min(6)))
@@ -75,12 +75,12 @@ pub(super) async fn fetch_now(
     let library = &replica.library;
     match fetch_one(replica, link, scope, object).await {
         Ok(()) => {
-            replica.unreached.lock().expect("unreached").remove(&(hub.clone(), object.hash));
+            replica.unreached.lock().remove(&(hub.clone(), object.hash));
             let hash = object.hash;
             blocking(library, move |library| library.unwant(&hash)).await
         }
         Err(why) => {
-            let mut unreached = replica.unreached.lock().expect("unreached");
+            let mut unreached = replica.unreached.lock();
             let times = unreached.get(&(hub.clone(), object.hash)).map_or(0, |(_, times)| times + 1);
             unreached.insert((hub.clone(), object.hash), (Instant::now(), times));
             Err(why)

@@ -10,13 +10,14 @@ use crate::{
     speech::{self, Owed},
 };
 use fastctx_jobs::{Job, Kind, Outcome, Taken};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::residents::{MessageKind, MessageLine, Notice, Origin};
 use fastctx_types::{ResidentId, layout::ConversationDir};
 use jiff::Timestamp;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The kind of job that pays a conversation's answers again.
@@ -79,11 +80,11 @@ pub(crate) fn register(node: &Arc<Node>) {
             let directory =
                 ConversationDir::at(std::path::Path::new(&String::from_utf8_lossy(&taken.payload).into_owned()));
             if !pay_once(&node, &id, &directory).await {
-                node.outbox.owing.lock().expect("never poisoned").remove(&id);
+                node.outbox.owing.lock().remove(&id);
                 return Outcome::Done;
             }
             let failures = {
-                let mut owing = node.outbox.owing.lock().expect("never poisoned");
+                let mut owing = node.outbox.owing.lock();
                 let failures = owing.entry(id).or_insert(0);
                 *failures = failures.saturating_add(1);
                 *failures
@@ -132,7 +133,7 @@ fn pay_once<'a>(
                 match next {
                     Ok(Some((cursor, answer))) => {
                         after = cursor;
-                        if !TELLING.lock().expect("never poisoned").insert(answer.delivery.id.clone()) {
+                        if !TELLING.lock().insert(answer.delivery.id.clone()) {
                             continue;
                         }
                         answer
@@ -259,7 +260,7 @@ fn pay_once<'a>(
 }
 
 /// The answers a payment is telling now.
-static TELLING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<fastctx_types::NoticeId>>> =
+static TELLING: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashSet<fastctx_types::NoticeId>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// Answers a payment took to tell: free to be taken again once it is done.
@@ -267,7 +268,7 @@ struct Told(Vec<fastctx_types::NoticeId>);
 
 impl Drop for Told {
     fn drop(&mut self) {
-        let mut telling = TELLING.lock().expect("never poisoned");
+        let mut telling = TELLING.lock();
         for id in &self.0 {
             telling.remove(id);
         }

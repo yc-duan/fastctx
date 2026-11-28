@@ -1,11 +1,9 @@
 //! An official host window opened through the World keeps one connection.
 
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, ipc::Failure};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc};
 
 /// The windows open now, by conversation. They keep nothing of its host:
 /// that is kept for the model's activity alone (`retention`).
@@ -23,7 +21,7 @@ pub(crate) async fn hold(node: &Arc<Node>, id: &ResidentId) -> Result<Lease, Fai
     let _reading = crate::gate_waits::shared(node, id, &management).await?;
     node.residents.active(id)?;
     let held = node.attached.0.clone();
-    *held.lock().expect("never poisoned").entry(id.clone()).or_default() += 1;
+    *held.lock().entry(id.clone()).or_default() += 1;
     node.log.line(format_args!("lifecycle {id}: official interface attached"));
     node.watchers.changed.tell(id);
     Ok(Lease { held, id: id.clone(), changed: node.watchers.changed.clone() })
@@ -31,7 +29,7 @@ pub(crate) async fn hold(node: &Arc<Node>, id: &ResidentId) -> Result<Lease, Fai
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let mut held = self.held.lock().expect("never poisoned");
+        let mut held = self.held.lock();
         if let Some(count) = held.get_mut(&self.id) {
             *count -= 1;
             if *count == 0 {

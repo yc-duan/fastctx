@@ -30,7 +30,6 @@ pub(super) async fn catalog(
             .account_records
             .owners
             .lock()
-            .expect("never poisoned")
             .readable_at(directory, account)
             .into_iter()
             .filter(|(conversation, _)| {
@@ -109,7 +108,7 @@ pub(super) async fn catalog(
         catalog.scopes.push(scope);
     }
     {
-        let ledgers = hub.ledgers.lock().expect("never poisoned");
+        let ledgers = hub.ledgers.lock();
         for (project, opened) in projects {
             let scope = Scope::Project { town: project.town.clone(), name: project.name.clone() };
             if let Some(ledger) = ledgers.towns.get(&project.town) {

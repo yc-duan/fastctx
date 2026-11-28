@@ -1,7 +1,8 @@
 //! Coalesced withdrawal retries outlive the membership that required them.
 
 use crate::Node;
-use std::sync::{Arc, Mutex};
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct Cleanup {
@@ -17,17 +18,17 @@ struct Pending {
 }
 
 pub(crate) fn start(node: &Arc<Node>) {
-    node.replicas.cleanup.pending.lock().expect("never poisoned").started = true;
+    node.replicas.cleanup.pending.lock().started = true;
     schedule(node);
 }
 
 pub(crate) fn started(node: &Node) -> bool {
-    node.replicas.cleanup.pending.lock().expect("never poisoned").started
+    node.replicas.cleanup.pending.lock().started
 }
 
 pub(crate) fn schedule(node: &Arc<Node>) {
     {
-        let mut pending = node.replicas.cleanup.pending.lock().expect("never poisoned");
+        let mut pending = node.replicas.cleanup.pending.lock();
         pending.asked = true;
         if !pending.started {
             return;
@@ -44,7 +45,7 @@ pub(crate) fn schedule(node: &Arc<Node>) {
         let mut previous = None;
         loop {
             {
-                let mut pending = node.replicas.cleanup.pending.lock().expect("never poisoned");
+                let mut pending = node.replicas.cleanup.pending.lock();
                 if !std::mem::take(&mut pending.asked) {
                     pending.running = false;
                     return;
@@ -61,7 +62,7 @@ pub(crate) fn schedule(node: &Arc<Node>) {
                         node.log.line(format_args!("withdrawing document replicas: {error}"));
                         previous = Some(error);
                     }
-                    node.replicas.cleanup.pending.lock().expect("never poisoned").asked = true;
+                    node.replicas.cleanup.pending.lock().asked = true;
                     tokio::select! {
                         () = tokio::time::sleep(again.next()) => {},
                         () = node.replicas.cleanup.wake.notified() => {},

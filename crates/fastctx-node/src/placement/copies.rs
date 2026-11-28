@@ -17,11 +17,12 @@ mod journal;
 mod retire;
 pub(crate) mod upgrade;
 
+use fastctx_platform::sync::Mutex;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -131,8 +132,7 @@ pub(crate) fn guest_deleted(node: &Node, conversation: &Address, machines: &[Mac
 /// Lets go of every plan copy registered here whose owner `gone` names, in
 /// use or only kept on the disk.
 fn let_go(node: &Node, gone: impl Fn(&Address) -> bool) -> Result<(), Failure> {
-    let slots: Vec<Arc<Slot>> =
-        node.copies.slots.lock().expect("never poisoned").values().filter(|slot| gone(&slot.owner)).cloned().collect();
+    let slots: Vec<Arc<Slot>> = node.copies.slots.lock().values().filter(|slot| gone(&slot.owner)).cloned().collect();
     for slot in slots {
         discard(node, &slot)?;
     }
@@ -166,7 +166,7 @@ fn register(node: &Arc<Node>, state: State) -> Result<Arc<Slot>, Failure> {
     let key = identity(&state.account, &state.owner)?;
     let path = file(node, &state.owner);
     let slot = {
-        let mut slots = node.copies.slots.lock().expect("never poisoned");
+        let mut slots = node.copies.slots.lock();
         if let Some(slot) = slots.get(&key) {
             return Ok(slot.clone());
         }
@@ -189,7 +189,7 @@ fn register(node: &Arc<Node>, state: State) -> Result<Arc<Slot>, Failure> {
         slots.insert(key, slot.clone());
         slot
     };
-    if let Some(watcher) = node.copies.watcher.lock().expect("never poisoned").as_mut() {
+    if let Some(watcher) = node.copies.watcher.lock().as_mut() {
         watcher
             .watch(slot.path.parent().expect("conversation directory"), fastctx_watch::RecursiveMode::NonRecursive)
             .map_err(failure)?;
@@ -383,7 +383,7 @@ fn discard(node: &Node, slot: &Slot) -> Result<(), Failure> {
             Err(error) => return Err(failure(error)),
         }
     }
-    node.copies.slots.lock().expect("never poisoned").remove(&slot.key);
+    node.copies.slots.lock().remove(&slot.key);
     Ok(())
 }
 
@@ -400,7 +400,7 @@ fn request(node: &Arc<Node>, slot: Arc<Slot>) {
         loop {
             slot.dirty.store(false, Ordering::Release);
             let Some(node) = weak.upgrade() else { return };
-            if !node.copies.slots.lock().expect("never poisoned").contains_key(&slot.key) {
+            if !node.copies.slots.lock().contains_key(&slot.key) {
                 break;
             }
             let synchronized = {
@@ -441,7 +441,7 @@ pub(crate) fn changed(node: &Arc<Node>, hub: &fastctx_types::access::HubId, chan
     if change.metadata.kind != fastctx_types::plan::KIND && change.metadata.kind != KIND {
         return;
     }
-    let slots: Vec<_> = node.copies.slots.lock().expect("never poisoned").values().cloned().collect();
+    let slots: Vec<_> = node.copies.slots.lock().values().cloned().collect();
     for slot in slots {
         if slot.account.hub == *hub
             && slot.account.account == change.account
@@ -456,11 +456,11 @@ pub(crate) fn changed(node: &Arc<Node>, hub: &fastctx_types::access::HubId, chan
 fn watch_legacy(node: &Arc<Node>) {
     let links = node.links();
     if !links.is_empty() && links.iter().all(|link| link.view().shared_records) {
-        let old = node.copies.watcher.lock().expect("never poisoned").take();
+        let old = node.copies.watcher.lock().take();
         drop(old);
         return;
     }
-    if node.copies.watcher.lock().expect("never poisoned").is_some() {
+    if node.copies.watcher.lock().is_some() {
         return;
     }
     let weak = Arc::downgrade(node);
@@ -481,7 +481,6 @@ fn watch_legacy(node: &Arc<Node>) {
                     .copies
                     .slots
                     .lock()
-                    .expect("never poisoned")
                     .values()
                     .filter(|slot| event.paths.iter().any(|path| *path == slot.path || *path == retire::staged(slot)))
                     .cloned()
@@ -497,7 +496,7 @@ fn watch_legacy(node: &Arc<Node>) {
     if let Err(error) = watcher.watch_within(&node.world.conversations(), |path| path.components().count() <= 1) {
         node.log.line(format_args!("watching working-copy directories: {error}"));
     }
-    *node.copies.watcher.lock().expect("never poisoned") = Some(watcher);
+    *node.copies.watcher.lock() = Some(watcher);
 }
 
 pub(crate) fn start(node: &Arc<Node>) {
@@ -549,15 +548,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 /// Reconnection recovers invalidations missed while this computer was away.
 pub(crate) fn refresh(node: &Arc<Node>, hub: &fastctx_types::access::HubId) {
     watch_legacy(node);
-    let slots: Vec<_> = node
-        .copies
-        .slots
-        .lock()
-        .expect("never poisoned")
-        .values()
-        .filter(|slot| slot.account.hub == *hub)
-        .cloned()
-        .collect();
+    let slots: Vec<_> = node.copies.slots.lock().values().filter(|slot| slot.account.hub == *hub).cloned().collect();
     for slot in slots {
         request(node, slot);
     }

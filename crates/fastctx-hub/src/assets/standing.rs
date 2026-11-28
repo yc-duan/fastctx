@@ -11,6 +11,7 @@ use super::owners::Owner;
 use super::scopes::{self, Scope};
 use fastctx_net::directory::Member;
 use fastctx_net::directory_index::Indexed;
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::rusqlite::params;
 use fastctx_types::assets::Reply;
 use fastctx_types::sync_status::{
@@ -19,7 +20,6 @@ use fastctx_types::sync_status::{
 use fastctx_types::{AccountName, MachineName};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The tables in the hub's control database.
@@ -107,7 +107,7 @@ impl Standing {
     pub(crate) fn moved(&self, owner: &str) {
         // One not read yet is marked moved all the same: a read under way
         // as it moved is read again (AO02).
-        let mut tops = self.tops.lock().expect("tops");
+        let mut tops = self.tops.lock();
         let top = tops.entry(owner.to_string()).or_insert_with(|| Top {
             change: 0,
             at: 0,
@@ -123,7 +123,7 @@ impl Standing {
     /// What the accounts logged in on `me` amount to.
     pub(crate) fn summaries_for(&self, directory: &Indexed<'_>, me: &MachineName) -> Vec<AccountSync> {
         let Some(member) = directory.member(me) else { return Vec::new() };
-        let summaries = self.summaries.lock().expect("summaries");
+        let summaries = self.summaries.lock();
         member.logins.iter().filter_map(|account| summaries.get(account).cloned()).collect()
     }
 }
@@ -221,7 +221,7 @@ fn kept(assets: &Assets, directory: &Indexed<'_>) -> io::Result<(BTreeMap<Machin
 /// `owner`'s latest change; none when it has no library or no change yet.
 fn top(assets: &Assets, owner: &str) -> Option<Top> {
     let moves = {
-        let mut tops = assets.standing.tops.lock().expect("tops");
+        let mut tops = assets.standing.tops.lock();
         match tops.get(owner) {
             Some(top) if top.moves == top.read_at => return Some(top.clone()),
             Some(top) => top.moves,
@@ -253,7 +253,7 @@ fn top(assets: &Assets, owner: &str) -> Option<Top> {
     // A library of running logs alone holds nothing a machine is behind on.
     let (steady, steady_at) = library.latest_steady_change().ok()?.unwrap_or((0, 0));
     let generation = library.generation().ok()?;
-    let mut tops = assets.standing.tops.lock().expect("tops");
+    let mut tops = assets.standing.tops.lock();
     // A move while it was read leaves it to be read again.
     let now_moves = tops.get(owner).map_or(moves, |top| top.moves);
     let top = Top { change, at, steady, steady_at, generation, moves: now_moves, read_at: moves };
@@ -447,7 +447,7 @@ fn sample(hub: &crate::Hub) -> io::Result<()> {
         .map_err(io::Error::other)?;
     // The accounts whose machines amount to something else now are told.
     let told: BTreeSet<MachineName> = {
-        let mut before = assets.standing.summaries.lock().expect("summaries");
+        let mut before = assets.standing.summaries.lock();
         let changed: Vec<&AccountName> = summaries
             .keys()
             .chain(before.keys())
@@ -623,7 +623,6 @@ fn totals(assets: &Assets, libraries: &[String]) -> HubTotals {
             .standing
             .totals
             .lock()
-            .expect("totals")
             .get(owner)
             .filter(|(at, _)| *at == top.change)
             .map(|(_, totals)| totals.clone());
@@ -636,7 +635,7 @@ fn totals(assets: &Assets, libraries: &[String]) -> HubTotals {
                 else {
                     continue;
                 };
-                assets.standing.totals.lock().expect("totals").insert(owner.clone(), (top.change, totals.clone()));
+                assets.standing.totals.lock().insert(owner.clone(), (top.change, totals.clone()));
                 totals
             }
         };
@@ -732,7 +731,6 @@ pub(crate) fn status(
         .standing
         .statuses
         .lock()
-        .expect("statuses")
         .get(&key)
         .filter(|(at, _)| at.elapsed() < STATUS_STANDS)
         .map(|(_, status)| status.clone());
@@ -794,7 +792,7 @@ pub(crate) fn status(
         // What stands no more goes, and never more than so many pages, nor
         // more than so many points between them (AO03, AP10): a page past
         // what is left is reckoned again when asked.
-        let mut statuses = assets.standing.statuses.lock().expect("statuses");
+        let mut statuses = assets.standing.statuses.lock();
         statuses.retain(|_, (at, _)| at.elapsed() < STATUS_STANDS);
         let held: usize = statuses.values().map(|(_, kept)| weight(kept)).sum();
         if statuses.len() < STATUSES_AT_MOST && held + weight(&status) <= POINTS_KEPT {

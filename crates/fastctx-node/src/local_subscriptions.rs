@@ -1,10 +1,11 @@
 //! Observe local IPC subscription lifetimes without taking admission capacity.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{Call, MachineName, call_diagnostics::Class, stats::CallWork};
 use std::{
     collections::BTreeMap,
     sync::{
-        LazyLock, Mutex,
+        LazyLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -28,7 +29,7 @@ pub(crate) struct Subscription(u64);
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        OPEN.lock().expect("never poisoned").remove(&self.0);
+        OPEN.lock().remove(&self.0);
     }
 }
 
@@ -58,7 +59,7 @@ pub(crate) fn observe(machine: MachineName, caller: &str, call: &Call) -> Option
         caller: caller.to_string(),
         at: tokio::time::Instant::now(),
     };
-    OPEN.lock().expect("never poisoned").insert(id, entry);
+    OPEN.lock().insert(id, entry);
     Some(Subscription(id))
 }
 
@@ -85,10 +86,10 @@ fn row(id: u64, entry: &Entry, now: tokio::time::Instant) -> CallWork {
 }
 
 pub(crate) fn snapshot() -> Vec<CallWork> {
-    rows(&OPEN.lock().expect("never poisoned"))
+    rows(&OPEN.lock())
 }
 pub(crate) fn try_snapshot() -> Option<Vec<CallWork>> {
-    let open = OPEN.try_lock().ok()?;
+    let open = OPEN.try_lock()?;
     Some(rows(&open))
 }
 

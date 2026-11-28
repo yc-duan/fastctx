@@ -16,12 +16,13 @@ mod words;
 
 use super::{intents, operations, state};
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::goals::{Author, Status, Updated, View};
 use fastctx_types::ipc::Failure;
 use fastctx_types::timers::{Action, Owner};
 use fastctx_types::{NoticeId, ResidentId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use effects::fire;
@@ -58,7 +59,7 @@ fn clock(node: &Node) -> policy::Clock {
 }
 
 pub(crate) fn observe_view(node: &Node, id: &ResidentId, view: &View) {
-    let mut inputs = node.goals.engine.inputs.lock().expect("goal inputs");
+    let mut inputs = node.goals.engine.inputs.lock();
     if view.goal.as_ref().is_some_and(|goal| goal.retired.is_none()) {
         inputs.entry(id.clone()).or_default();
     } else {
@@ -66,7 +67,7 @@ pub(crate) fn observe_view(node: &Node, id: &ResidentId, view: &View) {
     }
     drop(inputs);
     if view.goal.as_ref().is_none_or(|goal| !goal.active() || goal.runtime.retry.is_none()) {
-        node.goals.engine.checkpoints.lock().expect("goal checkpoints").remove(id);
+        node.goals.engine.checkpoints.lock().remove(id);
     }
 }
 
@@ -74,7 +75,7 @@ pub(crate) fn requests(node: &Node, resident: &ResidentId, work: &str) -> bool {
     if node.residents.active(resident).is_err() {
         return false;
     }
-    node.goals.views.lock().expect("goal views").get(resident).is_some_and(|view| {
+    node.goals.views.lock().get(resident).is_some_and(|view| {
         view.pending.is_none()
             && view.goal.as_ref().is_some_and(|goal| {
                 goal.retired.is_none()
@@ -88,7 +89,7 @@ pub(crate) fn requests(node: &Node, resident: &ResidentId, work: &str) -> bool {
 /// Retry and status chatter do not count as work becoming ready.
 pub(crate) fn input_changed(node: &Node, id: &ResidentId) {
     let changed = {
-        let mut inputs = node.goals.engine.inputs.lock().expect("goal inputs");
+        let mut inputs = node.goals.engine.inputs.lock();
         if let Some(revision) = inputs.get_mut(id) {
             *revision = revision.wrapping_add(1);
             true
@@ -102,7 +103,7 @@ pub(crate) fn input_changed(node: &Node, id: &ResidentId) {
 }
 
 fn generation(node: &Node, id: &ResidentId) -> String {
-    let revision = node.goals.engine.inputs.lock().expect("goal inputs").get(id).copied().unwrap_or(0);
+    let revision = node.goals.engine.inputs.lock().get(id).copied().unwrap_or(0);
     let reading = node.goals.engine.uptime.read();
     format!("{}:{}:{revision}", node.goals.engine.epoch, reading.generation)
 }
@@ -163,7 +164,6 @@ pub(crate) fn start(node: &Arc<Node>) {
                 .goals
                 .views
                 .lock()
-                .expect("goal views")
                 .iter()
                 .filter(|(id, view)| {
                     (everyone || moved.has(id))
@@ -201,7 +201,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 
 fn schedule(node: &Arc<Node>, id: ResidentId) {
     {
-        let mut workers = node.goals.engine.workers.lock().expect("goal workers");
+        let mut workers = node.goals.engine.workers.lock();
         if let Some(dirty) = workers.get_mut(&id) {
             *dirty = true;
             return;
@@ -213,7 +213,7 @@ fn schedule(node: &Arc<Node>, id: ResidentId) {
         loop {
             let result = driver::reconcile(&node, &id).await;
             {
-                let mut errors = node.goals.engine.errors.lock().expect("goal errors");
+                let mut errors = node.goals.engine.errors.lock();
                 match result {
                     Ok(()) => {
                         errors.remove(&id);
@@ -226,7 +226,7 @@ fn schedule(node: &Arc<Node>, id: ResidentId) {
                     }
                 }
             }
-            let mut workers = node.goals.engine.workers.lock().expect("goal workers");
+            let mut workers = node.goals.engine.workers.lock();
             if workers.get_mut(&id).is_some_and(std::mem::take) {
                 continue;
             }

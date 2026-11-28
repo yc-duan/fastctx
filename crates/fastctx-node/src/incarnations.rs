@@ -18,8 +18,8 @@
 //! (codex-357de52a, fourth round #7). A clock set back past the moment can
 //! let what was done before it seem done after: not guarded.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 use fastctx_net::directory::Directory;
 use fastctx_net::ids::HubId;
@@ -85,7 +85,7 @@ impl Incarnations {
     /// from an install from before it.
     fn with(&self, node: &Node, change: impl FnOnce(&mut Book) -> bool) {
         let path = node.world.path().join(FILE);
-        let mut held = self.book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut held = self.book.lock();
         let held = held.get_or_insert_with(|| Held {
             book: fastctx_net::link::state::read_or(&path, Book::new()).unwrap_or_else(|error| {
                 node.log.line(format_args!("reading when accounts were first seen here: {error}"));

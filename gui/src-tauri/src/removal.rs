@@ -8,7 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager as _};
 
 #[derive(Default)]
-pub(crate) struct State(std::sync::Mutex<Completed>);
+pub(crate) struct State(fastctx_platform::sync::Mutex<Completed>);
 
 #[derive(Default)]
 struct Completed {
@@ -126,7 +126,7 @@ pub async fn removal_run(
             .map_err(|error| error.to_string())?,
     );
     let state = app.state::<State>();
-    *state.0.lock().expect("removal state") = Completed { ready: false, handoff };
+    *state.0.lock() = Completed { ready: false, handoff };
     let result_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{BufRead as _, Read as _};
@@ -172,8 +172,7 @@ pub async fn removal_run(
             .join()
             .map_err(|_| "reading uninstall diagnostics panicked".to_owned())?
             .map_err(|error| error.to_string())?;
-        result_app.state::<State>().0.lock().expect("removal state").ready =
-            finished && local.is_subset(&done) && stream_failure.is_none();
+        result_app.state::<State>().0.lock().ready = finished && local.is_subset(&done) && stream_failure.is_none();
         if let Some(error) = stream_failure {
             return Err(error);
         }
@@ -194,7 +193,7 @@ pub async fn removal_run(
 
 #[fastctx_gui_command::command]
 pub async fn removal_finish(app: AppHandle, everything: bool) -> Result<(), String> {
-    if !app.state::<State>().0.lock().expect("removal state").ready {
+    if !app.state::<State>().0.lock().ready {
         return Err("the local kernel steps must finish before removing the application".into());
     }
     finish(&app, everything)?;
@@ -243,7 +242,7 @@ fn finish(app: &AppHandle, everything: bool) -> Result<(), String> {
     let current = std::env::current_exe().map_err(|error| error.to_string())?;
     if current == std::path::Path::new("/usr/bin/fastctx-app") {
         let state = app.state::<State>();
-        let mut completed = state.0.lock().expect("removal state");
+        let mut completed = state.0.lock();
         let handoff = completed.handoff.take().ok_or("the Debian package handoff is absent")?;
         std::fs::write(handoff.path().join("finish"), b"finish\n").map_err(|error| error.to_string())?;
         let _ = handoff.keep();

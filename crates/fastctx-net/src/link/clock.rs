@@ -42,7 +42,7 @@ impl Inner {
         let Ok(half) = SignedDuration::try_from(trip / 2) else { return };
         let Ok(here) = Timestamp::now().checked_sub(half) else { return };
         let ahead = at.duration_since(here);
-        let mut clock = self.clock.lock().expect("never poisoned");
+        let mut clock = self.clock.lock();
         if clock.samples.len() == SAMPLES {
             clock.samples.pop_front();
         }
@@ -51,7 +51,7 @@ impl Inner {
 
     /// `at`, a time by the hub's clock, by this machine's.
     pub(super) fn local(&self, at: Timestamp) -> Timestamp {
-        let ahead = self.clock.lock().expect("never poisoned").ahead();
+        let ahead = self.clock.lock().ahead();
         ahead.and_then(|ahead| at.checked_sub(ahead).ok()).unwrap_or(at)
     }
 

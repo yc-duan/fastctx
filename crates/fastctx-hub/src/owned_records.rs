@@ -93,7 +93,7 @@ pub(crate) fn check(
     let resident = access.conversation.address.resident.as_str();
     let identity = (owner.clone(), opened, resident.to_string());
     let (current, live, reads) = {
-        let owners = hub.account_records.owners.lock().expect("never poisoned");
+        let owners = hub.account_records.owners.lock();
         let current = owners.of_record(owner, opened, fastctx_types::owned_records::KIND, resident).is_some();
         (
             current,
@@ -142,7 +142,7 @@ pub(crate) fn record_key(conversation: &Conversation, kind: &str, key: &str) -> 
 /// Whether `machine` registered a conversation's records here.
 fn registered(hub: &Hub, machine: &fastctx_types::MachineName) -> bool {
     let store = hub.store();
-    hub.account_records.owners.lock().expect("never poisoned").registered(&store.book.directory, machine)
+    hub.account_records.owners.lock().registered(&store.book.directory, machine)
 }
 
 fn resolve(hub: &Hub, actor: &AccountName, address: &Address) -> Result<(Access, Timestamp), String> {
@@ -150,8 +150,7 @@ fn resolve(hub: &Hub, actor: &AccountName, address: &Address) -> Result<(Access,
     let directory = &store.book.directory;
     // Read as the index has it: the opener as it opened the conversation,
     // gone or not for a body's (§29, 2.6).
-    let (conversation, opened) =
-        hub.account_records.owners.lock().expect("never poisoned").resolve(directory, actor, address)?;
+    let (conversation, opened) = hub.account_records.owners.lock().resolve(directory, actor, address)?;
     Ok((Access { actor: actor.clone(), conversation }, opened))
 }
 
@@ -240,7 +239,7 @@ pub(crate) async fn ask(
             let store = hub.store();
             let identity =
                 (access.conversation.account.clone(), opened, access.conversation.address.resident.to_string());
-            let allowed = hub.account_records.owners.lock().expect("never poisoned").reads(
+            let allowed = hub.account_records.owners.lock().reads(
                 &store.book.directory,
                 &reader,
                 &identity,
@@ -256,8 +255,7 @@ pub(crate) async fn ask(
         Request::List => {
             let store = hub.store();
             let directory = &store.book.directory;
-            let conversations =
-                hub.account_records.owners.lock().expect("never poisoned").readable(directory, &account);
+            let conversations = hub.account_records.owners.lock().readable(directory, &account);
             Response::Conversations { conversations }
         }
         Request::Resolve { conversation } => match resolve(hub, &account, &conversation) {
@@ -403,7 +401,7 @@ pub(crate) fn hint<L: fastctx_net::authorization::Lookup + ?Sized>(
         return false;
     }
     let Some(owner) = directory.find_account(account) else { return false };
-    let owners = hub.account_records.owners.lock().expect("never poisoned");
+    let owners = hub.account_records.owners.lock();
     let Some(conversation) = owners.of_record(account, owner.opened, &metadata.kind, &metadata.key) else {
         return false;
     };
@@ -418,7 +416,7 @@ pub(crate) fn legacy_plan(
     resident: &str,
 ) -> Result<(), String> {
     let opened = directory.account(account).ok_or("the account is unavailable")?.opened;
-    let owners = hub.account_records.owners.lock().expect("never poisoned");
+    let owners = hub.account_records.owners.lock();
     if owners.of_record(account, opened, fastctx_types::plan::KIND, resident).is_some() {
         return Ok(());
     }

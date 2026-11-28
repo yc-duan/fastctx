@@ -2,10 +2,11 @@
 //! with the same name. Removed incarnations remain archived, opened again only
 //! for the conversations described into a body (§29, 2.6).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -190,14 +191,14 @@ impl Records {
         }
         // Read whole: taken.
         {
-            let mut owners = self.owners.lock().expect("never poisoned");
+            let mut owners = self.owners.lock();
             for (key, conversation) in owned {
                 if !account.entries.contains_key(&(fastctx_types::owned_records::KIND.to_string(), key.clone())) {
                     owners.take(name, opened, &key, Some(conversation));
                 }
             }
         }
-        self.staged.lock().expect("never poisoned").extend(staged);
+        self.staged.lock().extend(staged);
         for (identity, entry) in std::mem::take(&mut account.entries) {
             if let Some(before) = read.entries.insert(identity, entry) {
                 read.bytes -= before.size;
@@ -218,7 +219,7 @@ impl Records {
         &self,
         taken: impl Fn(&AccountName, Timestamp, &Record) -> Result<bool, String>,
     ) -> Result<Vec<String>, String> {
-        let staged = std::mem::take(&mut *self.staged.lock().expect("never poisoned"));
+        let staged = std::mem::take(&mut *self.staged.lock());
         let mut said = Vec::new();
         for ((name, opened), path) in staged {
             let slot = self.account(&name, opened);
@@ -243,7 +244,6 @@ impl Records {
     pub fn account(&self, name: &AccountName, opened: Timestamp) -> Arc<Slot> {
         self.accounts
             .lock()
-            .expect("never poisoned")
             .entry((name.clone(), opened))
             .or_insert_with(|| {
                 Arc::new(Slot {
@@ -262,8 +262,8 @@ impl Records {
     /// hub loads it as it starts (§29, 2.6), so its records are written on
     /// where they are.
     pub fn settle(&self, directory: &fastctx_net::directory::Directory) {
-        let kept = self.owners.lock().expect("never poisoned").body_openers();
-        self.accounts.lock().expect("never poisoned").retain(|(name, opened), slot| {
+        let kept = self.owners.lock().body_openers();
+        self.accounts.lock().retain(|(name, opened), slot| {
             directory.account(name).is_some_and(|account| account.opened == *opened)
                 || kept.contains(&(name.clone(), *opened))
                 // One held still, as by the hub letting go of a removed
@@ -276,7 +276,7 @@ impl Records {
     }
 
     pub fn health(&self) -> serde_json::Value {
-        let accounts = self.accounts.lock().expect("never poisoned");
+        let accounts = self.accounts.lock();
         serde_json::json!({
             "accounts": accounts.len(),
             "keys": accounts.values().map(|slot| slot.count.load(Ordering::Relaxed)).sum::<usize>(),
@@ -399,6 +399,6 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&held, &records.account(&name, opened)), "a slot held is not let go of");
         drop(held);
         records.settle(&directory());
-        assert!(records.accounts.lock().expect("never poisoned").is_empty(), "let go of once no one holds it");
+        assert!(records.accounts.lock().is_empty(), "let go of once no one holds it");
     }
 }

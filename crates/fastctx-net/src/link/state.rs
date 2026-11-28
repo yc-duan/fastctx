@@ -13,10 +13,10 @@
 //! ended.json        that the hub ended this machine's place, and why
 //! ```
 
+use fastctx_platform::sync::Mutex;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use fastctx_platform::{Permissions, ensure_private_dir, publish};
 use fastctx_types::{HubName, MachineName};
@@ -220,7 +220,7 @@ impl Counter {
     pub fn next(&self) -> io::Result<(u64, Option<u64>)> {
         loop {
             let wanted = {
-                let mut numbers = self.state.lock().expect("never poisoned");
+                let mut numbers = self.state.lock();
                 if numbers.next < numbers.reserved {
                     let n = numbers.next;
                     numbers.next += 1;
@@ -237,12 +237,12 @@ impl Counter {
 
     /// Reserves on disk every number below `through`, unless they are.
     pub fn reserve(&self, through: u64) -> io::Result<()> {
-        let _writing = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.state.lock().expect("never poisoned").reserved >= through {
+        let _writing = self.writing.lock();
+        if self.state.lock().reserved >= through {
             return Ok(());
         }
         let written = write(&self.path, &CounterFile { reserved: through });
-        let mut numbers = self.state.lock().expect("never poisoned");
+        let mut numbers = self.state.lock();
         if numbers.ahead.is_some_and(|ahead| ahead <= through) {
             numbers.ahead = None;
         }

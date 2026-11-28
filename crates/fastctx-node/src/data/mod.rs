@@ -8,7 +8,8 @@ mod host;
 pub(crate) mod places;
 mod space;
 
-use std::sync::{Arc, Mutex};
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 
 use fastctx_types::data::{DataCall, DataReply, Space};
 use fastctx_types::ipc::Failure;
@@ -29,7 +30,7 @@ pub(crate) struct Measured {
 
 impl Measured {
     fn last(&self) -> Option<(jiff::Timestamp, Space)> {
-        self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.last.lock().clone()
     }
 }
 
@@ -69,8 +70,7 @@ pub(crate) async fn answer(node: &Arc<Node>, call: DataCall) -> Result<DataReply
                 .await
                 .map_err(|error| Failure::new(error.to_string()))?
                 .map_err(|error| Failure::new(format!("measuring what is kept here: {error}")))?;
-            *node.data_space.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((began, space.clone()));
+            *node.data_space.last.lock() = Some((began, space.clone()));
             let (file, keeping, log) = (kept_file(node), space.clone(), node.log.clone());
             // Written behind the answer: the page waits for nothing of it.
             drop(fastctx_platform::task::spawn_blocking(move || {

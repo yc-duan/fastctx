@@ -8,12 +8,13 @@
 //! The sums are counters, `cost.<what>.task_us`, `.blocking_us`, `.read_bytes`
 //! and `.database_reads`: what costs most is read off a node's readings.
 
+use crate::sync::Mutex;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::Location;
 use std::pin::Pin;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -48,7 +49,7 @@ pub fn account(what: &str) -> &'static Account {
 
 fn named(what: &str, passed_on: bool) -> &'static Account {
     static KEPT: LazyLock<Mutex<HashMap<String, &'static Account>>> = LazyLock::new(Default::default);
-    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = KEPT.lock();
     if let Some(account) = kept.get(what) {
         return account;
     }
@@ -72,11 +73,11 @@ fn named(what: &str, passed_on: bool) -> &'static Account {
 pub(crate) fn started_at(at: &'static Location<'static>) -> &'static Account {
     static AT: LazyLock<Mutex<HashMap<usize, &'static Account>>> = LazyLock::new(Default::default);
     let key = std::ptr::from_ref(at) as usize;
-    if let Some(account) = AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
+    if let Some(account) = AT.lock().get(&key) {
         return account;
     }
     let made = named(&format!("task at {}:{}", at.file(), at.line()), false);
-    AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, made);
+    AT.lock().insert(key, made);
     made
 }
 

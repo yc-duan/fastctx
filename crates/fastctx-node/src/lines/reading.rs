@@ -27,7 +27,6 @@ async fn here(
         .line_sources
         .0
         .lock()
-        .expect("line sources")
         .get(&key)
         .cloned()
         .ok_or_else(|| failed("line source is closed or belongs to another caller"))?;
@@ -36,7 +35,7 @@ async fn here(
     let cancelled = Cancel::default();
     let cancel = cancelled.0.clone();
     {
-        let mut requests = source.requests.lock().expect("line requests");
+        let mut requests = source.requests.lock();
         requests.retain(|request| request.strong_count() > 0);
         requests.push(Arc::downgrade(&cancel));
         if source.cancelled.load(Ordering::Relaxed) {
@@ -45,7 +44,7 @@ async fn here(
     }
     let sender = sender.clone();
     let read_count = fastctx_platform::task::spawn_blocking(move || {
-        let mut state = source.state.lock().expect("line source");
+        let mut state = source.state.lock();
         let super::State { index, projection, .. } = &mut *state;
         let index = index.as_mut().ok_or_else(|| "line source closed".to_string())?;
         let count = if let Some(projection) = projection {

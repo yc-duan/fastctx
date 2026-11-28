@@ -99,7 +99,7 @@ pub(super) async fn run(inner: Arc<Inner>, mut changes: Option<super::changes::C
                 inner.membership_ended.store(true, std::sync::atomic::Ordering::Release);
                 inner.node.log(format!("the link to the hub stopped: {reason}"));
                 let dissolved = inner.dissolved.load(std::sync::atomic::Ordering::Relaxed);
-                let then = *inner.then.lock().expect("never poisoned");
+                let then = *inner.then.lock();
                 let ended = super::state::Ended { at: Timestamp::now(), reason: reason.clone(), dissolved, then };
                 let keeping = inner.clone();
                 match inner.blocking(move || super::state::write(&keeping.dir.ended(), &ended)).await {
@@ -231,7 +231,7 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// forwarding goes back to its own line once that works.
 async fn connect(inner: &Arc<Inner>, online_since: &mut Option<Instant>) -> Ended {
     let upstreams = inner.upstreams();
-    let last = inner.last_way.lock().expect("never poisoned").clone();
+    let last = inner.last_way.lock().clone();
     let mut order: Vec<usize> = (0..upstreams.len()).collect();
     if let Some(first) = last.and_then(|last| upstreams.iter().position(|upstream| *upstream == last)) {
         order.retain(|index| *index != first);
@@ -244,7 +244,7 @@ async fn connect(inner: &Arc<Inner>, online_since: &mut Option<Instant>) -> Ende
     let upstream = &upstreams[index];
     match greet(inner, upstream, dialed).await {
         Ok(opened) => {
-            *inner.last_way.lock().expect("never poisoned") = Some(upstream.clone());
+            *inner.last_way.lock() = Some(upstream.clone());
             connected(inner, online_since, &upstreams[..=index], opened).await
         }
         Err(Ended::Retry(reason)) => {
@@ -311,7 +311,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
     let mut socket = dialed.socket;
     let proof = inner.key.sign(Domain::Session, &dialed.binding);
     let position = {
-        let letters = inner.letters.lock().expect("never poisoned");
+        let letters = inner.letters.lock();
         Letters { epoch: letters.file.epoch, taken: letters.file.taken }
     };
     // A computer can take direct connections; it says the addresses of its
@@ -468,7 +468,7 @@ async fn connected(
     inner.afoot_started(generation, afoot_pending);
     let (up, mut outgoing): (Outgoing, Writing) = Outgoing::channel();
     let (closed, closing) = tokio::sync::watch::channel(None);
-    *inner.connection.lock().expect("never poisoned") = Some(Connection {
+    *inner.connection.lock() = Some(Connection {
         generation,
         closed: closing,
         up: up.clone(),
@@ -522,7 +522,7 @@ async fn connected(
     let views_waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Set once this connection's view is current: letters are admitted by it.
     let (view_ready, view_current) = watch::channel(false);
-    let pinged: Arc<std::sync::Mutex<std::collections::HashMap<u64, Instant>>> = Arc::default();
+    let pinged: Arc<fastctx_platform::sync::Mutex<std::collections::HashMap<u64, Instant>>> = Arc::default();
     // The writer and the heartbeat keep the line, here; sending letters,
     // taking the hub's, and doing what its frames say are the node's work.
     let mut tasks = Tasks(vec![
@@ -556,7 +556,7 @@ async fn connected(
     }
     // What an earlier session was told of who is online is counted by that
     // run of the hub: this session's view and tellings count afresh.
-    inner.presences.lock().expect("never poisoned").clear();
+    inner.presences.lock().clear();
     {
         let inner = inner.clone();
         tasks.0.push(inner.clone().on_node(async move {
@@ -632,7 +632,7 @@ async fn connected(
                 }
                 // On another network the way that worked last means
                 // nothing: every way is tried again in its own order.
-                *inner.last_way.lock().expect("never poisoned") = None;
+                *inner.last_way.lock() = None;
                 break Ended::Reroute("the hub did not answer a check after the network changed".to_string());
             },
             () = inner.check.notified() => {
@@ -673,7 +673,7 @@ async fn connected(
             Ok(upstream) = &mut preferred_back => {
                 // The next session opens on the way that is back, not again
                 // on the one it leaves.
-                *inner.last_way.lock().expect("never poisoned") = Some(upstream.clone());
+                *inner.last_way.lock() = Some(upstream.clone());
                 break Ended::Reroute(format!("{upstream} takes sessions again"));
             },
             _ = &mut letters_stopped => break Ended::Retry("taking letters stopped".to_string()),
@@ -728,10 +728,10 @@ async fn connected(
                 if n > last_ping {
                     last_ping = n;
                     pongs.beat();
-                    let mut pinged = pinged.lock().expect("never poisoned");
+                    let mut pinged = pinged.lock();
                     if let Some(sent) = pinged.remove(&n) {
                         let ms = super::line::millis(sent.elapsed());
-                        *inner.hub_ms.lock().expect("never poisoned") = Some(ms);
+                        *inner.hub_ms.lock() = Some(ms);
                         inner.trip(ms);
                         if let Some(at) = at {
                             inner.heard_time(at, sent.elapsed());
@@ -827,7 +827,7 @@ impl Drop for Connected<'_> {
     fn drop(&mut self) {
         self.inner
             .line_changed(fastctx_types::stats::LineChange::Down { at: Timestamp::now(), why: self.reason.clone() });
-        let mut connection = self.inner.connection.lock().expect("never poisoned");
+        let mut connection = self.inner.connection.lock();
         let ended = connection.as_ref().is_some_and(|connection| connection.generation == self.generation);
         if ended {
             *connection = None;
@@ -1100,7 +1100,7 @@ fn refused(inner: &Inner, reason: Refusal) -> Ended {
     match reason {
         Refusal::Removed { dissolved, then, .. } => {
             inner.dissolved.store(dissolved, std::sync::atomic::Ordering::Relaxed);
-            *inner.then.lock().expect("never poisoned") = then;
+            *inner.then.lock() = then;
             Ended::Stop(reason.to_string())
         }
         // Connected again at once, under the name the hub gives.
@@ -1135,7 +1135,7 @@ async fn ask_preferred(
 async fn heartbeat(
     inner: Arc<Inner>,
     up: Outgoing,
-    pinged: Arc<std::sync::Mutex<std::collections::HashMap<u64, Instant>>>,
+    pinged: Arc<fastctx_platform::sync::Mutex<std::collections::HashMap<u64, Instant>>>,
     pulse: Arc<crate::pulse::Pulse>,
 ) {
     let mut n = 0;
@@ -1159,7 +1159,7 @@ async fn heartbeat(
         beats.beat();
         n += 1;
         let paths = inner.view().direct_links.then(|| inner.paths());
-        pinged.lock().expect("never poisoned").insert(n, Instant::now());
+        pinged.lock().insert(n, Instant::now());
         let held = Some(inner.held_now.load(std::sync::atomic::Ordering::Acquire));
         let health = inner.view().health.then(fastctx_platform::health::summary);
         let (workbench, numbers) = (inner.node.workbench(), inner.node.numbers().map(Box::new));
@@ -1285,7 +1285,7 @@ async fn flush(inner: Arc<Inner>, up: Outgoing, sent: u64, failed: oneshot::Send
         // between the two wakes it all the same.
         let changed = inner.outbox_changed.notified();
         let (held, next) = {
-            let letters = inner.letters.lock().expect("never poisoned");
+            let letters = inner.letters.lock();
             (letters.file.held, letters.next)
         };
         window.skip_through(held);

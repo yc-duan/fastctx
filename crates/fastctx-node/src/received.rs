@@ -2,10 +2,11 @@
 //! Each conversation drains its own queue; a deferred completion yields to
 //! later letters, including the enclosing answer that may consume it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::records::items;
@@ -72,7 +73,7 @@ pub(crate) fn keep(node: &Arc<Node>, to: &ResidentId, delivery: Delivery, owed: 
 }
 
 pub(crate) fn wake(node: &Arc<Node>, to: &ResidentId) {
-    let mut workers = node.received.workers.lock().expect("never poisoned");
+    let mut workers = node.received.workers.lock();
     if let Some(worker) = workers.get_mut(to) {
         worker.dirty = true;
         worker.wake.notify_one();
@@ -111,7 +112,7 @@ async fn drain(node: Arc<Node>, to: ResidentId, wake: Arc<Notify>) {
         notified.as_mut().enable();
         ways.borrow_and_update();
         if after.is_empty()
-            && let Some(worker) = node.received.workers.lock().expect("received workers").get_mut(&to)
+            && let Some(worker) = node.received.workers.lock().get_mut(&to)
         {
             worker.dirty = false;
         }
@@ -222,7 +223,7 @@ async fn drain(node: Arc<Node>, to: ResidentId, wake: Arc<Notify>) {
         .await
         .is_ok_and(|result| result.is_ok_and(|empty| empty));
         let dirty = {
-            let mut workers = node.received.workers.lock().expect("received workers");
+            let mut workers = node.received.workers.lock();
             let dirty = workers.get(&to).is_some_and(|worker| worker.dirty);
             if empty && !dirty {
                 workers.remove(&to);

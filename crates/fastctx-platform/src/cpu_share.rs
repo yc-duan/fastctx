@@ -162,6 +162,7 @@ mod linux {
 
 #[cfg(windows)]
 mod windows {
+    use crate::sync::Mutex;
     use std::collections::HashMap;
     use std::ffi::{OsStr, OsString};
     use std::io;
@@ -170,7 +171,6 @@ mod windows {
     use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
     use std::path::Path;
     use std::ptr;
-    use std::sync::{Mutex, PoisonError};
 
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
@@ -212,7 +212,7 @@ mod windows {
 
         pub(super) fn of(&self, key: &str) -> io::Result<OsString> {
             let name = format!("{}{key}", self.prefix);
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut held = self.held.lock();
             if !held.contains_key(key) {
                 held.insert(key.to_string(), account_job(&name)?);
             }

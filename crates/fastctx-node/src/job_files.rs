@@ -3,9 +3,10 @@
 //! jobs and output directories in place while older children can be collected.
 //! Registration and collection are atomic decisions that never perform IO.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_platform::doing::{MemoryMutex, Rank, SyncMutex};
 
@@ -146,7 +147,7 @@ impl Drop for Lease {
             }
         };
         if last {
-            let due = self.due.lock().expect("never poisoned");
+            let due = self.due.lock();
             let waiting = if self.directory { due.iter().any(|due| overlaps(due, path)) } else { due.contains(path) };
             if waiting {
                 self.changed.notify_one();

@@ -6,10 +6,11 @@
 //! its bytes in memory, since its owner let go of them, is said once, and is
 //! tried again a while later; nothing here ends the process.
 
+use crate::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, MutexGuard, mpsc};
 use std::time::Duration;
 
 use crate::roles::{self, Role};
@@ -49,7 +50,7 @@ impl Aside {
     /// Writes `bytes` to `path` in good time; until then they are
     /// `on_its_way`.
     pub fn put(&self, path: PathBuf, bytes: Vec<u8>) {
-        let mut shared = self.shared.lock().expect("never poisoned");
+        let mut shared = self.shared.lock();
         shared.sent += 1;
         let sent = shared.sent;
         shared.removing.remove(&path);
@@ -59,12 +60,12 @@ impl Aside {
 
     /// What is on its way to `path`, not written yet.
     pub fn on_its_way(&self, path: &Path) -> Option<Vec<u8>> {
-        self.shared.lock().expect("never poisoned").writing.get(path).map(|(_, bytes)| bytes.to_vec())
+        self.shared.lock().writing.get(path).map(|(_, bytes)| bytes.to_vec())
     }
 
     /// Takes `path` away, with whatever was on its way to it.
     pub fn remove(&self, path: PathBuf) {
-        let mut shared = self.shared.lock().expect("never poisoned");
+        let mut shared = self.shared.lock();
         shared.writing.remove(&path);
         shared.removing.insert(path.clone());
         self.tell(shared, path);
@@ -87,7 +88,7 @@ fn write(told: &mpsc::Receiver<PathBuf>, shared: &Mutex<Shared>, what: &str) {
             // Each write that failed, untold since, is tried again.
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let failed: Vec<PathBuf> = {
-                    let shared = shared.lock().expect("never poisoned");
+                    let shared = shared.lock();
                     shared.writing.keys().filter(|path| !shared.told.contains(*path)).cloned().collect()
                 };
                 for path in failed {
@@ -102,7 +103,7 @@ fn write(told: &mpsc::Receiver<PathBuf>, shared: &Mutex<Shared>, what: &str) {
 /// Writes `path` as it stands now, or takes it off the disk.
 fn settle(path: PathBuf, shared: &Mutex<Shared>, what: &str) {
     let (waiting, removing) = {
-        let mut shared = shared.lock().expect("never poisoned");
+        let mut shared = shared.lock();
         shared.told.remove(&path);
         match shared.writing.get(&path) {
             Some((sent, bytes)) => (Some((*sent, bytes.clone())), false),
@@ -111,7 +112,7 @@ fn settle(path: PathBuf, shared: &Mutex<Shared>, what: &str) {
     };
     if let Some((sent, bytes)) = waiting {
         let written = crate::publish(&path, &bytes, crate::Permissions::Private);
-        let mut shared = shared.lock().expect("never poisoned");
+        let mut shared = shared.lock();
         match written {
             Ok(()) => {
                 if shared.writing.get(&path).is_some_and(|(current, _)| *current == sent) {

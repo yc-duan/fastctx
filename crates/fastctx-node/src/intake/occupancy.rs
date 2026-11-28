@@ -2,8 +2,9 @@
 //! node's log: at most once a while for each kind, so that a refusal shows
 //! what the places were taken by, which nothing can tell afterwards.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use fastctx_net::link::admission::Request;
@@ -22,7 +23,7 @@ const NAMED: usize = 8;
 pub(super) fn describe(state: &State, pool: Pool, request: &Request, why: &str) -> Option<String> {
     static TOLD: LazyLock<Mutex<HashMap<Pool, Instant>>> = LazyLock::new(Default::default);
     {
-        let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut told = TOLD.lock();
         if told.get(&pool).is_some_and(|at| at.elapsed() < AGAIN) {
             return None;
         }

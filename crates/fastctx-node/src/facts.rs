@@ -4,8 +4,9 @@
 //! records so an interface opened later shows it at once, without asking
 //! (`world-network.md`, 近况).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::directory::Member;
 use fastctx_net::link::{CallFailure, Link, Way};
@@ -67,7 +68,7 @@ fn remember(node: &Node, link: &Link, machine: &MachineName, before: Option<(Pub
     let Some((key, way)) = before.filter(|before| connection(link, machine).as_ref() == Some(before)) else {
         return;
     };
-    let mut current = node.facts.current.lock().expect("current machine declarations");
+    let mut current = node.facts.current.lock();
     let index = (link.membership().id.clone(), machine.clone());
     if current.len() >= 4096
         && !current.contains_key(&index)
@@ -89,7 +90,7 @@ pub(crate) async fn declared(
     let before = connection(link, machine);
     if let Some((key, way)) = &before {
         let index = (link.membership().id.clone(), machine.clone());
-        let current = node.facts.current.lock().expect("current machine declarations");
+        let current = node.facts.current.lock();
         if let Some(declaration) = current.get(&index)
             && declaration.key == *key
             && declaration.way == *way
@@ -127,7 +128,7 @@ pub(crate) fn of(
 ) -> Result<MachineFacts, String> {
     let hub = link.membership().id.clone();
     let kept = {
-        let mut kept = node.facts.kept.lock().expect("never poisoned");
+        let mut kept = node.facts.kept.lock();
         let machines = kept.entry(hub.clone()).or_insert_with(|| read(node, &hub));
         machines.get(&member.name).cloned()
     };
@@ -140,7 +141,7 @@ pub(crate) fn of(
         && !current
         && !resting
         && let Some(account) = account
-        && node.facts.asking.lock().expect("never poisoned").insert((hub.clone(), member.name.clone()))
+        && node.facts.asking.lock().insert((hub.clone(), member.name.clone()))
     {
         ask(node, link, hub, member.name.clone(), member.since, account, kept.as_ref().map(|kept| kept.facts.clone()));
     }
@@ -177,12 +178,12 @@ fn ask(
             (answer, _) => answer,
         };
         {
-            let mut kept = node.facts.kept.lock().expect("never poisoned");
+            let mut kept = node.facts.kept.lock();
             let machines = kept.entry(hub.clone()).or_default();
             machines.insert(name.clone(), Kept { since, facts, failed });
             write(&node, &hub, machines);
         }
-        node.facts.asking.lock().expect("never poisoned").remove(&(hub, name));
+        node.facts.asking.lock().remove(&(hub, name));
         node.shown_changed();
     });
 }
@@ -218,7 +219,7 @@ pub(crate) fn cached(node: &Node, destination: &fastctx_types::access::Written) 
         let view = link.view();
         let name = view.member(&destination.name).map(|member| &member.name).unwrap_or(&destination.name);
         let hub = &link.membership().id;
-        let mut kept = node.facts.kept.lock().expect("never poisoned");
+        let mut kept = node.facts.kept.lock();
         let machines = kept.entry(hub.clone()).or_insert_with(|| read(node, hub));
         if let Some(Ok(facts)) = machines.get(name).map(|kept| &kept.facts) {
             return Some(facts.clone());

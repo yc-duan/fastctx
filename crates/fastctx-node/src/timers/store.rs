@@ -4,6 +4,7 @@
 //! deleted; a sentinel's until the sentinel acknowledges it.
 
 use crate::records::{self, Source};
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{Priority, Result};
 use fastctx_types::{
     NoticeId,
@@ -12,12 +13,7 @@ use fastctx_types::{
 };
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
-use std::{
-    io,
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
 const FAMILY: &str = "timers";
@@ -110,7 +106,7 @@ impl Store {
                 },
             )?;
             {
-                let mut claims = store.claims.lock().expect("timer claims");
+                let mut claims = store.claims.lock();
                 claims.settled(&result.id);
                 claims.replaced(&result.id, &result.delivery);
             }
@@ -182,7 +178,7 @@ impl Store {
         })
     }
     fn candidate(&self) -> io::Result<Option<(Timestamp, Timer)>> {
-        let claims = self.claims.lock().expect("timer claims").clone();
+        let claims = self.claims.lock().clone();
         // Only entries excluded by the small live claim/backoff set need to be
         // skipped. The next unexcluded row bounds every later candidate.
         let limit = claims.active.len() + claims.delayed.len() + 1;
@@ -220,7 +216,7 @@ impl Store {
                 if at > now {
                     return Ok(None);
                 }
-                let mut claims = store.claims.lock().expect("timer claims");
+                let mut claims = store.claims.lock();
                 claims.delayed.retain(|_, generations| {
                     generations.retain(|_, until| *until > now);
                     !generations.is_empty()
@@ -237,7 +233,7 @@ impl Store {
         .await
     }
     pub fn unclaim(&self, timer: &Timer) {
-        self.claims.lock().expect("timer claims").unclaim(timer);
+        self.claims.lock().unclaim(timer);
         self.changed.notify_one();
     }
     async fn update(
@@ -291,7 +287,7 @@ impl Store {
     /// Failed persistence changes only scheduling, never the durable first firing.
     pub fn release(&self, timer: &Timer, now: Timestamp) {
         {
-            let mut claims = self.claims.lock().expect("timer claims");
+            let mut claims = self.claims.lock();
             let key = claims.alias(&timer.id, &timer.delivery);
             claims
                 .delayed
@@ -314,7 +310,7 @@ impl Store {
                 delete_timer(rows, &id)
             })?;
             if removed {
-                store.claims.lock().expect("timer claims").settled(&timer_id);
+                store.claims.lock().settled(&timer_id);
             }
             store.changed.notify_one();
             Ok(removed)
@@ -327,7 +323,7 @@ impl Store {
             let cancelled = id.clone();
             let removed =
                 records::write_at(&store.directory, Priority::Control, 128, move |rows| delete_timer(rows, &id))?;
-            store.claims.lock().expect("timer claims").settled(&cancelled);
+            store.claims.lock().settled(&cancelled);
             store.changed.notify_one();
             Ok(removed)
         })

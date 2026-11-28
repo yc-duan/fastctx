@@ -11,12 +11,13 @@
 //! for that session alone: a process that can read the session's directory
 //! could write its files as well, and no other user's process gets in.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -130,7 +131,7 @@ impl Channel {
 
     /// The session's wake, held by one more wait.
     fn hold_wake(&self, session: &str) -> Arc<Wake> {
-        let mut wakes = self.wakes.lock().expect("never poisoned");
+        let mut wakes = self.wakes.lock();
         let held = wakes.entry(session.to_string()).or_insert_with(|| {
             // A new wake starts where the channel's count stands: past
             // every count an earlier one of this session told.
@@ -178,7 +179,7 @@ impl Channel {
     /// (`unheld_wake`), as the wait is no longer counted.
     fn forget_wake(&self, session: &str, wake: &Arc<Wake>) {
         let last = {
-            let mut wakes = self.wakes.lock().expect("never poisoned");
+            let mut wakes = self.wakes.lock();
             match wakes.get_mut(session) {
                 Some(held) if Arc::ptr_eq(&held.wake, wake) => {
                     held.waits -= 1;
@@ -187,7 +188,7 @@ impl Channel {
                 _ => false,
             }
         };
-        if last && !self.queues.lock().expect("never poisoned").contains_key(session) {
+        if last && !self.queues.lock().contains_key(session) {
             self.unheld_wake(session);
         }
     }
@@ -195,7 +196,7 @@ impl Channel {
     /// Lets the session's wake go when no wait holds it: a mod that waits
     /// again gets a new one, and at worst looks once more than it needed.
     fn unheld_wake(&self, session: &str) {
-        let mut wakes = self.wakes.lock().expect("never poisoned");
+        let mut wakes = self.wakes.lock();
         if wakes.get(session).is_some_and(|held| held.waits == 0) {
             wakes.remove(session);
         }
@@ -251,7 +252,7 @@ pub(super) fn start(node: &Arc<Node>) -> io::Result<()> {
 /// node starts (and again whenever its mod reserves the directory).
 pub(crate) fn tell(node: &Node, directory: &Path, session: &str, again: bool) {
     let Some(channel) = node.claude.channel.get() else { return };
-    if !again && channel.told.lock().expect("never poisoned").contains(session) {
+    if !again && channel.told.lock().contains(session) {
         return;
     }
     let said = json!({"version": VERSION, "port": channel.port, "token": channel.token(session)});
@@ -263,7 +264,7 @@ pub(crate) fn tell(node: &Node, directory: &Path, session: &str, again: bool) {
     let written =
         same || fastctx_platform::publish_unsynced(&path, &bytes, fastctx_platform::Permissions::Private).is_ok();
     if written {
-        channel.told.lock().expect("never poisoned").insert(session.to_string());
+        channel.told.lock().insert(session.to_string());
     }
 }
 
@@ -282,7 +283,7 @@ impl Channel {
         // an earlier one told. Counted first: a wake made after this starts
         // past it, so a session with none yet loses nothing.
         let tick = self.ticks.fetch_add(1, Ordering::AcqRel) + 1;
-        let wakes = self.wakes.lock().expect("never poisoned");
+        let wakes = self.wakes.lock();
         if let Some(held) = wakes.get(session) {
             held.wake.count.fetch_max(tick, Ordering::AcqRel);
             held.wake.changed.notify_waiters();
@@ -345,12 +346,7 @@ async fn route(node: &Arc<Node>, request: Request<Incoming>) -> Result<Value, Re
                 .and_then(|seen| seen.parse().ok())
                 .unwrap_or(0);
             let wake = channel.wait(session, seen).await;
-            let refused = channel
-                .queues
-                .lock()
-                .expect("never poisoned")
-                .get(session)
-                .is_some_and(|queue| queue.state.lock().expect("never poisoned").refused);
+            let refused = channel.queues.lock().get(session).is_some_and(|queue| queue.state.lock().refused);
             Ok(if refused { json!({ "wake": wake, "reports": "refused" }) } else { json!({ "wake": wake }) })
         }
         (Method::POST, "reports") => {
@@ -367,11 +363,11 @@ async fn route(node: &Arc<Node>, request: Request<Incoming>) -> Result<Value, Re
             }
             let mut queue = queue(node, channel, session);
             let (number, dealt, receipts) = {
-                let mut state = queue.state.lock().expect("never poisoned");
+                let mut state = queue.state.lock();
                 if state.retired {
                     drop(state);
                     queue = self::queue(node, channel, session);
-                    state = queue.state.lock().expect("never poisoned");
+                    state = queue.state.lock();
                 }
                 if state.refused {
                     return Err((StatusCode::SERVICE_UNAVAILABLE, "the session's reports go to its files".to_string()));
@@ -420,7 +416,7 @@ struct Handed {
 
 /// The session's queue, with the task that applies it started the first time.
 fn queue(node: &Arc<Node>, channel: &Channel, session: &str) -> Arc<Queue> {
-    let mut queues = channel.queues.lock().expect("never poisoned");
+    let mut queues = channel.queues.lock();
     if let Some(queue) = queues.get(session) {
         return queue.clone();
     }
@@ -514,7 +510,7 @@ async fn apply_in_order(
         };
         let (through, receipt, whole) = dealt(&batch, &applied, written);
         {
-            let mut state = queue.state.lock().expect("never poisoned");
+            let mut state = queue.state.lock();
             state.queued = state.queued.saturating_sub(count);
             state.bytes = state.bytes.saturating_sub(taken);
             if through.is_some() {
@@ -531,12 +527,12 @@ async fn apply_in_order(
             // The refusal stands while its mod turns to files; then it goes.
             tokio::time::sleep(IDLE).await;
             if let Some(channel) = node.claude.channel.get() {
-                let mut queues = channel.queues.lock().expect("never poisoned");
+                let mut queues = channel.queues.lock();
                 if queues.get(&session).is_some_and(|held| Arc::ptr_eq(held, &queue)) {
                     queues.remove(&session);
                 }
                 drop(queues);
-                channel.told.lock().expect("never poisoned").remove(&session);
+                channel.told.lock().remove(&session);
                 channel.unheld_wake(&session);
             }
             return;
@@ -548,8 +544,8 @@ async fn apply_in_order(
 /// Says whether it went: not when a report is queued or the queue refused.
 fn retire(node: &Node, session: &str, queue: &Arc<Queue>) -> bool {
     let Some(channel) = node.claude.channel.get() else { return false };
-    let mut queues = channel.queues.lock().expect("never poisoned");
-    let mut state = queue.state.lock().expect("never poisoned");
+    let mut queues = channel.queues.lock();
+    let mut state = queue.state.lock();
     if state.queued > 0 || state.refused || !queues.get(session).is_some_and(|held| Arc::ptr_eq(held, queue)) {
         return false;
     }
@@ -558,7 +554,7 @@ fn retire(node: &Node, session: &str, queue: &Arc<Queue>) -> bool {
     drop((state, queues));
     // Told again, should it hand anything again: a `channel.json` written
     // anew, as it is.
-    channel.told.lock().expect("never poisoned").remove(session);
+    channel.told.lock().remove(session);
     channel.unheld_wake(session);
     true
 }
@@ -648,7 +644,7 @@ mod tests {
     }
 
     fn wakes(channel: &Channel) -> usize {
-        channel.wakes.lock().unwrap().len()
+        channel.wakes.lock().len()
     }
 
     #[tokio::test]
@@ -660,7 +656,7 @@ mod tests {
                 fastctx_platform::task::spawn(async move { channel.wait("s", 0).await })
             })
             .collect();
-        while channel.wakes.lock().unwrap().get("s").is_none_or(|held| held.waits < 8) {
+        while channel.wakes.lock().get("s").is_none_or(|held| held.waits < 8) {
             tokio::task::yield_now().await;
         }
         channel.wake("s");
@@ -688,7 +684,7 @@ mod tests {
         let channel = channel();
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         let queue = Arc::new(Queue { number: 1, sender, state: Mutex::default() });
-        channel.queues.lock().unwrap().insert("s".into(), queue);
+        channel.queues.lock().insert("s".into(), queue);
         channel.wake("s");
         assert_eq!(wakes(&channel), 0, "a wake nobody waits on is not made");
         // A new wake starts past every count told: a mod that saw none
@@ -697,7 +693,7 @@ mod tests {
         assert_eq!(wakes(&channel), 1, "kept while the session's queue is there");
         let seen = channel.wait("s", 0).await;
         assert_eq!(seen, 1);
-        channel.queues.lock().unwrap().remove("s");
+        channel.queues.lock().remove("s");
         channel.unheld_wake("s");
         assert_eq!(wakes(&channel), 0);
     }

@@ -5,8 +5,8 @@
 //! last two seconds is not kept, as two writes within one tick of the
 //! file system's clock could leave its indicators the same.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use fastctx_types::thumbnail::Thumbnail;
@@ -42,7 +42,7 @@ pub(crate) fn of_file(
 }
 
 pub(crate) fn get(key: &str) -> Option<Thumbnail> {
-    let mut cache = CACHE.lock().expect("never poisoned");
+    let mut cache = CACHE.lock();
     cache.tick += 1;
     let tick = cache.tick;
     let (used, thumbnail) = cache.entries.get_mut(key)?;
@@ -55,7 +55,7 @@ pub(crate) fn put(key: String, thumbnail: &Thumbnail) {
     if size > BYTES / 8 {
         return;
     }
-    let mut cache = CACHE.lock().expect("never poisoned");
+    let mut cache = CACHE.lock();
     cache.tick += 1;
     let tick = cache.tick;
     if let Some((_, old)) = cache.entries.insert(key.clone(), (tick, thumbnail.clone())) {

@@ -10,8 +10,16 @@
 //! nth pass of a fault point gives an error instead of going on — a disk
 //! full, a sync or a rename that failed — once. Unarmed, passing one costs
 //! one load.
+//!
+//! And lab-only panics: with `FASTCTX_LAB_PANIC_AT` set the same way, or a
+//! drill in the process having armed one (`arm_panic`), the nth pass of a
+//! panic point panics, once, as a fault in the code there would: the holder
+//! of a lock while it holds it (`crate::sync`, the point `held`, its detail
+//! the name of the file that takes the lock). Unarmed, passing one costs one
+//! load. The locks here are the standard library's own: those of
+//! `crate::sync` pass a panic point each time they are taken.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// The code a process ended at a kill point exits with.
@@ -117,6 +125,70 @@ pub fn fail_at(point: &str, detail: &str) -> std::io::Result<()> {
     }
     let kind = if point.starts_with("full-") { std::io::ErrorKind::StorageFull } else { std::io::ErrorKind::Other };
     Err(std::io::Error::new(kind, format!("a lab fault at {point}")))
+}
+
+static PANICS: Mutex<Vec<Fault>> = Mutex::new(Vec::new());
+/// Whether a panic is armed, or the environment is still to be read for one.
+static PANICS_ARMED: AtomicU8 = AtomicU8::new(UNREAD);
+const UNREAD: u8 = 0;
+const NONE: u8 = 1;
+const SOME: u8 = 2;
+
+/// Arms a panic at `point` for `detail` (any, when none): the `nth` pass
+/// from now panics, once.
+pub fn arm_panic(point: &str, detail: Option<&str>, nth: u64) {
+    let mut panics = PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    panics.push(Fault { point: point.to_string(), detail: detail.map(str::to_string), nth: nth.max(1), passed: 0 });
+    PANICS_ARMED.store(SOME, Ordering::SeqCst);
+}
+
+/// Passes the panic point `point`: panics where one is armed there and this
+/// is its pass. `detail` is asked for only while a panic is armed.
+pub fn panic_at(point: &str, detail: impl FnOnce() -> String) {
+    match PANICS_ARMED.load(Ordering::Relaxed) {
+        NONE => return,
+        UNREAD => {
+            static READ: OnceLock<()> = OnceLock::new();
+            READ.get_or_init(|| {
+                let armed = std::env::var("FASTCTX_LAB_PANIC_AT").ok().map(|value| {
+                    let (named, nth) = match value.rsplit_once(':') {
+                        Some((named, nth)) => (named.to_string(), nth.parse::<u64>().unwrap_or(1)),
+                        None => (value, 1),
+                    };
+                    match named.split_once('/') {
+                        Some((point, detail)) => arm_panic(point, Some(detail), nth),
+                        None => arm_panic(&named, None, nth),
+                    }
+                });
+                if armed.is_none() {
+                    let _ = PANICS_ARMED.compare_exchange(UNREAD, NONE, Ordering::SeqCst, Ordering::SeqCst);
+                }
+            });
+            if PANICS_ARMED.load(Ordering::Relaxed) != SOME {
+                return;
+            }
+        }
+        _ => {}
+    }
+    let detail = detail();
+    {
+        let mut panics = PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(at) = panics
+            .iter()
+            .position(|armed| armed.point == point && armed.detail.as_deref().is_none_or(|wanted| wanted == detail))
+        else {
+            return;
+        };
+        panics[at].passed += 1;
+        if panics[at].passed < panics[at].nth {
+            return;
+        }
+        panics.remove(at);
+        if panics.is_empty() {
+            PANICS_ARMED.store(NONE, Ordering::SeqCst);
+        }
+    }
+    panic!("a lab panic at {point}/{detail}");
 }
 
 #[cfg(windows)]

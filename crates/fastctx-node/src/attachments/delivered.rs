@@ -3,6 +3,7 @@
 //! There is one row for each delivery, kept as long as the conversation is.
 
 use crate::{Node, records};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::attachments::Attachment;
 use fastctx_types::layout::ConversationDir;
 use fastctx_types::residents::{Notice, Pending};
@@ -11,7 +12,6 @@ use fastctx_types::{NoticeId, ResidentId};
 use std::{
     collections::{BTreeMap, HashSet},
     io,
-    sync::Mutex,
 };
 const FAMILY: &str = "delivered-attachments";
 
@@ -89,7 +89,7 @@ pub(crate) fn at(directory: ConversationDir) -> Kept {
 }
 impl Receipts for Kept {
     fn of(&self, delivery: &NoticeId) -> Vec<Attachment> {
-        if let Some(row) = self.book.lock().expect("attachment receipt cache").get(delivery).cloned() {
+        if let Some(row) = self.book.lock().get(delivery).cloned() {
             return row;
         }
         let result = prepare(&self.directory)
@@ -101,7 +101,7 @@ impl Receipts for Kept {
                 return Vec::new();
             }
         };
-        self.book.lock().expect("attachment receipt cache").insert(delivery.clone(), row.clone());
+        self.book.lock().insert(delivery.clone(), row.clone());
         row
     }
 }

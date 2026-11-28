@@ -27,7 +27,7 @@ impl std::fmt::Display for Proxy {
 
 /// The proxy chosen in Fastctx, which a node its system service starts reads
 /// as well as one a shell starts.
-static CHOSEN: std::sync::RwLock<Option<Proxy>> = std::sync::RwLock::new(None);
+static CHOSEN: fastctx_platform::sync::RwLock<Option<Proxy>> = fastctx_platform::sync::RwLock::new(None);
 
 /// Whether `url` is an HTTP proxy `choose` takes, as `http://host:port`:
 /// one reached in plain HTTP, which is how `connect` speaks to it.
@@ -60,7 +60,7 @@ pub fn shown(url: &str) -> String {
 /// with none, the system's alone.
 pub fn choose(url: Option<&str>) -> Result<Option<Proxy>, String> {
     let proxy = url.map(check).transpose()?;
-    *CHOSEN.write().expect("never poisoned") = proxy.clone();
+    *CHOSEN.write() = proxy.clone();
     Ok(proxy)
 }
 
@@ -75,7 +75,7 @@ pub fn system(target: SocketAddr) -> Option<Proxy> {
 /// the one chosen in Fastctx, or the system's, from which `NO_PROXY`
 /// exempts a host it names, and a name under a domain it names.
 pub fn system_for(host: &str) -> Option<Proxy> {
-    if let Some(chosen) = CHOSEN.read().expect("never poisoned").clone() {
+    if let Some(chosen) = CHOSEN.read().clone() {
         return Some(chosen);
     }
     for name in ["NO_PROXY", "no_proxy"] {

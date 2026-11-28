@@ -1,9 +1,9 @@
 //! Startup observers share one CLI result per login. Supervisor and session
 //! files invalidate it; process exits and new launches require fresh evidence.
+use fastctx_platform::sync::Mutex;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::Mutex,
     time::{Duration, Instant},
 };
 use tokio::sync::watch;

@@ -37,7 +37,7 @@ pub(crate) fn listen(node: Arc<Node>, mut reports: mpsc::UnboundedReceiver<Limit
 /// them.
 pub(super) fn keep(node: &Node, report: LimitsReport) -> std::io::Result<bool> {
     let (home, at) = (report.home.clone(), report.at);
-    let _keeping = node.logins.keeping.lock().expect("never poisoned");
+    let _keeping = node.logins.keeping.lock();
     let mut kept = kept::read(node)?;
     let Some((observed, identity)) = &report.owner else { return Ok(false) };
     let account = if identity.email.is_some() || identity.organization.is_some() {

@@ -20,11 +20,12 @@ mod snapshot_lock;
 pub use snapshot_lock::snapshot_lock;
 mod sync;
 
+use crate::sync::Mutex as StdMutex;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 pub use lock::{
@@ -185,7 +186,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
     let task = tokio::task::try_id();
     let token = registry::next();
     if let Some(task) = task {
-        let mut labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut labels = LABELS.lock();
         labels.entry(task).or_default().push((token, label.into()));
     }
     Doing { task, token }
@@ -194,7 +195,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
 impl Drop for Doing {
     fn drop(&mut self) {
         let Some(task) = self.task else { return };
-        let mut labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut labels = LABELS.lock();
         if let Some(said) = labels.get_mut(&task) {
             said.retain(|(token, _)| *token != self.token);
             if said.is_empty() {
@@ -236,7 +237,7 @@ pub fn label() -> Arc<str> {
     }
     match tokio::task::try_id() {
         Some(task) => {
-            let labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let labels = LABELS.lock();
             labels
                 .get(&task)
                 .and_then(|said| said.last())

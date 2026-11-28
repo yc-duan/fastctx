@@ -35,7 +35,7 @@ pub(crate) async fn relay(
     super::withdrawal::check(node, &fetch.version).map_err(|problem| problem.why)?;
     let cache = super::cache(node);
     let (relays, carried) = {
-        let held = node.updates.held.lock().expect("never poisoned");
+        let held = node.updates.held.lock();
         let carried = held
             .carried
             .clone()

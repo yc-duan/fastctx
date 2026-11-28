@@ -26,7 +26,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                 }
             }
             for account in accounts {
-                if node.goals.watching.lock().expect("goal watches").insert(account.clone()) {
+                if node.goals.watching.lock().insert(account.clone()) {
                     let node = node.clone();
                     super::archive::start(&node, &account);
                     fastctx_platform::task::spawn(async move { follow(node, account).await });
@@ -86,7 +86,7 @@ async fn refresh_one(node: &Arc<Node>, account: &HubAccount, row: Changed) {
 }
 
 fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
-    if !node.goals.retrying.lock().expect("goal retries").insert((account.clone(), key.clone())) {
+    if !node.goals.retrying.lock().insert((account.clone(), key.clone())) {
         return;
     }
     let (node, account) = (node.clone(), account.clone());
@@ -104,7 +104,7 @@ fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
                 Err(_) => {}
             }
         }
-        node.goals.retrying.lock().expect("goal retries").remove(&(account, key));
+        node.goals.retrying.lock().remove(&(account, key));
     });
 }
 
@@ -121,7 +121,6 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
             .goals
             .views
             .lock()
-            .expect("goal views")
             .get(&resident)
             .is_some_and(|view| &view.account == account && view.version.is_some_and(|version| version >= row.version))
     {
@@ -142,14 +141,8 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
         return Ok(());
     }
     scope::keep(node, &resident, account).await.map_err(|error| Failure::new(error.to_string()))?;
-    let previous = node
-        .goals
-        .views
-        .lock()
-        .expect("goal views")
-        .get(&resident)
-        .and_then(|view| view.goal.as_ref())
-        .map(|goal| goal.id.clone());
+    let previous =
+        node.goals.views.lock().get(&resident).and_then(|view| view.goal.as_ref()).map(|goal| goal.id.clone());
     if view.goal.is_none() || previous.is_some_and(|previous| view.goal.as_ref().is_none_or(|goal| goal.id != previous))
     {
         super::archive::for_resident(node, account, &resident).await?;

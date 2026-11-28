@@ -23,7 +23,6 @@ pub(crate) async fn route(node: &Arc<Node>, id: &ResidentId, item: &Item, at: Ti
         .goals
         .views
         .lock()
-        .expect("goal views")
         .get(id)
         .and_then(|view| view.goal.as_ref())
         .filter(|goal| goal.retired.is_none())

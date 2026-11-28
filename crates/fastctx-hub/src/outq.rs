@@ -30,7 +30,8 @@ mod versions;
 pub(crate) use versions::Snapshot as VersionSnapshot;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fastctx_net::directory::View;
@@ -253,7 +254,7 @@ impl Outq {
 
     /// Queues the welcome, which goes before anything else.
     pub(crate) fn welcome(&self, welcome: Down) {
-        self.0.state.lock().expect("never poisoned").welcome = Some(welcome);
+        self.0.state.lock().welcome = Some(welcome);
         self.0.ready.notify_one();
     }
 
@@ -270,7 +271,7 @@ impl Outq {
         };
         let whole = frames.len() == 1;
         if !whole && let Some((id, kind)) = told {
-            self.0.state.lock().expect("never poisoned").part_kinds.insert(id, kind);
+            self.0.state.lock().part_kinds.insert(id, kind);
         }
         let stale_at = told.filter(|(_, kind)| kind.starts_with("told/assets/")).map(|_| Instant::now() + ANSWER_KEPT);
         let frames: Vec<_> = frames
@@ -284,7 +285,7 @@ impl Outq {
             })
             .collect();
         let (queued, overflowed) = {
-            let mut state = self.0.state.lock().expect("never poisoned");
+            let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
                 return Err(());
             }
@@ -311,7 +312,7 @@ impl Outq {
 
     /// Publishes the latest version snapshot, one frame per turn in the notice lane.
     pub(crate) fn versions(&self, snapshot: VersionSnapshot, parts: bool) -> Result<(), ()> {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if state.shut || state.overflowed.is_some() {
             return Err(());
         }
@@ -339,7 +340,7 @@ impl Outq {
         busy: Option<u32>,
     ) -> Result<(), ()> {
         let (result, overflowed) = {
-            let mut state = self.0.state.lock().expect("never poisoned");
+            let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
                 return Err(());
             }
@@ -376,7 +377,7 @@ impl Outq {
     /// after it is put in its place instead: a view made earlier is never
     /// numbered past a later one.
     pub(crate) fn view_given(&self, view: &mut View, read: (u64, u64)) {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if let Some((later, at)) = &state.view_given
             && *at > read
         {
@@ -398,7 +399,7 @@ impl Outq {
     /// to ask for one.
     pub(crate) fn view_changed(&self, view: View, read: (u64, u64)) -> Result<bool, ()> {
         let (changed, overflowed) = {
-            let mut state = self.0.state.lock().expect("never poisoned");
+            let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
                 return Err(());
             }
@@ -437,7 +438,7 @@ impl Outq {
         accounts: &std::collections::BTreeSet<fastctx_types::AccountName>,
         machines: &std::collections::BTreeSet<MachineName>,
     ) -> bool {
-        let state = self.0.state.lock().expect("never poisoned");
+        let state = self.0.state.lock();
         let Some((given, _)) = &state.view_given else { return true };
         let shows = |view: &View| {
             view.directory.accounts.iter().any(|account| accounts.contains(&account.name))
@@ -448,7 +449,7 @@ impl Outq {
 
     /// Initial producers are finished; the writer acknowledges after draining their frames.
     pub(crate) fn afoot_started(&self) {
-        self.0.state.lock().expect("never poisoned").afoot_started = true;
+        self.0.state.lock().afoot_started = true;
         self.0.ready.notify_one();
     }
 
@@ -459,7 +460,7 @@ impl Outq {
             let ready = self.0.ready.notified();
             let queue = self.clone();
             let next = fastctx_platform::task::spawn_blocking(move || {
-                let mut state = queue.0.state.lock().expect("never poisoned");
+                let mut state = queue.0.state.lock();
                 if state.shut { Some(None) } else { state.take().map(Some) }
             })
             .await;
@@ -476,7 +477,7 @@ impl Outq {
     /// waits for the session to end hears it.
     pub(crate) fn shut(&self) {
         let old = std::mem::replace(
-            &mut *self.0.state.lock().expect("never poisoned"),
+            &mut *self.0.state.lock(),
             State { shut: true, ..State::default() },
         );
         drop(old);
@@ -487,13 +488,13 @@ impl Outq {
     /// The frames and bytes of answers that went unsent since the last look,
     /// their askers having stopped waiting for them.
     pub(crate) fn expired(&self) -> (u64, u64) {
-        std::mem::take(&mut self.0.state.lock().expect("never poisoned").expired)
+        std::mem::take(&mut self.0.state.lock().expired)
     }
 
     /// What the answer `id`, queued in parts, is; forgotten with its last
     /// part.
     pub(crate) fn part_kind(&self, id: u64, last: bool) -> &'static str {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         let kind = state.part_kinds.get(&id).copied().unwrap_or("part");
         if last {
             state.part_kinds.remove(&id);
@@ -503,7 +504,7 @@ impl Outq {
 
     /// How much waits in it now.
     pub(crate) fn sizes(&self) -> Sizes {
-        let state = self.0.state.lock().expect("never poisoned");
+        let state = self.0.state.lock();
         Sizes {
             urgent: state.prompt.len() + state.urgent.len(),
             urgent_bytes: state.urgent_bytes,

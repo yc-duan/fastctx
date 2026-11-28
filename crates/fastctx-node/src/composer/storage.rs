@@ -235,7 +235,7 @@ pub(super) fn event(composer: fastctx_types::composer::Composer) -> SessionEvent
 pub fn prepare_recovery(node: &Node) {
     let ids: Vec<_> =
         node.residents.everyone().filter(|resident| resident.removed.is_none()).map(|resident| resident.id).collect();
-    node.composers.recovering.lock().expect("composer recovery").extend(ids);
+    node.composers.recovering.lock().extend(ids);
 }
 
 /// Completes this conversation's old reservation before any inbox batch can

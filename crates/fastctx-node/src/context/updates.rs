@@ -6,10 +6,11 @@ use super::{
     parts::{self, COUNT, Part, Parts},
 };
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, ipc::Failure};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -57,7 +58,7 @@ impl Updates {
         if parts.empty() {
             return;
         }
-        self.pending.lock().expect("never poisoned").entry(id.clone()).or_default().invalidate(parts);
+        self.pending.lock().entry(id.clone()).or_default().invalidate(parts);
         self.wake.notify_one();
     }
 }
@@ -144,12 +145,12 @@ pub(crate) async fn refresh(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
     node.residents.active(id)?;
     let (about, town) = node.residents.about(id).ok_or_else(|| Failure::new(super::words::UNKNOWN))?;
     let observed = observation(node, &about, town.as_ref());
-    if node.contexts.pending.lock().expect("never poisoned").get(id).is_some_and(|pending| pending.current(observed)) {
+    if node.contexts.pending.lock().get(id).is_some_and(|pending| pending.current(observed)) {
         return Ok(());
     }
     let inputs = dependencies::Scan::default().inputs(node, &about, town.as_ref());
     let (revision, loaded) = {
-        let mut pending = node.contexts.pending.lock().expect("never poisoned");
+        let mut pending = node.contexts.pending.lock();
         let pending = pending.entry(id.clone()).or_default();
         pending.observe(inputs, observed);
         (pending.revision, pending.loaded)
@@ -188,7 +189,7 @@ pub(crate) async fn refresh(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
         }
         // A later source may fail; the successful ones need not run again.
         // A change arriving during this source retains its newer revision.
-        if let Some(pending) = node.contexts.pending.lock().expect("never poisoned").get_mut(id) {
+        if let Some(pending) = node.contexts.pending.lock().get_mut(id) {
             pending.loaded[index] = revision[index];
         }
     }
@@ -200,7 +201,7 @@ fn start_pending(node: &Arc<Node>, id: &ResidentId) {
         return;
     }
     {
-        let mut entries = node.contexts.pending.lock().expect("never poisoned");
+        let mut entries = node.contexts.pending.lock();
         let Some(pending) = entries.get_mut(id) else {
             return;
         };
@@ -214,8 +215,7 @@ fn start_pending(node: &Arc<Node>, id: &ResidentId) {
         let _doing = fastctx_platform::doing::doing(format!("refreshing {id}'s context"));
         let mut again = crate::again::Again::default();
         loop {
-            let revision =
-                node.contexts.pending.lock().expect("never poisoned").get(&id).expect("worker owns entry").revision;
+            let revision = node.contexts.pending.lock().get(&id).expect("worker owns entry").revision;
             let result = async {
                 let _turn = node.contexts.background.acquire().await.expect("never closed");
                 let gate = node.residents.management(&id)?;
@@ -233,7 +233,7 @@ fn start_pending(node: &Arc<Node>, id: &ResidentId) {
                 told(&node, &id, failure.as_deref());
             }
             {
-                let mut entries = node.contexts.pending.lock().expect("never poisoned");
+                let mut entries = node.contexts.pending.lock();
                 if !active {
                     entries.remove(&id);
                     break;
@@ -281,30 +281,17 @@ fn scan(node: &Arc<Node>) {
             continue;
         }
         let observed = (generation.0, generation.1, dependencies::hash(&(&resident.about, resident.town.as_ref())));
-        if node
-            .contexts
-            .pending
-            .lock()
-            .expect("never poisoned")
-            .get(&resident.id)
-            .is_some_and(|pending| pending.current(observed))
-        {
+        if node.contexts.pending.lock().get(&resident.id).is_some_and(|pending| pending.current(observed)) {
             continue;
         }
         let now = sources.inputs(node, &resident.about, resident.town.as_ref());
-        node.contexts
-            .pending
-            .lock()
-            .expect("never poisoned")
-            .entry(resident.id.clone())
-            .or_default()
-            .observe(now, observed);
+        node.contexts.pending.lock().entry(resident.id.clone()).or_default().observe(now, observed);
         start_pending(node, &resident.id);
     }
 
     node.contexts.routes.retain(&live);
     node.contexts.projects.retain(&projects);
-    node.contexts.pending.lock().expect("never poisoned").retain(|id, pending| pending.working || live.contains(id));
+    node.contexts.pending.lock().retain(|id, pending| pending.working || live.contains(id));
 }
 
 pub(crate) fn start(node: &Arc<Node>) {

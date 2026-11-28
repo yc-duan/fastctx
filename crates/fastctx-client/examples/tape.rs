@@ -10,6 +10,7 @@
 //! ```
 
 use fastctx_client::World;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::Written;
 use fastctx_types::ipc::Peer;
@@ -20,7 +21,7 @@ use fastctx_types::timeline_pages::{
 };
 use serde_json::{Value, json};
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct Tape {
@@ -31,7 +32,7 @@ struct Tape {
 impl Tape {
     fn put(&self, piece: Value) {
         let line = json!({ "t": self.began.elapsed().as_millis() as u64, "piece": piece });
-        let mut out = self.out.lock().expect("tape");
+        let mut out = self.out.lock();
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
     }

@@ -5,9 +5,9 @@
 
 use fastctx_platform::health::Bound;
 use fastctx_platform::readings::{Counter, Gauge, Timing};
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Mutex;
 
 pub(crate) struct Readings {
     /// The name its measures share, `storage.<file>`.
@@ -42,7 +42,7 @@ static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 /// databases, each under the name of its file, and opens one again at most
 /// a few times.
 fn interned(name: String) -> &'static str {
-    let mut names = NAMES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut names = NAMES.lock();
     if let Some(name) = names.get(name.as_str()) {
         return name;
     }

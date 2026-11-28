@@ -3,12 +3,13 @@
 //! behind, lines are dropped and counted rather than making anyone wait,
 //! and the next line written says how many.
 
+use crate::sync::Mutex;
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::rolling_log::RollingLog;
@@ -79,7 +80,7 @@ impl LogWriter {
     /// Hands `line`, ending in a newline, over to be written.
     pub fn line(&self, line: String) {
         {
-            let mut recent = self.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut recent = self.recent.lock();
             if recent.len() == RECENT {
                 recent.pop_front();
             }
@@ -126,7 +127,7 @@ impl LogWriter {
 
     /// The last lines handed over, oldest first.
     pub fn recent(&self) -> Vec<String> {
-        self.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().cloned().collect()
+        self.recent.lock().iter().cloned().collect()
     }
 }
 

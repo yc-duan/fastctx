@@ -16,10 +16,10 @@
 //! (§29, 2.2): a backup put back twice is counted twice.
 
 use fastctx_platform::Permissions;
+use fastctx_platform::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the file holds.
@@ -198,7 +198,7 @@ impl Witness {
             // was, and that directory let go once empty, as it is in the way
             // of SYSTEM's home on Windows (`%ProgramData%\Fastctx`).
             witness.write(&kept)?;
-            *witness.kept.lock().expect("witness") = kept;
+            *witness.kept.lock() = kept;
             fastctx_platform::disk::remove_file(&earlier)?;
             if let Some(directory) = earlier.parent() {
                 let _ = fastctx_platform::disk::remove_dir(directory);
@@ -215,12 +215,12 @@ impl Witness {
     }
 
     pub(crate) fn kept(&self) -> Kept {
-        self.kept.lock().expect("witness").clone()
+        self.kept.lock().clone()
     }
 
     /// The chain head the file holds: what the hub's words are bound to.
     pub(crate) fn current(&self) -> (u64, [u8; 32]) {
-        let kept = self.kept.lock().expect("witness");
+        let kept = self.kept.lock();
         (kept.seq, unhex(&kept.head).unwrap_or([0; 32]))
     }
 
@@ -232,13 +232,13 @@ impl Witness {
 
     /// How many recoveries the file knows of.
     pub(crate) fn recoveries(&self) -> u64 {
-        self.kept.lock().expect("witness").recoveries
+        self.kept.lock().recoveries
     }
 
     /// The hub was sealed for its `count`th recovery: on the disk before it
     /// returns, the file frozen or not. A count the file passed is left out.
     pub(crate) fn recovered(&self, count: u64) -> io::Result<()> {
-        let mut kept = self.kept.lock().expect("witness");
+        let mut kept = self.kept.lock();
         if count <= kept.recoveries {
             return Ok(());
         }
@@ -252,7 +252,7 @@ impl Witness {
     /// file holds the chain head as it is now, older or not, and the count
     /// of recoveries it knew or `recoveries`, whichever is more.
     pub(crate) fn reset(&self, seq: u64, head: &[u8; 32], recoveries: u64) -> io::Result<()> {
-        let mut kept = self.kept.lock().expect("witness");
+        let mut kept = self.kept.lock();
         let next = Kept { seq, head: hex(head), recoveries: kept.recoveries.max(recoveries) };
         self.write(&next)?;
         *kept = next;
@@ -273,7 +273,7 @@ impl Witness {
         if self.frozen.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let mut kept = self.kept.lock().expect("witness");
+        let mut kept = self.kept.lock();
         if seq <= kept.seq {
             return Ok(());
         }

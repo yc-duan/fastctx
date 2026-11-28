@@ -29,12 +29,12 @@ enum Stage<T> {
 
 /// Says a write ended without committing where nothing said it committed:
 /// dropped with what the writer was to call once it had.
-struct Ends<T>(std::sync::Arc<(std::sync::Mutex<Stage<T>>, std::sync::Condvar)>);
+struct Ends<T>(std::sync::Arc<(fastctx_platform::sync::Mutex<Stage<T>>, fastctx_platform::sync::Condvar)>);
 
 impl<T> Drop for Ends<T> {
     fn drop(&mut self) {
         let (stage, moved) = &*self.0;
-        let mut stage = stage.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stage = stage.lock();
         if !matches!(*stage, Stage::Ended(_)) {
             *stage = Stage::Ended(None);
         }
@@ -55,7 +55,8 @@ fn to_its_end<T: Clone + Send + 'static>(
     bytes: usize,
     write: impl FnOnce(&Connection) -> fastctx_storage::Result<T> + Send + 'static,
 ) -> fastctx_storage::Result<T> {
-    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+    use std::sync::Arc;
+    use fastctx_platform::sync::{Condvar, Mutex};
     let shared: Arc<(Mutex<Stage<T>>, Condvar)> = Arc::new((Mutex::new(Stage::Waiting), Condvar::new()));
     let (begins, ends) = (shared.clone(), Ends(shared.clone()));
     let result = database.write_now_then_at(
@@ -63,7 +64,7 @@ fn to_its_end<T: Clone + Send + 'static>(
         bytes,
         move |db| {
             {
-                let mut stage = begins.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut stage = begins.0.lock();
                 if matches!(*stage, Stage::GivenUp) {
                     return Err(fastctx_storage::Error::new("given up before it began"));
                 }
@@ -73,7 +74,7 @@ fn to_its_end<T: Clone + Send + 'static>(
         },
         move |value: &T| {
             let (stage, moved) = &*ends.0;
-            *stage.lock().unwrap_or_else(PoisonError::into_inner) = Stage::Ended(Some(value.clone()));
+            *stage.lock() = Stage::Ended(Some(value.clone()));
             moved.notify_all();
         },
     );
@@ -82,7 +83,7 @@ fn to_its_end<T: Clone + Send + 'static>(
         Err(error) => error,
     };
     let (stage, moved) = &*shared;
-    let mut stage = stage.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut stage = stage.lock();
     loop {
         match &*stage {
             Stage::Waiting => {
@@ -92,7 +93,7 @@ fn to_its_end<T: Clone + Send + 'static>(
             Stage::GivenUp => return Err(error),
             Stage::Ended(Some(value)) => return Ok(value.clone()),
             Stage::Ended(None) => return Err(error),
-            Stage::Begun => stage = moved.wait(stage).unwrap_or_else(PoisonError::into_inner),
+            Stage::Begun => stage = moved.wait(stage),
         }
     }
 }

@@ -4,9 +4,10 @@
 //! call is registered as it arrives, before its task starts, so a stop that
 //! comes right behind it is never missed.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use tokio::sync::watch;
 
@@ -47,9 +48,9 @@ impl Answers {
         // The register and the stops ahead of their calls are taken in this
         // one order, calls first, by `open` and `stop` alike: a stop either
         // finds the call registered or leaves its mark before it is.
-        let mut calls = self.calls.lock().expect("never poisoned");
+        let mut calls = self.calls.lock();
         let early = {
-            let mut early = self.early.lock().expect("never poisoned");
+            let mut early = self.early.lock();
             early.iter().position(|(stopped, _)| *stopped == key).and_then(|at| early.remove(at)).map(|(_, why)| why)
         };
         let (stop, receiver) = watch::channel(early);
@@ -61,12 +62,12 @@ impl Answers {
     /// it opens if it has not been registered yet.
     pub(crate) fn stop(&self, on: &CallOn, id: u64, why: &str) {
         let key = (on.clone(), id);
-        let calls = self.calls.lock().expect("never poisoned");
+        let calls = self.calls.lock();
         if let Some(entry) = calls.get(&key) {
             stop(entry, why);
             return;
         }
-        let mut early = self.early.lock().expect("never poisoned");
+        let mut early = self.early.lock();
         if early.len() >= EARLY {
             early.pop_front();
         }
@@ -75,7 +76,7 @@ impl Answers {
 
     /// Stops every call that came on `on`, which ended.
     pub(crate) fn stop_all(&self, on: &CallOn, why: &str) {
-        for (_, entry) in self.calls.lock().expect("never poisoned").iter().filter(|((came, _), _)| came == on) {
+        for (_, entry) in self.calls.lock().iter().filter(|((came, _), _)| came == on) {
             stop(entry, why);
         }
     }
@@ -116,7 +117,7 @@ impl Answer {
 impl Drop for Answer {
     fn drop(&mut self) {
         let Some(inner) = self.inner.upgrade() else { return };
-        let mut calls = inner.answers.calls.lock().expect("never poisoned");
+        let mut calls = inner.answers.calls.lock();
         if calls.get(&self.key).is_some_and(|entry| entry.serial == self.serial) {
             calls.remove(&self.key);
         }

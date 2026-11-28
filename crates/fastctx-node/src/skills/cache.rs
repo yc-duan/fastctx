@@ -1,11 +1,12 @@
 //! One coalesced, memory-only skill index per account, invalidated by hub hints.
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::{HubAccount, HubId};
 use fastctx_types::skills::Index;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -36,7 +37,7 @@ pub(super) struct Failed {
 }
 impl Cache {
     pub(crate) fn invalidate(&self, hub: &HubId, account: Option<&fastctx_types::AccountName>) {
-        for (scope, entry) in self.0.lock().expect("never poisoned").iter() {
+        for (scope, entry) in self.0.lock().iter() {
             if scope.hub == *hub && account.is_none_or(|account| *account == scope.account) {
                 entry.epoch.fetch_add(1, Ordering::AcqRel);
             }
@@ -49,7 +50,7 @@ pub(super) async fn get(
     account: &fastctx_types::AccountName,
 ) -> Result<Held, Failed> {
     let scope = HubAccount { hub: link.membership().id, account: account.clone() };
-    let entry = node.skill_index.0.lock().expect("never poisoned").entry(scope).or_default().clone();
+    let entry = node.skill_index.0.lock().entry(scope).or_default().clone();
     let mut body = entry.body.lock().await;
     loop {
         let epoch = entry.epoch.load(Ordering::Acquire);
@@ -60,11 +61,11 @@ pub(super) async fn get(
         }
         let (index, version) = match super::index(link, account).await {
             Ok(read) => {
-                *entry.failed.lock().expect("never poisoned") = None;
+                *entry.failed.lock() = None;
                 read
             }
             Err(error) => {
-                let news = entry.failed.lock().expect("never poisoned").replace(error.clone()).as_ref() != Some(&error);
+                let news = entry.failed.lock().replace(error.clone()).as_ref() != Some(&error);
                 return Err(Failed { error, news });
             }
         };

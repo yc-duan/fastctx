@@ -19,10 +19,11 @@ use fastctx_content::{ObjectRef, Record as Item, State};
 use fastctx_net::sign::{Domain, PublicKey, Signature};
 use fastctx_types::AccountName;
 
+use fastctx_platform::sync::{Condvar, Mutex};
 use fastctx_types::account_records::Record;
 use fastctx_types::assets::Readers;
 use std::collections::BTreeSet;
-use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
+use std::sync::LazyLock;
 
 /// The scopes the hub is writing into now: its writes into one scope are
 /// made one at a time, those into others meanwhile (AR13).
@@ -34,7 +35,7 @@ pub(super) struct Writing(String);
 impl Drop for Writing {
     fn drop(&mut self) {
         let (held, freed) = &*WRITING;
-        held.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+        held.lock().remove(&self.0);
         freed.notify_all();
     }
 }
@@ -42,9 +43,9 @@ impl Drop for Writing {
 /// Waits until no other write into `scope` is being made, and holds it.
 pub(super) fn writing(scope: &str) -> Writing {
     let (held, freed) = &*WRITING;
-    let mut writing = held.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut writing = held.lock();
     while writing.contains(scope) {
-        writing = freed.wait(writing).unwrap_or_else(PoisonError::into_inner);
+        writing = freed.wait(writing);
     }
     writing.insert(scope.to_string());
     Writing(scope.to_string())
@@ -511,13 +512,13 @@ static FAILED: LazyLock<Mutex<Failed>> = LazyLock::new(Mutex::default);
 
 /// Writing the record at `path` of `account` failed: tried again.
 pub(crate) fn failed(account: &AccountName, opened: jiff::Timestamp, path: std::path::PathBuf) {
-    FAILED.lock().unwrap_or_else(PoisonError::into_inner).insert((account.to_string(), opened.as_millisecond(), path));
+    FAILED.lock().insert((account.to_string(), opened.as_millisecond(), path));
 }
 
 /// Tries again what failed to be written, and what the hub tells accounts
 /// that failed (`told`).
 pub(crate) async fn again(hub: std::sync::Arc<crate::Hub>) {
-    let failed = std::mem::take(&mut *FAILED.lock().unwrap_or_else(PoisonError::into_inner));
+    let failed = std::mem::take(&mut *FAILED.lock());
     let mut by_account: std::collections::BTreeMap<(String, i64), Vec<std::path::PathBuf>> = Default::default();
     for (account, opened, path) in failed {
         by_account.entry((account, opened)).or_default().push(path);

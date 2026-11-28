@@ -2,9 +2,10 @@
 //! process identity still establishes that supervision ended; reconcile
 //! that fact without waiting for the node itself to restart.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_types::{ProcessIdentity, run::JobRecord};
@@ -46,7 +47,7 @@ pub(crate) fn copied(node: &Arc<Node>, path: &Path) -> std::io::Result<()> {
     let Some(_files) = node.job_files.hold(path) else { return Ok(()) };
     crate::job_metadata::put_raw(&path.with_extension("copied"), b"")?;
     {
-        let mut watched = node.job_watches.0.lock().expect("never poisoned");
+        let mut watched = node.job_watches.0.lock();
         if watched.watching.contains(path) {
             watched.forgetting.insert(path.to_path_buf());
             return Ok(());
@@ -60,7 +61,7 @@ pub(crate) fn copied(node: &Arc<Node>, path: &Path) -> std::io::Result<()> {
 /// (`retention::expire`), once no watch reads it and the activity book has
 /// taken what it needs of it.
 pub(crate) fn expire(node: &Node, path: &Path) -> std::io::Result<()> {
-    if node.job_watches.0.lock().expect("never poisoned").watching.contains(path) {
+    if node.job_watches.0.lock().watching.contains(path) {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "a watch still reads the job"));
     }
     match fastctx_hands::run::record::read(path) {
@@ -80,7 +81,7 @@ pub(crate) fn expire(node: &Node, path: &Path) -> std::io::Result<()> {
 
 /// A maintenance pass retires settled execution state without deleting assets.
 pub(crate) fn collect(node: &Node, path: &Path) -> std::io::Result<()> {
-    let mut watched = node.job_watches.0.lock().expect("never poisoned");
+    let mut watched = node.job_watches.0.lock();
     if watched.watching.contains(path) {
         watched.forgetting.insert(path.to_path_buf());
         return Ok(());
@@ -90,7 +91,7 @@ pub(crate) fn collect(node: &Node, path: &Path) -> std::io::Result<()> {
         Ok(record) => match crate::activity_book::consumed(node, &record) {
             Ok(true) => {}
             result => {
-                node.job_files.due.lock().expect("never poisoned").insert(path.to_path_buf());
+                node.job_files.due.lock().insert(path.to_path_buf());
                 result?;
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
@@ -105,7 +106,7 @@ pub(crate) fn collect(node: &Node, path: &Path) -> std::io::Result<()> {
 }
 
 fn remove(node: &Arc<Node>, path: PathBuf) {
-    node.job_files.due.lock().expect("never poisoned").insert(path);
+    node.job_files.due.lock().insert(path);
     node.job_files.changed.notify_one();
 }
 
@@ -122,7 +123,7 @@ const LOCK_AT_MOST: Duration = Duration::from_secs(5);
 /// With one, the watch waits on the supervisor's process itself, and wakes
 /// when it ends: a quiet job costs nothing while it runs.
 pub(crate) fn start(node: &Arc<Node>, path: &Path, identity: Option<ProcessIdentity>) {
-    if !node.job_watches.0.lock().expect("never poisoned").watching.insert(path.to_path_buf()) {
+    if !node.job_watches.0.lock().watching.insert(path.to_path_buf()) {
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
@@ -161,7 +162,7 @@ pub(crate) fn start(node: &Arc<Node>, path: &Path, identity: Option<ProcessIdent
             }
         }
         let forgotten = {
-            let mut watched = node.job_watches.0.lock().expect("never poisoned");
+            let mut watched = node.job_watches.0.lock();
             watched.watching.remove(&path);
             watched.forgetting.remove(&path)
         };

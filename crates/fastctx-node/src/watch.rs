@@ -7,12 +7,13 @@
 //! back takes only the events after the last it took, while they are kept.
 
 use fastctx_net::watch_queue::{self, Sender};
+use fastctx_platform::sync::{Mutex, RwLock};
 use fastctx_types::ResidentId;
 use fastctx_types::session::{Mark, SessionEvent};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 /// The bytes of the events kept for viewers that come back, all
@@ -80,14 +81,14 @@ pub(crate) struct Produced {
 
 impl Produced {
     fn grew(&self, id: &ResidentId) {
-        if self.ids.lock().expect("never poisoned").insert(id.clone()) {
+        if self.ids.lock().insert(id.clone()) {
             self.notify.notify_one();
         }
     }
 
     /// The conversations that grew since last taken.
     pub(crate) fn take(&self) -> HashSet<ResidentId> {
-        std::mem::take(&mut *self.ids.lock().expect("never poisoned"))
+        std::mem::take(&mut *self.ids.lock())
     }
 }
 impl Default for Watchers {
@@ -112,7 +113,7 @@ pub(crate) struct Changed {
 
 impl Changed {
     pub(crate) fn tell(&self, id: &ResidentId) {
-        self.ids.lock().expect("never poisoned").insert(id.clone());
+        self.ids.lock().insert(id.clone());
         self.notify.notify_one();
     }
 
@@ -122,7 +123,7 @@ impl Changed {
 
     /// Those told of since the last time, let go.
     pub(crate) fn take(&self) -> HashSet<ResidentId> {
-        std::mem::take(&mut *self.ids.lock().expect("never poisoned"))
+        std::mem::take(&mut *self.ids.lock())
     }
 }
 
@@ -258,17 +259,15 @@ fn shard(id: &ResidentId) -> usize {
 
 impl Watchers {
     fn get(&self, id: &ResidentId) -> Option<Arc<Mutex<Watching>>> {
-        self.watching[shard(id)].read().expect("never poisoned").get(id).cloned()
+        self.watching[shard(id)].read().get(id).cloned()
     }
     fn session(&self, id: &ResidentId) -> Arc<Mutex<Watching>> {
-        self.get(id).unwrap_or_else(|| {
-            self.watching[shard(id)].write().expect("never poisoned").entry(id.clone()).or_default().clone()
-        })
+        self.get(id).unwrap_or_else(|| self.watching[shard(id)].write().entry(id.clone()).or_default().clone())
     }
 
     pub(crate) fn running(&self, id: &ResidentId, turn: &str, item: &str) -> (Option<SessionEvent>, Option<Mark>) {
         let Some(session) = self.get(id) else { return (None, None) };
-        let session = session.lock().expect("never poisoned");
+        let session = session.lock();
         let event = session
             .live
             .snapshots()
@@ -284,7 +283,6 @@ impl Watchers {
         let Some(session) = self.get(id) else { return Vec::new() };
         let tools = session
             .lock()
-            .expect("never poisoned")
             .live
             .snapshots()
             .filter_map(|event| {
@@ -298,9 +296,9 @@ impl Watchers {
     }
     pub async fn unwatched(&self, id: &ResidentId) {
         loop {
-            let sender = self.get(id).and_then(|session| {
-                session.lock().expect("never poisoned").senders.iter().find(|sender| !sender.is_closed()).cloned()
-            });
+            let sender = self
+                .get(id)
+                .and_then(|session| session.lock().senders.iter().find(|sender| !sender.is_closed()).cloned());
             retire(&self.watching, id);
             match sender {
                 Some(sender) => sender.closed().await,
@@ -311,9 +309,7 @@ impl Watchers {
     /// Whether anyone views `id`'s conversation now: a watch of it that is
     /// not a quiet one is open.
     pub(crate) fn viewed(&self, id: &ResidentId) -> bool {
-        self.get(id).is_some_and(|session| {
-            session.lock().expect("never poisoned").senders.iter().any(|sender| !sender.is_closed())
-        })
+        self.get(id).is_some_and(|session| session.lock().senders.iter().any(|sender| !sender.is_closed()))
     }
     pub fn watch(&self, id: &ResidentId) -> Events {
         self.subscribe(id, false)
@@ -324,10 +320,10 @@ impl Watchers {
     /// a turn's end its deletion cut short — looks for it again and is told
     /// it is gone.
     pub(crate) fn ended(&self, id: &ResidentId) {
-        self.gone.lock().expect("never poisoned").insert(id.clone());
-        let cell = self.watching[shard(id)].write().expect("never poisoned").remove(id);
+        self.gone.lock().insert(id.clone());
+        let cell = self.watching[shard(id)].write().remove(id);
         if let Some(cell) = cell {
-            let mut session = cell.lock().expect("never poisoned");
+            let mut session = cell.lock();
             let session = &mut *session;
             for sender in session.senders.drain(..).chain(session.quiet.drain(..)) {
                 sender.finish();
@@ -359,7 +355,7 @@ impl Watchers {
     fn open(&self, id: &ResidentId, composer: bool, since: Option<Mark>, how: Opened) -> Followed {
         let (sender, receiver) = events();
         // Deleted: nothing is told of it any more.
-        if self.gone.lock().expect("never poisoned").contains(id) {
+        if self.gone.lock().contains(id) {
             sender.finish();
             return Followed {
                 replay: None,
@@ -370,7 +366,7 @@ impl Watchers {
             };
         }
         let cell = self.session(id);
-        let mut session = cell.lock().expect("never poisoned");
+        let mut session = cell.lock();
         let replay = since.and_then(|since| session.told.after(since));
         let reset = since.is_some_and(|since| session.told.reset > since.sequence);
         let mut snapshots = Vec::new();
@@ -406,7 +402,7 @@ impl Watchers {
         drop(session);
         // Deleted as it was opened: `ended` may have gone through the cell
         // before this sender was in it.
-        if self.gone.lock().expect("never poisoned").contains(id) {
+        if self.gone.lock().contains(id) {
             sender.finish();
         }
         self.changed.tell(id);
@@ -416,7 +412,7 @@ impl Watchers {
             sender.closed().await;
             changed.tell(&id);
             let left = {
-                let mut session = cell.lock().expect("never poisoned");
+                let mut session = cell.lock();
                 session.quiet.retain(|held| !held.same_channel(&sender));
                 session.senders.retain(|held| !held.same_channel(&sender));
                 let left = !quiet && session.senders.is_empty();
@@ -429,7 +425,7 @@ impl Watchers {
             // What it told is kept a while for a viewer that comes back.
             if left {
                 tokio::time::sleep(KEPT_FOR).await;
-                let mut session = cell.lock().expect("never poisoned");
+                let mut session = cell.lock();
                 if session.senders.is_empty() && session.told.left.is_some_and(|at| at.elapsed() >= KEPT_FOR) {
                     session.told.forget(&kept);
                 }
@@ -461,7 +457,7 @@ impl Watchers {
         let cell = self.session(id);
         let measured = watch_queue::event_size(event);
         let empty = {
-            let mut session = cell.lock().expect("never poisoned");
+            let mut session = cell.lock();
             if session.live.observe(event) {
                 // A conversation no viewer watches, nor left a moment ago,
                 // keeps nothing of what it tells.
@@ -492,12 +488,12 @@ fn retire(registry: &[RwLock<Sessions>; SHARDS], id: &ResidentId) {
     // Callers release their cell before checking. The last concurrent user
     // therefore sees the registry's sole reference, even when several close
     // together. Holding the shard's write lock prevents a new lookup racing it.
-    let mut shard = registry[shard(id)].write().expect("never poisoned");
+    let mut shard = registry[shard(id)].write();
     let empty = shard.get(id).is_some_and(|cell| {
         if Arc::strong_count(cell) != 1 {
             return false;
         }
-        let session = cell.lock().expect("never poisoned");
+        let session = cell.lock();
         session.senders.is_empty()
             && session.quiet.is_empty()
             && session.live.snapshots().next().is_none()

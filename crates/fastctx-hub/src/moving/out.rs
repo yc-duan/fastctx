@@ -387,7 +387,7 @@ async fn copy(hub: &Arc<Hub>, record: &Outgoing, socket: &mut HubSocket) -> Resu
         // The old place confirms it when it connects.
         hub.log.line(format_args!("confirming the switch: {error}"));
     }
-    if let Some(switched) = hub.moving.switched.lock().expect("never poisoned").take() {
+    if let Some(switched) = hub.moving.switched.lock().take() {
         let _ = switched.send(());
     }
     Ok(Tried::Switched)

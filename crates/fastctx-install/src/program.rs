@@ -3,9 +3,10 @@
 pub(crate) mod answer;
 
 use answer::answer;
+use fastctx_platform::sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use anyhow::{Context as _, ensure};
 use fastctx_types::renewal::Build;
@@ -17,18 +18,18 @@ pub fn inspect(path: &Path) -> anyhow::Result<Build> {
     let path = std::fs::canonicalize(path)?;
     let marked = mark(&path)?;
     let cache = CACHE.get_or_init(|| Mutex::new(std::collections::BTreeMap::new()));
-    let held = cache.lock().expect("kernel identity cache").get(&path).cloned();
+    let held = cache.lock().get(&path).cloned();
     if let Some((held, build)) = held
         && (held == marked || crate::renewal::digest(&path)? == build.digest)
     {
-        cache.lock().expect("kernel identity cache").insert(path, (marked, build.clone()));
+        cache.lock().insert(path, (marked, build.clone()));
         return Ok(build);
     }
     let build = identify(&path)?;
     // Its bytes are what decide: Windows or other software may mark a
     // program the first time it runs without changing one of them.
     ensure!(crate::renewal::digest(&path)? == build.digest, "kernel changed during identification: {}", path.display());
-    cache.lock().expect("kernel identity cache").insert(path.clone(), (mark(&path)?, build.clone()));
+    cache.lock().insert(path.clone(), (mark(&path)?, build.clone()));
     Ok(build)
 }
 

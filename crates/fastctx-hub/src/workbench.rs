@@ -11,7 +11,7 @@ use crate::Hub;
 /// tell it, or a node that does not know yet.
 pub(crate) fn heard(hub: &Hub, name: &MachineName, told: Option<bool>) {
     let Some(told) = told else { return };
-    let before = hub.workbench.lock().expect("never poisoned").insert(name.clone(), told);
+    let before = hub.workbench.lock().insert(name.clone(), told);
     if before != Some(told) {
         hub.present(name);
     }
@@ -19,7 +19,7 @@ pub(crate) fn heard(hub: &Hub, name: &MachineName, told: Option<bool>) {
 
 /// What `name` last told, if it ever did since the hub started.
 pub(crate) fn of(hub: &Hub, name: &MachineName) -> Option<bool> {
-    hub.workbench.lock().expect("never poisoned").get(name).copied()
+    hub.workbench.lock().get(name).copied()
 }
 
 /// `name`'s session `generation` told with a heartbeat the numbers its
@@ -38,7 +38,7 @@ pub(crate) fn numbers_heard(
     if hub.sessions().get(name).is_none_or(|session| session.generation != generation) {
         return;
     }
-    let before = hub.logins.lock().expect("never poisoned").insert(name.clone(), (generation, told));
+    let before = hub.logins.lock().insert(name.clone(), (generation, told));
     if before != Some((generation, told)) {
         hub.present_numbers(name);
     }
@@ -47,7 +47,7 @@ pub(crate) fn numbers_heard(
 /// `name`'s session `generation` ended: what it told goes with it, so a
 /// session of a release that tells none is not taken for one that did.
 pub(crate) fn logins_gone(hub: &Hub, name: &MachineName, generation: u64) {
-    let mut logins = hub.logins.lock().expect("never poisoned");
+    let mut logins = hub.logins.lock();
     if logins.get(name).is_some_and(|(told_by, _)| *told_by == generation) {
         logins.remove(name);
     }
@@ -55,5 +55,5 @@ pub(crate) fn logins_gone(hub: &Hub, name: &MachineName, generation: u64) {
 
 /// The numbers `name` last told its answers stand at.
 pub(crate) fn numbers_of(hub: &Hub, name: &MachineName) -> Option<fastctx_types::numbers::Numbers> {
-    hub.logins.lock().expect("never poisoned").get(name).map(|(_, told)| *told)
+    hub.logins.lock().get(name).map(|(_, told)| *told)
 }

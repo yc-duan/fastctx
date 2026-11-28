@@ -4,8 +4,9 @@
 //! the machine is doing. A production node once ran out of inotify instances
 //! and nothing showed it coming.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_platform::limits::Kind;
@@ -35,7 +36,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             && let Ok(kept) = serde_json::from_slice::<Vec<LimitReading>>(&bytes)
         {
             let since = Timestamp::now() - KEEP;
-            node.limits.0.lock().expect("never poisoned").extend(kept.into_iter().filter(|reading| reading.at > since));
+            node.limits.0.lock().extend(kept.into_iter().filter(|reading| reading.at > since));
         }
         let mut interval = tokio::time::interval(EVERY);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -52,7 +53,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             let at = Timestamp::now();
             let reading = LimitReading { at, uses: uses.into_iter().map(told).collect() };
             {
-                let mut readings = node.limits.0.lock().expect("never poisoned");
+                let mut readings = node.limits.0.lock();
                 readings.push_back(reading);
                 while readings.front().is_some_and(|oldest| oldest.at <= at - KEEP) {
                     readings.pop_front();
@@ -61,8 +62,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             unkept += 1;
             if unkept >= KEPT_EVERY {
                 unkept = 0;
-                let readings: Vec<LimitReading> =
-                    node.limits.0.lock().expect("never poisoned").iter().cloned().collect();
+                let readings: Vec<LimitReading> = node.limits.0.lock().iter().cloned().collect();
                 let kept = serde_json::to_vec(&readings).map_err(std::io::Error::other).and_then(|bytes| {
                     fastctx_platform::publish(&file(&node), &bytes, fastctx_platform::Permissions::Private)
                 });
@@ -76,7 +76,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 
 /// The readings after `after`, or the whole day's.
 pub(crate) fn since(node: &Node, after: Option<Timestamp>) -> Vec<LimitReading> {
-    let readings = node.limits.0.lock().expect("never poisoned");
+    let readings = node.limits.0.lock();
     readings.iter().filter(|reading| after.is_none_or(|after| reading.at > after)).cloned().collect()
 }
 

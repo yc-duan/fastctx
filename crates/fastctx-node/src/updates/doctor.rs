@@ -61,7 +61,7 @@ pub(super) fn heard(node: &Arc<Node>) {
     }
     let now = jiff::Timestamp::now();
     let file = super::dir(node).join("doctor-seen.json");
-    let mut state = node.updates.doctor.lock().expect("legacy repairs");
+    let mut state = node.updates.doctor.lock();
     if !state.loaded {
         match fastctx_install::renewal::read_json(&file) {
             Ok(saved) => state.observed = saved.unwrap_or_default(),
@@ -144,7 +144,7 @@ pub(super) fn heard(node: &Arc<Node>) {
                             Err(error) => node.log.line(format_args!("identifying the repair delivery: {error}")),
                         }
                     }
-                    node.updates.doctor.lock().expect("legacy repairs").helping.remove(&key);
+                    node.updates.doctor.lock().helping.remove(&key);
                 });
                 continue;
             }
@@ -191,7 +191,7 @@ pub(super) fn heard(node: &Arc<Node>) {
                 {
                     node.log.line(format_args!("arranging automatic repair for {machine}: {error}"));
                 }
-                node.updates.doctor.lock().expect("legacy repairs").helping.remove(&key);
+                node.updates.doctor.lock().helping.remove(&key);
             });
         }
     }

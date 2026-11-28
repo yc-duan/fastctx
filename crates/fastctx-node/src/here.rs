@@ -6,8 +6,9 @@
 //! come for the resident where it lives end the wait there as they would
 //! here, and a job the answer showed whole goes there once its host has it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::{Acting, HubAccount, Purpose, Written};
 use fastctx_types::ipc::Failure;
@@ -67,25 +68,25 @@ pub(crate) struct Birth {
 
 impl Drop for Birth {
     fn drop(&mut self) {
-        self.node.births.0.lock().expect("never poisoned").remove(&self.id);
+        self.node.births.0.lock().remove(&self.id);
         crate::goals::engine::input_changed(&self.node, &self.id);
     }
 }
 
 /// `id` is being born here, working for `acting`, from `origin`.
 pub(crate) fn born(node: &Arc<Node>, id: &ResidentId, acting: Acting, origin: Origin) -> Birth {
-    node.births.0.lock().expect("never poisoned").insert(id.clone(), Born { acting, origin });
+    node.births.0.lock().insert(id.clone(), Born { acting, origin });
     Birth { node: node.clone(), id: id.clone() }
 }
 
 /// Initial setup may still be publishing the first input after the resident record exists.
 pub(crate) fn being_born(node: &Node, id: &ResidentId) -> bool {
-    node.births.0.lock().expect("never poisoned").contains_key(id)
+    node.births.0.lock().contains_key(id)
 }
 
 /// Where `id` comes from while it is being born, before its record says.
 pub(crate) fn birth_origin(node: &Node, id: &ResidentId) -> Option<Origin> {
-    node.births.0.lock().expect("never poisoned").get(id).map(|born| born.origin.clone())
+    node.births.0.lock().get(id).map(|born| born.origin.clone())
 }
 
 /// Whom `id` works for, as its record says, or as its birth does until the
@@ -93,7 +94,7 @@ pub(crate) fn birth_origin(node: &Node, id: &ResidentId) -> Option<Origin> {
 pub(crate) fn acting(node: &Node, id: &ResidentId) -> Option<Acting> {
     match node.residents.about(id) {
         Some((about, _)) => Some(about.acting),
-        None => node.births.0.lock().expect("never poisoned").get(id).map(|born| born.acting.clone()),
+        None => node.births.0.lock().get(id).map(|born| born.acting.clone()),
     }
 }
 

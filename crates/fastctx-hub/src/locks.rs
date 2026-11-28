@@ -4,7 +4,6 @@
 
 use crate::measure::thread_cpu;
 use fastctx_platform::doing::{MemoryMutex, MemoryMutexGuard, Rank};
-use std::convert::Infallible;
 use std::ops::{Deref, DerefMut};
 use std::time::Instant;
 
@@ -27,17 +26,17 @@ impl<T> Mutex<T> {
         }
     }
     #[track_caller]
-    pub(crate) fn lock(&self) -> Result<Guard<'_, T>, Infallible> {
+    pub(crate) fn lock(&self) -> Guard<'_, T> {
         let began = Instant::now();
         let inner = self.inner.lock();
         self.waiting.record(began.elapsed());
-        Ok(Guard {
+        Guard {
             inner,
             began: Instant::now(),
             cpu_began: thread_cpu(),
             holding: &self.holding,
             holding_cpu: &self.holding_cpu,
-        })
+        }
     }
     pub(crate) fn measurements(&self) -> serde_json::Value {
         serde_json::json!({ "name": self.name, "waiting": self.waiting.snapshot(), "holding": self.holding.snapshot(), "holding_cpu": self.holding_cpu.snapshot() })

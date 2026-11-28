@@ -164,9 +164,9 @@ impl Assets {
             "go" => {
                 // Said once for each asking, and not kept as gone by: a
                 // version that takes `go` goes by this very file.
-                static SAID: std::sync::Mutex<Option<Finished>> = std::sync::Mutex::new(None);
+                static SAID: fastctx_platform::sync::Mutex<Option<Finished>> = fastctx_platform::sync::Mutex::new(None);
                 let asking = first.finished();
-                let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut said = SAID.lock();
                 if said.as_ref() == Some(&asking) {
                     return Ok(None);
                 }

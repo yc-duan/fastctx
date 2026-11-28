@@ -20,7 +20,7 @@ pub(crate) async fn expire(hub: Weak<Hub>) {
         tokio::time::sleep(EVERY).await;
         let Some(hub) = hub.upgrade() else { return };
         let expired = {
-            let mut pairing = hub.data.lock().expect("never poisoned");
+            let mut pairing = hub.data.lock();
             let now = Instant::now();
             let streams: Vec<u64> = pairing
                 .registered
@@ -55,7 +55,7 @@ impl<'a> Active<'a> {
 
 impl Drop for Active<'_> {
     fn drop(&mut self) {
-        let mut pairing = self.hub.data.lock().expect("never poisoned");
+        let mut pairing = self.hub.data.lock();
         if pairing.live.get(&self.stream).is_some_and(|live| live.serial == self.serial) {
             pairing.live.remove(&self.stream);
             pairing.delete_registration(self.stream);

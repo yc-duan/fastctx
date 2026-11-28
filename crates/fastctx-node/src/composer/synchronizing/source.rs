@@ -27,7 +27,7 @@ pub(in crate::composer) struct Publication {
 impl Publication {
     pub fn committed(self) {
         if let Some(registry) = self.registry.upgrade() {
-            let source = registry.lock().expect("document streams").get(&self.id).cloned();
+            let source = registry.lock().get(&self.id).cloned();
             if let Some(source) = source.and_then(|source| source.upgrade()) {
                 let _ = source.publish.send(self.measured);
             }
@@ -45,7 +45,7 @@ impl Sources {
         }
     }
     pub(super) fn open(&self, id: &ResidentId) -> Arc<Shared> {
-        let mut entries = self.0.lock().expect("document streams");
+        let mut entries = self.0.lock();
         let previous = entries.get(id).and_then(Weak::upgrade);
         if previous.as_ref().is_some_and(|shared| !shared.publish.is_closed()) {
             return previous.expect("open source");
@@ -65,13 +65,13 @@ impl Sources {
             loop {
                 match incoming.recv().await {
                     Ok(Some(packet)) => {
-                        consumers.lock().expect("document stream consumers").retain(|_, consumer| {
+                        consumers.lock().retain(|_, consumer| {
                             consumer.send_measured(packet.frame.clone(), packet.bytes, None).is_ok()
                         });
                     }
                     Ok(None) => break,
                     Err(_) => {
-                        for consumer in consumers.lock().expect("document stream consumers").values() {
+                        for consumer in consumers.lock().values() {
                             consumer.lag();
                         }
                         break;
@@ -85,17 +85,17 @@ impl Sources {
 impl Shared {
     pub(super) fn subscribe(&self, name: &str) -> watch_queue::Receiver<Arc<Frame>> {
         let (sender, receiver) = watch_queue::channel(|frame: &Arc<Frame>| (watch_queue::size(frame.as_ref()), None));
-        self.consumers.lock().expect("document stream consumers").insert(name.into(), sender);
+        self.consumers.lock().insert(name.into(), sender);
         receiver
     }
     pub(super) fn remove(&self, name: &str) {
-        self.consumers.lock().expect("document stream consumers").remove(name);
+        self.consumers.lock().remove(name);
     }
 }
 impl Drop for Shared {
     fn drop(&mut self) {
         if let Some(registry) = self.registry.upgrade() {
-            let mut registry = registry.lock().expect("document streams");
+            let mut registry = registry.lock();
             if registry.get(&self.id).is_some_and(|shared| std::ptr::eq(shared.as_ptr(), self)) {
                 registry.remove(&self.id);
             }

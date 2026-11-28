@@ -40,7 +40,7 @@ pub(super) async fn run(
             }
             next += 1;
             let sender = {
-                let mut state = pool.state.lock().expect("never poisoned");
+                let mut state = pool.state.lock();
                 state.slots.get_mut(&1).map(|slot| {
                     slot.memory = None;
                     if let Some(opened) = slot.opened.take() {
@@ -79,7 +79,7 @@ pub(super) async fn run(
                     None => return Ok(()),
                 },
                 () = acknowledgements.acknowledged.notified() => {
-                    let ready = std::mem::take(&mut *acknowledgements.acknowledgements.lock().expect("never poisoned"));
+                    let ready = std::mem::take(&mut *acknowledgements.acknowledgements.lock());
                     for (id, number) in ready { watch_mux::commands::send(&mut write, &Command::Consumed { id, number }).await?; }
                 }
             }
@@ -109,7 +109,7 @@ pub(super) async fn run(
 impl Pool {
     fn legacy(&self) {
         let others = {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             if state.mode == Mode::Closed {
                 return;
             }
@@ -125,7 +125,7 @@ impl Pool {
                 let _ = opened.send(Err(Opening::Separate));
             }
         }
-        if self.state.lock().expect("never poisoned").slots.is_empty() {
+        if self.state.lock().slots.is_empty() {
             self.finish(None);
         }
     }
@@ -139,7 +139,7 @@ impl Pool {
             {
                 return Err("the peer advertised an unsupported shared watch protocol".into());
             }
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             if state.mode == Mode::Closed {
                 return Ok(());
             }
@@ -175,7 +175,7 @@ impl Pool {
         let mut consume = false;
         let mut remove = false;
         {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             let Some(slot) = state.slots.get_mut(&id) else {
                 return Ok(());
             };

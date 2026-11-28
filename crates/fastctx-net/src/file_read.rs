@@ -8,13 +8,14 @@
 
 use crate::link::{CallFailure, Feed, Link};
 use crate::sign::{Digest, Domain, Signed, sha256};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::Purpose;
 use fastctx_types::file_read::*;
 use fastctx_types::ipc::Failure;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
 use fastctx_types::{AccountName, MachineName};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 pub enum Part {
@@ -164,7 +165,7 @@ async fn receive(
             }
             .await;
             if let Err(reason) = received {
-                *receiving_error.lock().expect("never poisoned") = Some(reason);
+                *receiving_error.lock() = Some(reason);
             }
             // A refusal can arrive before any signed byte header. Its
             // control reply remains authoritative; a successful reply
@@ -173,7 +174,7 @@ async fn receive(
         })
     });
     let reply = link.call_with_stream(&machine, &account, purpose, call(read), feed).await.map_err(call_failed)??;
-    match stream_error.lock().expect("never poisoned").take() {
+    match stream_error.lock().take() {
         Some(Ended::Broke(reason)) => {
             return Err(Failure::unanswered(format!("receiving the signed file read: {reason}")));
         }

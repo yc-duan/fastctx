@@ -9,11 +9,12 @@ mod paths;
 mod rank;
 mod rules;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 
 use fastctx_types::file_search::FileSearchResult;
 use notify::{EventKind, RecursiveMode};
@@ -38,7 +39,7 @@ struct Shared {
 
 impl Shared {
     fn request_refresh(&self) {
-        let mut state = self.state.lock().expect("search state poisoned");
+        let mut state = self.state.lock();
         if state.dirty {
             return;
         }
@@ -49,7 +50,7 @@ impl Shared {
     }
 
     fn invalidate(&self, policy_changed: bool) {
-        let mut state = self.state.lock().expect("search state poisoned");
+        let mut state = self.state.lock();
         state.revision += 1;
         state.dirty = true;
         if policy_changed {
@@ -66,7 +67,7 @@ impl Shared {
         let event = match event {
             Ok(event) => event,
             Err(error) => {
-                self.state.lock().expect("search state poisoned").watch_error = Some(error.to_string());
+                self.state.lock().watch_error = Some(error.to_string());
                 self.invalidate(true);
                 return;
             }
@@ -74,7 +75,7 @@ impl Shared {
         if matches!(event.kind, EventKind::Access(_)) {
             return;
         }
-        let state = self.state.lock().expect("search state poisoned");
+        let state = self.state.lock();
         // Windows reports content and attribute writes as Modify(Any).
         // Only name changes alter this index, except changes to its policy
         // files or changes that can repair a previous scan failure.
@@ -152,7 +153,7 @@ impl Search {
         let work = shared.clone();
         let worker = std::thread::Builder::new().name("file-search-index".into()).spawn(move || {
             if let Err(error) = watch_and_index(&work, receiver) {
-                work.state.lock().expect("search state poisoned").error = Some(error.to_string());
+                work.state.lock().error = Some(error.to_string());
             }
         })?;
         Ok(Self { shared, worker: Some(worker) })
@@ -172,7 +173,7 @@ impl Search {
         check_open(&self.shared.closed)?;
         let pending = || FileSearchResult::Matches { query: query.clone(), ready: false, total: 0, files: vec![] };
         let (index, revision, complete) = {
-            let state = self.shared.state.lock().expect("search state poisoned");
+            let state = self.shared.state.lock();
             if let Some(error) = state.watch_error.as_ref().or(state.error.as_ref()) {
                 let error = io::Error::other(error.clone());
                 drop(state);
@@ -191,7 +192,7 @@ impl Search {
             self.shared.request_refresh();
             return Ok(pending());
         };
-        let state = self.shared.state.lock().expect("search state poisoned");
+        let state = self.shared.state.lock();
         if let Some(error) = state.watch_error.as_ref().or(state.error.as_ref()) {
             return Err(io::Error::other(error.clone()));
         }
@@ -228,7 +229,7 @@ fn watch_and_index(shared: &Arc<Shared>, receiver: mpsc::Receiver<()>) -> io::Re
             return Ok(());
         }
         let (revision, policy_revision) = {
-            let state = shared.state.lock().expect("search state poisoned");
+            let state = shared.state.lock();
             (state.revision, state.policy_revision)
         };
         let setup = new_watcher(shared).and_then(|fresh| {
@@ -242,14 +243,13 @@ fn watch_and_index(shared: &Arc<Shared>, receiver: mpsc::Receiver<()>) -> io::Re
         });
         let built = setup.and_then(|()| {
             let watching = watcher.as_ref().expect("watcher installed").clone();
-            let index = index::Index::build(shared.roots.clone(), &shared.closed, move |path| {
-                watching.lock().expect("watches poisoned").directory(path)
-            })?;
+            let index =
+                index::Index::build(shared.roots.clone(), &shared.closed, move |path| watching.lock().directory(path))?;
             for file in index.rules.keys().chain(index.outer_rules.keys()) {
                 if let Some(parent) = file.parent()
                     && !index.roots.iter().any(|root| index.directories.contains(root) && parent.starts_with(root))
                 {
-                    watcher.as_ref().expect("watcher installed").lock().expect("watches poisoned").directory(parent)?;
+                    watcher.as_ref().expect("watcher installed").lock().directory(parent)?;
                 }
             }
             if rules::changed(&index.rules)? || rules::changed(&index.outer_rules)? {
@@ -261,7 +261,7 @@ fn watch_and_index(shared: &Arc<Shared>, receiver: mpsc::Receiver<()>) -> io::Re
         if shared.closed.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut state = shared.state.lock().expect("search state poisoned");
+        let mut state = shared.state.lock();
         if state.policy_revision != policy_revision {
             continue;
         }
@@ -294,7 +294,7 @@ fn watch_and_index(shared: &Arc<Shared>, receiver: mpsc::Receiver<()>) -> io::Re
         if shared.closed.load(Ordering::Acquire) {
             return Ok(());
         }
-        if shared.state.lock().expect("search state poisoned").revision == revision {
+        if shared.state.lock().revision == revision {
             receiver.recv().map_err(io::Error::other)?;
         }
     }

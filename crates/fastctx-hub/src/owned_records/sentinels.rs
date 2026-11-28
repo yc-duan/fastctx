@@ -11,7 +11,7 @@ pub(super) async fn list(
 ) -> Result<Vec<Registration>, String> {
     let conversations = {
         let store = hub.store();
-        hub.account_records.owners.lock().expect("never poisoned").readable(&store.book.directory, actor)
+        hub.account_records.owners.lock().readable(&store.book.directory, actor)
     };
     let mut result = Vec::new();
     for conversation in conversations {
@@ -50,12 +50,7 @@ pub(super) async fn list(
     }
     let store = hub.store();
     result.retain(|registration| {
-        hub.account_records
-            .owners
-            .lock()
-            .expect("never poisoned")
-            .resolve(&store.book.directory, actor, &registration.definition.owner)
-            .is_ok()
+        hub.account_records.owners.lock().resolve(&store.book.directory, actor, &registration.definition.owner).is_ok()
     });
     Ok(result)
 }

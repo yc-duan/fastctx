@@ -328,7 +328,7 @@ fn received_in(
         crate::completion_debt::paid(path)?;
         crate::jobs::retain_scratch(path, confirmed.at)?;
         if confirmed.shown_whole {
-            node.job_files.due.lock().expect("never poisoned").insert(path.clone());
+            node.job_files.due.lock().insert(path.clone());
         }
         let directory = path.parent().and_then(Path::parent).expect("job owner directory");
         keep_artifact_time(node, directory, confirmed.at)?;

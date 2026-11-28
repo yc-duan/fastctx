@@ -7,8 +7,8 @@
 //! allow it, and the last place refused is kept for the interface to say so
 //! while it is refused still.
 
+use crate::sync::Mutex;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::SystemTime;
 
 /// The last place refused while this process runs, and when.
@@ -56,7 +56,7 @@ fn refusal(path: &str, error: &std::io::Error) -> bool {
 pub fn refused(path: &str, error: &std::io::Error) -> bool {
     let refused = refusal(path, error);
     if refused {
-        *REFUSED.lock().expect("never poisoned") = Some((path.to_string(), SystemTime::now()));
+        *REFUSED.lock() = Some((path.to_string(), SystemTime::now()));
     }
     refused
 }
@@ -90,7 +90,7 @@ pub fn refused_now() -> Vec<String> {
 /// refused still: it is looked at again, so a place let in since is said no
 /// more.
 pub fn last() -> Option<(String, SystemTime)> {
-    let (path, at) = REFUSED.lock().expect("never poisoned").clone()?;
+    let (path, at) = REFUSED.lock().clone()?;
     let looked = match std::fs::read_dir(&path) {
         // A file is opened, as a folder is listed.
         Err(error) if error.raw_os_error() == Some(20) => std::fs::File::open(&path).map(drop),
@@ -101,7 +101,7 @@ pub fn last() -> Option<(String, SystemTime)> {
     {
         return Some((path, at));
     }
-    let mut kept = REFUSED.lock().expect("never poisoned");
+    let mut kept = REFUSED.lock();
     if kept.as_ref().is_some_and(|(kept, _)| *kept == path) {
         *kept = None;
     }

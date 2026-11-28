@@ -1,8 +1,9 @@
 //! A faulted line owns its listener and every connection until checked shutdown.
 
+use fastctx_platform::sync::Mutex;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -42,7 +43,7 @@ impl Line {
             rate: line.rate.clone(),
             blocked: line.blocked.clone(),
         };
-        *line.task.lock().expect("never poisoned") = Some(tokio::spawn(pass(listener, hub, cutting, stopped, fault)));
+        *line.task.lock() = Some(tokio::spawn(pass(listener, hub, cutting, stopped, fault)));
         Ok(line)
     }
 
@@ -68,7 +69,7 @@ impl Line {
     pub async fn end(&self) -> anyhow::Result<()> {
         self.stopping.send_replace(true);
         self.cut();
-        let task = self.task.lock().expect("never poisoned").take();
+        let task = self.task.lock().take();
         if let Some(mut task) = task {
             match tokio::time::timeout(Duration::from_secs(10), &mut task).await {
                 Ok(result) => result??,
@@ -86,7 +87,7 @@ impl Line {
 impl Drop for Line {
     fn drop(&mut self) {
         self.stopping.send_replace(true);
-        if let Some(task) = self.task.lock().expect("never poisoned").take() {
+        if let Some(task) = self.task.lock().take() {
             task.abort();
         }
     }

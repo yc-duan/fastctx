@@ -5,11 +5,12 @@
 //! alone. The machines are links in this process, each with its own
 //! directory and key, so one can be stopped and started again as itself.
 
+use fastctx_platform::sync::Mutex;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -31,7 +32,7 @@ static VIOLATED: Mutex<Vec<(PathBuf, serde_json::Value)>> = Mutex::new(Vec::new(
 
 /// The violations told since this was last asked.
 pub fn violated() -> Vec<(PathBuf, serde_json::Value)> {
-    std::mem::take(&mut *VIOLATED.lock().expect("never poisoned"))
+    std::mem::take(&mut *VIOLATED.lock())
 }
 
 /// Which program serves the hub.
@@ -105,7 +106,7 @@ impl Hub {
     /// Starts it serving.
     pub fn start(&self) -> anyhow::Result<()> {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
-        let program = self.program.lock().expect("never poisoned").clone();
+        let program = self.program.lock().clone();
         let mut command = match &program {
             Program::This => {
                 let mut command = Command::new(std::env::current_exe()?);
@@ -120,7 +121,7 @@ impl Hub {
                 command
             }
         };
-        let mut owned = self.child.lock().expect("never poisoned");
+        let mut owned = self.child.lock();
         anyhow::ensure!(owned.is_none(), "the hub already owns a child process");
         *owned = Some(command.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()?);
         Ok(())
@@ -128,7 +129,7 @@ impl Hub {
 
     /// The process serving it now; none while it is stopped.
     pub fn pid(&self) -> Option<u32> {
-        self.child.lock().expect("never poisoned").as_ref().map(Child::id)
+        self.child.lock().as_ref().map(Child::id)
     }
 
     /// Kills it where it stands, as a power cut does, keeping what it last
@@ -138,13 +139,13 @@ impl Hub {
             && let Some(health) = self.health()
             && health["violations"].as_u64().is_some_and(|count| count > 0)
         {
-            let mut violated = VIOLATED.lock().expect("never poisoned");
+            let mut violated = VIOLATED.lock();
             let told = (self.dir.clone(), health["violated"].clone());
             if !violated.contains(&told) {
                 violated.push(told);
             }
         }
-        crate::process::stop(&mut self.child.lock().expect("never poisoned"))
+        crate::process::stop(&mut self.child.lock())
     }
 
     /// Kills it and starts it again after `after`.
@@ -159,7 +160,7 @@ impl Hub {
     /// updating a hub in place does.
     pub fn update(&self) -> anyhow::Result<()> {
         self.kill()?;
-        *self.program.lock().expect("never poisoned") = Program::This;
+        *self.program.lock() = Program::This;
         self.restarts.fetch_add(1, Ordering::SeqCst);
         self.start()
     }
@@ -168,7 +169,7 @@ impl Hub {
     /// again, as installing that release back over this one does.
     pub fn back_to(&self, program: &Path) -> anyhow::Result<()> {
         self.kill()?;
-        *self.program.lock().expect("never poisoned") = Program::Earlier(program.to_path_buf());
+        *self.program.lock() = Program::Earlier(program.to_path_buf());
         self.restarts.fetch_add(1, Ordering::SeqCst);
         self.start()
     }
@@ -187,7 +188,7 @@ impl Hub {
 
     /// The earlier release serving it, while one does.
     pub fn earlier_program(&self) -> Option<PathBuf> {
-        match &*self.program.lock().expect("never poisoned") {
+        match &*self.program.lock() {
             Program::Earlier(program) => Some(program.clone()),
             Program::This => None,
         }
@@ -206,7 +207,7 @@ impl Hub {
 
     /// Whether this release's hub serves it now.
     pub fn serves_this(&self) -> bool {
-        matches!(*self.program.lock().expect("never poisoned"), Program::This)
+        matches!(*self.program.lock(), Program::This)
     }
 
     /// What it last wrote of how it is doing; this release's only.
@@ -252,7 +253,7 @@ impl Drop for Hub {
 
 impl Drop for Machine {
     fn drop(&mut self) {
-        if let Some(link) = self.link.lock().expect("never poisoned").take() {
+        if let Some(link) = self.link.lock().take() {
             link.stop();
         }
     }
@@ -271,7 +272,7 @@ pub struct Machine {
 impl Machine {
     /// Its link now; the last one while it is stopped.
     pub fn link(&self) -> Arc<Link> {
-        self.link.lock().expect("never poisoned").clone().expect("a machine of the drill has a link")
+        self.link.lock().clone().expect("a machine of the drill has a link")
     }
 
     pub fn stop(&self) {
@@ -290,7 +291,7 @@ impl Machine {
             SecretKey::from_seed(&self.seed),
             self.lab.clone(),
         )?;
-        *self.link.lock().expect("never poisoned") = Some(Arc::new(link));
+        *self.link.lock() = Some(Arc::new(link));
         Ok(())
     }
 

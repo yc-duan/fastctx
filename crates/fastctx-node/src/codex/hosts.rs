@@ -8,9 +8,10 @@
 //! what they read of their logins' limits, and what each app-server says of
 //! its login on starting, reach the logins' record (`crate::logins`).
 
+use fastctx_platform::sync::Mutex;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_hosts::codex::identify::SaidReport;
 use fastctx_hosts::codex::launch::{self, Launch};
@@ -85,7 +86,7 @@ impl CodexHosts {
         let Some(dir) = dir.filter(|dir| !crate::homes::same_dir(dir, self.default.config_home())) else {
             return Ok(self.default.clone());
         };
-        let mut others = self.others.lock().expect("never poisoned");
+        let mut others = self.others.lock();
         if let Some(host) = others.iter().find(|host| crate::homes::same_dir(host.config_home(), dir)) {
             return Ok(host.clone());
         }
@@ -110,12 +111,7 @@ impl CodexHosts {
         if crate::homes::same_dir(dir, self.default.config_home()) {
             return Some(self.default.clone());
         }
-        self.others
-            .lock()
-            .expect("never poisoned")
-            .iter()
-            .find(|host| crate::homes::same_dir(host.config_home(), dir))
-            .cloned()
+        self.others.lock().iter().find(|host| crate::homes::same_dir(host.config_home(), dir)).cloned()
     }
 
     /// The Codex program the host of the home written `dir` starts, as it
@@ -166,7 +162,7 @@ impl CodexHosts {
         if !assisting {
             return Ok(owner);
         }
-        let mut assisted = self.assisted.lock().expect("never poisoned");
+        let mut assisted = self.assisted.lock();
         if let Some(host) = assisted.iter().find(|host| crate::homes::same_dir(host.config_home(), owner.config_home()))
         {
             return Ok(host.clone());
@@ -182,8 +178,8 @@ impl CodexHosts {
 
     pub(crate) fn all(&self) -> Vec<Arc<CodexHost>> {
         let mut all = vec![self.default.clone()];
-        all.extend(self.others.lock().expect("never poisoned").iter().cloned());
-        all.extend(self.assisted.lock().expect("never poisoned").iter().cloned());
+        all.extend(self.others.lock().iter().cloned());
+        all.extend(self.assisted.lock().iter().cloned());
         all
     }
 

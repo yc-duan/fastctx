@@ -25,6 +25,7 @@ mod week_read;
 
 use crate::Node;
 pub(crate) use allowance::{after_reading, fable_line, used_up};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::agents::AgentLimits;
@@ -41,7 +42,7 @@ pub(crate) use report::{Reader, report};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 const KEPT_DAYS: i64 = 371;
 const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 
@@ -151,7 +152,7 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
     }
     let path = ledger(node, agent, dir);
     {
-        let mut due = node.usage.measuring.lock().expect("never poisoned");
+        let mut due = node.usage.measuring.lock();
         if due.get(&path).is_some_and(|until| *until > Timestamp::now()) {
             return;
         }
@@ -175,7 +176,7 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
             }
             Err(_) => hour,
         };
-        node.usage.measuring.lock().expect("never poisoned").insert(path.clone(), until);
+        node.usage.measuring.lock().insert(path.clone(), until);
         match measured {
             // The week's figure may have moved: what holds those the login
             // assists is looked at again.
@@ -189,14 +190,14 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
 }
 
 fn with_book<T>(node: &Node, path: &Path, f: impl FnOnce(&mut Book) -> io::Result<T>) -> io::Result<T> {
-    let book = node.usage.books.lock().expect("never poisoned").entry(path.to_path_buf()).or_default().clone();
-    let mut book = book.lock().expect("never poisoned");
+    let book = node.usage.books.lock().entry(path.to_path_buf()).or_default().clone();
+    let mut book = book.lock();
     let result = book.load(path).and_then(|()| {
         // What a write is marked as made under (7965 P08).
         book.sharing = Some(crate::timeline::born_shared::now(node));
         f(&mut book)
     });
-    let mut failures = node.usage.failures.lock().expect("never poisoned");
+    let mut failures = node.usage.failures.lock();
     match &result {
         Ok(_) => {
             failures.remove(path);
@@ -405,7 +406,7 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
             if about.world_managed() {
                 return claude_default();
             }
-            if let Some(known) = node.usage.logins.lock().expect("never poisoned").get(id) {
+            if let Some(known) = node.usage.logins.lock().get(id) {
                 return Some(known.clone());
             }
             let found = about
@@ -416,7 +417,7 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
                     fastctx_hosts::claude::exchange::transcript(&exchange).ok().flatten()
                 })
                 .and_then(|transcript| crate::logins::claude_login_of(node, &transcript).ok())?;
-            node.usage.logins.lock().expect("never poisoned").insert(id.clone(), found.clone());
+            node.usage.logins.lock().insert(id.clone(), found.clone());
             Some(found)
         }
         _ => None,
@@ -427,8 +428,9 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
 /// at most every `DEFAULT_READ_EVERY`: each turn's events ask for it, and
 /// the user's environment is read from several files.
 pub(crate) fn claude_default() -> Option<PathBuf> {
-    static READ: std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = std::sync::Mutex::new(None);
-    if let Some((at, default)) = READ.lock().expect("never poisoned").as_ref()
+    static READ: fastctx_platform::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>> =
+        fastctx_platform::sync::Mutex::new(None);
+    if let Some((at, default)) = READ.lock().as_ref()
         && at.elapsed() < DEFAULT_READ_EVERY
     {
         return default.clone();
@@ -438,7 +440,7 @@ pub(crate) fn claude_default() -> Option<PathBuf> {
     let env = crate::claude::environment().ok()?;
     let home = fastctx_platform::user_home().ok()?;
     let default = Some(crate::homes::claude_default(&env, &home));
-    *READ.lock().expect("never poisoned") = Some((std::time::Instant::now(), default.clone()));
+    *READ.lock() = Some((std::time::Instant::now(), default.clone()));
     default
 }
 

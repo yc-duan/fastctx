@@ -6,8 +6,9 @@
 //! others: it has no network of its own to spare. What it keeps is under
 //! `<device>/updates`.
 
+use fastctx_platform::sync::Mutex;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_types::update::{App, Failed, Fetching, Kind, Looked, Manifest, Report, Settings, State, UpdateCall, Via};
@@ -61,7 +62,7 @@ impl Device {
     fn start_updates(self: &Arc<Self>) {
         self.updates.started.get_or_init(|| {
             {
-                let mut held = self.updates.held.lock().expect("never poisoned");
+                let mut held = self.updates.held.lock();
                 held.settings = self.kept_update("settings.json");
                 if held.settings.auto {
                     held.settings.chosen = true;
@@ -78,8 +79,7 @@ impl Device {
                 let settled = tokio::time::Instant::now() + Duration::from_secs(60);
                 loop {
                     let Some(device) = device.upgrade() else { return };
-                    let due = fastctx_update::github::wait(&device.updates.held.lock().expect("never poisoned").looked)
-                        .is_zero();
+                    let due = fastctx_update::github::wait(&device.updates.held.lock().looked).is_zero();
                     if due && tokio::time::Instant::now() >= settled {
                         device.look_for_versions();
                     }
@@ -93,7 +93,7 @@ impl Device {
 
     fn look_for_versions(self: &Arc<Self>) {
         let (running, previous) = {
-            let mut held = self.updates.held.lock().expect("never poisoned");
+            let mut held = self.updates.held.lock();
             if held.looked.checking {
                 return;
             }
@@ -111,7 +111,7 @@ impl Device {
             )
             .await;
             {
-                let mut held = device.updates.held.lock().expect("never poisoned");
+                let mut held = device.updates.held.lock();
                 let mut looked = looked;
                 looked.github_at = looked.github_at.max(held.looked.github_at);
                 held.looked = looked;
@@ -130,7 +130,7 @@ impl Device {
             return;
         }
         let state = self.update_state();
-        let held = self.updates.held.lock().expect("never poisoned");
+        let held = self.updates.held.lock();
         let mut found: Vec<Manifest> =
             [held.looked.stable.clone(), held.looked.beta.clone()].into_iter().flatten().collect();
         found.extend(held.looked.newer.iter().cloned());
@@ -179,7 +179,7 @@ impl Device {
     /// major version of the hubs it is on.
     fn update_state(&self) -> State {
         let sessions: Vec<_> = self.sessions().into_iter().filter(|session| session.link.membership_active()).collect();
-        let held = self.updates.held.lock().expect("never poisoned");
+        let held = self.updates.held.lock();
         let cache = self.update_cache();
         let networks: Vec<_> = sessions.iter().filter_map(|session| session.link.update_network()).collect();
         let policies_known = networks.len() == sessions.len();
@@ -230,12 +230,12 @@ impl Device {
                 if let fastctx_types::update::Stage::Installing { version } = &stage {
                     self.update_state().check_release(version).map_err(|problem| failed(problem.why))?;
                 }
-                self.updates.held.lock().expect("never poisoned").activity =
+                self.updates.held.lock().activity =
                     (!matches!(stage, fastctx_types::update::Stage::Idle)).then_some(stage);
                 self.report_versions();
             }
             UpdateCall::Preferences { auto, .. } => {
-                let mut held = self.updates.held.lock().expect("never poisoned");
+                let mut held = self.updates.held.lock();
                 let settings = held.settings.clone().with_preferences(auto, Some(false));
                 self.keep_update("settings.json", &settings)?;
                 held.settings = settings;
@@ -245,22 +245,22 @@ impl Device {
             UpdateCall::State => {}
             UpdateCall::Look => {
                 self.look_for_versions();
-                while self.updates.held.lock().expect("never poisoned").looked.checking {
+                while self.updates.held.lock().looked.checking {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
             UpdateCall::Set { mut settings } => {
                 settings.relays = false;
                 self.keep_update("settings.json", &settings)?;
-                self.updates.held.lock().expect("never poisoned").settings = settings;
+                self.updates.held.lock().settings = settings;
                 self.report_versions();
             }
             UpdateCall::App { app, .. } => {
-                let changed = self.updates.held.lock().expect("never poisoned").app.as_ref() != Some(&app);
+                let changed = self.updates.held.lock().app.as_ref() != Some(&app);
                 if changed {
                     self.keep_update("app.json", &Some(app.clone()))?;
                     {
-                        let mut held = self.updates.held.lock().expect("never poisoned");
+                        let mut held = self.updates.held.lock();
                         held.app = Some(app);
                         held.activity = None;
                     }
@@ -276,7 +276,7 @@ impl Device {
                     Some(version) => Some(self.manifest_of(&version).await?),
                     None => None,
                 };
-                self.updates.held.lock().expect("never poisoned").chosen = chosen;
+                self.updates.held.lock().chosen = chosen;
             }
         }
         Ok(self.update_state())
@@ -294,7 +294,7 @@ impl Device {
     fn fetch_update(self: &Arc<Self>, version: String, target: String) -> Result<(), Error> {
         self.update_state().check_release(&version).map_err(|problem| failed(problem.why))?;
         {
-            let mut held = self.updates.held.lock().expect("never poisoned");
+            let mut held = self.updates.held.lock();
             if held.fetching.as_ref().is_some_and(|fetching| fetching.version == version && fetching.target == target) {
                 return Ok(());
             }
@@ -318,10 +318,10 @@ impl Device {
             let sessions = device.sessions();
             let links: Vec<_> = sessions.iter().map(|session| session.link.as_ref()).collect();
             let progressing = device.clone();
-            let looked = device.updates.held.lock().expect("never poisoned").looked.clone();
+            let looked = device.updates.held.lock().looked.clone();
             let network_now = looked.github == Some(false) && looked.github_at <= looked.at;
             let mut progress = move |progress: fastctx_update::Progress| {
-                if let Some(fetching) = &mut progressing.updates.held.lock().expect("never poisoned").fetching {
+                if let Some(fetching) = &mut progressing.updates.held.lock().fetching {
                     fetching.via = progress.via;
                     fetching.received = progress.received;
                     fetching.total = progress.total;
@@ -337,21 +337,21 @@ impl Device {
                 outcome = Err(problem);
             }
             if outcome.as_ref().is_ok_and(|b| b.github_at.is_some()) {
-                let mut held = device.updates.held.lock().expect("never poisoned");
+                let mut held = device.updates.held.lock();
                 held.looked.github_at = Some(jiff::Timestamp::now());
                 if let Err(error) = device.keep_update("looked.json", &held.looked) {
                     eprintln!("keeping when GitHub was reached: {error}");
                 }
             }
             if outcome.is_ok() {
-                let held = device.updates.held.lock().expect("never poisoned");
+                let held = device.updates.held.lock();
                 let mut keep = vec![version.as_str()];
                 keep.extend(held.app.as_ref().map(|app| app.version.as_str()));
                 keep.extend(held.chosen.as_ref().map(|m| m.version.as_str()));
                 keep.extend(held.activity.as_ref().and_then(fastctx_types::update::Stage::version));
                 cache.prune(&keep);
             }
-            let mut held = device.updates.held.lock().expect("never poisoned");
+            let mut held = device.updates.held.lock();
             held.fetching = None;
             if let Err(why) = outcome {
                 held.failed = Some(Failed { version, target, why: why.why, reason: Some(why.reason) });

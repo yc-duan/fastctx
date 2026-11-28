@@ -227,7 +227,7 @@ fn edits(take_back: bool) -> apply::Edits {
 
 /// Changes the record of the change running in a login.
 fn set(node: &Node, agent: &AgentName, dir: &Path, edit: impl FnOnce(&mut LoginChange)) {
-    let mut changes = node.logins.changes.lock().expect("never poisoned");
+    let mut changes = node.logins.changes.lock();
     let index = changes.iter().position(|(owner, path, _)| owner == agent && crate::homes::same_dir(path, dir));
     let index = match index {
         Some(index) => index,

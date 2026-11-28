@@ -1,5 +1,6 @@
 //! Terminal contents are immutable; reader additions publish in bounded batches.
 use crate::{leases, record_payloads, records};
+use fastctx_platform::sync::{Condvar, Mutex};
 use fastctx_storage::{
     Database, Error, ErrorKind, Priority, Result,
     rusqlite::{OptionalExtension, params},
@@ -11,7 +12,7 @@ use std::{
     collections::HashMap,
     io,
     path::PathBuf,
-    sync::{Arc, Condvar, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Weak},
 };
 
 pub(crate) const FAMILY: &str = "terminal-heads";
@@ -41,7 +42,7 @@ static LIVE: LazyLock<Mutex<HashMap<String, Weak<Pin>>>> = LazyLock::new(Default
 struct Pin(String);
 impl Drop for Pin {
     fn drop(&mut self) {
-        LIVE.lock().expect("terminal reader pins").remove(&self.0);
+        LIVE.lock().remove(&self.0);
     }
 }
 struct Order {
@@ -51,9 +52,9 @@ impl Order {
     fn acquire(database: &Database, scope: &str, turn: &str) -> Arc<Self> {
         let gate = GATES
             .get_or_insert_with(&(database.path().to_path_buf(), scope.to_string(), turn.to_string()), Gate::default);
-        let mut busy = gate.busy.lock().expect("terminal publication order");
+        let mut busy = gate.busy.lock();
         while *busy {
-            busy = gate.available.wait(busy).expect("terminal publication order");
+            busy = gate.available.wait(busy);
         }
         *busy = true;
         drop(busy);
@@ -62,7 +63,7 @@ impl Order {
 }
 impl Drop for Order {
     fn drop(&mut self) {
-        *self.gate.busy.lock().expect("terminal publication order") = false;
+        *self.gate.busy.lock() = false;
         self.gate.available.notify_one();
     }
 }
@@ -224,7 +225,7 @@ fn publish_now(
     getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
     let token = format!("{:x}", u128::from_be_bytes(random));
     let pin = Arc::new(Pin(token.clone()));
-    LIVE.lock().expect("terminal reader pins").insert(token.clone(), Arc::downgrade(&pin));
+    LIVE.lock().insert(token.clone(), Arc::downgrade(&pin));
     let count = added.len() as u64;
     let revision = if added.len() > 16 {
         let (at, token) = (turn.clone(), token.clone());
@@ -422,8 +423,7 @@ pub(crate) fn collect(database: &Database, mut report: impl FnMut(&str, &Error))
         };
         after = (last.0.clone(), last.1.clone(), last.2);
         for (scope, turn, revision, token) in revisions {
-            let active =
-                LIVE.lock().expect("terminal reader pins").get(&token).is_some_and(|pin| pin.strong_count() != 0);
+            let active = LIVE.lock().get(&token).is_some_and(|pin| pin.strong_count() != 0);
             if !active && let Err(error) = collect_revision(database, &scope, &turn, revision) {
                 report(&scope, &error);
             }

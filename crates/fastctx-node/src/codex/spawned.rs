@@ -12,8 +12,9 @@
 //! about is asked again a while after, its reports still waiting, so an
 //! agent that ended while its app-server did not answer is still told.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_hosts::codex::{HostEvent, Spawned};
@@ -74,7 +75,7 @@ pub(super) fn took(
     event: HostEvent,
     plain: fn(&Arc<Node>, String, HostEvent) -> std::io::Result<()>,
 ) -> Option<HostEvent> {
-    let mut threads = node.codex_agents.threads.lock().expect("never poisoned");
+    let mut threads = node.codex_agents.threads.lock();
     match threads.get_mut(thread) {
         Some(Thread::Other) => Some(event),
         // Given up on: it goes as before, asked again only as it reports.
@@ -129,7 +130,7 @@ fn ask(node: &Arc<Node>, thread: &str, plain: fn(&Arc<Node>, String, HostEvent) 
 /// Asks again about `thread` a while after no answer could be had, unless
 /// a report of it had it asked meanwhile.
 fn again(node: &Arc<Node>, thread: &str, plain: fn(&Arc<Node>, String, HostEvent) -> std::io::Result<()>) {
-    let mut threads = node.codex_agents.threads.lock().expect("never poisoned");
+    let mut threads = node.codex_agents.threads.lock();
     let due = matches!(
         threads.get(thread),
         Some(Thread::Unknown { asked, since, .. }) if asked.elapsed() >= ASK_AGAIN && since.elapsed() < GIVE_UP
@@ -151,7 +152,7 @@ fn settle(
     found: Found,
     plain: fn(&Arc<Node>, String, HostEvent) -> std::io::Result<()>,
 ) {
-    let mut threads = node.codex_agents.threads.lock().expect("never poisoned");
+    let mut threads = node.codex_agents.threads.lock();
     let Some(Thread::Asking { waiting, unknown }) = threads.remove(thread) else { return };
     match found {
         Found::Agent(root, parent, spawned) => {
@@ -299,7 +300,7 @@ async fn whose(node: &Arc<Node>, thread: &str) -> Found {
                 let parent = (above != spawned.parent).then(|| spawned.parent.clone());
                 return Found::Agent(above, parent, spawned);
             }
-            let known = match node.codex_agents.threads.lock().expect("never poisoned").get(&above) {
+            let known = match node.codex_agents.threads.lock().get(&above) {
                 Some(Thread::Agent { root, .. }) => Some(root.clone()),
                 _ => None,
             };

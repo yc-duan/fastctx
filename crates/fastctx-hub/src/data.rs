@@ -96,7 +96,7 @@ struct Live {
 /// How many ends wait for the other, pairs are relayed, and connections
 /// are registered, now.
 pub(crate) fn counts(hub: &Hub) -> (usize, usize, usize) {
-    let pairing = hub.data.lock().expect("never poisoned");
+    let pairing = hub.data.lock();
     (pairing.waiting.len(), pairing.live.len(), pairing.registered.len())
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn register(
         let directory = store.indexed();
         (directory.canonical(&ticket.source).clone(), directory.canonical(&ticket.sink).clone())
     };
-    let mut pairing = hub.data.lock().expect("never poisoned");
+    let mut pairing = hub.data.lock();
     let registration = pairing.registered.entry(ticket.stream).or_insert_with(|| Registration {
         serial: hub.next(),
         deadline: Instant::now() + PAIRING,
@@ -167,7 +167,7 @@ pub(crate) fn register(
 /// connection is no longer registered. A pair already relayed goes on until
 /// its ends close it, as they do once their call is over.
 pub(crate) fn forget(hub: &Hub, stream: u64, why: &str) {
-    hub.data.lock().expect("never poisoned").forget(stream, why);
+    hub.data.lock().forget(stream, why);
 }
 
 impl Pairing {
@@ -206,7 +206,7 @@ impl Pairing {
 /// Forgets what the session `generation` of `name` registered and nobody
 /// paired yet; an end waiting for the other end of one is told so.
 pub(crate) fn member_left(hub: &Hub, name: &MachineName, generation: u64) {
-    let mut pairing = hub.data.lock().expect("never poisoned");
+    let mut pairing = hub.data.lock();
     let owner = (name.clone(), generation);
     let streams = pairing.by_session.remove(&owner).unwrap_or_default();
     for stream in streams {
@@ -226,7 +226,7 @@ pub(crate) fn member_left(hub: &Hub, name: &MachineName, generation: u64) {
 /// for a connection whose call lapsed.
 pub(crate) fn cut_streams(hub: &Hub) {
     let standings: Vec<(u64, Vec<Standing>)> = {
-        let pairing = hub.data.lock().expect("never poisoned");
+        let pairing = hub.data.lock();
         pairing
             .live
             .iter()
@@ -270,7 +270,7 @@ pub(crate) fn cut_streams(hub: &Hub) {
             })
             .collect()
     };
-    let mut pairing = hub.data.lock().expect("never poisoned");
+    let mut pairing = hub.data.lock();
     for (stream, why) in lapsed {
         if let Some(cut) = pairing.live.get_mut(&stream).and_then(|live| live.cut.take()) {
             let _ = cut.send(why);
@@ -306,7 +306,7 @@ pub(crate) async fn end(
     let (called_off, mut calling_off) = oneshot::channel();
     let serial = hub.next();
     let waiting = {
-        let mut pairing = hub.data.lock().expect("never poisoned");
+        let mut pairing = hub.data.lock();
         if pairing.live.contains_key(&stream) {
             Err("this data connection is already paired".to_string())
         } else if let Some(found) = pairing.waiting.get(&stream) {
@@ -339,7 +339,7 @@ pub(crate) async fn end(
                 // are decided together, before either end can give up.
                 let (cut, cutting) = oneshot::channel();
                 let handed = {
-                    let mut pairing = hub.data.lock().expect("never poisoned");
+                    let mut pairing = hub.data.lock();
                     let current =
                         pairing.waiting.get(&stream).is_some_and(|first| first.waiting.serial == waiting.serial);
                     let registered = pairing
@@ -379,7 +379,7 @@ pub(crate) async fn end(
                 }
             }
             Err(reason) => {
-                hub.data.lock().expect("never poisoned").forget_waiting(stream, waiting.serial, &reason);
+                hub.data.lock().forget_waiting(stream, waiting.serial, &reason);
                 hub.log.line(format_args!("refused to pair a data connection of {me}: {reason}"));
                 refuse(&mut socket, Refusal::Broken { reason }).await;
             }
@@ -399,7 +399,7 @@ pub(crate) async fn end(
             // wait was removed. Its sender was consumed under that lock.
             let peer = match peer {
                 Err(why) => {
-                    let still = hub.data.lock().expect("never poisoned").forget_waiting(stream, serial, &why);
+                    let still = hub.data.lock().forget_waiting(stream, serial, &why);
                     if still { Err(why) } else { (&mut handed).await.map_err(|_| why) }
                 }
                 Ok(handed) => handed,
@@ -410,7 +410,7 @@ pub(crate) async fn end(
                     // Whom the other end is, as what the pair was allowed under
                     // names it: what passes to each is counted as written to it
                     // (`crate::egress`).
-                    let other = hub.data.lock().expect("never poisoned").live.get(&stream).and_then(|live| {
+                    let other = hub.data.lock().live.get(&stream).and_then(|live| {
                         live.standings.first().map(|standing| {
                             if standing.from == me { standing.to.clone() } else { standing.from.clone() }
                         })
@@ -470,7 +470,7 @@ fn pair(
         End::Sink => (waiting.member.clone(), me.clone()),
     };
     let standings = {
-        let pairing = hub.data.lock().expect("never poisoned");
+        let pairing = hub.data.lock();
         let registration =
             pairing.registered.get(&stream).ok_or("no call the hub passed on named this data connection")?;
         if registration.source != source || registration.sink != sink {

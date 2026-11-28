@@ -14,10 +14,11 @@
 //! read (`READ`): one quiet since then tells nothing after `since`, however
 //! long its history.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use fastctx_net::ledger::Entry;
@@ -212,7 +213,7 @@ pub(super) fn conversations(world: &WorldDir, machine: &MachineName, since: Time
             .as_ref()
             .map(|(marks, unnamed)| marks.get(about.id.as_str()).cloned().unwrap_or_else(|| unnamed.clone()));
         let quiet = mark.as_ref().is_some_and(|mark| {
-            READ.lock().expect("never poisoned").get(&(world.path().to_path_buf(), about.id.clone())).is_some_and(
+            READ.lock().get(&(world.path().to_path_buf(), about.id.clone())).is_some_and(
                 |(read, latest, read_since)| {
                     read == mark && *read_since <= since && latest.is_none_or(|latest| latest <= since)
                 },
@@ -246,17 +247,17 @@ pub(super) fn conversations(world: &WorldDir, machine: &MachineName, since: Time
                     .chain(files.uncertain.values().filter_map(|uncertain| uncertain.at))
                     .chain(scan.events[told.clone()].iter().map(|event| event.at))
                     .max();
-                READ.lock().expect("never poisoned").insert(at, (mark.clone(), latest, since));
+                READ.lock().insert(at, (mark.clone(), latest, since));
             }
             // Read, though not whole: read again the next time.
             Some(_) => {
-                READ.lock().expect("never poisoned").remove(&at);
+                READ.lock().remove(&at);
             }
             None => {}
         }
     }
     // What is kept of conversations gone from here goes with them.
-    READ.lock().expect("never poisoned").retain(|(at, id), _| at != world.path() || residents.contains_key(id));
+    READ.lock().retain(|(at, id), _| at != world.path() || residents.contains_key(id));
     scan.claude(world, &residents);
     Ok(Partial { started, events: scan.events, undated: scan.undated, issues: scan.issues })
 }

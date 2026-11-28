@@ -20,9 +20,10 @@ mod data;
 mod listen;
 mod peer;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::Purpose;
 use fastctx_types::accounts::LinkSeen;
@@ -133,9 +134,9 @@ fn ports(at: &[SocketAddr]) -> BTreeSet<(bool, u16)> {
 impl Direct {
     /// Stops listening and linking: the link to the hub stopped.
     pub(crate) fn stop(&self) {
-        self.listening.lock().expect("never poisoned").take();
-        self.keepers.lock().expect("never poisoned").clear();
-        let ends: Vec<Ends> = self.links.lock().expect("never poisoned").drain().map(|(_, ends)| ends).collect();
+        self.listening.lock().take();
+        self.keepers.lock().clear();
+        let ends: Vec<Ends> = self.links.lock().drain().map(|(_, ends)| ends).collect();
         for ends in ends {
             for conn in [ends.dialed, ends.taken].into_iter().flatten() {
                 conn.close("the link to the hub was stopped".to_string());
@@ -146,14 +147,14 @@ impl Direct {
     /// The live link to `peer`: the one this machine dialed, else the one it
     /// took.
     pub(crate) fn link(&self, peer: &MachineName) -> Option<Arc<PeerConn>> {
-        let links = self.links.lock().expect("never poisoned");
+        let links = self.links.lock();
         let ends = links.get(peer)?;
         ends.dialed.clone().or_else(|| ends.taken.clone())
     }
 
     /// This machine's links as the interfaces show them.
     pub(crate) fn seen(&self) -> Vec<LinkSeen> {
-        let seen = self.seen.lock().expect("never poisoned").clone();
+        let seen = self.seen.lock().clone();
         seen.into_values()
             .map(|mut link| {
                 if link.up {
@@ -165,7 +166,7 @@ impl Direct {
     }
 
     fn mark(&self, peer: &MachineName, up: bool, why: Option<String>) {
-        let mut seen = self.seen.lock().expect("never poisoned");
+        let mut seen = self.seen.lock();
         let previous = seen.get(peer).map(|link| link.up);
         let link = LinkSeen { peer: peer.clone(), up, ms: None, since: Timestamp::now(), why };
         if previous == Some(up) {
@@ -179,12 +180,12 @@ impl Direct {
     }
 
     fn forget(&self, peer: &MachineName) {
-        self.seen.lock().expect("never poisoned").remove(peer);
+        self.seen.lock().remove(peer);
     }
 
     /// Notes a call made directly, to tell the hub.
     pub(crate) fn note_worked(&self, worked: Worked) {
-        let mut noted = self.worked.lock().expect("never poisoned");
+        let mut noted = self.worked.lock();
         if !noted.contains(&worked) {
             noted.push(worked);
         }
@@ -192,12 +193,12 @@ impl Direct {
 
     /// What was noted of direct calls and not yet told the hub.
     pub(crate) fn take_worked(&self) -> Vec<Worked> {
-        std::mem::take(&mut *self.worked.lock().expect("never poisoned"))
+        std::mem::take(&mut *self.worked.lock())
     }
 
     /// Whether this machine listens now, and why not when it should.
     pub(crate) fn listening(&self) -> Option<Result<(), String>> {
-        let listening = self.listening.lock().expect("never poisoned");
+        let listening = self.listening.lock();
         listening.as_ref().map(|listening| match listening.failed() {
             Some(why) => Err(why),
             None => Ok(()),
@@ -223,19 +224,13 @@ impl Inner {
         at.extend(view.trial.iter().copied());
         let wanted = ports(&at);
         let started = {
-            let mut listening = self.direct.listening.lock().expect("never poisoned");
+            let mut listening = self.direct.listening.lock();
             if wanted.is_empty() {
                 if listening.take().is_some() {
                     self.node.log("direct connections: no longer listening".to_string());
                     // What came in while it listened goes with it.
-                    let taken: Vec<Arc<PeerConn>> = self
-                        .direct
-                        .links
-                        .lock()
-                        .expect("never poisoned")
-                        .values()
-                        .filter_map(|ends| ends.taken.clone())
-                        .collect();
+                    let taken: Vec<Arc<PeerConn>> =
+                        self.direct.links.lock().values().filter_map(|ends| ends.taken.clone()).collect();
                     for conn in taken {
                         conn.close("this machine no longer takes direct connections".to_string());
                     }
@@ -246,7 +241,7 @@ impl Inner {
                         }
                     });
                 }
-                self.direct.reported.lock().expect("never poisoned").clear();
+                self.direct.reported.lock().clear();
                 return;
             }
             listen::follow(self, listening.get_or_insert_with(Listening::default), &wanted)
@@ -255,7 +250,7 @@ impl Inner {
         // forgotten, so the same addresses checked again are answered again.
         let trial = view.trial.clone();
         let report = {
-            let mut reported = self.direct.reported.lock().expect("never poisoned");
+            let mut reported = self.direct.reported.lock();
             let report = !trial.is_empty() && *reported != trial;
             *reported = trial.clone();
             report
@@ -299,11 +294,11 @@ impl Inner {
     /// was last asked: a change asked later is never undone by one asked
     /// earlier that finished later.
     async fn firewall(self: &Arc<Self>, ports: BTreeSet<u16>) -> Result<crate::wire::Firewall, String> {
-        *self.direct.firewall.wanted.lock().expect("never poisoned") = ports;
+        *self.direct.firewall.wanted.lock() = ports;
         let (node, firewall) = (self.node.clone(), self.direct.firewall.clone());
         self.blocking(move || {
-            let _one_at_a_time = firewall.applying.lock().expect("never poisoned");
-            let wanted = firewall.wanted.lock().expect("never poisoned").clone();
+            let _one_at_a_time = firewall.applying.lock();
+            let wanted = firewall.wanted.lock().clone();
             node.open_ports(&wanted)
         })
         .await
@@ -339,14 +334,14 @@ impl Inner {
         let mut wanted = self.wanted_links(view);
         // A phone links on demand: only with machines it has calls to.
         if !self.kind.is_computer() {
-            let demand = self.direct.demand.lock().expect("never poisoned");
+            let demand = self.direct.demand.lock();
             for member in view.machines() {
                 if !member.direct.is_empty() && demand.get(&member.name).is_some_and(|calls| *calls > 0) {
                     wanted.insert(member.name.clone(), member.direct.clone());
                 }
             }
         }
-        let mut keepers = self.direct.keepers.lock().expect("never poisoned");
+        let mut keepers = self.direct.keepers.lock();
         let gone: Vec<MachineName> = keepers
             .iter()
             .filter(|(peer, keeper)| wanted.get(*peer) != Some(&keeper.at))
@@ -354,9 +349,7 @@ impl Inner {
             .collect();
         for peer in gone {
             keepers.remove(&peer);
-            if let Some(conn) =
-                self.direct.links.lock().expect("never poisoned").get_mut(&peer).and_then(|ends| ends.dialed.take())
-            {
+            if let Some(conn) = self.direct.links.lock().get_mut(&peer).and_then(|ends| ends.dialed.take()) {
                 conn.close("this machine no longer keeps a direct link with it at that address".to_string());
             }
             if !wanted.contains_key(&peer) {
@@ -383,7 +376,6 @@ impl Inner {
             .direct
             .links
             .lock()
-            .expect("never poisoned")
             .values()
             .flat_map(|ends| [ends.dialed.clone(), ends.taken.clone()])
             .flatten()
@@ -411,7 +403,7 @@ impl Inner {
             return None;
         }
         let first = {
-            let mut demand = self.direct.demand.lock().expect("never poisoned");
+            let mut demand = self.direct.demand.lock();
             let calls = demand.entry(peer.clone()).or_default();
             *calls += 1;
             *calls == 1
@@ -455,7 +447,7 @@ impl Drop for Demand {
     fn drop(&mut self) {
         let Some(inner) = self.inner.upgrade() else { return };
         let last = {
-            let mut demand = inner.direct.demand.lock().expect("never poisoned");
+            let mut demand = inner.direct.demand.lock();
             let calls = demand.entry(self.peer.clone()).or_default();
             *calls = calls.saturating_sub(1);
             if *calls == 0 {

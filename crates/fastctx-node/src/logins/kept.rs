@@ -321,7 +321,7 @@ pub(super) fn write(node: &Node, kept: &Kept) -> io::Result<()> {
 
 /// Changes the kept record under the node's lock for it.
 pub(super) fn change<T>(node: &Node, edit: impl FnOnce(&mut Kept) -> T) -> io::Result<T> {
-    let _keeping = node.logins.keeping.lock().expect("never poisoned");
+    let _keeping = node.logins.keeping.lock();
     let mut kept = read(node)?;
     let result = edit(&mut kept);
     write(node, &kept)?;
@@ -360,7 +360,7 @@ pub(super) fn chosen(node: &Node) -> io::Result<Added> {
 
 /// Changes what the user chose, under the node's lock for its records.
 fn choose(node: &Node, edit: impl FnOnce(&mut Added)) -> io::Result<()> {
-    let _keeping = node.logins.keeping.lock().expect("never poisoned");
+    let _keeping = node.logins.keeping.lock();
     let mut added = chosen(node)?;
     let (logins, folders) = (added.added.len(), added.folders.len());
     edit(&mut added);

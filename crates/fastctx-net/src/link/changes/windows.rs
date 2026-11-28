@@ -1,8 +1,9 @@
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use tokio::sync::Notify;
 use windows_sys::Win32::Foundation::HANDLE;
@@ -39,7 +40,7 @@ fn register(signal: &Arc<Notify>) -> usize {
     let id = NEXT_ID
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("network notification identities exhausted");
-    SIGNALS.lock().expect("never poisoned").insert(id, Arc::downgrade(signal));
+    SIGNALS.lock().insert(id, Arc::downgrade(signal));
     id
 }
 
@@ -95,7 +96,7 @@ impl Drop for Changes {
                 cancelled(PowerUnregisterSuspendResumeNotification(self.power as isize));
             }
         }
-        SIGNALS.lock().expect("never poisoned").remove(&self.id);
+        SIGNALS.lock().remove(&self.id);
     }
 }
 
@@ -113,7 +114,7 @@ fn check(code: u32) -> io::Result<()> {
 }
 
 unsafe fn notify(context: *const c_void) {
-    let signal = SIGNALS.lock().expect("never poisoned").get(&(context as usize)).and_then(Weak::upgrade);
+    let signal = SIGNALS.lock().get(&(context as usize)).and_then(Weak::upgrade);
     if let Some(signal) = signal {
         signal.notify_one();
     }
@@ -162,7 +163,7 @@ mod tests {
             power(old as _, PBT_APMRESUMEAUTOMATIC, std::ptr::null());
         }
         assert!(first.notified().now_or_never().is_some());
-        SIGNALS.lock().unwrap().remove(&old);
+        SIGNALS.lock().remove(&old);
         drop(first);
 
         let next = Arc::new(Notify::new());
@@ -176,6 +177,6 @@ mod tests {
             power(current as _, PBT_APMRESUMEAUTOMATIC, std::ptr::null());
         }
         assert!(next.notified().now_or_never().is_some());
-        SIGNALS.lock().unwrap().remove(&current);
+        SIGNALS.lock().remove(&current);
     }
 }

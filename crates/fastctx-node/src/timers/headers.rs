@@ -151,7 +151,7 @@ impl Store {
                 Ok(changed)
             })?;
             if removed {
-                store.claims.lock().expect("timer claims").settled_handle(&delivery, None);
+                store.claims.lock().settled_handle(&delivery, None);
             }
             store.changed.notify_one();
             Ok(removed)
@@ -192,7 +192,7 @@ impl Store {
                 rows.scoped(&header.conversation).changed("timers")?;
                 Ok(header.id.is_some().then_some(timer))
             })?;
-            store.claims.lock().expect("timer claims").settled_handle(&old_delivery,Some(&new_delivery));
+            store.claims.lock().settled_handle(&old_delivery,Some(&new_delivery));
             store.changed.notify_one();
             Ok(result)
         }).await

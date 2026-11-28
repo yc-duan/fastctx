@@ -5,10 +5,11 @@
 //! what a script then does with its copy is its own (`world-run.md`,
 //! 用户附的文件).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use fastctx_net::file_read::Part;
@@ -110,7 +111,7 @@ pub(crate) async fn bring(
             continue;
         }
         let bringing = {
-            let mut bringing = BRINGING.lock().expect("never poisoned");
+            let mut bringing = BRINGING.lock();
             // One brought since was put in place before it was let go of:
             // bringing it again finds it there (`fetch`).
             match bringing.get(&directory) {
@@ -125,7 +126,7 @@ pub(crate) async fn bring(
                             node.log.line(format_args!("bringing {} to {}: {why}", attachment.id, base.display()));
                             said
                         });
-                        BRINGING.lock().expect("never poisoned").remove(&base.join(attachment.id.as_str()));
+                        BRINGING.lock().remove(&base.join(attachment.id.as_str()));
                         sender.send_replace(Some(result));
                     });
                     receiver
@@ -145,7 +146,7 @@ pub(crate) async fn bring(
         }
         None => all.await,
     }
-    let mut told = TOLD.lock().expect("never poisoned");
+    let mut told = TOLD.lock();
     waiting
         .into_iter()
         .filter_map(|(directory, path, bringing)| match *bringing.borrow() {

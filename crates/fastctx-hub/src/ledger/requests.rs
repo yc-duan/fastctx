@@ -57,7 +57,7 @@ pub(crate) fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, out: &Outq, id: 
             let prepare = || {
                 let store = hub.store();
                 authorize(&store.book.directory, &from, &account, &town, body)?;
-                let ledgers = hub.ledgers.lock().expect("never poisoned");
+                let ledgers = hub.ledgers.lock();
                 let ledger = ledgers.towns.get(&town).ok_or(fastctx_types::memory::words::NO_LEDGER)?;
                 let path = |seq: u64| ledgers.entry_at(&town, seq);
                 let plan = if let Some((name, version)) = &wanted {

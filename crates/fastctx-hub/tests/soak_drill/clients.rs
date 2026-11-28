@@ -5,11 +5,12 @@
 //! `OUTCOME`, or it is counted as one that never came
 //! (`specs/world-foundation.md`, 宪法十一).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fastctx_client::World;
@@ -57,16 +58,16 @@ impl Seen {
         let at = Instant::now();
         match tokio::time::timeout(OUTCOME, work).await {
             Err(_) => {
-                *self.hung.lock().expect("never poisoned").entry(kind).or_default() += 1;
+                *self.hung.lock().entry(kind).or_default() += 1;
                 None
             }
             Ok(result) => {
                 let ok = result.is_ok();
-                self.samples.lock().expect("never poisoned").push(Sample { at, kind, took: at.elapsed(), ok });
+                self.samples.lock().push(Sample { at, kind, took: at.elapsed(), ok });
                 match result {
                     Ok(value) => Some(value),
                     Err(error) => {
-                        let mut failed = self.failed.lock().expect("never poisoned");
+                        let mut failed = self.failed.lock();
                         let entry = failed.entry(kind).or_insert_with(|| (0, error.to_string()));
                         entry.0 += 1;
                         None
@@ -77,15 +78,15 @@ impl Seen {
     }
 
     pub fn samples(&self) -> Vec<Sample> {
-        self.samples.lock().expect("never poisoned").clone()
+        self.samples.lock().clone()
     }
 
     pub fn hung(&self) -> BTreeMap<&'static str, u64> {
-        self.hung.lock().expect("never poisoned").clone()
+        self.hung.lock().clone()
     }
 
     pub fn failed(&self) -> BTreeMap<&'static str, (u64, String)> {
-        self.failed.lock().expect("never poisoned").clone()
+        self.failed.lock().clone()
     }
 }
 
@@ -133,17 +134,17 @@ pub(crate) struct Conversations {
 
 impl Conversations {
     pub fn add(&self, resident: ResidentId) {
-        self.known.lock().expect("never poisoned").push(resident);
+        self.known.lock().push(resident);
     }
 
     pub fn count(&self) -> usize {
-        self.known.lock().expect("never poisoned").len()
+        self.known.lock().len()
     }
 
     /// One no one speaks to now, taken until `give` gives it back.
     pub fn take(&self, dice: &mut Dice) -> Option<ResidentId> {
-        let known = self.known.lock().expect("never poisoned");
-        let mut taken = self.taken.lock().expect("never poisoned");
+        let known = self.known.lock();
+        let mut taken = self.taken.lock();
         for _ in 0..8 {
             let resident = known.get(dice.below(known.len() as u64) as usize)?;
             if taken.insert(resident.clone()) {
@@ -154,16 +155,16 @@ impl Conversations {
     }
 
     pub fn give(&self, resident: &ResidentId) {
-        self.taken.lock().expect("never poisoned").remove(resident);
+        self.taken.lock().remove(resident);
     }
 
     pub fn any(&self, dice: &mut Dice) -> Option<ResidentId> {
-        let known = self.known.lock().expect("never poisoned");
+        let known = self.known.lock();
         known.get(dice.below(known.len() as u64) as usize).cloned()
     }
 
     fn activity(&self, resident: &ResidentId) -> Option<Activity> {
-        self.now.lock().expect("never poisoned").get(resident).copied()
+        self.now.lock().get(resident).copied()
     }
 
     /// Waits for `resident` to be at rest: given a moment to start working
@@ -217,7 +218,7 @@ impl Conversations {
                         now.insert(resident.about.id.clone(), activity);
                     }
                 }
-                *self.now.lock().expect("never poisoned") = now;
+                *self.now.lock() = now;
                 self.changed.notify_waiters();
             }
         }

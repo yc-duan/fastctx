@@ -113,7 +113,7 @@ impl DataWay {
         let key = (self.conn.name.clone(), stream);
         let (hand, handed) = oneshot::channel();
         {
-            let mut pairing = self.inner.direct.pairing.lock().expect("never poisoned");
+            let mut pairing = self.inner.direct.pairing.lock();
             if let Some(arrived) = pairing.arrived.remove(&key) {
                 if arrived.end == end {
                     return Err("both ends of one data connection are of one kind".to_string());
@@ -125,7 +125,7 @@ impl DataWay {
         struct Unwait<'a>(&'a Inner, (MachineName, u64));
         impl Drop for Unwait<'_> {
             fn drop(&mut self) {
-                self.0.direct.pairing.lock().expect("never poisoned").awaited.remove(&self.1);
+                self.0.direct.pairing.lock().awaited.remove(&self.1);
             }
         }
         let _unwait = Unwait(&self.inner, key);
@@ -147,7 +147,7 @@ impl Inner {
         let key = (from, stream);
         let number = ARRIVALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
-            let mut pairing = self.direct.pairing.lock().expect("never poisoned");
+            let mut pairing = self.direct.pairing.lock();
             if let Some(awaited) = pairing.awaited.remove(&key) {
                 drop(pairing);
                 if awaited.end == end {
@@ -163,7 +163,7 @@ impl Inner {
         fastctx_platform::task::spawn(async move {
             tokio::time::sleep(PAIRING).await;
             let Some(inner) = inner.upgrade() else { return };
-            let mut pairing = inner.direct.pairing.lock().expect("never poisoned");
+            let mut pairing = inner.direct.pairing.lock();
             if pairing.arrived.get(&key).is_some_and(|waiting| waiting.number == number) {
                 pairing.arrived.remove(&key);
                 drop(pairing);

@@ -1,12 +1,13 @@
 //! Disposable directory iterators. Continuations resume enumeration without
 //! rescanning earlier entries; names are sorted only within each returned page.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{DirEntry, ReadDir};
 use std::io;
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 const ENTRIES: usize = 1024;
@@ -34,7 +35,7 @@ pub(crate) fn read(path: &Path, after: Option<&str>) -> io::Result<Page> {
     let identity = identity(path)?;
     let now = Instant::now();
     let retired = {
-        let mut kept = KEPT.lock().expect("directory cursors poisoned");
+        let mut kept = KEPT.lock();
         let expired: Vec<_> = kept
             .iter()
             .filter(|(_, cursor)| now.duration_since(cursor.used) >= IDLE)
@@ -43,7 +44,7 @@ pub(crate) fn read(path: &Path, after: Option<&str>) -> io::Result<Page> {
         expired.into_iter().filter_map(|id| kept.remove(&id)).collect::<Vec<_>>()
     };
     drop(retired);
-    let mut kept = KEPT.lock().expect("directory cursors poisoned");
+    let mut kept = KEPT.lock();
     let mut cursor = if let Some(after) = after {
         let cursor =
             kept.remove(after).ok_or_else(|| io::Error::other("the directory cursor expired; reopen the folder"))?;
@@ -62,7 +63,7 @@ pub(crate) fn read(path: &Path, after: Option<&str>) -> io::Result<Page> {
         }
         drop(kept);
         let entries = std::fs::read_dir(path)?.peekable();
-        kept = KEPT.lock().expect("directory cursors poisoned");
+        kept = KEPT.lock();
         Cursor {
             identity: identity.clone(),
             path: path.to_owned(),
@@ -87,7 +88,7 @@ pub(crate) fn read(path: &Path, after: Option<&str>) -> io::Result<Page> {
         getrandom::fill(&mut bytes).map_err(io::Error::other)?;
         let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         cursor.used = Instant::now();
-        let mut kept = KEPT.lock().expect("directory cursors poisoned");
+        let mut kept = KEPT.lock();
         if kept.len() >= CURSORS {
             return Err(io::Error::other("too many directory pages are open; reopen the folder"));
         }
@@ -112,7 +113,7 @@ pub(crate) fn prepend(
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     let id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut cursor = {
-        let mut kept = KEPT.lock().expect("directory cursors poisoned");
+        let mut kept = KEPT.lock();
         if let Some(next) = next {
             kept.remove(&next).ok_or_else(|| io::Error::other("the directory cursor expired; reopen the folder"))?
         } else {
@@ -134,7 +135,7 @@ pub(crate) fn prepend(
     let mut pending: VecDeque<_> = entries.into();
     pending.append(&mut cursor.pending);
     cursor.pending = pending;
-    let mut kept = KEPT.lock().expect("directory cursors poisoned");
+    let mut kept = KEPT.lock();
     if kept.len() >= CURSORS {
         return Err(io::Error::other("too many directory pages are open; reopen the folder"));
     }

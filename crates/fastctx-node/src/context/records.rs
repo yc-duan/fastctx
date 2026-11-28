@@ -166,12 +166,10 @@ pub(super) fn initialized(world: &WorldDir, id: &ResidentId) -> io::Result<bool>
 }
 
 static SIGNALS: LazyLock<
-    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::sync::Weak<tokio::sync::Notify>>>,
+    fastctx_platform::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::sync::Weak<tokio::sync::Notify>>>,
 > = LazyLock::new(Default::default);
 fn notify(world: &WorldDir) {
-    if let Some(signal) =
-        SIGNALS.lock().expect("context projection signals").get(world.path()).and_then(std::sync::Weak::upgrade)
-    {
+    if let Some(signal) = SIGNALS.lock().get(world.path()).and_then(std::sync::Weak::upgrade) {
         signal.notify_one();
     }
 }
@@ -183,7 +181,7 @@ pub(super) fn repair(world: &WorldDir, id: &ResidentId) -> io::Result<()> {
 pub(super) fn start(node: &std::sync::Arc<crate::Node>) {
     let signal = std::sync::Arc::new(tokio::sync::Notify::new());
     {
-        let mut signals = SIGNALS.lock().expect("context projection signals");
+        let mut signals = SIGNALS.lock();
         signals.retain(|_, signal| signal.upgrade().is_some());
         signals.insert(node.world.path().to_path_buf(), std::sync::Arc::downgrade(&signal));
     }

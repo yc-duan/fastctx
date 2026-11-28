@@ -51,7 +51,7 @@ pub(crate) async fn begin_as(
 ) -> Result<PendingControl, Failure> {
     // While what a stop left of its controls is recovered, none starts: a
     // control started now could not be told apart from one left running.
-    if RECOVERING.lock().expect("never poisoned").contains(id) {
+    if RECOVERING.lock().contains(id) {
         return Err(Failure::new(
             "this conversation's controls from before the node started are still being settled; try again in a moment",
         ));
@@ -479,7 +479,7 @@ fn drain_now<'a>(
     Box::pin(crate::gate_waits::internal(Box::pin(async move {
         loop {
             node.residents.active(id)?;
-            if RECOVERING.lock().expect("never poisoned").contains(id) || busy(node, id).await? {
+            if RECOVERING.lock().contains(id) || busy(node, id).await? {
                 return Ok(());
             }
             let rows = pending(node, id).await?;
@@ -582,13 +582,14 @@ const DRAIN_TRIES: u32 = 5;
 /// Conversations whose controls from before this start are not recovered
 /// yet: their queue starts nothing, so recovery never mistakes a control
 /// this process started for one a stop left running.
-static RECOVERING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<ResidentId>>> =
+static RECOVERING: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashSet<ResidentId>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// The drains in a row that failed, and what the last said, by conversation:
 /// what paces the next and keeps the log from repeating itself.
-static FAILING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<ResidentId, (u32, String)>>> =
-    std::sync::LazyLock::new(Default::default);
+static FAILING: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashMap<ResidentId, (u32, String)>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Asks for the conversation's waiting controls to be drained, as a job
 /// (`fastctx_jobs`): one for the conversation however often it is asked.
@@ -627,11 +628,11 @@ pub(crate) fn register(node: &Arc<Node>) {
             // A pass that failed, as to keep how a control ended, is made
             // again later rather than left until something else asks.
             let Some(error) = failed else {
-                FAILING.lock().expect("never poisoned").remove(&id);
+                FAILING.lock().remove(&id);
                 return Outcome::Done;
             };
             let failures = {
-                let mut failing = FAILING.lock().expect("never poisoned");
+                let mut failing = FAILING.lock();
                 let (failures, said) = failing.entry(id.clone()).or_default();
                 if *said != error.message {
                     node.log.line(format_args!("executing {id}'s queued controls; trying again: {error}"));
@@ -693,7 +694,7 @@ pub(crate) async fn recover(node: &Arc<Node>, id: &ResidentId) {
         // process runs: recovering is tried again, apart from the start, in
         // turn with the conversation's other actions.
         node.log.line(format_args!("recovering {id}'s controls, trying again: {error}"));
-        RECOVERING.lock().expect("never poisoned").insert(id.clone());
+        RECOVERING.lock().insert(id.clone());
         let (node, id) = (node.clone(), id.clone());
         fastctx_platform::task::spawn(async move {
             let recovering = || async {
@@ -702,7 +703,7 @@ pub(crate) async fn recover(node: &Arc<Node>, id: &ResidentId) {
                 recovered(&node, &id).await
             };
             let recovered = until_written(&node, &id, "recovering", recovering).await;
-            RECOVERING.lock().expect("never poisoned").remove(&id);
+            RECOVERING.lock().remove(&id);
             if recovered {
                 schedule(&node, &id);
             }

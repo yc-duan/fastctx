@@ -9,10 +9,11 @@
 use super::beside::{Beside, writable};
 use crate::Node;
 use fastctx_content::v2::{ConversationDraft, Kind as _, Write, Writer};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::ipc::Failure;
 use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 /// The conversations whose composer changed since their draft was written,
 /// and those whose draft was looked at since the node began.
@@ -34,12 +35,12 @@ fn failure(error: impl std::fmt::Display) -> Failure {
 /// writing, which reads the composer as it stands then, and nothing else
 /// kept beside the timeline is made again for it (codex-1c5d39f1).
 pub(crate) fn changed(node: &Node, resident: &ResidentId) {
-    let first = CHANGED.lock().expect("changed drafts").insert(resident.clone());
+    let first = CHANGED.lock().insert(resident.clone());
     // Asked again now and then all the same: a writing set aside after its
     // failures is taken up again only when asked (codex-580b4d87).
     let now = std::time::Instant::now();
     let due = {
-        let mut asked = ASKED.lock().expect("drafts asked");
+        let mut asked = ASKED.lock();
         let due = first || asked.get(resident).is_none_or(|at| now.duration_since(*at) >= ASKED_AGAIN);
         if due {
             asked.insert(resident.clone(), now);
@@ -68,13 +69,13 @@ pub(super) async fn produce(
     // composer refuses it, and asking again every few seconds would refuse
     // it for good.
     if node.residents.removed(resident).is_some() {
-        CHANGED.lock().expect("changed drafts").remove(resident);
+        CHANGED.lock().remove(resident);
         return Ok(0);
     }
-    let changed = CHANGED.lock().expect("changed drafts").remove(resident);
+    let changed = CHANGED.lock().remove(resident);
     let again = || {
         if changed {
-            CHANGED.lock().expect("changed drafts").insert(resident.clone());
+            CHANGED.lock().insert(resident.clone());
         }
     };
     // Where it would go, and whether it is looked at at all: the
@@ -98,14 +99,14 @@ pub(super) async fn produce(
     };
     // Looked at in this holding period and not changed since: nothing; held
     // anew, it is written again (M22).
-    if !changed && LOOKED.lock().expect("looked drafts").get(resident) == Some(&holding) {
+    if !changed && LOOKED.lock().get(resident) == Some(&holding) {
         return Ok(0);
     }
     let read = crate::composer::here(node, &node.machine(), resident, fastctx_types::composer::Request::Read).await;
     let composer = match read {
         Ok(updated) => updated.composer,
         Err(error) => {
-            CHANGED.lock().expect("changed drafts").insert(resident.clone());
+            CHANGED.lock().insert(resident.clone());
             return Err(error);
         }
     };
@@ -114,12 +115,12 @@ pub(super) async fn produce(
         (match writable(node, resident, ConversationDraft::STREAM, &held).await {
             Ok(beside) => beside,
             Err(error) => {
-                CHANGED.lock().expect("changed drafts").insert(resident.clone());
+                CHANGED.lock().insert(resident.clone());
                 return Err(error);
             }
         })
     else {
-        CHANGED.lock().expect("changed drafts").insert(resident.clone());
+        CHANGED.lock().insert(resident.clone());
         return Ok(0);
     };
     let draft = &composer.draft;
@@ -171,11 +172,11 @@ pub(super) async fn produce(
     .await;
     match written {
         Ok(written) => {
-            LOOKED.lock().expect("looked drafts").insert(resident.clone(), holding);
+            LOOKED.lock().insert(resident.clone(), holding);
             Ok(written)
         }
         Err(error) => {
-            CHANGED.lock().expect("changed drafts").insert(resident.clone());
+            CHANGED.lock().insert(resident.clone());
             Err(error)
         }
     }

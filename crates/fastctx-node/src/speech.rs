@@ -1331,7 +1331,7 @@ fn next_batch(
         kept.state == PendingState::Waiting
             && !behind
             && !accepted.contains(&kept.delivery.id)
-            && !node.taking.lock().expect("never poisoned").contains(&(id.clone(), kept.delivery.id.clone()))
+            && !node.taking.lock().contains(&(id.clone(), kept.delivery.id.clone()))
     };
     crate::inbox::pages(directory, |page| {
         let accepted = accepted_inputs(directory, &page, true)?;

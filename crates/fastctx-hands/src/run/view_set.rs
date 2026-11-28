@@ -1,8 +1,9 @@
 //! Closed view identifiers use one native word, then a sparse file bit set.
+use fastctx_platform::sync::Mutex;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct Storage {
@@ -19,7 +20,7 @@ impl ViewSet {
             storage.first.fetch_or(1 << id, Ordering::Relaxed);
             return Ok(());
         }
-        let mut slot = storage.file.lock().map_err(|e| io::Error::other(e.to_string()))?;
+        let mut slot = storage.file.lock();
         if slot.is_none() {
             *slot = Some(tempfile::tempfile()?);
         }
@@ -42,7 +43,7 @@ impl ViewSet {
         if *id < u64::from(u64::BITS) {
             return Ok(storage.first.load(Ordering::Relaxed) & (1 << id) != 0);
         }
-        let mut slot = storage.file.lock().map_err(|e| io::Error::other(e.to_string()))?;
+        let mut slot = storage.file.lock();
         let Some(file) = slot.as_mut() else {
             return Ok(false);
         };

@@ -732,7 +732,7 @@ pub(crate) fn describe(
         .write_now(256 + bytes.len(), move |c| {
             // Never one deleted with its conversation, the deletion begun
             // since this was asked (`deleted`).
-            if deleted.lock().expect("deleted scopes").contains(&stamp) {
+            if deleted.lock().contains(&stamp) {
                 return Ok(None);
             }
             // Never into a library being deleted (design §6.2).
@@ -781,6 +781,6 @@ pub(crate) fn describe(
     let kept = Scope { descriptor, fact: Fact { fact: Bytes(bytes), word: Bytes(word) }, owner, bodies, source };
     library(assets, &kept)?;
     // What the hub's records hold of it goes into it (design §28.17).
-    assets.described.lock().expect("described scopes").push(key.to_string());
+    assets.described.lock().push(key.to_string());
     Ok(kept.fact)
 }

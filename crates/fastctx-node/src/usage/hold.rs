@@ -71,8 +71,8 @@ pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<
     }
     let mut next = None;
     for (key, records) in logins {
-        let gate = node.usage.enforcing.lock().expect("never poisoned").entry(key).or_default().clone();
-        let _refreshing = gate.lock().expect("never poisoned");
+        let gate = node.usage.enforcing.lock().entry(key).or_default().clone();
+        let _refreshing = gate.lock();
         if let Some(until) = refresh_login(node, records) {
             next = Some(next.map_or(until, |old: Timestamp| old.min(until)));
         }
@@ -97,7 +97,7 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
         }
         let Some(turn) = node.residents.now(&id).and_then(|now| now.turn) else { continue };
         let key = (id.clone(), turn.clone());
-        if !node.usage.stopping.lock().expect("never poisoned").insert(key.clone()) {
+        if !node.usage.stopping.lock().insert(key.clone()) {
             continue;
         }
         let node = node.clone();
@@ -115,7 +115,7 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                     node.log.line(format_args!("recording {id}'s usage hold: {error}"));
                 }
             }
-            node.usage.stopping.lock().expect("never poisoned").remove(&key);
+            node.usage.stopping.lock().remove(&key);
         });
     }
     next

@@ -161,7 +161,7 @@ pub fn update_document_from<'a>(
         };
         // An earlier failed stop is first consolidated with the metadata. This
         // exceptional write must not let subsequent typing erase its hold.
-        let held = node.composers.holds.lock().expect("composer checkpoint failures").contains_key(id);
+        let held = node.composers.holds.lock().contains_key(id);
         if held || metadata_changed {
             publish(node, id, &mut cell, next).await?;
             let state = cell.as_mut().expect("committed");

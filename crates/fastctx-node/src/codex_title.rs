@@ -6,8 +6,9 @@
 //! On unless the login's owner turned it off; the title is made at most
 //! once for a conversation while the node runs.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_types::ResidentId;
 use fastctx_types::residents::About;
@@ -37,19 +38,19 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
         return;
     }
     {
-        let mut started = STARTED.lock().expect("never poisoned");
+        let mut started = STARTED.lock();
         if !started.insert(id.clone()) {
             return;
         }
     }
     let Some(words) = first_user_words(node, id) else {
-        STARTED.lock().expect("never poisoned").remove(id);
+        STARTED.lock().remove(id);
         return;
     };
     let codex = match node.codex.of(node, about) {
         Ok(codex) => codex,
         Err(_) => {
-            STARTED.lock().expect("never poisoned").remove(id);
+            STARTED.lock().remove(id);
             return;
         }
     };
@@ -67,7 +68,7 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
                     super::codex::titled(&node, &id, title).await;
                 }
                 Err(error) => {
-                    STARTED.lock().expect("never poisoned").remove(&id);
+                    STARTED.lock().remove(&id);
                     node.log.line(format_args!("naming {id} {title:?} failed: {error}"));
                 }
             },
@@ -75,7 +76,7 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
             Err(error) => {
                 // A failed try does not come again on its own, but a later
                 // node may: it is no longer counted as started.
-                STARTED.lock().expect("never poisoned").remove(&id);
+                STARTED.lock().remove(&id);
                 node.log.line(format_args!("naming {id} failed: {error}"));
             }
         }

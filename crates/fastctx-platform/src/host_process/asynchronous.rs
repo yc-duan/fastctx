@@ -5,8 +5,8 @@ use std::io;
 
 #[cfg(windows)]
 pub async fn exited(identity: &ProcessIdentity) -> io::Result<()> {
+    use crate::sync::Mutex;
     use std::ffi::c_void;
-    use std::sync::Mutex;
     use tokio::sync::oneshot;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Threading::{
@@ -18,7 +18,7 @@ pub async fn exited(identity: &ProcessIdentity) -> io::Result<()> {
     unsafe extern "system" fn complete(context: *mut c_void, _: bool) {
         // SAFETY: Wait owns this allocation until UnregisterWaitEx has joined the callback.
         let completion = unsafe { &*context.cast::<Completion>() };
-        if let Some(sender) = completion.lock().expect("process completion poisoned").take() {
+        if let Some(sender) = completion.lock().take() {
             let _ = sender.send(());
         }
     }

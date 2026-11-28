@@ -34,7 +34,8 @@ use std::cell::Cell;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -182,7 +183,7 @@ impl Drop for Holding {
 impl Drop for Reader<'_> {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-            self.inner.readers.lock().expect("reader pool").push(connection);
+            self.inner.readers.lock().push(connection);
         }
     }
 }
@@ -562,7 +563,7 @@ impl Database {
         fastctx_platform::cost::database_read();
         // A permit holds a place for a connection: one kept, or one opened
         // now, never more than `READERS` in all.
-        let kept = self.0.readers.lock().expect("reader pool").pop();
+        let kept = self.0.readers.lock().pop();
         let connection = match kept {
             Some(connection) => connection,
             None => self.0.opening.as_ref().ok_or_else(unavailable)?.open()?,

@@ -2,12 +2,13 @@
 //! machine's link. A record the hub keeps only as deleted does not exist here.
 use crate::Node;
 use fastctx_net::link::Link;
+use fastctx_platform::sync::Mutex;
 use fastctx_sentinel::records::{Change, Error, Head, Record, Records, ResultFuture};
 use fastctx_types::access::HubAccount;
 use fastctx_types::account_records::{Request, Response, Watched};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use tokio::sync::broadcast;
 
 fn unexpected() -> Error {
@@ -27,7 +28,7 @@ impl AccountRecords {
     }
 
     fn keep(&self, scope: &HubAccount, kind: &str, key: &str, record: Option<&Record>) {
-        let mut kept = self.kept.lock().expect("never poisoned");
+        let mut kept = self.kept.lock();
         let at = (scope.clone(), kind.to_string(), key.to_string());
         match record {
             Some(record) => {
@@ -68,8 +69,7 @@ impl Records for AccountRecords {
     ) -> ResultFuture<'a, Option<Record>> {
         Box::pin(async move {
             let at = (scope.clone(), kind.to_string(), head.key.clone());
-            let kept =
-                self.kept.lock().expect("never poisoned").get(&at).filter(|kept| kept.version == head.version).cloned();
+            let kept = self.kept.lock().get(&at).filter(|kept| kept.version == head.version).cloned();
             if let Some(record) = kept {
                 return Ok(Some(record));
             }
@@ -88,7 +88,6 @@ impl Records for AccountRecords {
                     let named: std::collections::HashSet<&str> = heads.iter().map(|head| head.key.as_str()).collect();
                     self.kept
                         .lock()
-                        .expect("never poisoned")
                         .retain(|(at, of, key), _| at != scope || of != kind || named.contains(key.as_str()));
                     Ok(heads)
                 }

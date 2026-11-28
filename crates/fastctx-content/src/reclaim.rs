@@ -42,7 +42,7 @@ impl Content {
         let before = SystemTime::now().checked_sub(grace).unwrap_or(UNIX_EPOCH);
         let cutoff = before.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as i64);
         let (after, turn) = {
-            let passes = self.0.reclaiming.lock().expect("reclaiming passes");
+            let passes = self.0.reclaiming.lock();
             (passes.after.clone(), passes.turn)
         };
         let aged = self.0.objects.aged(&after, cutoff, LOOKED)?;
@@ -60,7 +60,7 @@ impl Content {
             if unreferred.is_empty() { (0, 0) } else { self.0.objects.drop_aged(unreferred, cutoff)? };
         let swept = self.0.objects.sweep(turn, before)?;
         let more = aged.len() == LOOKED;
-        let mut passes = self.0.reclaiming.lock().expect("reclaiming passes");
+        let mut passes = self.0.reclaiming.lock();
         passes.after = if more { aged.last().map(|hash| hash.to_vec()).unwrap_or_default() } else { Vec::new() };
         passes.turn = turn.wrapping_add(1);
         Ok(Reclaimed { looked: aged.len(), removed: removed + swept, bytes, more })

@@ -4,11 +4,12 @@ mod work;
 pub(crate) use work::{blocking, run};
 
 use crate::outq::Outq;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::AccountName;
 use std::{
     collections::BTreeMap,
     ops::Bound::{Excluded, Unbounded},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
 };
 use tokio::{sync::oneshot, time::Instant};
 
@@ -110,7 +111,7 @@ impl Readers {
         let budget = *WAITING;
         let (send, receive) = oneshot::channel();
         let queued = {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             if state.pending >= budget
                 || state.accounts.get(&account).is_some_and(|connections| {
                     connections.pending >= budget / 4
@@ -175,7 +176,7 @@ fn next<'a, K: Ord, V>(entries: &'a BTreeMap<K, V>, last: Option<&K>) -> Option<
 impl Drop for Permit {
     fn drop(&mut self) {
         if self.active {
-            let mut state = self.readers.state.lock().expect("never poisoned");
+            let mut state = self.readers.state.lock();
             state.active -= 1;
             self.readers.dispatch(&mut state);
         }
@@ -184,7 +185,7 @@ impl Drop for Permit {
 
 impl Drop for Queued {
     fn drop(&mut self) {
-        let mut state = self.readers.state.lock().expect("never poisoned");
+        let mut state = self.readers.state.lock();
         let mut removed = false;
         if let Some(connections) = state.accounts.get_mut(&self.account) {
             if let Some(waiting) = connections.queues.get_mut(&self.connection) {

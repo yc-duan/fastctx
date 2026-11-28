@@ -25,10 +25,11 @@ mod last_page;
 pub(crate) mod lines;
 pub(crate) mod pictures;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::Address;
 use serde::Serialize;
@@ -96,13 +97,13 @@ impl Cache {
     /// Learns what the pictures `events` show are, so they are kept by
     /// their bytes; returns their keys.
     pub(crate) fn learn(&self, events: &[fastctx_types::session::SessionEvent]) -> Vec<String> {
-        self.lines.lock().expect("known lines").learn(events);
-        self.pictures.lock().expect("never poisoned").learn(events)
+        self.lines.lock().learn(events);
+        self.pictures.lock().learn(events)
     }
 
     /// What a picture from `source` is kept by.
     pub(crate) fn picture_key(&self, source: &fastctx_types::attachments::AttachmentSource) -> String {
-        self.pictures.lock().expect("never poisoned").key(source)
+        self.pictures.lock().key(source)
     }
 
     /// What a picture from `source` is kept by when its bytes are not those
@@ -146,8 +147,8 @@ impl Cache {
     /// machines its conversations live on.
     pub fn clear(&self) -> io::Result<()> {
         self.turn()?.clear()?;
-        self.pictures.lock().expect("never poisoned").clear();
-        self.lines.lock().expect("known lines").clear();
+        self.pictures.lock().clear();
+        self.lines.lock().clear();
         Ok(())
     }
 
@@ -173,9 +174,9 @@ impl Cache {
         }
         let unshown: HashSet<String> = gone.difference(&shown).cloned().collect();
         pictures::forget(&self.root, &unshown)?;
-        self.pictures.lock().expect("never poisoned").forget(&unshown);
+        self.pictures.lock().forget(&unshown);
         let unheld: HashSet<String> = blobs.difference(&held_blobs).cloned().collect();
-        self.lines.lock().expect("known lines").forget(&unheld);
+        self.lines.lock().forget(&unheld);
         for key in &unheld {
             if !lines::valid_key(key) {
                 return Err(io::Error::new(
@@ -202,7 +203,7 @@ impl Cache {
     }
 
     pub(crate) fn line_keys(&self, events: &[fastctx_types::session::SessionEvent]) -> Vec<String> {
-        self.lines.lock().expect("known lines").learn(events)
+        self.lines.lock().learn(events)
     }
 
     /// Called with the cache turn held, after a replacement index is published.
@@ -248,7 +249,7 @@ impl Cache {
         path: &str,
         decoding: &fastctx_types::lines::Decoding,
     ) -> Option<lines::Frozen> {
-        self.lines.lock().expect("known lines").get(machine, path, decoding)
+        self.lines.lock().get(machine, path, decoding)
     }
 }
 

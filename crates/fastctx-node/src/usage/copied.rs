@@ -12,11 +12,12 @@
 
 use crate::Node;
 use fastctx_content::v2::{AccountUsage, Kind as _};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::{Acting, HubAccount, Written};
 use fastctx_types::usage::UsageReport;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 /// A ledger's day files as pieces: by day, each piece by its offset and the
@@ -257,7 +258,7 @@ pub(crate) fn report(node: &Node, written: &Written, agent: &str, dir: &Path) ->
     let pieces = pieces(node, written, agent, dir)?;
     // Made a moment ago of the copies as they stand: as made then.
     if let Some(read) = &pieces.read
-        && let Some((kept, at, report)) = MADE.lock().expect("reports made").get(&pieces.asked)
+        && let Some((kept, at, report)) = MADE.lock().get(&pieces.asked)
         && kept == read
         && at.elapsed() < MADE_FOR
     {
@@ -266,7 +267,7 @@ pub(crate) fn report(node: &Node, written: &Written, agent: &str, dir: &Path) ->
     let made =
         in_folder(node, &pieces, |folder| super::report::report_of(agent, folder, pieces.only.as_ref(), pieces.owner))?;
     if let Some(read) = pieces.read {
-        let mut kept = MADE.lock().expect("reports made");
+        let mut kept = MADE.lock();
         if kept.len() >= MADE_KEPT && !kept.contains_key(&pieces.asked) {
             let oldest = kept.iter().min_by_key(|(_, (_, at, _))| *at).map(|(asked, _)| asked.clone());
             kept.remove(&oldest.expect("one kept"));

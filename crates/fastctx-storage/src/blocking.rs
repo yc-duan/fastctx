@@ -1,7 +1,8 @@
 //! Parks synchronous callers on wakeups, without a runtime or polling sleeps.
 
+use fastctx_platform::sync::{Condvar, Mutex};
 use std::future::Future;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ impl Wake for Signal {
         self.wake_by_ref();
     }
     fn wake_by_ref(self: &Arc<Self>) {
-        *self.ready.lock().expect("wake state") = true;
+        *self.ready.lock() = true;
         self.changed.notify_one();
     }
 }
@@ -34,10 +35,10 @@ pub(super) fn wait<F: Future>(future: F, timeout: Duration) -> Option<F::Output>
         if Instant::now() >= deadline {
             return None;
         }
-        let mut ready = signal.ready.lock().expect("wake state");
+        let mut ready = signal.ready.lock();
         while !*ready {
             let remaining = deadline.checked_duration_since(Instant::now())?;
-            let (next, timed) = signal.changed.wait_timeout(ready, remaining).expect("wake state");
+            let (next, timed) = signal.changed.wait_timeout(ready, remaining);
             ready = next;
             if timed.timed_out() && !*ready {
                 return None;

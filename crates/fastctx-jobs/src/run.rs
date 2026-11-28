@@ -55,7 +55,7 @@ impl Jobs {
         }
         // From here a kind that is registered starts its own runner.
         let runtime = self.runtime.get_or_init(tokio::runtime::Handle::current);
-        let kinds: Vec<_> = self.kinds.lock().expect("job kinds").values().cloned().collect();
+        let kinds: Vec<_> = self.kinds.lock().values().cloned().collect();
         for registered in kinds {
             serve_once(runtime, self.database.clone(), registered);
         }
@@ -122,7 +122,7 @@ fn look(db: &Connection, registered: &Registered, most: usize) -> Result<Looked>
     let limit = if registered.kind.ready.is_some() { LOOKED_AT } else { (most * 8).min(LOOKED_AT) };
     // The units a job of the kind runs for are not looked at: those waiting
     // on them would fill what is looked at, and hide one free behind them.
-    let busy_units: Vec<String> = registered.busy.lock().expect("busy units").iter().cloned().collect();
+    let busy_units: Vec<String> = registered.busy.lock().iter().cloned().collect();
     let busy_units = serde_json::to_string(&busy_units).unwrap_or_else(|_| "[]".to_string());
     let due: Vec<(i64, String, String, Vec<u8>, u32, i64)> = db
         .prepare_cached(
@@ -142,7 +142,7 @@ fn look(db: &Connection, registered: &Registered, most: usize) -> Result<Looked>
     // The earliest a job due now that the kind keeps waiting may begin.
     let mut resting: Option<i64> = None;
     {
-        let mut busy = registered.busy.lock().expect("busy units");
+        let mut busy = registered.busy.lock();
         let mut take = db.prepare_cached("UPDATE jobs SET state = ?2, tries = tries + 1 WHERE id = ?1")?;
         let mut defer = db.prepare_cached("UPDATE jobs SET due = ?2 WHERE id = ?1 AND due < ?2")?;
         for (id, key, unit, payload, tries, was_due) in due {
@@ -216,7 +216,7 @@ async fn run(database: Database, registered: Arc<Registered>, next: Next, place:
             }
         }
     }
-    registered.busy.lock().expect("busy units").remove(&unit);
+    registered.busy.lock().remove(&unit);
     drop(place);
     registered.stirred.notify_one();
 }

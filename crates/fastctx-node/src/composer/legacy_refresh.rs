@@ -8,7 +8,7 @@ pub(super) struct Refreshes(Mutex<HashMap<ResidentId, u64>>);
 
 pub(super) fn request(node: &Arc<Node>, runtime: &tokio::runtime::Handle, id: &ResidentId, revision: u64) {
     {
-        let mut pending = node.composers.legacy_refreshes.0.lock().expect("legacy composer refreshes");
+        let mut pending = node.composers.legacy_refreshes.0.lock();
         if let Some(wanted) = pending.get_mut(id) {
             *wanted = (*wanted).max(revision);
             return;
@@ -23,7 +23,7 @@ pub(super) fn request(node: &Arc<Node>, runtime: &tokio::runtime::Handle, id: &R
         let mut retry = std::time::Duration::from_millis(250);
         loop {
             if !watching::legacy(&node, &id) || node.residents.active(&id).is_err() {
-                node.composers.legacy_refreshes.0.lock().expect("legacy composer refreshes").remove(&id);
+                node.composers.legacy_refreshes.0.lock().remove(&id);
                 return;
             }
             let (view, busy) = match snapshot(&node, &id).await {
@@ -41,7 +41,7 @@ pub(super) fn request(node: &Arc<Node>, runtime: &tokio::runtime::Handle, id: &R
                 publication::committed(&node, &tokio::runtime::Handle::current(), &id, Arc::new(view), busy);
             }
             {
-                let mut pending = node.composers.legacy_refreshes.0.lock().expect("legacy composer refreshes");
+                let mut pending = node.composers.legacy_refreshes.0.lock();
                 if pending.get(&id).is_none_or(|wanted| *wanted <= revision) {
                     pending.remove(&id);
                     return;

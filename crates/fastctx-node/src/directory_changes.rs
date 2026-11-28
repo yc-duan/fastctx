@@ -1,6 +1,7 @@
 //! Directory effects exclude presentation changes and coalesce full ledger refreshes.
 
-use std::sync::{Arc, Mutex};
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 
 use fastctx_net::directory::View;
 use fastctx_net::link::{Link, Status};
@@ -25,7 +26,7 @@ struct State {
 impl Changes {
     /// Records the latest view, including when only its displayed fields changed.
     pub(crate) fn changed(&self, view: Arc<View>) -> bool {
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         let changed = state.view.as_ref().is_none_or(|previous| view.records_changed(previous));
         let importing = view.history_switch
             && view.accounts.iter().any(|account| {
@@ -41,13 +42,13 @@ impl Changes {
 
     pub(crate) fn reconcile(self: &Arc<Self>, node: &Arc<Node>, link: Arc<Link>) {
         cleanup(node, &link);
-        if std::mem::take(&mut self.state.lock().expect("never poisoned").importing) {
+        if std::mem::take(&mut self.state.lock().importing) {
             crate::history::import::schedule(node);
             crate::ledger::joined(node, link.hub());
         }
         crate::replicas::updates::schedule(node, link.hub(), crate::replicas::updates::Change::All);
         {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             state.pending = true;
             if state.running {
                 self.wake.notify_one();
@@ -62,7 +63,7 @@ impl Changes {
             loop {
                 let current = node.link_of(link.hub()).is_some_and(|current| Arc::ptr_eq(&current, &link));
                 {
-                    let mut state = changes.state.lock().expect("never poisoned");
+                    let mut state = changes.state.lock();
                     if !state.pending || !current {
                         state.running = false;
                         return;
@@ -82,10 +83,10 @@ impl Changes {
                             previous = Some(error);
                         }
                         if !matches!(link.status(), Status::Online { .. }) {
-                            changes.state.lock().expect("never poisoned").running = false;
+                            changes.state.lock().running = false;
                             return;
                         }
-                        changes.state.lock().expect("never poisoned").pending = true;
+                        changes.state.lock().pending = true;
                         tokio::select! {
                             () = tokio::time::sleep(again.next()) => {},
                             () = changes.wake.notified() => {},

@@ -5,6 +5,7 @@
 //! when an operation needs it (`bodies`).
 
 use super::bodies::{self, Text};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     access::HubAccount,
     history::Author,
@@ -17,7 +18,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 /// An edit waiting for the document's hub. Each becomes a revision of its
@@ -118,7 +119,7 @@ pub(crate) struct State {
     pub routes: Mutex<BTreeMap<String, Route>>,
     /// Taken shared by a document's write and alone by what withdraws
     /// documents and folders: a write never lands after its withdrawal.
-    pub publication: std::sync::RwLock<()>,
+    pub publication: fastctx_platform::sync::RwLock<()>,
     paths: Mutex<BTreeMap<String, String>>,
     loaded: Mutex<bool>,
     /// Whether the copies kept on disk were read in, asked without waiting.
@@ -211,7 +212,7 @@ pub(crate) fn delete(world: &fastctx_types::layout::WorldDir, copy: &Route) -> i
 
 impl State {
     pub(crate) fn load(&self, world: &fastctx_types::layout::WorldDir) -> io::Result<()> {
-        let mut loaded = self.loaded.lock().expect("never poisoned");
+        let mut loaded = self.loaded.lock();
         if *loaded {
             return Ok(());
         }
@@ -237,7 +238,7 @@ impl State {
         })?;
         each(&root(world).join("folders"), &mut |path| {
             let folder: Folder = serde_json::from_slice(&fastctx_platform::disk::read(path)?)?;
-            self.folders.lock().expect("never poisoned").insert(folder.path.clone(), folder);
+            self.folders.lock().insert(folder.path.clone(), folder);
             Ok(())
         })?;
         *loaded = true;
@@ -246,33 +247,33 @@ impl State {
     }
 
     pub(crate) fn remove(&self, id: &str) {
-        self.copies.lock().expect("never poisoned").remove(id);
-        self.routes.lock().expect("never poisoned").remove(id);
-        self.paths.lock().expect("never poisoned").retain(|_, value| value != id);
+        self.copies.lock().remove(id);
+        self.routes.lock().remove(id);
+        self.paths.lock().retain(|_, value| value != id);
     }
 
     pub(crate) fn at(&self, path: &Path) -> Option<Slot> {
-        let id = self.paths.lock().expect("never poisoned").get(&path_key(path)).cloned()?;
+        let id = self.paths.lock().get(&path_key(path)).cloned()?;
         self.get(&id)
     }
 
     pub(crate) fn slots(&self) -> Vec<Slot> {
-        self.copies.lock().expect("never poisoned").values().cloned().collect()
+        self.copies.lock().values().cloned().collect()
     }
     pub(crate) fn get(&self, id: &str) -> Option<Slot> {
-        self.copies.lock().expect("never poisoned").get(id).cloned()
+        self.copies.lock().get(id).cloned()
     }
     pub(crate) fn insert(&self, mut copy: Copy) -> Slot {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = copy.id();
-        let mut copies = self.copies.lock().expect("never poisoned");
+        let mut copies = self.copies.lock();
         if let Some(slot) = copies.get(&id) {
             return slot.clone();
         }
         copy.epoch = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.paths.lock().expect("never poisoned").insert(path_key(&copy.path), id.clone());
-        self.routes.lock().expect("never poisoned").insert(id.clone(), Route::from(&copy));
+        self.paths.lock().insert(path_key(&copy.path), id.clone());
+        self.routes.lock().insert(id.clone(), Route::from(&copy));
         let slot = Arc::new(tokio::sync::Mutex::new(copy));
         copies.insert(id, slot.clone());
         slot
@@ -280,8 +281,8 @@ impl State {
 
     pub(crate) fn relocated(&self, copy: &Copy) {
         let id = copy.id();
-        self.paths.lock().expect("never poisoned").retain(|_, value| value != &id);
-        self.paths.lock().expect("never poisoned").insert(path_key(&copy.path), id);
+        self.paths.lock().retain(|_, value| value != &id);
+        self.paths.lock().insert(path_key(&copy.path), id);
     }
 }
 

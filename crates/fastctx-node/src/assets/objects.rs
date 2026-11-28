@@ -286,7 +286,7 @@ fn answer_of(library: &Library, hash: &[u8; 32], size: u64, nonce: &[u8; 32]) ->
 /// fill the place of those not yet asked.
 async fn wanted(assets: &Assets, hub: &HubId, limit: usize) -> Result<Vec<(String, ObjectRef)>, String> {
     let waiting: Vec<[u8; 32]> = {
-        let unreached = assets.unreached.lock().expect("unreached");
+        let unreached = assets.unreached.lock();
         unreached
             .iter()
             .filter(|((of, _), (at, failed))| of == hub && at.elapsed() < ASK_AGAIN * 2u32.pow((*failed).min(6)))
@@ -303,12 +303,12 @@ async fn wanted(assets: &Assets, hub: &HubId, limit: usize) -> Result<Vec<(Strin
 
 /// The hub gave `object`.
 fn reached(assets: &Assets, hub: &HubId, object: &ObjectRef) {
-    assets.unreached.lock().expect("unreached").remove(&(hub.clone(), object.hash));
+    assets.unreached.lock().remove(&(hub.clone(), object.hash));
 }
 
 /// The hub did not give `object`: it waits before it is asked for again.
 fn unreached(assets: &Assets, hub: &HubId, object: &ObjectRef) {
-    let mut unreached = assets.unreached.lock().expect("unreached");
+    let mut unreached = assets.unreached.lock();
     // One a machine keeps (`direct`) waits no longer each time: the hub's
     // not having it says nothing of its machine giving it the next time.
     let times = match assets.direct.is_kept_elsewhere(hub, &object.hash) {
@@ -373,7 +373,7 @@ async fn fetch_alone(
 /// object. Where this machine stands is told the hub again once some came.
 pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
     let Some(assets) = node.assets.as_ref() else { return };
-    if !assets.fetching.lock().expect("fetching").insert(hub.clone()) {
+    if !assets.fetching.lock().insert(hub.clone()) {
         return;
     }
     let (weak, hub) = (Arc::downgrade(node), hub.clone());
@@ -394,7 +394,7 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
         }
         let Some(node) = weak.upgrade() else { return };
         if let Some(assets) = node.assets.as_ref() {
-            assets.fetching.lock().expect("fetching").remove(&hub);
+            assets.fetching.lock().remove(&hub);
         }
         if came {
             super::wake(&node, &hub);

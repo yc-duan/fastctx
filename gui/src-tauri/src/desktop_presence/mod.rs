@@ -7,9 +7,10 @@ mod instance;
 mod notifications;
 mod takeover;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -66,7 +67,7 @@ struct Presence {
 impl Presence {
     fn push(&self, app: &tauri::AppHandle, event: Event) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.pending.lock().expect("desktop deliveries").push_back(Delivery { id, event });
+        self.pending.lock().push_back(Delivery { id, event });
         // The event is only a wakeup. Deliveries stay until the page explicitly
         // acknowledges them, including across page loads and listener setup.
         if let Err(error) = app.emit_to("main", "desktop-presence-pending", ()) {
@@ -101,12 +102,12 @@ async fn dismiss(app: tauri::AppHandle, notification_id: String) -> Result<(), S
 
 #[tauri::command]
 fn pending(state: tauri::State<'_, Presence>) -> Vec<Delivery> {
-    state.pending.lock().expect("desktop deliveries").iter().cloned().collect()
+    state.pending.lock().iter().cloned().collect()
 }
 
 #[tauri::command]
 fn acknowledge(state: tauri::State<'_, Presence>, id: u64) -> Result<(), String> {
-    let mut pending = state.pending.lock().expect("desktop deliveries");
+    let mut pending = state.pending.lock();
     if pending.front().is_some_and(|item| item.id == id) {
         pending.pop_front();
         Ok(())

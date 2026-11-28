@@ -74,7 +74,7 @@ pub(super) fn ask(node: &Arc<Node>, manifest: Manifest, asker: Asker, app: &str)
     }
     let installing = if !open() && cfg!(windows) {
         if INSTALLING_NOW.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            if node.updates.held.lock().expect("never poisoned").take.as_deref() == Some(&manifest.version) {
+            if node.updates.held.lock().take.as_deref() == Some(&manifest.version) {
                 return Ok(());
             }
             return Err("the application is already being installed".to_string());
@@ -84,7 +84,7 @@ pub(super) fn ask(node: &Arc<Node>, manifest: Manifest, asker: Asker, app: &str)
         None
     };
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         let origin =
             origin.or_else(|| (held.take.as_deref() == Some(&manifest.version)).then(|| held.origin.clone()).flatten());
         let asked = AskedFile { by: asker.by, from: env!("CARGO_PKG_VERSION").to_string(), hub: asker.hub };
@@ -125,7 +125,7 @@ pub(super) fn took(node: &Node, version: &str) {
     if fastctx_types::update::release(env!("CARGO_PKG_VERSION")) >= fastctx_types::update::release(version) {
         super::retry::complete(node, version);
     }
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     let taken = held
         .take
         .as_deref()
@@ -143,10 +143,10 @@ pub(super) fn took(node: &Node, version: &str) {
 /// it for this user without a word, and stages the World program the new
 /// application carries.
 async fn install(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<(), Problem> {
-    let program = node.updates.held.lock().expect("never poisoned").program.clone();
+    let program = node.updates.held.lock().program.clone();
     let program = program.ok_or("the application here never said where it keeps the World program it carries")?;
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         if held.fetching.is_some() {
             return Err("a package is on its way here already".into());
         }
@@ -161,10 +161,10 @@ async fn install(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<
     }
     node.topics.changed(fastctx_types::topics::UPDATE);
     let brought = super::bring(node, manifest, target).await;
-    node.updates.held.lock().expect("never poisoned").fetching = None;
+    node.updates.held.lock().fetching = None;
     node.topics.changed(fastctx_types::topics::UPDATE);
     let installer = brought?;
-    let origin = node.updates.held.lock().expect("never poisoned").origin.clone();
+    let origin = node.updates.held.lock().origin.clone();
     if !signed_in(node, manifest, origin.as_ref()).await? {
         return Ok(());
     }
@@ -172,12 +172,12 @@ async fn install(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<
     if open() || super::schedule::withdrawn(node, &manifest.version, origin.as_ref()) {
         return Ok(());
     }
-    node.updates.held.lock().expect("never poisoned").activity =
+    node.updates.held.lock().activity =
         Some(fastctx_types::update::Stage::Installing { version: manifest.version.clone() });
     node.topics.changed(fastctx_types::topics::UPDATE);
     super::report(node);
     let installed = run_installer(&installer, &node.root, manifest, target).await;
-    node.updates.held.lock().expect("never poisoned").activity = None;
+    node.updates.held.lock().activity = None;
     node.topics.changed(fastctx_types::topics::UPDATE);
     installed?;
     let inspecting = program.clone();
@@ -199,7 +199,7 @@ async fn install(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         let mut app = held.app.clone().ok_or("the application's identity disappeared")?;
         app.version = manifest.version.clone();
         let file = super::AppFile {
@@ -252,7 +252,7 @@ async fn signed_in(
                 .map_err(|e| Problem::new(FailureReason::Installer { code: None }, format!("{e:#}")))?;
             if signed_in || open() || super::schedule::withdrawn(node, &manifest.version, origin) {
                 if waiting {
-                    node.updates.held.lock().expect("never poisoned").activity = None;
+                    node.updates.held.lock().activity = None;
                     node.topics.changed(fastctx_types::topics::UPDATE);
                     super::report(node);
                 }
@@ -260,7 +260,7 @@ async fn signed_in(
             }
             if !waiting {
                 waiting = true;
-                node.updates.held.lock().expect("never poisoned").activity =
+                node.updates.held.lock().activity =
                     Some(fastctx_types::update::Stage::WaitingSignIn { version: manifest.version.clone() });
                 node.topics.changed(fastctx_types::topics::UPDATE);
                 super::retry::give_back(node, &manifest.version);

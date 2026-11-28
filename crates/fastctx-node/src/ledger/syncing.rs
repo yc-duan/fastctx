@@ -1,7 +1,8 @@
 //! One background synchronizer per hub; invalidations coalesce while it works.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::{HubId, TownId};
 use tokio::sync::Notify;
@@ -16,13 +17,13 @@ pub(crate) struct Updates(Mutex<HashMap<HubId, Pending>>, Mutex<HashMap<HubId, u
 /// How many changes of its projects' ledgers `hub` told this computer:
 /// while it stands, nothing of them changed that was not told before.
 pub(crate) fn told(node: &Node, hub: &HubId) -> u64 {
-    node.ledger_updates.1.lock().expect("never poisoned").get(hub).copied().unwrap_or(0)
+    node.ledger_updates.1.lock().get(hub).copied().unwrap_or(0)
 }
 
 /// Whether nothing told of `hub`'s ledgers waits to be taken, nor is being
 /// taken now.
 pub(crate) fn idle(node: &Node, hub: &HubId) -> bool {
-    !node.ledger_updates.0.lock().expect("never poisoned").contains_key(hub)
+    !node.ledger_updates.0.lock().contains_key(hub)
 }
 
 #[derive(Default)]
@@ -33,9 +34,9 @@ struct Pending {
 }
 
 pub(crate) fn changed(node: &Arc<Node>, hub: &HubId, town: Option<TownId>) {
-    *node.ledger_updates.1.lock().expect("never poisoned").entry(hub.clone()).or_default() += 1;
+    *node.ledger_updates.1.lock().entry(hub.clone()).or_default() += 1;
     let wake = {
-        let mut updates = node.ledger_updates.0.lock().expect("never poisoned");
+        let mut updates = node.ledger_updates.0.lock();
         let running = updates.contains_key(hub);
         let pending = updates.entry(hub.clone()).or_default();
         if let Some(town) = town {
@@ -59,7 +60,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<Notify>) {
     let mut previous = None;
     loop {
         let (all, towns) = {
-            let mut updates = node.ledger_updates.0.lock().expect("never poisoned");
+            let mut updates = node.ledger_updates.0.lock();
             let pending = updates.get_mut(&hub).expect("one worker owns this entry");
             if !pending.all && pending.towns.is_empty() {
                 updates.remove(&hub);
@@ -94,7 +95,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<Notify>) {
             previous = Some(error);
         }
         {
-            let mut updates = node.ledger_updates.0.lock().expect("never poisoned");
+            let mut updates = node.ledger_updates.0.lock();
             let pending = updates.get_mut(&hub).expect("one worker owns this entry");
             pending.all |= all;
             pending.towns.extend(towns);
@@ -108,7 +109,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<Notify>) {
         // Leaving the network ends this worker; reconnects of a retained link
         // wake it and request a full pass through the same pending entry.
         if node.link_of(&hub).is_none() {
-            node.ledger_updates.0.lock().expect("never poisoned").remove(&hub);
+            node.ledger_updates.0.lock().remove(&hub);
             return;
         }
     }

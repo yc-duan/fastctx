@@ -89,7 +89,7 @@ pub(crate) fn left(node: &Arc<Node>, id: &ResidentId) {
 }
 
 fn observe(node: &Arc<Node>, id: &ResidentId) {
-    if !node.sentinels.native_watches.lock().expect("never poisoned").insert(id.clone()) {
+    if !node.sentinels.native_watches.lock().insert(id.clone()) {
         return;
     }
     let (node, id) = (node.clone(), id.clone());
@@ -138,7 +138,7 @@ fn observe(node: &Arc<Node>, id: &ResidentId) {
             }
             tokio::time::sleep(again.next()).await;
         }
-        node.sentinels.native_watches.lock().expect("never poisoned").remove(&id);
+        node.sentinels.native_watches.lock().remove(&id);
         left(&node, &id);
     });
 }

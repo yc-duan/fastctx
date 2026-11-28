@@ -168,7 +168,7 @@ impl CodexHost {
     /// Sends a validated response once on the same connection that heard
     /// the request. Another client can win; JSON-RPC responses have no ack.
     pub fn answer(&self, thread: &str, key: &Value, answer: &Value) -> Result<(), String> {
-        let _generation = self.generation.lock().expect("never poisoned");
+        let _generation = self.generation.lock();
         let mut state = self.lock();
         let server = state
             .server

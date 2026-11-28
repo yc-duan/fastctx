@@ -1,8 +1,9 @@
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use ignore::WalkBuilder;
 use nucleo_matcher::Utf32String;
@@ -78,14 +79,14 @@ impl Index {
                     }
                     if metadata.is_dir() {
                         watch(entry.path())?;
-                        rules::directory(entry.path(), &mut rules_out.lock().expect("rules poisoned"))?;
+                        rules::directory(entry.path(), &mut rules_out.lock())?;
                     }
                     Ok(true)
                 };
                 match validate() {
                     Ok(include) => include,
                     Err(error) => {
-                        *error_out.lock().expect("filter error poisoned") = Some(error);
+                        *error_out.lock() = Some(error);
                         false
                     }
                 }
@@ -125,10 +126,10 @@ impl Index {
                     });
                 }
             }
-            if let Some(error) = filter_error.lock().expect("filter error poisoned").take() {
+            if let Some(error) = filter_error.lock().take() {
                 return Err(error);
             }
-            index.rules.extend(std::mem::take(&mut *captured.lock().expect("rules poisoned")));
+            index.rules.extend(std::mem::take(&mut *captured.lock()));
         }
         Ok(index)
     }

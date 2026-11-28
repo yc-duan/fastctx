@@ -1,9 +1,10 @@
 //! Host isolation is a property of a conversation's birth, not a live
 //! directory view: a hub may not have sent that view when a node restarts.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use fastctx_types::{ResidentId, access::Acting, ipc::Failure};
@@ -28,7 +29,7 @@ fn path(node: &Node, resident: &ResidentId) -> PathBuf {
 
 pub(crate) fn kept(node: &Node, resident: &ResidentId) -> Result<Option<bool>, Failure> {
     let path = path(node, resident);
-    if let Some((kept, at)) = KEPT.lock().expect("never poisoned").get(&path).copied()
+    if let Some((kept, at)) = KEPT.lock().get(&path).copied()
         && (kept.is_some() || at.elapsed() < ABSENT_FOR)
     {
         return Ok(kept);
@@ -47,7 +48,7 @@ pub(crate) fn kept(node: &Node, resident: &ResidentId) -> Result<Option<bool>, F
 /// Keeps what was read or recorded of a conversation's host mode. A guard
 /// against conversations come and gone: past it, all are read again.
 fn remember(path: PathBuf, kept: Option<bool>) {
-    let mut remembered = KEPT.lock().expect("never poisoned");
+    let mut remembered = KEPT.lock();
     if remembered.len() >= 1 << 16 {
         remembered.clear();
     }

@@ -1,6 +1,7 @@
 //! Bounded background migration jobs, promoted by demand. Waiting callers may
 //! leave; owned jobs continue and durable batch checkpoints survive a restart.
 mod ready;
+use fastctx_platform::sync::{Condvar, Mutex};
 use fastctx_platform::{readings, roles};
 use fastctx_storage::{Priority, WeakDatabase};
 use std::{
@@ -9,7 +10,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, LazyLock, Mutex, Weak,
+        Arc, LazyLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -96,7 +97,7 @@ impl Service {
             closed: AtomicBool::new(false),
             log: std::sync::OnceLock::new(),
         });
-        let mut engines = ENGINES.lock().expect("migration registry");
+        let mut engines = ENGINES.lock();
         engines.retain(|_, engine| engine.strong_count() > 0);
         engines.insert(world.to_path_buf(), Arc::downgrade(&engine));
         Self { engine }
@@ -206,7 +207,7 @@ pub(crate) fn checkpoint() -> io::Result<()> {
 /// Whether discovery may ask for more families now: the queue has room
 /// for those no one waits for.
 pub(crate) fn admits(world: &Path) -> bool {
-    engine(world).is_some_and(|engine| engine.queue.lock().expect("migration queue").jobs.len() < BACKGROUND)
+    engine(world).is_some_and(|engine| engine.queue.lock().jobs.len() < BACKGROUND)
 }
 
 /// How few families wait in the queue before discovery asks for more.
@@ -214,19 +215,19 @@ pub(crate) const DRAINED: usize = BACKGROUND / 2;
 
 /// How many families wait in the queue now.
 pub(crate) fn queued(world: &Path) -> usize {
-    engine(world).map_or(0, |engine| engine.queue.lock().expect("migration queue").jobs.len())
+    engine(world).map_or(0, |engine| engine.queue.lock().jobs.len())
 }
 
 /// Whether a family of `conversation` is still queued or moving.
 pub(crate) fn moving(world: &Path, conversation: &str) -> bool {
     engine(world).is_some_and(|engine| {
-        let queue = engine.queue.lock().expect("migration queue");
+        let queue = engine.queue.lock();
         queue.pending.iter().any(|(key, cell)| key.0 == conversation && cell.strong_count() > 0)
     })
 }
 
 fn engine(world: &Path) -> Option<Arc<Engine>> {
-    ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade)
+    ENGINES.lock().get(world).and_then(Weak::upgrade)
 }
 
 /// The generation a conversation this release creates is kept as born at
@@ -239,24 +240,24 @@ pub(crate) const BORN: i64 = 1;
 /// (`record_migration::born`) until a gather or an import changes what it
 /// holds.
 pub(crate) fn born(world: &Path, conversation: &str) {
-    if let Some(engine) = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade) {
-        engine.queue.lock().expect("migration queue").born.insert(conversation.to_string());
+    if let Some(engine) = ENGINES.lock().get(world).and_then(Weak::upgrade) {
+        engine.queue.lock().born.insert(conversation.to_string());
     }
 }
 
 /// Whether `family` of `conversation` is known to have moved, without a
 /// read of its marker.
 pub(crate) fn known(world: &Path, conversation: &str, family: &str) -> bool {
-    let Some(engine) = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade) else {
+    let Some(engine) = ENGINES.lock().get(world).and_then(Weak::upgrade) else {
         return false;
     };
-    let queue = engine.queue.lock().expect("migration queue");
+    let queue = engine.queue.lock();
     queue.ready.has(conversation, family) || queue.born.contains(conversation)
 }
 
 /// A blocking reader has already checked the durable completion marker.
 pub(crate) fn ready(world: &Path, conversation: &str, family: &str) {
-    if let Some(engine) = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade) {
+    if let Some(engine) = ENGINES.lock().get(world).and_then(Weak::upgrade) {
         engine.remember((conversation.to_string(), family.to_string()));
     }
 }
@@ -264,8 +265,8 @@ pub(crate) fn ready(world: &Path, conversation: &str, family: &str) {
 /// Lets go of a conversation's families under `prefix`, retired with what
 /// they held.
 pub(crate) fn forget(world: &Path, conversation: &str, prefix: &str) {
-    if let Some(engine) = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade) {
-        engine.queue.lock().expect("migration queue").ready.forget(conversation, prefix);
+    if let Some(engine) = ENGINES.lock().get(world).and_then(Weak::upgrade) {
+        engine.queue.lock().ready.forget(conversation, prefix);
     }
 }
 
@@ -283,8 +284,8 @@ pub(crate) fn hydrate(
         None => database.read_background_now(|db| ready::born(db, excluded)).map_err(io::Error::other)?,
         Some(_) => Vec::new(),
     };
-    if let Some(engine) = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade) {
-        let mut queue = engine.queue.lock().expect("migration queue");
+    if let Some(engine) = ENGINES.lock().get(world).and_then(Weak::upgrade) {
+        let mut queue = engine.queue.lock();
         queue.ready.extend(ready);
         queue.born.extend(born);
     }
@@ -293,11 +294,11 @@ pub(crate) fn hydrate(
 
 /// Discards admission facts before a gather, transfer or deletion changes scope.
 pub(crate) fn invalidate(world: &Path, conversation: &str) {
-    let engine = ENGINES.lock().expect("migration registry").get(world).and_then(Weak::upgrade);
+    let engine = ENGINES.lock().get(world).and_then(Weak::upgrade);
     let Some(engine) = engine else {
         return;
     };
-    let mut queue = engine.queue.lock().expect("migration queue");
+    let mut queue = engine.queue.lock();
     queue.ready.delete(conversation);
     queue.born.remove(conversation);
     queue.failed.retain(|key, _| key.0 != conversation);
@@ -316,8 +317,7 @@ pub(crate) fn invalidate(world: &Path, conversation: &str) {
         if job.key.0 != conversation {
             return true;
         }
-        *job.cell.result.lock().expect("migration result") =
-            Some(Err((io::ErrorKind::Interrupted, "migration generation changed".into())));
+        *job.cell.result.lock() = Some(Err((io::ErrorKind::Interrupted, "migration generation changed".into())));
         job.cell.changed.notify_all();
         DEPTH.add(-1);
         false
@@ -337,12 +337,11 @@ pub(crate) fn ask(
 ) -> io::Result<bool> {
     let engine = ENGINES
         .lock()
-        .expect("migration registry")
         .get(world)
         .and_then(Weak::upgrade)
         .ok_or_else(|| busy("the node has not opened migration yet"))?;
     let key = (conversation.to_string(), family.to_string());
-    let mut queue = engine.queue.lock().expect("migration queue");
+    let mut queue = engine.queue.lock();
     if queue.ready.contains(&key) || queue.born.contains(&key.0) {
         return Ok(true);
     }
@@ -390,7 +389,6 @@ pub(crate) fn request(
     let began = Instant::now();
     let engine = ENGINES
         .lock()
-        .expect("migration registry")
         .get(world)
         .and_then(Weak::upgrade)
         .ok_or_else(|| busy("the node has not opened migration yet"))?;
@@ -402,7 +400,7 @@ pub(crate) fn request(
     // without waiting for the same bounded pool to supply another worker.
     let nested = CURRENT.with_borrow(|current| current.is_some());
     let cell = {
-        let mut queue = engine.queue.lock().expect("migration queue");
+        let mut queue = engine.queue.lock();
         if queue.ready.contains(&key) || queue.born.contains(&key.0) {
             return Ok(());
         }
@@ -471,7 +469,7 @@ pub(crate) fn request(
         return Err(busy("its records are waiting to move"));
     }
     roles::in_place("waiting for records to move", || {
-        let mut result = cell.result.lock().expect("migration result");
+        let mut result = cell.result.lock();
         loop {
             if let Some(result) = &*result {
                 return result.clone().map_err(|(kind, message)| io::Error::new(kind, message));
@@ -479,14 +477,14 @@ pub(crate) fn request(
             let Some(remaining) = WAIT.checked_sub(began.elapsed()) else {
                 return Err(busy("the ten-second wait expired"));
             };
-            result = cell.changed.wait_timeout(result, remaining).expect("migration result").0;
+            result = cell.changed.wait_timeout(result, remaining).0;
         }
     })
 }
 
 impl Engine {
     fn remember(&self, key: Key) {
-        self.queue.lock().expect("migration queue").ready.insert(key);
+        self.queue.lock().ready.insert(key);
     }
     fn failed(&self, queue: &mut Queue, key: &Key, reason: String) {
         let failed = queue.failed.entry(key.clone()).or_insert(Failed {
@@ -512,13 +510,13 @@ impl Engine {
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
         let jobs = {
-            let mut queue = self.queue.lock().expect("migration queue");
+            let mut queue = self.queue.lock();
             let jobs = std::mem::take(&mut queue.jobs);
             DEPTH.add(-(jobs.len() as i64));
             jobs
         };
         for job in jobs {
-            *job.cell.result.lock().expect("migration result") =
+            *job.cell.result.lock() =
                 Some(Err((io::ErrorKind::Interrupted, "migration stopped before this family".into())));
             job.cell.changed.notify_all();
         }
@@ -529,12 +527,12 @@ impl Engine {
         let mut urgent = 0;
         loop {
             let job = {
-                let mut queue = self.queue.lock().expect("migration queue");
+                let mut queue = self.queue.lock();
                 while (queue.jobs.is_empty()
                     || (!background && !queue.jobs.iter().any(|job| job.cell.urgent.load(Ordering::Acquire))))
                     && !self.closed.load(Ordering::Acquire)
                 {
-                    queue = self.changed.wait(queue).expect("migration queue");
+                    queue = self.changed.wait(queue);
                 }
                 if self.closed.load(Ordering::Acquire) || self.database.upgrade().is_none() {
                     return;
@@ -567,7 +565,7 @@ impl Engine {
         ACTIVE.add(-1);
         ELAPSED.record(started.elapsed());
         {
-            let mut queue = self.queue.lock().expect("migration queue");
+            let mut queue = self.queue.lock();
             if result.is_ok() {
                 if job.cell.cancelled.load(Ordering::Acquire) {
                     result = Err(io::Error::new(io::ErrorKind::Interrupted, "migration generation changed"));
@@ -590,8 +588,7 @@ impl Engine {
         // finds it too.
         self.progress.notify_waiters();
         self.progress.notify_one();
-        *job.cell.result.lock().expect("migration result") =
-            Some(result.as_ref().map(|_| ()).map_err(|error| (error.kind(), error.to_string())));
+        *job.cell.result.lock() = Some(result.as_ref().map(|_| ()).map_err(|error| (error.kind(), error.to_string())));
         job.cell.changed.notify_all();
         result
     }

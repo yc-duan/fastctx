@@ -19,8 +19,9 @@ mod withdrawal;
 
 pub(crate) use application::Open;
 
+use fastctx_platform::sync::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_install::renewal::{read_json, write_json};
@@ -124,7 +125,7 @@ pub(crate) fn start(node: &Arc<Node>) {
         node.log.line(format_args!("deleting a package left coming: {why}"));
     }
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         held.settings = read_json(&dir.join("settings.json")).ok().flatten().unwrap_or_default();
         // Turned on is always its owner's doing: 1.0.1 beta 1 and 2 kept no
         // `chosen` and took nothing by themselves unless told to.
@@ -174,7 +175,7 @@ pub(crate) fn start(node: &Arc<Node>) {
         let mut moved = node.topics.watch();
         loop {
             let seen = node.topics.revision(fastctx_types::topics::UPDATE);
-            let due = fastctx_update::github::wait(&node.updates.held.lock().expect("never poisoned").looked);
+            let due = fastctx_update::github::wait(&node.updates.held.lock().looked);
             let now = tokio::time::Instant::now();
             if due.is_zero() && now >= settled {
                 look(&node);
@@ -190,7 +191,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                 UNDER_WAY
             } else {
                 let (github, retry) = {
-                    let held = node.updates.held.lock().expect("never poisoned");
+                    let held = node.updates.held.lock();
                     (fastctx_update::github::wait(&held.looked), held.attempt.delay.next)
                 };
                 let github = if now < settled { github.max(settled - now) } else { github };
@@ -225,7 +226,7 @@ const QUIET: Duration = Duration::from_secs(10 * 60);
 /// take, one a hub has due for this machine, or a look at GitHub.
 fn under_way(node: &Node) -> bool {
     {
-        let held = node.updates.held.lock().expect("never poisoned");
+        let held = node.updates.held.lock();
         if held.fetching.is_some() || held.take.is_some() || held.activity.is_some() || held.looked.checking {
             return true;
         }
@@ -240,7 +241,7 @@ fn under_way(node: &Node) -> bool {
 /// Looks on GitHub now, and keeps what it found.
 fn look(node: &Arc<Node>) {
     let previous = {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         if held.looked.checking {
             return;
         }
@@ -260,7 +261,7 @@ fn look(node: &Arc<Node>) {
             node.log.line(format_args!("looking for new versions on GitHub: {why}"));
         }
         {
-            let mut held = node.updates.held.lock().expect("never poisoned");
+            let mut held = node.updates.held.lock();
             let mut looked = looked;
             looked.github_at = looked.github_at.max(held.looked.github_at);
             held.looked = looked;
@@ -278,7 +279,7 @@ fn look(node: &Arc<Node>) {
 /// application was read (`start`): none before, when a computer with the
 /// application would be taken for one without.
 pub(crate) fn install_kind(node: &Node) -> Option<Kind> {
-    let held = node.updates.held.lock().expect("never poisoned");
+    let held = node.updates.held.lock();
     held.read.then(|| kind(node, &held))
 }
 
@@ -300,7 +301,7 @@ pub(crate) fn state(node: &Node) -> State {
     let links: Vec<_> = node.links().into_iter().filter(|link| link.membership_active()).collect();
     let networks: Vec<_> = links.iter().filter_map(|link| link.update_network()).collect();
     let policies_known = networks.len() == links.len();
-    let held = node.updates.held.lock().expect("never poisoned");
+    let held = node.updates.held.lock();
     let cache = cache(node);
     let context = fastctx_update::state::Context {
         kind: kind(node, &held),
@@ -363,7 +364,7 @@ fn renewing(node: &Node) -> Option<Renewing> {
 /// The version of the application that carries this machine's World
 /// program, when one does.
 pub(crate) fn application(node: &Node) -> Option<String> {
-    node.updates.held.lock().expect("never poisoned").app.as_ref().map(|app| app.version.clone())
+    node.updates.held.lock().app.as_ref().map(|app| app.version.clone())
 }
 
 /// The hubs this machine runs, as each hub's settings name it.
@@ -385,7 +386,7 @@ pub(crate) fn report(node: &Node) {
         return;
     }
     let state = state(node);
-    let held = node.updates.held.lock().expect("never poisoned");
+    let held = node.updates.held.lock();
     let cache = cache(node);
     let mut found: Vec<Manifest> =
         [held.looked.stable.clone(), held.looked.beta.clone()].into_iter().flatten().collect();
@@ -461,8 +462,7 @@ pub(crate) async fn call(node: &Arc<Node>, call: UpdateCall) -> Result<State, St
             // failed update is, and not tried again before its time, the
             // interface opened again or not.
             if let Stage::Failed { version, problem } = &stage {
-                let target =
-                    node.updates.held.lock().expect("never poisoned").app.as_ref().map(|app| app.target.clone());
+                let target = node.updates.held.lock().app.as_ref().map(|app| app.target.clone());
                 if let Some(target) = target {
                     let failure = Failed {
                         version: version.clone(),
@@ -477,12 +477,11 @@ pub(crate) async fn call(node: &Arc<Node>, call: UpdateCall) -> Result<State, St
                     retry::failed(node, failure);
                 }
             }
-            node.updates.held.lock().expect("never poisoned").activity =
-                (!matches!(stage, Stage::Idle | Stage::Failed { .. })).then_some(stage);
+            node.updates.held.lock().activity = (!matches!(stage, Stage::Idle | Stage::Failed { .. })).then_some(stage);
             report(node);
         }
         UpdateCall::Preferences { auto, relays } => {
-            let mut held = node.updates.held.lock().expect("never poisoned");
+            let mut held = node.updates.held.lock();
             let settings = held.settings.clone().with_preferences(auto, relays);
             keep(node, "settings.json", &settings).map_err(|e| e.to_string())?;
             held.settings = settings;
@@ -493,13 +492,13 @@ pub(crate) async fn call(node: &Arc<Node>, call: UpdateCall) -> Result<State, St
         UpdateCall::State => {}
         UpdateCall::Look => {
             look(node);
-            while node.updates.held.lock().expect("never poisoned").looked.checking {
+            while node.updates.held.lock().looked.checking {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
         UpdateCall::Set { settings } => {
             keep(node, "settings.json", &settings).map_err(|error| error.to_string())?;
-            node.updates.held.lock().expect("never poisoned").settings = settings;
+            node.updates.held.lock().settings = settings;
             report(node);
             auto(node);
         }
@@ -511,7 +510,7 @@ pub(crate) async fn call(node: &Arc<Node>, call: UpdateCall) -> Result<State, St
                 program: program.map(PathBuf::from),
                 executable: executable.map(PathBuf::from),
             };
-            let mut held = node.updates.held.lock().expect("never poisoned");
+            let mut held = node.updates.held.lock();
             if held.app.as_ref() != Some(&app)
                 || held.carried != file.carried
                 || held.program != file.program
@@ -546,7 +545,7 @@ pub(crate) async fn call(node: &Arc<Node>, call: UpdateCall) -> Result<State, St
                 Some(version) => Some(manifest_of(node, &version).await?),
                 None => None,
             };
-            node.updates.held.lock().expect("never poisoned").chosen = chosen;
+            node.updates.held.lock().chosen = chosen;
         }
     }
     Ok(state(node))
@@ -566,7 +565,7 @@ fn fetch(node: &Arc<Node>, version: String, target: String) -> Result<(), String
     withdrawal::check(node, &version)
         .map_err(|problem| reject_update(node, &version, &target, problem.reason, problem.why))?;
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         if held.fetching.as_ref().is_some_and(|fetching| fetching.version == version && fetching.target == target) {
             return Ok(());
         }
@@ -590,7 +589,7 @@ fn fetch(node: &Arc<Node>, version: String, target: String) -> Result<(), String
             Err(why) => Err(why.into()),
         };
         let outcome = withdrawal::check(&node, &version).and(outcome);
-        node.updates.held.lock().expect("never poisoned").fetching = None;
+        node.updates.held.lock().fetching = None;
         node.topics.changed(fastctx_types::topics::UPDATE);
         if let Err(why) = outcome {
             node.log.line(format_args!("bringing {target} of {version} here: {why}"));
@@ -611,7 +610,7 @@ async fn bring(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<Pa
     let sources: Vec<_> = links.iter().map(|link| link.as_ref()).collect();
     let progressing = node.clone();
     let mut progress = move |progress: fastctx_update::Progress| {
-        let mut held = progressing.updates.held.lock().expect("never poisoned");
+        let mut held = progressing.updates.held.lock();
         if let Some(fetching) = &mut held.fetching
             && fetching.version == manifest.version
             && fetching.target == target
@@ -626,7 +625,7 @@ async fn bring(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<Pa
     let logging = node.clone();
     let log: fastctx_update::pool::Log = Arc::new(move |message| logging.log.line(format_args!("{message}")));
     let (looked, carried) = {
-        let held = node.updates.held.lock().expect("never poisoned");
+        let held = node.updates.held.lock();
         let carried = held
             .carried
             .as_ref()
@@ -655,7 +654,7 @@ async fn bring(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<Pa
 /// Keeps the running, pending and freshly downloaded versions, plus active owners.
 fn prune(node: &Arc<Node>, ready: Option<&str>) {
     let mut keep = vec![env!("CARGO_PKG_VERSION").to_string()];
-    let held = node.updates.held.lock().expect("never poisoned");
+    let held = node.updates.held.lock();
     keep.extend(held.app.as_ref().map(|a| a.version.clone()));
     keep.extend(held.take.iter().cloned());
     keep.extend(held.fetching.as_ref().map(|f| f.version.clone()));
@@ -674,7 +673,7 @@ fn prune(node: &Arc<Node>, ready: Option<&str>) {
 }
 
 fn github_reached(node: &Node, at: jiff::Timestamp) {
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     held.looked.github_at = held.looked.github_at.max(Some(at));
     if let Err(error) = keep(node, "looked.json", &held.looked) {
         node.log.line(format_args!("keeping when GitHub was reached: {error}"));
@@ -687,7 +686,7 @@ fn github_reached(node: &Node, at: jiff::Timestamp) {
 /// hubs: the fastest is asked first to fetch for the network.
 fn github_speed(node: &Arc<Node>, speed: u64) {
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         held.github_speed = Some(speed);
     }
     if let Err(error) = keep(node, GITHUB_SPEED, &speed) {
@@ -775,7 +774,7 @@ async fn kernel(node: &Arc<Node>, version: Option<&str>, asker: Option<Asker>) -
         return Err(reject_update(node, &offer.version, &target, fastctx_types::update::FailureReason::NoPackage, why));
     }
     {
-        let mut held = node.updates.held.lock().expect("never poisoned");
+        let mut held = node.updates.held.lock();
         match &held.fetching {
             // Asked again while it comes, the update goes on as it is.
             Some(fetching) if fetching.version == offer.version && fetching.target == target => return Ok(()),
@@ -798,7 +797,7 @@ async fn kernel(node: &Arc<Node>, version: Option<&str>, asker: Option<Asker>) -
     }
     node.topics.changed(fastctx_types::topics::UPDATE);
     let taken = take(node, &offer, &target, asker).await;
-    node.updates.held.lock().expect("never poisoned").fetching = None;
+    node.updates.held.lock().fetching = None;
     node.topics.changed(fastctx_types::topics::UPDATE);
     if let Err(why) = &taken {
         retry::failed(
@@ -992,14 +991,14 @@ pub(crate) async fn machine(
 /// is the application's to take (`application`).
 pub(crate) async fn remote(node: &Arc<Node>, asker: Asker, update: Option<UpdateCall>) -> Result<State, String> {
     // Network callbacks can precede loading the remaining memberships (2026-11-09).
-    if !node.updates.held.lock().expect("never poisoned").started {
+    if !node.updates.held.lock().started {
         return Err("update policies have not finished loading; try again".into());
     }
     if let Some(UpdateCall::Repair { version, id }) = update {
         repair::accept(node, version, id, asker.by.to_string())?;
         return Ok(state(node));
     }
-    let app = node.updates.held.lock().expect("never poisoned").app.clone();
+    let app = node.updates.held.lock().app.clone();
     let version = match &update {
         None => Some(None),
         Some(UpdateCall::Kernel { version }) => Some(version.clone()),
@@ -1064,7 +1063,7 @@ pub(crate) async fn remote(node: &Arc<Node>, asker: Asker, update: Option<Update
 /// passes the hubs' major version (`hub_major`); one the network keeps for
 /// it was asked for by someone, as one the owner picks is.
 fn auto(node: &Arc<Node>) {
-    if !fastctx_platform::follows_releases() || !node.updates.held.lock().expect("never poisoned").started {
+    if !fastctx_platform::follows_releases() || !node.updates.held.lock().started {
         return;
     }
     repair::scheduled(node);
@@ -1102,7 +1101,7 @@ fn auto(node: &Arc<Node>) {
     // one begun and failed is finished: that one is tried again on its
     // schedule however it was begun (`world-upgrade.md`, 没成的，自己再试).
     let unfinished = || {
-        let held = node.updates.held.lock().expect("never poisoned");
+        let held = node.updates.held.lock();
         let failed = held.attempt.failed.as_ref()?;
         let refused = matches!(
             failed.reason,
@@ -1151,7 +1150,7 @@ fn auto(node: &Arc<Node>) {
         if let Err(why) = result {
             node.log.line(format_args!("updating this machine to {version}: {why}"));
             let recorded = {
-                let held = node.updates.held.lock().expect("never poisoned");
+                let held = node.updates.held.lock();
                 held.attempt.version.as_deref() == Some(&version) && held.attempt.delay.attempts > attempt
             };
             if !recorded {

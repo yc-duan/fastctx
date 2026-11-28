@@ -48,7 +48,7 @@ fn assistance_now(node: &Node, goal: &Goal) -> Result<Option<policy::QuotaHold>,
 }
 
 pub(super) async fn current(node: &Arc<Node>, id: &ResidentId) -> Result<Option<View>, Failure> {
-    let cached = node.goals.views.lock().expect("goal views").get(id).cloned();
+    let cached = node.goals.views.lock().get(id).cloned();
     let Some(cached) = cached else { return Ok(None) };
     if !crate::account_features::read(node, &cached.account).await?.goals {
         return Ok(None);
@@ -65,7 +65,7 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
     if node.residents.is_deleting(id) || node.residents.removed(id).is_some() {
         return Ok(());
     }
-    let Some(view) = node.goals.views.lock().expect("goal views").get(id).cloned() else {
+    let Some(view) = node.goals.views.lock().get(id).cloned() else {
         return Ok(());
     };
     if !crate::account_features::read(node, &view.account).await?.goals {

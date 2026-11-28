@@ -21,7 +21,7 @@ pub(crate) fn run(root: &Path) -> std::result::Result<(), Box<dyn std::error::Er
         database.write_now(128, move |db| finish(db, "payload-drill", &staged))?;
     }
     let pending = Arc::new(Pin("held-stage".into()));
-    LIVE.lock().expect("pins").insert(pending.0.clone(), Arc::downgrade(&pending));
+    LIVE.lock().insert(pending.0.clone(), Arc::downgrade(&pending));
     database.write_now(512,|db| {
         db.execute("INSERT INTO record_payload_leases(conversation,identity,hash) VALUES('payload-drill','held-stage','unfinished')",[])?;
         db.execute("INSERT INTO record_payload_manifests(conversation,hash,bytes,body) VALUES('payload-drill','unfinished',32768,?1)",[br#"["not-written-yet"]"#.as_slice()])?;

@@ -47,7 +47,6 @@ pub(crate) fn changed(node: &Arc<Node>, account: HubAccount) {
             .goals
             .views
             .lock()
-            .expect("goal views")
             .iter()
             .filter(|(_, view)| view.account == account)
             .map(|(id, view)| (id.clone(), view.clone()))

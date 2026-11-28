@@ -1,12 +1,13 @@
 //! Process-level lifecycle contract, using a private World and a local node
 //! protocol peer. The gates establish ordering without runtime deadlines.
 
+use fastctx_platform::sync::Mutex;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -288,7 +289,7 @@ async fn node(mut listener: Listener, world: WorldDir, machine: MachineName, not
         };
         let Call::JobChanged { job, owner, town: _ } = call else { panic!("unexpected supervisor call") };
         let record = record::read(&world.job_owner(&machine, &owner).job_record(&job)).unwrap();
-        notified.lock().unwrap().push(record);
+        notified.lock().push(record);
         // The supervisor only needs the call to complete; a refused reply
         // still proves delivery through the actual node protocol.
         let reply = NodeFrame::Reply { id, reply: Err(fastctx_types::ipc::Failure::new("test observer")) };
@@ -352,7 +353,7 @@ async fn wait_supervisor(job: &run::Launched) -> Result {
 }
 
 fn assert_notified(notified: &Mutex<Vec<JobRecord>>, ended: &JobRecord) {
-    assert!(notified.lock().unwrap().iter().any(|r| r == ended), "final JobChanged was not delivered");
+    assert!(notified.lock().iter().any(|r| r == ended), "final JobChanged was not delivered");
 }
 
 fn stderr_bytes() -> Vec<u8> {

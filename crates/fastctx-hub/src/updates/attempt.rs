@@ -21,7 +21,7 @@ pub(super) struct Attempt {
     state: tokio::sync::watch::Sender<Try>,
     /// The bytes it brought so far, which say whether it moves.
     pub(super) brought: std::sync::atomic::AtomicU64,
-    pub(super) downloaded: std::sync::Mutex<fastctx_types::update::PackageProgress>,
+    pub(super) downloaded: fastctx_platform::sync::Mutex<fastctx_types::update::PackageProgress>,
     pub(super) race: Arc<Race>,
 }
 
@@ -50,7 +50,7 @@ impl Attempt {
             id,
             state: tokio::sync::watch::channel(Try::Asked).0,
             brought: std::sync::atomic::AtomicU64::new(0),
-            downloaded: std::sync::Mutex::new(Default::default()),
+            downloaded: fastctx_platform::sync::Mutex::new(Default::default()),
             race,
         }
     }
@@ -78,7 +78,7 @@ impl Attempt {
     }
 
     pub(super) fn progress(&self, size: Option<u64>) -> fastctx_types::update::PackageProgress {
-        let downloaded = *self.downloaded.lock().expect("never poisoned");
+        let downloaded = *self.downloaded.lock();
         fastctx_types::update::PackageProgress {
             received: downloaded.received.saturating_add(self.brought.load(std::sync::atomic::Ordering::Relaxed)),
             total: size.or(downloaded.total).map(|size| {

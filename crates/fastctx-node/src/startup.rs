@@ -2,9 +2,10 @@
 //! and unrelated conversations never wait for another host's replay or lookup.
 
 use crate::{Node, residents::Residents};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 pub(crate) struct Recovery {
@@ -42,13 +43,13 @@ impl Recovery {
     }
 
     pub(crate) fn is_ready(&self, id: &ResidentId) -> bool {
-        !self.pending.lock().expect("startup recovery").contains_key(id)
+        !self.pending.lock().contains_key(id)
     }
 
     /// Let a conversation someone is opening or speaking to use the
     /// recovery slot reserved for interactive requests.
     pub(crate) fn request_input(&self, id: &ResidentId) {
-        if let Some(requested) = self.pending.lock().expect("startup recovery").get(id) {
+        if let Some(requested) = self.pending.lock().get(id) {
             requested.notify_one();
         }
     }
@@ -71,7 +72,7 @@ impl Recovery {
     }
 
     fn finished(&self, id: &ResidentId) {
-        self.pending.lock().expect("startup recovery").remove(id);
+        self.pending.lock().remove(id);
         self.changed.notify_waiters();
     }
 }
@@ -113,7 +114,7 @@ pub(crate) async fn recover(node: &Arc<Node>) {
     let mut workers = tokio::task::JoinSet::new();
     let slots = Arc::new(Semaphore::new(AT_ONCE));
     let requested_slot = Arc::new(Semaphore::new(1));
-    let initial = node.startup.initial.lock().expect("startup recovery").take().unwrap_or_default();
+    let initial = node.startup.initial.lock().take().unwrap_or_default();
     for Conversation { record: mut resident, turns, requested } in initial {
         let node = node.clone();
         let slots = slots.clone();

@@ -9,8 +9,9 @@
 //! its own: a task would wait for the very worker threads whose blocking it
 //! is there to see.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_platform::doing;
@@ -37,7 +38,7 @@ pub(crate) struct Stuck {
 impl Stuck {
     /// What is stuck now: what its task does and waits for, and how long.
     pub(crate) fn now(&self) -> Vec<doing::Stuck> {
-        self.now.lock().expect("never poisoned").clone()
+        self.now.lock().clone()
     }
 }
 
@@ -104,7 +105,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                 }
             }
             fastctx_platform::health::set_stuck(snapshot.stuck.len());
-            *node.stuck.now.lock().expect("never poisoned") = snapshot.stuck;
+            *node.stuck.now.lock() = snapshot.stuck;
             let Some(first) = snapshot.cycles.first() else {
                 circle = None;
                 continue;

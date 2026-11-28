@@ -12,10 +12,11 @@
 //! record names with no picture before it (Claude Code could not shrink it,
 //! or left it out of the answer) is the only copy, and stays.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use fastctx_hosts::claude::exchange;
@@ -200,7 +201,7 @@ fn held_inline(transcript: &Path) -> std::io::Result<HashSet<String>> {
     let metadata = fastctx_platform::disk::metadata(transcript)?;
     let (length, written) = (metadata.len(), metadata.modified()?);
     {
-        let read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let read = READ.lock();
         if let Some(found) = read.as_ref().and_then(|read| read.get(transcript))
             && found.length == length
             && found.written == written
@@ -220,7 +221,7 @@ fn held_inline(transcript: &Path) -> std::io::Result<HashSet<String>> {
             pictures_in(&value, &mut held);
         }
     }
-    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut read = READ.lock();
     let read = read.get_or_insert_with(HashMap::new);
     if read.len() >= READ_KEPT {
         read.clear();

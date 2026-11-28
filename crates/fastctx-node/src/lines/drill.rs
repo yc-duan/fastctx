@@ -9,10 +9,11 @@
 //! thread held behind it would come to it only once the drill let the reader
 //! go itself. Every wait said to be waiting was seen to have looked first.
 
+use fastctx_platform::sync::Mutex;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fastctx_types::ipc::Failure;
@@ -66,7 +67,7 @@ async fn drill(directory: &Path) -> Result<(), String> {
         let (source, holding) = (source.clone(), holding.clone());
         std::thread::spawn(move || {
             let read = (|| {
-                let mut state = source.state.lock().expect("line source");
+                let mut state = source.state.lock();
                 let index = state.index.as_mut().ok_or("the source is closed")?;
                 let _ = held.send(());
                 let cancel = AtomicBool::new(false);
@@ -209,7 +210,7 @@ async fn closed_while_looking(directory: &Path) -> Result<(), String> {
     let holder = {
         let (source, holding) = (source.clone(), holding.clone());
         std::thread::spawn(move || {
-            let state = source.state.lock().expect("line source");
+            let state = source.state.lock();
             let _ = held.send(());
             let _ = released.recv_timeout(HOLD);
             holding.store(false, Ordering::SeqCst);
@@ -303,13 +304,13 @@ fn shown_alone(source: &Source) -> Result<(), String> {
     let mut shown = source.shown.subscribe();
     let _ = shown.borrow_and_update();
     {
-        let mut state = source.state.lock().expect("line source");
+        let mut state = source.state.lock();
         state.stale = true;
         show(source, &state, false);
     }
     let woken = shown.has_changed().map_err(err)?;
     let stale = shown.borrow().stale;
-    let mut state = source.state.lock().expect("line source");
+    let mut state = source.state.lock();
     state.stale = false;
     show(source, &state, false);
     match (woken, stale) {

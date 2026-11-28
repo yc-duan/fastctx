@@ -444,7 +444,7 @@ pub(crate) async fn history_quietly(node: &Arc<Node>, resident: &ResidentId) -> 
 pub(crate) struct HistoryKept {
     pub(crate) hosted: crate::claude::history::HostedKept,
     /// The World's record, kept on disk, its names and keys beside it.
-    pub(crate) world: Arc<std::sync::Mutex<crate::timeline::world::World>>,
+    pub(crate) world: Arc<fastctx_platform::sync::Mutex<crate::timeline::world::World>>,
     pub(crate) early: Option<crate::timeline::Early>,
 }
 
@@ -495,7 +495,7 @@ async fn read_kept_here(
             .await
             .map_err(|error| Failure::new(error.to_string()))?
             .map_err(Failure::new)?;
-    let world = Arc::new(std::sync::Mutex::new(world));
+    let world = Arc::new(fastctx_platform::sync::Mutex::new(world));
     let (hosted, early) = crate::claude::history::hosted_kept(node, resident, world.clone(), directory, spill, early)
         .await
         .map_err(Failure::new)?;

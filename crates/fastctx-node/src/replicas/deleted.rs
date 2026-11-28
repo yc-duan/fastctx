@@ -4,11 +4,12 @@
 //! since are withdrawn with the list, the directory they left behind goes, and
 //! the hub is told again of a deletion that finished here.
 
+use fastctx_platform::sync::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -161,7 +162,7 @@ pub(crate) async fn settle(node: &Arc<Node>, link: &Link, left: Vec<(Conversatio
             continue;
         }
         let key = (hub.clone(), id.clone());
-        let due = match TOLD.lock().expect("never poisoned").get(&key) {
+        let due = match TOLD.lock().get(&key) {
             Some(Told::Taken) => false,
             Some(Told::Failed(at)) => at.elapsed() >= TELL_AGAIN,
             None => true,
@@ -181,7 +182,7 @@ pub(crate) async fn settle(node: &Arc<Node>, link: &Link, left: Vec<(Conversatio
                 Told::Failed(Instant::now())
             }
         };
-        TOLD.lock().expect("never poisoned").insert(key, told);
+        TOLD.lock().insert(key, told);
     }
     let mut ids: BTreeSet<ResidentId> =
         left.into_iter().map(|(conversation, _)| conversation.address.resident).collect();

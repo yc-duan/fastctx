@@ -10,11 +10,12 @@ use crate::{
     state::{State, Store},
 };
 use fastctx_agent::{FutureResult, Limits, model::Model, state::save};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{MachineName, SentinelId, access::HubAccount, sentinel::*, sentinel_control::*};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
 };
 use storage::Ledger;
 pub use storage::{Event, Notification};
@@ -56,7 +57,7 @@ impl Host {
         Self { root, records, timers, runtime, gates: Mutex::new(HashMap::new()), running: Semaphore::new(4) }
     }
     fn gate(&self, scope: &HubAccount, id: &SentinelId) -> Arc<Gate<()>> {
-        let mut gates = self.gates.lock().expect("never poisoned");
+        let mut gates = self.gates.lock();
         gates.retain(|_, gate| gate.strong_count() > 0);
         let slot = gates.entry((scope.clone(), id.clone())).or_default();
         if let Some(gate) = slot.upgrade() {

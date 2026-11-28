@@ -54,11 +54,7 @@ pub(crate) fn ask(
     out: crate::outq::Outq,
 ) {
     let held = Held { version, target };
-    hub.updates
-        .lock()
-        .expect("never poisoned")
-        .requests
-        .insert((name.clone(), generation, id), (held.clone(), reports));
+    hub.updates.lock().requests.insert((name.clone(), generation, id), (held.clone(), reports));
     let name = name.clone();
     let hub = hub.clone();
     fastctx_platform::task::spawn(async move {
@@ -96,7 +92,7 @@ pub(crate) fn bring_in(hub: &Arc<Hub>, version: String, target: String) {
 
 /// `name` could not fetch the package of the request `id`.
 pub(crate) fn unfetched(hub: &Hub, name: &MachineName, id: u64, why: String) {
-    let mut updates = hub.updates.lock().expect("never poisoned");
+    let mut updates = hub.updates.lock();
     if let Some(fetching) = updates.fetches.get_mut(&id).filter(|fetching| fetching.helper == *name)
         && let Some(done) = fetching.done.take()
     {
@@ -123,14 +119,14 @@ pub(super) async fn obtain(
     held: Held,
     progress: Option<tokio::sync::watch::Sender<fastctx_types::update::PackageProgress>>,
 ) -> Result<u64, String> {
-    let cache = hub.updates.lock().expect("never poisoned").cache.clone();
+    let cache = hub.updates.lock().cache.clone();
     if let Some(size) = size_of(&cache, &held).await? {
         return Ok(size);
     }
     let (answer, answered) = oneshot::channel();
     let waiting = Waiter { answer, progress };
     {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
 
         match updates.obtaining.get_mut(&held) {
             Some(owner) if owner.expired => {
@@ -161,10 +157,10 @@ pub(super) async fn obtain(
 /// The deadline answers waiters; it never drops the actual package owner.
 async fn own(hub: Arc<Hub>, held: Held, id: u64) {
     // One package comes in at a time; its time counts from its turn.
-    let coming = hub.updates.lock().expect("never poisoned").coming.clone();
+    let coming = hub.updates.lock().coming.clone();
     let _turn = coming.lock_owned().await;
     // One given up while it waited for its turn is not brought in.
-    match hub.updates.lock().expect("never poisoned").obtaining.get_mut(&held) {
+    match hub.updates.lock().obtaining.get_mut(&held) {
         Some(owner) if owner.id == id => owner.started = true,
         _ => return,
     }
@@ -176,7 +172,7 @@ async fn own(hub: Arc<Hub>, held: Held, id: u64) {
     if let Err(why) = &brought {
         hub.log.line(format_args!("bringing in {} of {}: {why}", held.target, held.version));
     }
-    let owner = hub.updates.lock().expect("never poisoned").obtaining.remove(&held);
+    let owner = hub.updates.lock().obtaining.remove(&held);
     for waiter in owner.into_iter().flat_map(|owner| owner.waiters) {
         let _ = waiter.answer.send(brought.clone());
     }
@@ -190,7 +186,7 @@ async fn own(hub: Arc<Hub>, held: Held, id: u64) {
 async fn unstarted(hub: Arc<Hub>, held: Held, id: u64) {
     tokio::time::sleep(3 * (BUDGET + 2 * SETTLE)).await;
     let waiters = {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         match updates.obtaining.get(&held) {
             Some(owner) if owner.id == id && !owner.started => {
                 updates.obtaining.remove(&held).map(|owner| owner.waiters).unwrap_or_default()
@@ -210,7 +206,7 @@ async fn unstarted(hub: Arc<Hub>, held: Held, id: u64) {
 async fn expire(hub: Arc<Hub>, held: Held, id: u64) {
     tokio::time::sleep(BUDGET + 2 * SETTLE).await;
     let waiters = {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         let Some(owner) = updates.obtaining.get_mut(&held).filter(|owner| owner.id == id) else { return };
         owner.expired = true;
         std::mem::take(&mut owner.waiters)
@@ -250,7 +246,7 @@ async fn attempt_path(cache: &fastctx_update::Cache, held: &Held, id: u64) -> Re
 
 async fn bring(hub: &Arc<Hub>, held: &Held) -> Result<u64, String> {
     let (manifest, cache, intake) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.manifest(&held.version), updates.cache.clone(), updates.intake.clone())
     };
     if let Some(size) = size_of(&cache, held).await? {
@@ -298,7 +294,7 @@ async fn bring(hub: &Arc<Hub>, held: &Held) -> Result<u64, String> {
         if let Some(progress) =
             going.iter().map(|source| source.attempt.progress(package.size)).max_by_key(|progress| progress.received)
         {
-            let updates = hub.updates.lock().expect("never poisoned");
+            let updates = hub.updates.lock();
             if let Some(owner) = updates.obtaining.get(held) {
                 for progress_to in owner.waiters.iter().filter_map(|waiter| waiter.progress.as_ref()) {
                     progress_to.send_if_modified(|kept| {
@@ -369,7 +365,6 @@ async fn bring(hub: &Arc<Hub>, held: &Held) -> Result<u64, String> {
         let waiters = hub
             .updates
             .lock()
-            .expect("never poisoned")
             .obtaining
             .get_mut(held)
             .map(|owner| std::mem::take(&mut owner.waiters))
@@ -463,14 +458,14 @@ fn by_the_hub(
             let counting = trying.clone();
             let mut heard = move |brought, total| {
                 counting.brought.store(brought, Ordering::Relaxed);
-                counting.downloaded.lock().expect("never poisoned").total = total;
+                counting.downloaded.lock().total = total;
             };
             let speed = tokio::select! {
                 downloaded = fastctx_update::download::patiently(&url, &incoming, &mut heard, Some(&intake)) => downloaded?,
                 () = trying.stopping() => return Err("given up for another".to_string()),
             };
             if let Some(speed) = speed {
-                hub.updates.lock().expect("never poisoned").own_speed = Some(speed);
+                hub.updates.lock().own_speed = Some(speed);
             }
             if !trying.keep() {
                 return Err("given up for another".to_string());
@@ -498,13 +493,7 @@ fn by_a_machine(
     let id = hub.next();
     let attempt = Arc::new(Attempt::new(id, race.clone()));
     let (done, delivered) = oneshot::channel();
-    let progress = hub
-        .updates
-        .lock()
-        .expect("never poisoned")
-        .reports
-        .get(&helper)
-        .is_some_and(|(_, report)| report.package_progress);
+    let progress = hub.updates.lock().reports.get(&helper).is_some_and(|(_, report)| report.package_progress);
     let fetching = Fetching {
         helper: helper.clone(),
         generation,
@@ -514,7 +503,7 @@ fn by_a_machine(
         progress,
     };
     {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         updates.fetches_by_session.entry((helper.clone(), generation)).or_default().insert(id);
         updates.fetches.insert(id, fetching);
     }
@@ -552,7 +541,6 @@ fn cancel_helper(hub: &Hub, id: u64) {
     let helper = hub
         .updates
         .lock()
-        .expect("never poisoned")
         .fetches
         .get(&id)
         .filter(|fetching| fetching.progress)
@@ -568,7 +556,6 @@ pub(super) fn cancel_helpers(hub: &Hub, race: &Arc<Race>, winner: u64) {
     let ids: Vec<u64> = hub
         .updates
         .lock()
-        .expect("never poisoned")
         .fetches
         .iter()
         .filter(|(id, fetching)| **id != winner && Arc::ptr_eq(&fetching.attempt.race, race))
@@ -587,11 +574,11 @@ pub(crate) fn progress(
     id: u64,
     progress: fastctx_types::update::PackageProgress,
 ) {
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     if let Some(fetching) =
         updates.fetches.get(&id).filter(|f| f.helper == *name && f.generation == generation && f.progress)
     {
-        *fetching.attempt.downloaded.lock().expect("never poisoned") = progress;
+        *fetching.attempt.downloaded.lock() = progress;
     }
 }
 
@@ -619,7 +606,7 @@ async fn settle(hub: &Arc<Hub>, cache: &fastctx_update::Cache, held: &Held, try_
         attempt.ended().await;
     }
     {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         if let Some(fetching) = updates.fetches.remove(&attempt.id) {
             let owner = (fetching.helper, fetching.generation);
             if let Some(ids) = updates.fetches_by_session.get_mut(&owner) {
@@ -644,7 +631,7 @@ async fn settle(hub: &Arc<Hub>, cache: &fastctx_update::Cache, held: &Held, try_
 /// same.
 fn next(hub: &Hub, held: &Held, tried: &Tried) -> Option<Source> {
     let sessions = hub.sessions();
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     let online = |name: &MachineName, generation: u64| {
         sessions.get(name).is_some_and(|session| session.versions && session.generation == generation)
     };

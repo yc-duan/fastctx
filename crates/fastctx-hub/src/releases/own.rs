@@ -1,10 +1,10 @@
 //! One archive of the running Linux executable, retained only while the hub lives.
 
+use fastctx_platform::sync::Mutex;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd as _;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -46,7 +46,7 @@ impl Own {
     }
 
     pub fn digest(&self, directory: &Path) -> Result<String, String> {
-        let mut archive = self.archive.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut archive = self.archive.lock();
         if let Packed::Ready(archive) = &*archive {
             return Ok(archive.digest.clone());
         }
@@ -64,7 +64,7 @@ impl Own {
     }
 
     pub fn file(&self, sums: bool) -> io::Result<File> {
-        match &*self.archive.lock().unwrap_or_else(PoisonError::into_inner) {
+        match &*self.archive.lock() {
             Packed::Ready(archive) => reopen(if sums { &archive.sums } else { &archive.file }),
             Packed::Failed(error) => Err(io::Error::other(error.clone())),
             Packed::Not => Err(io::Error::new(io::ErrorKind::NotFound, "the running kernel has not been offered yet")),

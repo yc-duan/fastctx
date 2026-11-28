@@ -167,7 +167,7 @@ pub(crate) async fn directory(
             )?;
             crate::lifecycle::observed(node, &id, true, "session claimed");
         }
-        let mut state = node.claude.state.lock().expect("never poisoned");
+        let mut state = node.claude.state.lock();
         if state
             .sessions
             .get(&registration.session)

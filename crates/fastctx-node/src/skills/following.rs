@@ -1,7 +1,8 @@
 //! Each invalidated account's skill index is read once for all its conversations.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_types::access::{Acting, HubId};
@@ -40,7 +41,7 @@ pub(crate) fn follow(node: &Arc<Node>) {
         loop {
             for link in node.links() {
                 let hub = link.hub().clone();
-                if !followed.lock().expect("never poisoned").insert(hub.clone()) {
+                if !followed.lock().insert(hub.clone()) {
                     continue;
                 }
                 let (node, followed) = (node.clone(), followed.clone());
@@ -90,7 +91,7 @@ pub(crate) fn follow(node: &Arc<Node>) {
                             }
                         }
                     }
-                    followed.lock().expect("never poisoned").remove(&hub);
+                    followed.lock().remove(&hub);
                 });
             }
             tokio::time::sleep(Duration::from_secs(10)).await;

@@ -61,7 +61,7 @@ pub(super) fn observe(node: &Arc<Node>, resident: &ResidentId, id: NoticeId, wak
     if !waking && super::paired(node, resident) {
         return;
     }
-    if !node.claude.state.lock().expect("never poisoned").starting.insert(resident.clone()) {
+    if !node.claude.state.lock().starting.insert(resident.clone()) {
         return;
     }
     let node = node.clone();
@@ -117,14 +117,14 @@ pub(super) fn observe(node: &Arc<Node>, resident: &ResidentId, id: NoticeId, wak
             }
             tokio::time::sleep(again.next().max(fastctx_hosts::claude::MOD_LOOK)).await;
         }
-        node.claude.state.lock().expect("never poisoned").starting.remove(&resident);
+        node.claude.state.lock().starting.remove(&resident);
     });
 }
 
 /// An unanswered launch is reconciled, never offered a second time. Reports
 /// already flushed by the host win over the CLI's missing receipt.
 pub(super) fn unknown(node: &Arc<Node>, resident: &ResidentId, id: &NoticeId, why: String) {
-    if !node.claude.state.lock().expect("never poisoned").starting.insert(resident.clone()) {
+    if !node.claude.state.lock().starting.insert(resident.clone()) {
         return;
     }
     let (node, resident, id) = (node.clone(), resident.clone(), id.clone());
@@ -145,7 +145,7 @@ pub(super) fn unknown(node: &Arc<Node>, resident: &ResidentId, id: &NoticeId, wh
             }
             tokio::time::sleep(again.next()).await;
         }
-        node.claude.state.lock().expect("never poisoned").starting.remove(&resident);
+        node.claude.state.lock().starting.remove(&resident);
     });
 }
 

@@ -80,7 +80,7 @@ fn read(world: &Path) -> io::Result<Registry> {
 /// The id of `agent`'s login in `dir` on this machine, given and kept now
 /// where it had none.
 pub(crate) fn of(node: &Node, agent: &AgentName, dir: &Path) -> io::Result<LoginId> {
-    let _giving = node.logins.giving_ids.lock().expect("never poisoned");
+    let _giving = node.logins.giving_ids.lock();
     given(node.world.path(), agent, dir, RECORD_BYTES)
 }
 

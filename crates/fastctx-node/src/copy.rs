@@ -32,9 +32,10 @@
 //! never began, as to a machine that is not online, fails at once, as `on`
 //! does.
 
+use fastctx_platform::sync::Mutex;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use fastctx_hands::copy::{Receiver, Wanted, walk_knowing};
@@ -260,11 +261,7 @@ fn handing(slot: Arc<Mutex<Option<oneshot::Sender<Stream>>>>) -> impl Fn() -> Fe
         let slot = slot.clone();
         Box::new(move |stream| {
             Box::pin(async move {
-                let sender = slot
-                    .lock()
-                    .expect("never poisoned")
-                    .take()
-                    .ok_or_else(|| "this end of the copy was already taken".to_string())?;
+                let sender = slot.lock().take().ok_or_else(|| "this end of the copy was already taken".to_string())?;
                 sender.send(stream).map_err(|_| "the copy stopped passing on".to_string())
             })
         })
@@ -403,11 +400,10 @@ async fn walked<'a>(node: &'a Node, from: &str) -> Result<Walked<'a>, Failure> {
     }
     let holding = node.learned.hold(&root);
     let known = holding.known.clone();
-    let walked =
-        fastctx_platform::task::spawn_blocking(move || walk_knowing(&root, &mut known.lock().expect("never poisoned")))
-            .await
-            .map_err(|error| Failure::new(format!("reading {from}: {error}")))?
-            .map_err(|error| Failure::new(format!("{from} on {}: {error}", node.machine())))?;
+    let walked = fastctx_platform::task::spawn_blocking(move || walk_knowing(&root, &mut known.lock()))
+        .await
+        .map_err(|error| Failure::new(format!("reading {from}: {error}")))?
+        .map_err(|error| Failure::new(format!("{from} on {}: {error}", node.machine())))?;
     let manifest = serde_json::to_vec(&walked.manifest).expect("manifests serialize");
     let files = walked
         .sources
@@ -466,7 +462,7 @@ async fn fetch(
 ) -> Result<CopyReport, Failure> {
     // The feed keeps what it took before it sends its receipt; the source
     // answers only after the receipt, so the answer never comes first.
-    let taken: Arc<std::sync::Mutex<Option<CopyReport>>> = Arc::default();
+    let taken: Arc<fastctx_platform::sync::Mutex<Option<CopyReport>>> = Arc::default();
     let feed = || -> Feed {
         let (here, to, kept, began) = (node.clone(), to.to_string(), taken.clone(), began.clone());
         Box::new(move |mut stream| {
@@ -476,7 +472,7 @@ async fn fetch(
                 let report = take_files(&here, to, offer.manifest_bytes, None, offer.resumes, &mut stream)
                     .await
                     .map_err(|failure| failure.message)?;
-                *kept.lock().expect("never poisoned") = Some(report);
+                *kept.lock() = Some(report);
                 stream.done().await
             })
         })
@@ -491,7 +487,6 @@ async fn fetch(
     };
     let mut report = taken
         .lock()
-        .expect("never poisoned")
         .take()
         .ok_or_else(|| Failure::new(format!("{from_machine} answered before the copy had arrived")))?;
     report.from = sent.from;
@@ -681,7 +676,7 @@ async fn take_files(
     let (mut receiver, wanted) = blocking(move || {
         let _looking = looking;
         let mut receiver = receiver;
-        let wanted = receiver.wanted(resumes, &mut known.lock().expect("never poisoned"));
+        let wanted = receiver.wanted(resumes, &mut known.lock());
         (receiver, wanted)
     })
     .await?;
@@ -693,7 +688,7 @@ async fn take_files(
         let preparing = stream.settling();
         let (back, (left, arriving)) = blocking(move || {
             let _preparing = preparing;
-            let arrival = receiver.arrive(index, from, &mut known.lock().expect("never poisoned"));
+            let arrival = receiver.arrive(index, from, &mut known.lock());
             (receiver, arrival)
         })
         .await?;
@@ -707,7 +702,7 @@ async fn take_files(
         let settling = work.begin();
         receiver = blocking(move || {
             let _settling = settling;
-            let known = &mut known.lock().expect("never poisoned");
+            let known = &mut known.lock();
             if broke_off {
                 receiver.broke(index, arriving, known);
             } else {

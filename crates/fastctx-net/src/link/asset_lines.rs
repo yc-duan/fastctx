@@ -4,7 +4,8 @@
 //! costs no connection of its own; several are open at once, and what goes
 //! on one holds up nothing on another.
 
-use std::sync::{Arc, Mutex};
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_types::asset_lines::{Ask, FRAME_BYTES, RUN_BYTES, Told};
@@ -56,7 +57,7 @@ impl Lines {
         fastctx_platform::task::spawn_on(&runtime, async move {
             loop {
                 tokio::time::sleep(KEPT_FOR / 3).await;
-                let mut unused = lines.unused.lock().expect("never poisoned");
+                let mut unused = lines.unused.lock();
                 unused.retain(|(stream, since)| since.elapsed() < KEPT_FOR && !stream.ended_already());
                 if unused.is_empty() {
                     lines.closing.store(false, Ordering::SeqCst);
@@ -114,7 +115,7 @@ impl Link {
         let lines = self.inner.lines.clone();
         let room = lines.room.clone().acquire_owned().await.map_err(|_| "the link's asset lines ended".to_string())?;
         let kept = {
-            let mut unused = lines.unused.lock().expect("never poisoned");
+            let mut unused = lines.unused.lock();
             unused.retain(|(stream, since)| since.elapsed() < KEPT_FOR && !stream.ended_already());
             unused.pop()
         };
@@ -141,7 +142,7 @@ impl Drop for AssetLine {
             && self.between
             && !stream.ended_already()
         {
-            self.lines.unused.lock().expect("never poisoned").push((stream, Instant::now()));
+            self.lines.unused.lock().push((stream, Instant::now()));
             self.lines.close_unused();
         }
     }

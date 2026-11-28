@@ -10,8 +10,9 @@
 //! World sits there or calls means a session outside the World holds it,
 //! and when it will be free cannot be known.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_hosts::codex::Desk as Use;
 use fastctx_types::residents::{Notice, WorldFact};
@@ -27,7 +28,7 @@ pub struct Desk {
 
 impl Desk {
     pub fn held_by(&self, resident: &ResidentId) -> bool {
-        self.state.lock().expect("never poisoned").holder.as_ref().is_some_and(|(holder, _)| holder == resident)
+        self.state.lock().holder.as_ref().is_some_and(|(holder, _)| holder == resident)
     }
 }
 
@@ -46,7 +47,7 @@ struct State {
 pub fn used(node: &Arc<Node>, resident: &ResidentId, turn: &str, used: Use) {
     let mut tell = Vec::new();
     {
-        let mut state = node.desk.state.lock().expect("never poisoned");
+        let mut state = node.desk.state.lock();
         match used {
             Use::Calling => {
                 state.calling.insert(resident.clone(), turn.to_string());
@@ -88,7 +89,7 @@ pub fn used(node: &Arc<Node>, resident: &ResidentId, turn: &str, used: Use) {
 /// finished and nobody else is there, the desk is free.
 pub fn turn_ended(node: &Arc<Node>, resident: &ResidentId, turn: &str) {
     let tell = {
-        let mut state = node.desk.state.lock().expect("never poisoned");
+        let mut state = node.desk.state.lock();
         let was_calling = state.calling.get(resident).is_some_and(|held| held == turn || turn.is_empty());
         if was_calling {
             state.calling.remove(resident);
@@ -111,7 +112,7 @@ pub fn turn_ended(node: &Arc<Node>, resident: &ResidentId, turn: &str) {
 }
 
 pub fn removed(node: &Arc<Node>, resident: &ResidentId) {
-    node.desk.state.lock().expect("never poisoned").waiting.remove(resident);
+    node.desk.state.lock().waiting.remove(resident);
 }
 
 /// Marks in the resident's `now` whether it sits at the desk.

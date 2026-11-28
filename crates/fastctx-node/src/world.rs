@@ -172,7 +172,7 @@ pub fn start(node: &Arc<Node>, membership: Membership) -> io::Result<Arc<Link>> 
         .is_some_and(|ended| ended.dissolved);
     let handler = Arc::new(Handler { node: Arc::downgrade(node), hub: hub.clone(), changes: Arc::default() });
     let link = Arc::new(Link::start(net, membership, key, handler)?);
-    let previous = node.links.write().expect("never poisoned").insert(hub.clone(), link.clone());
+    let previous = node.links.write().insert(hub.clone(), link.clone());
     if let Some(old) = previous {
         old.stop();
     }
@@ -570,11 +570,11 @@ async fn log_out(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName) -> R
 /// aside as a logout puts it, and the user is told once. The notice is kept
 /// first, so no interface sees the network gone without it.
 async fn left_dissolved(node: &Arc<Node>, hub: &fastctx_types::access::HubId) -> Result<(), Failure> {
-    static NOTICES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static NOTICES: fastctx_platform::sync::Mutex<()> = fastctx_platform::sync::Mutex::new(());
     let Some(link) = node.link_of(hub) else { return Ok(()) };
     let name = link.hub_name();
     {
-        let _one = NOTICES.lock().expect("never poisoned");
+        let _one = NOTICES.lock();
         let path = node.world.dissolved();
         let mut seen: Vec<fastctx_types::accounts::Dissolution> =
             fastctx_net::link::state::read_or(&path, Vec::new()).map_err(|error| Failure::new(error.to_string()))?;
@@ -623,7 +623,7 @@ async fn put_aside_in(node: &Arc<Node>, link: &Arc<Link>) -> Result<std::path::P
     link.stop();
     crate::replicas::cleanup::schedule(node);
     crate::mcp::store::leave(node, &hub).map_err(Failure::new)?;
-    node.links.write().expect("never poisoned").remove(&hub);
+    node.links.write().remove(&hub);
     node.ways_changed();
     // What the network had here goes with it (the user, 2026-11-12), before
     // its records are put aside: a stop in between leaves again at start.
@@ -1851,7 +1851,7 @@ impl fastctx_net::link::Node for Handler {
                 let records: Vec<String> =
                     scopes.into_iter().map(|(key, _, _)| key).filter(|key| key.starts_with("a/")).collect();
                 if !records.is_empty() {
-                    assets.relook.lock().expect("relook").extend(records);
+                    assets.relook.lock().extend(records);
                     crate::assets::wake(&keeping, &hub);
                 }
             }

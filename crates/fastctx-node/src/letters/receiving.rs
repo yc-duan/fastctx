@@ -5,10 +5,11 @@
 mod capacity;
 mod failed;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use super::Identity;
 use fastctx_net::reassembly::{Buffer, Reservation};
@@ -30,7 +31,7 @@ struct Active(PathBuf);
 
 impl Active {
     fn take(path: PathBuf) -> io::Result<Self> {
-        if !ACTIVE.lock().expect("never poisoned").insert(path.clone()) {
+        if !ACTIVE.lock().insert(path.clone()) {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "this letter is already being received"));
         }
         Ok(Self(path))
@@ -39,7 +40,7 @@ impl Active {
 
 impl Drop for Active {
     fn drop(&mut self) {
-        let mut active = ACTIVE.lock().expect("never poisoned");
+        let mut active = ACTIVE.lock();
         active.remove(&self.0);
         if active.is_empty() {
             *active = HashSet::new();

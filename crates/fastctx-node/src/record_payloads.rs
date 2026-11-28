@@ -9,6 +9,7 @@ pub(crate) use collect::collect;
 pub(crate) use collect::maintain;
 #[cfg(feature = "storage-drill")]
 pub(crate) mod drill;
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
     Database, Error, ErrorKind, Priority, Result,
     rusqlite::{Connection, OptionalExtension, params},
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Weak},
 };
 
 const PIECE: usize = 32 * 1024;
@@ -54,13 +55,13 @@ struct Collecting {
 }
 impl Drop for Collecting {
     fn drop(&mut self) {
-        COLLECTING.lock().expect("payload collection").remove(&self.key);
+        COLLECTING.lock().remove(&self.key);
         fastctx_platform::readings::timing("payload.collection").record(self.started.elapsed());
     }
 }
 impl Drop for Pin {
     fn drop(&mut self) {
-        LIVE.lock().expect("payload pins").remove(&self.0);
+        LIVE.lock().remove(&self.0);
     }
 }
 fn hash(bytes: &[u8]) -> String {
@@ -86,7 +87,7 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
     getrandom::fill(&mut random).map_err(|e| Error::new(e.to_string()))?;
     let lease = format!("{:x}", u128::from_be_bytes(random));
     let pin = Arc::new(Pin(lease.clone()));
-    LIVE.lock().expect("payload pins").insert(lease.clone(), Arc::downgrade(&pin));
+    LIVE.lock().insert(lease.clone(), Arc::downgrade(&pin));
     let staged = Staged { reference, lease, _pin: pin };
     let manifest: Vec<_> = bytes.chunks(PIECE).map(hash).collect();
     let body = encoded(&manifest)?;

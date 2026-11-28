@@ -20,7 +20,7 @@ const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub(super) async fn start(node: &Arc<Node>, resident: &ResidentId, directory: &Path) -> std::io::Result<()> {
     let Some(path) = exchange::transcript(directory)? else { return Ok(()) };
-    if node.claude.title_files.lock().expect("never poisoned").contains(&path) {
+    if node.claude.title_files.lock().contains(&path) {
         return Ok(());
     }
     let folder = path.parent().ok_or_else(|| std::io::Error::other("Claude transcript has no parent"))?;
@@ -42,7 +42,7 @@ pub(super) async fn start(node: &Arc<Node>, resident: &ResidentId, directory: &P
         }
     });
     watcher.watch(folder, notify::RecursiveMode::NonRecursive).map_err(std::io::Error::other)?;
-    if !node.claude.title_files.lock().expect("never poisoned").insert(path.clone()) {
+    if !node.claude.title_files.lock().insert(path.clone()) {
         return Ok(());
     }
     let node = Arc::downgrade(node);
@@ -66,7 +66,7 @@ pub(super) async fn start(node: &Arc<Node>, resident: &ResidentId, directory: &P
                     .about(&resident)
                     .is_none_or(|(about, _)| !crate::logins::workbench::reads_host(&node, &about))
             {
-                node.claude.title_files.lock().expect("never poisoned").remove(&path);
+                node.claude.title_files.lock().remove(&path);
                 return;
             }
             let (read_tail, read_titles, read, restarted, thoughts) =
@@ -151,4 +151,4 @@ async fn follow(
     .await
 }
 
-pub(super) type Files = std::sync::Mutex<HashSet<PathBuf>>;
+pub(super) type Files = fastctx_platform::sync::Mutex<HashSet<PathBuf>>;

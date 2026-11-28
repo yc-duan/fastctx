@@ -278,7 +278,7 @@ impl Stamp {
 /// the hub stopped; the releases a hub keeps for its machines are most of
 /// its core and never change, and read again at each listing they were read
 /// four times while every member waited.
-static SUMS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (Stamp, Sum)>>> =
+static SUMS: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashMap<PathBuf, (Stamp, Sum)>>> =
     std::sync::LazyLock::new(Default::default);
 
 fn sum(path: &Path) -> io::Result<Sum> {
@@ -286,7 +286,7 @@ fn sum(path: &Path) -> io::Result<Sum> {
     let mut file = fastctx_platform::disk::open(path)?;
     let stamp = Stamp::of(&file.metadata()?)?;
     if stamp.bytes >= REMEMBERED
-        && let Some((kept, sum)) = SUMS.lock().expect("sums").get(path)
+        && let Some((kept, sum)) = SUMS.lock().get(path)
         && *kept == stamp
     {
         return Ok(*sum);
@@ -310,7 +310,7 @@ fn sum(path: &Path) -> io::Result<Sum> {
         && Stamp::of(&file.metadata()?)? == stamp
         && began.duration_since(stamp.modified).is_ok_and(|since| since >= SETTLED)
     {
-        SUMS.lock().expect("sums").insert(path.to_path_buf(), (stamp, sum));
+        SUMS.lock().insert(path.to_path_buf(), (stamp, sum));
     }
     Ok(sum)
 }

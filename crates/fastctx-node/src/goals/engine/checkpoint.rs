@@ -23,7 +23,7 @@ fn restore_now(node: &Node, goal: &mut Goal) -> Result<bool, Failure> {
     let Some(source) = goal.runtime.retry.clone() else { return Ok(false) };
     let id = &goal.resident.resident;
     let path = node.world.conversation(id).books().join("goal-retry.json");
-    let cached = node.goals.engine.checkpoints.lock().expect("goal checkpoints").get(id).cloned();
+    let cached = node.goals.engine.checkpoints.lock().get(id).cloned();
     let row = match cached {
         Some(row) => Some(row),
         None => crate::records::metadata::get::<Checkpoint>(&path).map_err(failure)?,
@@ -44,7 +44,7 @@ fn restore_now(node: &Node, goal: &mut Goal) -> Result<bool, Failure> {
     policy::account_time(&mut current, &clock);
     goal.runtime.retry = Some(current);
     let restarted = row.restarted;
-    node.goals.engine.checkpoints.lock().expect("goal checkpoints").insert(id.clone(), row);
+    node.goals.engine.checkpoints.lock().insert(id.clone(), row);
     Ok(restarted)
 }
 

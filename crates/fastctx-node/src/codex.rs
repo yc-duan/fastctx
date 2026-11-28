@@ -143,10 +143,10 @@ async fn adopt_one(node: &Arc<Node>, resident: &crate::residents::OnRecord, firs
 /// itself spawned: its reports go, and the World keeps none of its text.
 #[derive(Default)]
 pub struct Unclaimed {
-    state: std::sync::Mutex<reports::State>,
+    state: fastctx_platform::sync::Mutex<reports::State>,
     persisting: crate::leases::Registry<String, tokio::sync::Mutex<()>>,
     workers: crate::leases::Registry<String, fastctx_platform::doing::Mutex<()>>,
-    starting: std::sync::Mutex<usize>,
+    starting: fastctx_platform::sync::Mutex<usize>,
 }
 
 /// Held while what a thread reported is applied (`drain`).
@@ -168,7 +168,7 @@ pub(crate) async fn deleted(
     fastctx_platform::task::spawn_blocking(move || report_store::delete(&directory, &deleting))
         .await
         .map_err(std::io::Error::other)??;
-    node.unclaimed.state.lock().expect("host reports").queues.remove(&thread);
+    node.unclaimed.state.lock().queues.remove(&thread);
     Ok(())
 }
 
@@ -199,20 +199,20 @@ pub struct Starting {
 /// Holds reports of threads nobody claims until the thread started now is
 /// claimed: keep it from before Codex is asked until after `claim`.
 pub fn starting(node: &Arc<Node>) -> Starting {
-    *node.unclaimed.starting.lock().expect("never poisoned") += 1;
+    *node.unclaimed.starting.lock() += 1;
     Starting { node: node.clone() }
 }
 
 impl Drop for Starting {
     fn drop(&mut self) {
         let none = {
-            let mut starting = self.node.unclaimed.starting.lock().expect("never poisoned");
+            let mut starting = self.node.unclaimed.starting.lock();
             *starting -= 1;
             *starting == 0
         };
         if none {
-            let mut state = self.node.unclaimed.state.lock().expect("host reports");
-            if *self.node.unclaimed.starting.lock().expect("host starting") == 0 {
+            let mut state = self.node.unclaimed.state.lock();
+            if *self.node.unclaimed.starting.lock() == 0 {
                 state.queues.retain(|thread, _| self.node.residents.resident_of_thread(thread).is_some());
             }
         }
@@ -428,7 +428,7 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
                         Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
                         Err(error) => Err(error.to_string()),
                     };
-                    if let Some(done) = done.lock().expect("never poisoned").take() {
+                    if let Some(done) = done.lock().take() {
                         let _ = done.send(applied);
                     }
                     continue;
@@ -506,8 +506,7 @@ pub(crate) async fn replay_thread(node: &Arc<Node>, thread: &str) {
 }
 
 pub async fn replay(node: &Arc<Node>) {
-    let mut threads: std::collections::BTreeSet<String> =
-        node.unclaimed.state.lock().expect("never poisoned").queues.keys().cloned().collect();
+    let mut threads: std::collections::BTreeSet<String> = node.unclaimed.state.lock().queues.keys().cloned().collect();
     // A failed restore has no in-memory queue yet. Its durable reports must
     // still be revisited even if the host never sends another event.
     threads.extend(node.residents.everyone().filter_map(|resident| {

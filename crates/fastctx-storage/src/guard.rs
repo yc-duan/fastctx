@@ -12,13 +12,14 @@ mod composite;
 pub use composite::CompositeGuard;
 
 use crate::Error;
+use fastctx_platform::sync::Mutex;
 use rusqlite::ffi;
 use rusqlite::types::ValueRef;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 /// A row of the main database about to be inserted, updated or deleted.
 pub struct Change<'a> {
@@ -279,5 +280,5 @@ pub(crate) fn refused() -> Option<Error> {
 }
 
 pub(crate) fn lock(guard: &Shared) -> std::sync::MutexGuard<'_, Box<dyn Guard>> {
-    guard.lock().unwrap_or_else(PoisonError::into_inner)
+    guard.lock()
 }

@@ -16,6 +16,7 @@
 use crate::watch_delivery::Sender;
 use crate::{NotWatched, Piece};
 use fastctx_client::{CallError, Error, Watching, World};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::Written;
 use fastctx_types::session::{Happened, Item, SessionChange, SessionEvent, Watched, What};
@@ -27,8 +28,8 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long one reading of the timeline may take.
@@ -125,18 +126,18 @@ pub(crate) struct Readers(Arc<Mutex<HashMap<u64, Shared>>>);
 
 impl Readers {
     pub fn insert(&self, id: u64, reader: Shared) {
-        self.0.lock().expect("replica readers").insert(id, reader);
+        self.0.lock().insert(id, reader);
     }
     pub fn get(&self, id: u64) -> Option<Shared> {
-        self.0.lock().expect("replica readers").get(&id).cloned()
+        self.0.lock().get(&id).cloned()
     }
     pub fn close(&self, id: u64) {
-        if let Some(reader) = self.0.lock().expect("replica readers").remove(&id) {
+        if let Some(reader) = self.0.lock().remove(&id) {
             reader.close();
         }
     }
     pub fn clear(&self) {
-        for (_, reader) in self.0.lock().expect("replica readers").drain() {
+        for (_, reader) in self.0.lock().drain() {
             reader.close();
         }
     }

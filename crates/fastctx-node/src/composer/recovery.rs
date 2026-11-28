@@ -44,11 +44,11 @@ pub(super) async fn needed(node: &Node, id: &ResidentId) -> Result<bool, Failure
 
 /// Local reconciliation is enabled only after startup has restored host facts.
 pub(super) fn pending(node: &Node, id: &ResidentId) -> bool {
-    node.startup.is_ready(id) && node.composers.recovering.lock().expect("composer recovery").contains(id)
+    node.startup.is_ready(id) && node.composers.recovering.lock().contains(id)
 }
 
 pub(super) fn finished(node: &Node, id: &ResidentId) {
-    node.composers.recovering.lock().expect("composer recovery").remove(id);
+    node.composers.recovering.lock().remove(id);
 }
 
 pub(super) async fn settle(node: &Node, id: &ResidentId, state: &mut Stored) -> Result<bool, Failure> {

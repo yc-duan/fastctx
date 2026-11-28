@@ -101,7 +101,7 @@ fn born_keys(hub: &Hub, machine: &MachineName, residents: &mut [AfootResident]) 
     }
     let store = hub.store();
     let directory = &store.book.directory;
-    let owners = hub.account_records.owners.lock().expect("never poisoned");
+    let owners = hub.account_records.owners.lock();
     for resident in residents {
         resident.born_seal = None;
         let Some(born) = resident.shared_on.clone() else { continue };

@@ -5,8 +5,8 @@
 //! and one no newer than the last written is passed over, so no write that
 //! comes late takes a file back to what it was.
 
+use fastctx_platform::sync::Mutex;
 use std::io;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::store::{letter_rows::Snapshot, shelf::Shelf};
@@ -25,7 +25,7 @@ impl Fence {
     /// written already is as new; whether it wrote. Writes through one
     /// fence never overlap.
     pub(crate) fn write(&self, revision: u64, write: impl FnOnce() -> io::Result<()>) -> io::Result<bool> {
-        let mut written = self.written.lock().expect("never poisoned");
+        let mut written = self.written.lock();
         if revision <= *written {
             return Ok(false);
         }
@@ -36,7 +36,7 @@ impl Fence {
 
     /// Takes no write any more: what the file recorded is gone.
     pub(crate) fn close(&self) {
-        *self.written.lock().expect("never poisoned") = u64::MAX;
+        *self.written.lock() = u64::MAX;
     }
 }
 

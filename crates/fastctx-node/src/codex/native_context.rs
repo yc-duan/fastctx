@@ -4,14 +4,10 @@
 
 use crate::Node;
 use fastctx_hosts::claude::tail::{Found, Tail};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, ipc::Failure};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    io,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 #[derive(Default)]
 pub(crate) struct Observers(Mutex<BTreeMap<ResidentId, Observer>>);
@@ -59,7 +55,7 @@ pub(crate) async fn observe(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
     let Some(path) = path else {
         return Err(Failure::new(crate::context::words::CODEX_PENDING));
     };
-    let observer = node.native_context.0.lock().expect("never poisoned").remove(id);
+    let observer = node.native_context.0.lock().remove(id);
     let (node_read, id_read) = (node.clone(), id.clone());
     let result = fastctx_platform::task::spawn_blocking(move || -> io::Result<Observer> {
         let directory = node_read.world.conversation(&id_read);
@@ -119,10 +115,10 @@ pub(crate) async fn observe(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
     .await
     .map_err(|error| Failure::new(error.to_string()))?;
     let observer = result.map_err(|error| Failure::new(crate::context::words::codex_read(error)))?;
-    node.native_context.0.lock().expect("never poisoned").insert(id.clone(), observer);
+    node.native_context.0.lock().insert(id.clone(), observer);
     Ok(())
 }
 
 pub(crate) fn forget(node: &Node, id: &ResidentId) {
-    node.native_context.0.lock().expect("never poisoned").remove(id);
+    node.native_context.0.lock().remove(id);
 }

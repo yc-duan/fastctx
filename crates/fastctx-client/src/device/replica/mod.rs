@@ -20,11 +20,12 @@ pub use tiers::Tier;
 
 use fastctx_net::ids::HubId;
 use fastctx_net::link::{Link, Status};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::assets::Push;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// What a scope's pass ends with when the hub says the device reads it no
@@ -169,22 +170,22 @@ impl Replica {
             let _ = self.library.forget_feeds(&hub);
             let _ = self.library.forget_pulled(&hub);
         }
-        self.reported.lock().expect("reported").clear();
-        let hubs: Vec<HubId> = self.links.lock().expect("links").keys().cloned().collect();
+        self.reported.lock().clear();
+        let hubs: Vec<HubId> = self.links.lock().keys().cloned().collect();
         for hub in hubs {
-            self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+            self.called.lock().entry(hub.clone()).or_default().whole = true;
             self.wake(&hub).notify_one();
         }
     }
 
     /// Whether a hub said the device reads `scope` no more since it started.
     pub fn revoked(&self, scope: &str) -> bool {
-        self.revoked.lock().expect("revoked").contains(scope)
+        self.revoked.lock().contains(scope)
     }
 
     /// Keeps that a hub said the device reads `scope` no more.
     pub(super) fn note_revoked(&self, scope: &str) {
-        self.revoked.lock().expect("revoked").insert(scope.to_string());
+        self.revoked.lock().insert(scope.to_string());
     }
 
     /// The library the copy is in, for reading.
@@ -199,7 +200,7 @@ impl Replica {
 
     /// How the last pass with `hub` ended.
     pub fn ended(&self, hub: &HubId) -> Option<Result<(), String>> {
-        self.ended.lock().expect("ended").get(hub).cloned()
+        self.ended.lock().get(hub).cloned()
     }
 
     /// Follows `link` while it is up and the device on its network: on a
@@ -207,14 +208,14 @@ impl Replica {
     pub(crate) fn follow(self: &Arc<Self>, link: &Arc<Link>) {
         let hub = link.membership().id.clone();
         {
-            let mut links = self.links.lock().expect("links");
+            let mut links = self.links.lock();
             if links.get(&hub).and_then(Weak::upgrade).is_some_and(|followed| Arc::ptr_eq(&followed, link)) {
                 return;
             }
             links.insert(hub.clone(), Arc::downgrade(link));
         }
-        self.wakes.lock().expect("wakes").entry(hub.clone()).or_default();
-        self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+        self.wakes.lock().entry(hub.clone()).or_default();
+        self.called.lock().entry(hub.clone()).or_default().whole = true;
         let (replica, link) = (self.clone(), Arc::downgrade(link));
         tokio::spawn(async move { replica.following(hub, link).await });
     }
@@ -222,16 +223,11 @@ impl Replica {
     /// Whether `link` is the one followed for `hub`: one replaced, or left,
     /// is not, and its follower writes nothing more.
     fn current(&self, hub: &HubId, link: &Arc<Link>) -> bool {
-        self.links
-            .lock()
-            .expect("links")
-            .get(hub)
-            .and_then(Weak::upgrade)
-            .is_some_and(|followed| Arc::ptr_eq(&followed, link))
+        self.links.lock().get(hub).and_then(Weak::upgrade).is_some_and(|followed| Arc::ptr_eq(&followed, link))
     }
 
     fn wake(&self, hub: &HubId) -> Arc<tokio::sync::Notify> {
-        self.wakes.lock().expect("wakes").entry(hub.clone()).or_default().clone()
+        self.wakes.lock().entry(hub.clone()).or_default().clone()
     }
 
     async fn following(self: Arc<Self>, hub: HubId, link: Weak<Link>) {
@@ -255,7 +251,7 @@ impl Replica {
             if !up.online_within(Duration::from_secs(30)).await {
                 continue;
             }
-            let called = std::mem::take(self.called.lock().expect("called").entry(hub.clone()).or_default());
+            let called = std::mem::take(self.called.lock().entry(hub.clone()).or_default());
             let whole = called.whole || looked.is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
             let ended =
                 if whole { self.pass_whole(&hub, &up).await } else { self.pass_moved(&hub, &up, called.moved).await };
@@ -269,9 +265,9 @@ impl Replica {
             // What a turn left goes on at once, as a whole look: streams
             // past their turn, a backfill, objects waiting.
             if more {
-                self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+                self.called.lock().entry(hub.clone()).or_default().whole = true;
             }
-            self.ended.lock().expect("ended").insert(hub.clone(), ended.map(|_| ()));
+            self.ended.lock().insert(hub.clone(), ended.map(|_| ()));
             self.passes.send_modify(|passes| *passes += 1);
             drop(up);
             if !more {
@@ -376,7 +372,7 @@ impl Replica {
             let key_text = scope.clone();
             let Some(holding) = blocking(library, move |library| library.holding(&key_text)).await? else {
                 // Not held here yet: the hub may list it now.
-                self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+                self.called.lock().entry(hub.clone()).or_default().whole = true;
                 continue;
             };
             let key_text = scope.clone();
@@ -387,13 +383,13 @@ impl Replica {
                 // gives this device no more (§29, 2.4): a whole look lists
                 // what it withholds.
                 if !here.contains_key(stream) {
-                    self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+                    self.called.lock().entry(hub.clone()).or_default().whole = true;
                 }
                 let at = here.get(stream).copied().unwrap_or(0);
                 match pass::hold(self, hub, link, &key, &scope, stream, holding, at, *next, false).await {
                     Ok(went_on) => more |= went_on,
                     // A new epoch, or a scope let go: a whole look sorts it.
-                    Err(_) => self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true,
+                    Err(_) => self.called.lock().entry(hub.clone()).or_default().whole = true,
                 }
             }
         }
@@ -408,12 +404,12 @@ impl Replica {
         }
         let (_, left) = objects::fetch(self, hub, link).await;
         let _ = standing::report(self, hub, link).await;
-        Ok(more || left || self.called.lock().expect("called").get(hub).is_some_and(|called| called.whole))
+        Ok(more || left || self.called.lock().get(hub).is_some_and(|called| called.whole))
     }
 
     /// Something calls for a whole look of `hub` at the next pass.
     fn call_whole(&self, hub: &HubId) {
-        self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+        self.called.lock().entry(hub.clone()).or_default().whole = true;
     }
 
     /// Lets go of what scopes let go held, and of objects nothing holds.
@@ -430,7 +426,7 @@ impl Replica {
     /// more ends its holding at once, as a node's does (§6.3).
     pub(crate) fn pushed(&self, hub: &HubId, push: Push) {
         {
-            let mut called = self.called.lock().expect("called");
+            let mut called = self.called.lock();
             let called = called.entry(hub.clone()).or_default();
             match push {
                 Push::Moved { scope, stream, next } => {
@@ -455,17 +451,17 @@ impl Replica {
     /// machines its account may use now (§29, 2.4) — so the next pass looks
     /// whole, with what the hub withholds now (codex-5c30d5e9 R03).
     pub(crate) fn directory_changed(&self, hub: &HubId) {
-        self.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+        self.called.lock().entry(hub.clone()).or_default().whole = true;
         self.wake(hub).notify_one();
     }
 
     /// The device left `hub`'s network: every scope of it held here goes,
     /// and its follower with it.
     pub(crate) async fn left(&self, hub: &HubId) -> Result<(), String> {
-        self.links.lock().expect("links").remove(hub);
-        self.unreached.lock().expect("unreached").retain(|(of, _), _| of != hub);
-        self.reported.lock().expect("reported").remove(hub);
-        if let Some(wake) = self.wakes.lock().expect("wakes").remove(hub) {
+        self.links.lock().remove(hub);
+        self.unreached.lock().retain(|(of, _), _| of != hub);
+        self.reported.lock().remove(hub);
+        if let Some(wake) = self.wakes.lock().remove(hub) {
             wake.notify_one();
         }
         let (theirs, device) = (hub.as_str().to_string(), self.device());
@@ -487,7 +483,7 @@ impl Replica {
     }
 
     fn link(&self, hub: &HubId) -> Result<Arc<Link>, String> {
-        self.links.lock().expect("links").get(hub).and_then(Weak::upgrade).ok_or_else(|| format!("no link to {hub}"))
+        self.links.lock().get(hub).and_then(Weak::upgrade).ok_or_else(|| format!("no link to {hub}"))
     }
 
     /// Takes in the page of `stream` of `scope` below `before` (the top when

@@ -7,8 +7,9 @@
 //! recent, which a page that asks every few seconds always finds; else two
 //! readings half a second apart.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_net::link::Status;
@@ -115,7 +116,7 @@ pub(crate) async fn here(
         .map_err(|error| Failure::new(error.to_string()))
     };
     let (mut now, mut traffic) = read().await?;
-    let previous = LAST.lock().expect("never poisoned").clone().filter(|before| {
+    let previous = LAST.lock().clone().filter(|before| {
         now.at.checked_duration_since(before.at).is_some_and(|gone| gone >= SHORTEST && gone <= STALE)
     });
     let before = match previous {
@@ -127,7 +128,7 @@ pub(crate) async fn here(
             first
         }
     };
-    *LAST.lock().expect("never poisoned") = Some(now.clone());
+    *LAST.lock() = Some(now.clone());
     let seconds = now.at.duration_since(before.at).as_secs_f64();
     let busy = match (now.cpu, before.cpu) {
         (Some(now), Some(before)) => now.busy_since(&before),
@@ -307,7 +308,7 @@ pub(crate) async fn here(
 /// of the page; only the first reading is waited for, and briefly.
 pub(crate) async fn gpus() -> Vec<Gpu> {
     use std::sync::atomic::Ordering;
-    let kept = GPUS.lock().expect("never poisoned").clone();
+    let kept = GPUS.lock().clone();
     if let Some((at, gpus)) = &kept
         && at.elapsed() < GPU_FOR
     {
@@ -319,7 +320,7 @@ pub(crate) async fn gpus() -> Vec<Gpu> {
     let reading = (!GPU_READING.swap(true, Ordering::AcqRel)).then(|| {
         fastctx_platform::task::spawn(async {
             let gpus = read_gpus().await;
-            *GPUS.lock().expect("never poisoned") = Some((Instant::now(), gpus));
+            *GPUS.lock() = Some((Instant::now(), gpus));
             GPU_READING.store(false, Ordering::Release);
         })
     });
@@ -332,13 +333,13 @@ pub(crate) async fn gpus() -> Vec<Gpu> {
         }
         None => tokio::time::sleep(GPU_FIRST).await,
     }
-    GPUS.lock().expect("never poisoned").as_ref().map(|(_, gpus)| gpus.clone()).unwrap_or_default()
+    GPUS.lock().as_ref().map(|(_, gpus)| gpus.clone()).unwrap_or_default()
 }
 
 /// As `gpus`, waiting as long as their tool takes: for a look at what the
 /// machine has (`inspect`), which says it once rather than every moment.
 pub(crate) async fn gpus_read() -> Vec<Gpu> {
-    if let Some((at, gpus)) = &*GPUS.lock().expect("never poisoned")
+    if let Some((at, gpus)) = &*GPUS.lock()
         && at.elapsed() < GPU_FOR
     {
         return gpus.clone();
@@ -347,7 +348,7 @@ pub(crate) async fn gpus_read() -> Vec<Gpu> {
         return Vec::new();
     }
     let gpus = read_gpus().await;
-    *GPUS.lock().expect("never poisoned") = Some((Instant::now(), gpus.clone()));
+    *GPUS.lock() = Some((Instant::now(), gpus.clone()));
     gpus
 }
 

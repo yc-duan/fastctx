@@ -20,9 +20,10 @@
 //! the displayed text of parts it does not hold, once, and the shell counts
 //! the matches in them.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_client::Update;
 use fastctx_types::session::{Happened, SessionChange, SessionEvent, What};
@@ -47,20 +48,20 @@ pub(crate) struct Transcripts(Mutex<HashMap<u64, Arc<Mutex<Transcript>>>>);
 impl Transcripts {
     pub(crate) fn open(&self, id: u64, transcript: Transcript) -> Arc<Mutex<Transcript>> {
         let shared = Arc::new(Mutex::new(transcript));
-        self.0.lock().expect("transcript table").insert(id, shared.clone());
+        self.0.lock().insert(id, shared.clone());
         shared
     }
 
     pub(super) fn get(&self, id: u64) -> Option<Arc<Mutex<Transcript>>> {
-        self.0.lock().expect("transcript table").get(&id).cloned()
+        self.0.lock().get(&id).cloned()
     }
 
     pub(crate) fn close(&self, id: u64) {
-        self.0.lock().expect("transcript table").remove(&id);
+        self.0.lock().remove(&id);
     }
 
     pub(crate) fn close_all(&self) {
-        self.0.lock().expect("transcript table").clear();
+        self.0.lock().clear();
     }
 }
 

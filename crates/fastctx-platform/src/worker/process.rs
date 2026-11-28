@@ -1,10 +1,11 @@
 //! One process and its bounded diagnostic tail. Only the request's blocking
 //! task touches stdin/stdout; independent readers observe exit and stderr.
 
+use crate::sync::Mutex;
 use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 
 use super::{Failure, Settings, protocol};
 use crate::child::Child;
@@ -44,7 +45,7 @@ impl Process {
                 match stderr.read(&mut bytes) {
                     Ok(0) => break,
                     Ok(length) => {
-                        let mut tail = tail.lock().expect("never poisoned");
+                        let mut tail = tail.lock();
                         let remove = (tail.len() + length).saturating_sub(STDERR);
                         tail.drain(..remove);
                         tail.extend(&bytes[..length]);
@@ -88,7 +89,7 @@ impl Process {
                 let status = self.child.wait().map_err(Failure::Unavailable)?.to_string();
                 let _ = self.child.kill();
                 let _ = self.drained.recv();
-                let bytes: Vec<_> = self.said.lock().expect("never poisoned").iter().copied().collect();
+                let bytes: Vec<_> = self.said.lock().iter().copied().collect();
                 Err(Failure::Died { status, said: String::from_utf8_lossy(&bytes).into_owned() })
             }
         }

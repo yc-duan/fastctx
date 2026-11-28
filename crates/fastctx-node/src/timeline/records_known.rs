@@ -5,8 +5,9 @@
 //! takes them as replicas a moment after the hub accepts them; a read here
 //! that finds its copy behind waits that moment, then asks the hub.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// How many records are remembered; past it the oldest heard are forgotten,
@@ -28,7 +29,7 @@ static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
 
 /// Revision `version` of the record `kind`/`key` was written or hinted.
 pub(crate) fn saw(kind: &str, key: &str, version: u64) {
-    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut known = KNOWN.lock();
     known.heard += 1;
     let heard = known.heard;
     let entry = known.versions.entry((kind.to_string(), key.to_string())).or_insert((0, heard));
@@ -44,7 +45,7 @@ pub(crate) fn saw(kind: &str, key: &str, version: u64) {
 /// Every record of `kind` whose key begins with `prefix` seen here, with
 /// the latest revision of each.
 pub(crate) fn under(kind: &str, prefix: &str) -> Vec<(String, u64)> {
-    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = KNOWN.lock();
     known
         .versions
         .iter()
@@ -55,6 +56,6 @@ pub(crate) fn under(kind: &str, prefix: &str) -> Vec<(String, u64)> {
 
 /// The latest revision of `kind`/`key` seen here; 0 when none was.
 pub(crate) fn at_least(kind: &str, key: &str) -> u64 {
-    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = KNOWN.lock();
     known.versions.get(&(kind.to_string(), key.to_string())).map_or(0, |(version, _)| *version)
 }

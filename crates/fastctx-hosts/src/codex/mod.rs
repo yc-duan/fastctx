@@ -60,7 +60,8 @@ pub use user_picture::UserPicture;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
+use fastctx_platform::sync::Mutex;
 use std::time::Duration;
 
 use fastctx_types::session::{
@@ -997,7 +998,7 @@ impl CodexHost {
     }
 
     fn lock(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock().expect("never poisoned"))
+        StateGuard(self.state.lock())
     }
 
     async fn ensure_loaded(&self, server: &Arc<AppServer>, thread: &str) -> Result<(), String> {
@@ -1121,7 +1122,7 @@ impl CodexHost {
             assisted.configure(authority, &mut launch).await?;
         }
         let replaced = {
-            let _generation = self.generation.lock().expect("never poisoned");
+            let _generation = self.generation.lock();
             let mut state = self.lock();
             let busy = state.server_users != 0
                 || state.threads.values().any(|thread| thread.turn.is_some() || thread.submitted);
@@ -1154,7 +1155,7 @@ impl CodexHost {
             AppServer::spawn(&launch.binary, &launch.args, &self.workdir, &self.env, self.log.clone())
                 .map_err(|error| format!("starting {}: {error}", launch.binary.display()))?;
         {
-            let _generation = self.generation.lock().expect("never poisoned");
+            let _generation = self.generation.lock();
             let mut state = self.lock();
             for (id, thread) in &mut state.threads {
                 if thread.loaded {
@@ -1715,7 +1716,7 @@ impl CodexHost {
     /// The app-server stopped: if it is the current one, the turns it ran
     /// end with it, and every thread is resumed with its next words.
     fn exited(&self, server: &Arc<AppServer>, how: String) {
-        let _generation = self.generation.lock().expect("never poisoned");
+        let _generation = self.generation.lock();
         let (turns, unloaded, facts) = {
             let mut state = self.lock();
             if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, server)) {
@@ -1769,7 +1770,7 @@ async fn pump(server: Arc<AppServer>, mut inbound: mpsc::UnboundedReceiver<Inbou
                 let _ = waiter.send(answer);
             }
             Inbound::Notification { method, params, emitted_at_ms } => {
-                let _generation = host.generation.lock().expect("never poisoned");
+                let _generation = host.generation.lock();
                 let current = matches!(&host.lock().server, Some((current, _)) if Arc::ptr_eq(current, &server));
                 if current {
                     host.notified(
@@ -1819,7 +1820,7 @@ async fn pump(server: Arc<AppServer>, mut inbound: mpsc::UnboundedReceiver<Inbou
                         let key = server.request_key(&id);
                         let at = Timestamp::now();
                         {
-                            let _generation = host.generation.lock().expect("never poisoned");
+                            let _generation = host.generation.lock();
                             let mut state = host.lock();
                             if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, &server)) {
                                 continue;

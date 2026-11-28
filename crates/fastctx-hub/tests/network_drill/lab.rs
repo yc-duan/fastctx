@@ -6,11 +6,12 @@
 //! one whose answer holds the thread it is answered on. It notes the thread
 //! each call was answered on.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fastctx_net::data::Stream;
@@ -82,12 +83,12 @@ impl Lab {
 
     /// The letters taken, and how many times each.
     pub fn got(&self) -> HashMap<String, usize> {
-        self.got.lock().expect("never poisoned").clone()
+        self.got.lock().clone()
     }
 
     /// How many letters were taken, each counted once.
     pub fn received(&self) -> usize {
-        self.got.lock().expect("never poisoned").len()
+        self.got.lock().len()
     }
 
     pub fn connections(&self) -> usize {
@@ -108,7 +109,7 @@ impl Lab {
 
     /// The threads the calls were answered on, by their names.
     pub fn threads(&self) -> Vec<String> {
-        self.threads.lock().expect("never poisoned").clone()
+        self.threads.lock().clone()
     }
 
     pub fn answering(&self) -> usize {
@@ -121,7 +122,7 @@ impl Lab {
 
     /// How the reads sent so far ended.
     pub fn reads(&self) -> Vec<Read> {
-        self.reads.lock().expect("never poisoned").clone()
+        self.reads.lock().clone()
     }
 }
 
@@ -168,13 +169,13 @@ impl Node for Lab {
     }
 
     fn call(&self, _: Caller, call: RemoteCall, stream: Option<Stream>) -> BoxFuture<RemoteResult> {
-        self.threads.lock().expect("never poisoned").push(thread_name());
+        self.threads.lock().push(thread_name());
         match call {
             RemoteCall::Updates { update: UpdateCall::Look } => {
                 let threads = self.threads.clone();
                 Box::pin(async move {
                     // Where its answer runs, as well as where it was asked for.
-                    threads.lock().expect("never poisoned").push(thread_name());
+                    threads.lock().push(thread_name());
                     Err(Failure::new("x".repeat(IN_A_MESSAGE)))
                 })
             }
@@ -207,11 +208,7 @@ impl Node for Lab {
                         .await;
                         transfer.err().unwrap_or_else(|| format!("sent {bytes}"))
                     };
-                    reads.lock().expect("never poisoned").push(Read {
-                        took: began.elapsed(),
-                        sent,
-                        outcome: outcome.clone(),
-                    });
+                    reads.lock().push(Read { took: began.elapsed(), sent, outcome: outcome.clone() });
                     answering.answered();
                     Err(Failure::new(outcome))
                 })
@@ -237,7 +234,7 @@ impl Node for Lab {
     }
 
     fn letter(&self, _: Caller, _: Purpose, id: LetterId, _: Letter) -> BoxFuture<std::io::Result<Result<(), String>>> {
-        *self.got.lock().expect("never poisoned").entry(id.as_str().to_string()).or_default() += 1;
+        *self.got.lock().entry(id.as_str().to_string()).or_default() += 1;
         Box::pin(async { Ok(Ok(())) })
     }
 
@@ -252,7 +249,7 @@ impl Node for Lab {
     }
 
     fn log(&self, line: String) {
-        if let Err(error) = writeln!(self.log.lock().expect("never poisoned"), "{} {line}", jiff::Timestamp::now()) {
+        if let Err(error) = writeln!(self.log.lock(), "{} {line}", jiff::Timestamp::now()) {
             crate::process::failed(error);
         }
     }

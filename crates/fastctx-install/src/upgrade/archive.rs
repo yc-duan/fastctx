@@ -139,7 +139,7 @@ fn credential(path: &Path) -> bool {
 
 struct LockedFile<'a> {
     file: &'a File,
-    access: std::sync::Mutex<()>,
+    access: fastctx_platform::sync::Mutex<()>,
 }
 
 type LockedFiles<'a> = std::collections::HashMap<(u64, u128), LockedFile<'a>>;

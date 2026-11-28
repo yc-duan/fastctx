@@ -79,8 +79,8 @@ pub struct World {
     /// copy when unset, or this process when the World is not installed.
     node_program: Option<std::path::PathBuf>,
     device: Option<std::sync::Arc<crate::device::Device>>,
-    pub(crate) searches: std::sync::Arc<std::sync::Mutex<crate::file_search::Searches>>,
-    pub(crate) line_sources: std::sync::Arc<std::sync::Mutex<crate::lines::Sources>>,
+    pub(crate) searches: std::sync::Arc<fastctx_platform::sync::Mutex<crate::file_search::Searches>>,
+    pub(crate) line_sources: std::sync::Arc<fastctx_platform::sync::Mutex<crate::lines::Sources>>,
     pub(crate) local_watches: std::sync::Arc<crate::local_watch::Pool>,
     /// What this device keeps of the conversations it views, when it keeps
     /// them (`crate::cache`).

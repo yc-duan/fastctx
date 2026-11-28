@@ -4,8 +4,8 @@
 //! the entries kept since the one before, so writing costs what the entry
 //! holds, not what the ledger does (`world-foundation.md`).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
 
 use fastctx_net::ledger::{self, Entry, File};
 use fastctx_types::layout::WorldDir;
@@ -79,7 +79,7 @@ pub(super) fn write(
     files: Vec<File>,
     machines: Option<Vec<MachineName>>,
 ) -> Result<(), String> {
-    let mut kept = ledgers.kept.lock().expect("never poisoned");
+    let mut kept = ledgers.kept.lock();
     let checked = kept.entry(town.clone()).or_default();
     let result = write_checked(checked, world, here, town, place, files, machines);
     if result.is_err() {

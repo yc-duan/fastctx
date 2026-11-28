@@ -7,9 +7,10 @@
 
 pub(crate) mod expiry;
 
+use fastctx_platform::sync::Mutex;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::AccountName;
 use fastctx_types::access::{Acting, HubAccount, HubId, Written};
@@ -105,7 +106,7 @@ pub(crate) fn asked(
     ask: RetentionAsk,
 ) -> Result<RetentionAnswer, String> {
     let rules = {
-        let _writing = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _writing = WRITING.lock();
         let mut rules = read(node).map_err(|error| error.to_string())?;
         let mut rule = rules.of(hub);
         match (ask, asker) {

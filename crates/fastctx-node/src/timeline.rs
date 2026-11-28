@@ -50,9 +50,10 @@ pub(crate) mod timers;
 
 use fastctx_content::StreamKey;
 use fastctx_jobs::{Job, Kind, Outcome, Taken};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 /// The kind of job that brings a conversation's timeline to its history.
@@ -218,7 +219,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
     if node.residents.about(resident).is_none() {
         return Outcome::Done;
     }
-    let since = BUILT.lock().expect("built timelines").get(resident).map(Instant::elapsed);
+    let since = BUILT.lock().get(resident).map(Instant::elapsed);
     if let Some(since) = since
         && since < APART
     {
@@ -232,7 +233,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
         && fastctx_platform::roles::in_place("choosing a timeline", || reads::from_assets(node, resident))
             .unwrap_or(false);
     if assets {
-        UNREAD.lock().expect("unread timelines").remove(resident);
+        UNREAD.lock().remove(resident);
         return Outcome::Done;
     }
     // Its asset timeline being made now, it is read there once made: asked
@@ -242,11 +243,11 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
     }
     match build::build(node, resident).await {
         Ok(built) => {
-            BUILT.lock().expect("built timelines").insert(resident.clone(), Instant::now());
+            BUILT.lock().insert(resident.clone(), Instant::now());
             // A reading that missed a record is read again a while later:
             // the host may write its last lines late (AA06).
             if built.unread {
-                let mut unread = UNREAD.lock().expect("unread timelines");
+                let mut unread = UNREAD.lock();
                 let tries = unread.entry(resident.clone()).or_default();
                 *tries += 1;
                 if *tries < UNREAD_TRIES {
@@ -254,7 +255,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
                 }
                 unread.remove(resident);
             } else {
-                UNREAD.lock().expect("unread timelines").remove(resident);
+                UNREAD.lock().remove(resident);
             }
             if built.written + built.gone > 0 || cfg!(feature = "timeline-drill") {
                 node.log.line(format_args!(
@@ -285,7 +286,6 @@ pub(crate) fn wanted_content(node: &Arc<crate::Node>, resident: &ResidentId) {
     // only to be put back again (AA12).
     let pause = BUILT
         .lock()
-        .expect("built timelines")
         .get(resident)
         .map(Instant::elapsed)
         .filter(|since| *since < APART)
