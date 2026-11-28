@@ -20609,6 +20609,8 @@
                     "programs": [],
                     "integration": "out",
                     "unattended": false,
+                    "week": 3000000000,
+                    "swing": 10,
                     "launcher": {
                       "path": "/home/me/.local/bin/claude",
                       "desktop_app": false
@@ -20665,6 +20667,8 @@
                     "programs": [],
                     "integration": "out",
                     "unattended": false,
+                    "week": 3000000000,
+                    "swing": 10,
                     "launcher": {
                       "path": "/home/me/.local/bin/claude",
                       "desktop_app": false
@@ -20693,7 +20697,8 @@
                       ]
                     },
                     "ledger": {
-                      "fable": 37,
+                      "fable": 101,
+                      "fable_held": true,
                       "shares": [
                         {
                           "account": {
@@ -21064,6 +21069,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21120,6 +21127,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21148,7 +21157,8 @@
                 ]
               },
               "ledger": {
-                "fable": 37,
+                "fable": 101,
+                "fable_held": true,
                 "shares": [
                   {
                     "account": {
@@ -21663,6 +21673,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21719,6 +21731,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21747,7 +21761,8 @@
                 ]
               },
               "ledger": {
-                "fable": 37,
+                "fable": 101,
+                "fable_held": true,
                 "shares": [
                   {
                     "account": {

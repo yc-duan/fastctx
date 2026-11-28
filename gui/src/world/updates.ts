@@ -42,6 +42,8 @@ export interface Running {
   away?: boolean;
   /** It runs the network's hub. */
   hub_here?: boolean;
+  /** Its release can be repaired from the network. */
+  repair_supported?: boolean;
 }
 
 /** An update a machine away is to make once it is back. */

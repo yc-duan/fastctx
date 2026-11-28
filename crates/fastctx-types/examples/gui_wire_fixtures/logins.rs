@@ -113,8 +113,10 @@ pub fn fixtures() -> Fixtures {
         unattended: Some(false),
         auto_title: false,
         reset_in_place: false,
-        week: None,
-        swing: None,
+        // What the owner set the week to hold, in millionths of a quota
+        // dollar, and how far a week may stray from it.
+        week: Some(fastctx_types::usage::Usd(3_000_000_000)),
+        swing: Some(10),
         launcher: Some(Launcher { path: "/home/me/.local/bin/claude".into(), version: None, desktop_app: false }),
         models: vec![],
         model_edits: Some(fastctx_types::logins::models::ModelEdits {
@@ -133,9 +135,10 @@ pub fn fixtures() -> Fixtures {
         }),
         drift: None,
         workbench: false,
+        // Past the whole login's line: held there.
         ledger: Some(LedgerWeek {
-            fable: 37,
-            fable_held: false,
+            fable: 101,
+            fable_held: true,
             shares: vec![WeekShare {
                 account: fastctx_types::access::HubAccount {
                     hub: "w-0123456789abcdef".parse().unwrap(),
