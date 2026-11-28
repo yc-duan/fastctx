@@ -70,9 +70,13 @@ pub(super) fn consider(node: &Arc<Node>, resident: &ResidentId, session: &str, d
         return;
     }
     let (node, resident, session) = (node.clone(), resident.clone(), session.to_string());
-    fastctx_platform::task::spawn(async move {
-        settle(&node, &resident, &session, &turn, now.since, record).await;
-        node.claude.settling.lock().remove(&session);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident, session, turn, record) =
+            (node.clone(), resident.clone(), session.clone(), turn.clone(), record.clone());
+        async move {
+            settle(&node, &resident, &session, &turn, now.since, record).await;
+            node.claude.settling.lock().remove(&session);
+        }
     });
 }
 

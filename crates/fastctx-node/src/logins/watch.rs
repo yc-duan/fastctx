@@ -25,26 +25,29 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// Watches the logins the World's tools are in from now on.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            // Held here as well as by the watch, so that where nothing can
-            // be watched the hourly look still waits its hour.
-            let (changed, mut changes) = mpsc::channel(1);
-            let (watcher, rewatch) = {
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            loop {
+                // Held here as well as by the watch, so that where nothing can
+                // be watched the hourly look still waits its hour.
+                let (changed, mut changes) = mpsc::channel(1);
+                let (watcher, rewatch) = {
+                    let Some(node) = node.upgrade() else { return };
+                    (watch(&node, changed.clone()), node.logins.rewatch.clone())
+                };
+                tokio::select! {
+                    _ = changes.recv() => {}
+                    _ = tokio::time::sleep(EVERY) => {}
+                    // A login was connected or taken out: its files are watched
+                    // from now on, or no longer.
+                    () = rewatch.notified() => continue,
+                }
+                while tokio::time::timeout(SETTLED, changes.recv()).await.is_ok_and(|change| change.is_some()) {}
+                drop((watcher, changed));
                 let Some(node) = node.upgrade() else { return };
-                (watch(&node, changed.clone()), node.logins.rewatch.clone())
-            };
-            tokio::select! {
-                _ = changes.recv() => {}
-                _ = tokio::time::sleep(EVERY) => {}
-                // A login was connected or taken out: its files are watched
-                // from now on, or no longer.
-                () = rewatch.notified() => continue,
+                super::refresh::all(&node).await;
             }
-            while tokio::time::timeout(SETTLED, changes.recv()).await.is_ok_and(|change| change.is_some()) {}
-            drop((watcher, changed));
-            let Some(node) = node.upgrade() else { return };
-            super::refresh::all(&node).await;
         }
     });
 }

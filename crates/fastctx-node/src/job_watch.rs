@@ -127,47 +127,51 @@ pub(crate) fn start(node: &Arc<Node>, path: &Path, identity: Option<ProcessIdent
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
-    fastctx_platform::task::spawn(async move {
-        let mut identity = identity;
-        let mut again = crate::again::Again::default();
-        let mut lock_wait = crate::on::LOOK_AGAIN;
-        loop {
-            if let Some(supervisor) = &identity {
-                ended(supervisor).await;
-            }
-            match crate::jobs::interrupt(&path, "its supervisor ended without finishing the record").await {
-                Ok(record) if record.end.is_some() => {
-                    match node.jobs.changed(&node, record.id, record.owner, record.town).await {
-                        Ok(()) => break,
-                        Err(error) => {
-                            node.log.line(format_args!("recovering {} after its supervisor: {error}", path.display()));
-                            tokio::time::sleep(again.next()).await;
+    fastctx_platform::lasting::spawn(move || {
+        let (identity, path, node) = (identity.clone(), path.clone(), node.clone());
+        async move {
+            let mut identity = identity;
+            let mut again = crate::again::Again::default();
+            let mut lock_wait = crate::on::LOOK_AGAIN;
+            loop {
+                if let Some(supervisor) = &identity {
+                    ended(supervisor).await;
+                }
+                match crate::jobs::interrupt(&path, "its supervisor ended without finishing the record").await {
+                    Ok(record) if record.end.is_some() => {
+                        match node.jobs.changed(&node, record.id, record.owner, record.town).await {
+                            Ok(()) => break,
+                            Err(error) => {
+                                node.log
+                                    .line(format_args!("recovering {} after its supervisor: {error}", path.display()));
+                                tokio::time::sleep(again.next()).await;
+                            }
                         }
                     }
-                }
-                // A supervisor holds the record after all: the one it names
-                // is waited for now, or, unknown, its lock is tried again.
-                Ok(record) => match record.supervisor {
-                    Some(named) if identity.as_ref() != Some(&named) => identity = Some(named),
-                    _ => {
-                        identity = None;
-                        tokio::time::sleep(lock_wait).await;
-                        lock_wait = (lock_wait * 2).min(LOCK_AT_MOST);
+                    // A supervisor holds the record after all: the one it names
+                    // is waited for now, or, unknown, its lock is tried again.
+                    Ok(record) => match record.supervisor {
+                        Some(named) if identity.as_ref() != Some(&named) => identity = Some(named),
+                        _ => {
+                            identity = None;
+                            tokio::time::sleep(lock_wait).await;
+                            lock_wait = (lock_wait * 2).min(LOCK_AT_MOST);
+                        }
+                    },
+                    Err(error) => {
+                        node.log.line(format_args!("recovering {} after its supervisor: {error}", path.display()));
+                        tokio::time::sleep(again.next()).await;
                     }
-                },
-                Err(error) => {
-                    node.log.line(format_args!("recovering {} after its supervisor: {error}", path.display()));
-                    tokio::time::sleep(again.next()).await;
                 }
             }
-        }
-        let forgotten = {
-            let mut watched = node.job_watches.0.lock();
-            watched.watching.remove(&path);
-            watched.forgetting.remove(&path)
-        };
-        if forgotten {
-            remove(&node, path);
+            let forgotten = {
+                let mut watched = node.job_watches.0.lock();
+                watched.watching.remove(&path);
+                watched.forgetting.remove(&path)
+            };
+            if forgotten {
+                remove(&node, path);
+            }
         }
     });
 }

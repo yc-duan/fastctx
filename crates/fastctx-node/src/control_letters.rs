@@ -114,7 +114,7 @@ fn wake(node: &Arc<Node>, owner: &Address) {
     let wake = Arc::new(Notify::new());
     workers.insert(owner.clone(), Worker { wake: wake.clone(), dirty: false });
     let (node, owner) = (node.clone(), owner.clone());
-    fastctx_platform::task::spawn(async move { drain(node, owner, wake).await });
+    fastctx_platform::lasting::spawn(move || drain(node.clone(), owner.clone(), wake.clone()));
 }
 
 pub(crate) fn resume(node: &Arc<Node>) {

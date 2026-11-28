@@ -31,33 +31,36 @@ pub(super) fn grew(node: &Arc<Node>, resident: &ResidentId) {
         return;
     }
     let (node, resident) = (Arc::downgrade(node), resident.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut from = now;
-        let mut step = 0;
-        loop {
-            {
-                let mut watched = WATCHED.lock();
-                let Some(last) = watched.get(&resident).copied() else { return };
-                if last != from {
-                    from = last;
-                    step = 0;
+    fastctx_platform::lasting::spawn(move || {
+        let (resident, node) = (resident.clone(), node.clone());
+        async move {
+            let mut from = now;
+            let mut step = 0;
+            loop {
+                {
+                    let mut watched = WATCHED.lock();
+                    let Some(last) = watched.get(&resident).copied() else { return };
+                    if last != from {
+                        from = last;
+                        step = 0;
+                    }
+                    if step == STEPS.len() {
+                        watched.remove(&resident);
+                        return;
+                    }
                 }
-                if step == STEPS.len() {
-                    watched.remove(&resident);
+                let due = from + STEPS[step];
+                if Instant::now() < due {
+                    tokio::time::sleep_until(due).await;
+                    continue;
+                }
+                let Some(node) = node.upgrade() else {
+                    WATCHED.lock().remove(&resident);
                     return;
-                }
+                };
+                super::tail::wanted(&node, &resident);
+                step += 1;
             }
-            let due = from + STEPS[step];
-            if Instant::now() < due {
-                tokio::time::sleep_until(due).await;
-                continue;
-            }
-            let Some(node) = node.upgrade() else {
-                WATCHED.lock().remove(&resident);
-                return;
-            };
-            super::tail::wanted(&node, &resident);
-            step += 1;
         }
     });
 }

@@ -672,38 +672,41 @@ pub(crate) fn retry_job(node: &Arc<Node>, path: &Path) {
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut ways = node.ways.subscribe();
-        loop {
-            ways.borrow_and_update();
-            let result = match record::read(&path) {
-                Ok(record) => tell_if_ended(&node, &path, &record).await,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok(()) => break,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => {
-                    if let Err(recording) =
-                        crate::obligations::retry_job(&node, &path.with_extension("owed"), &error.to_string())
-                    {
-                        node.log.line(format_args!("recording the completion retry reason: {recording}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, path) = (node.clone(), path.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut ways = node.ways.subscribe();
+            loop {
+                ways.borrow_and_update();
+                let result = match record::read(&path) {
+                    Ok(record) => tell_if_ended(&node, &path, &record).await,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                    Err(error) => Err(error),
+                };
+                match result {
+                    Ok(()) => break,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => {
+                        if let Err(recording) =
+                            crate::obligations::retry_job(&node, &path.with_extension("owed"), &error.to_string())
+                        {
+                            node.log.line(format_args!("recording the completion retry reason: {recording}"));
+                        }
                     }
                 }
+                let paused = {
+                    let path = path.clone();
+                    fastctx_platform::task::blocking(move || crate::completion_debt::pause(&path)).await
+                };
+                let pause = paused.ok().flatten().unwrap_or_else(|| again.next());
+                tokio::select! {
+                    () = tokio::time::sleep(pause.min(fastctx_net::again::LONGEST)) => {}
+                    _ = ways.changed() => {}
+                }
             }
-            let paused = {
-                let path = path.clone();
-                fastctx_platform::task::blocking(move || crate::completion_debt::pause(&path)).await
-            };
-            let pause = paused.ok().flatten().unwrap_or_else(|| again.next());
-            tokio::select! {
-                () = tokio::time::sleep(pause.min(fastctx_net::again::LONGEST)) => {}
-                _ = ways.changed() => {}
-            }
+            node.notifying_jobs.lock().remove(&path);
         }
-        node.notifying_jobs.lock().remove(&path);
     });
 }
 

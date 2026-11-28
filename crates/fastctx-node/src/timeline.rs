@@ -153,16 +153,19 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
 fn produce(node: &std::sync::Weak<crate::Node>) {
     let Some(watched) = node.upgrade().map(|node| node.watchers.produced.clone()) else { return };
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            watched.notify.notified().await;
-            let Some(node) = node.upgrade() else { return };
-            // The asset timeline only: the content database's is made
-            // again for a reader that asks for it (`wanted_content`), not
-            // read whole as each history grows (design §28.53).
-            for resident in watched.take() {
-                tail::grew(&node, &resident);
-                later::grew(&node, &resident);
+    fastctx_platform::lasting::spawn(move || {
+        let (watched, node) = (watched.clone(), node.clone());
+        async move {
+            loop {
+                watched.notify.notified().await;
+                let Some(node) = node.upgrade() else { return };
+                // The asset timeline only: the content database's is made
+                // again for a reader that asks for it (`wanted_content`), not
+                // read whole as each history grows (design §28.53).
+                for resident in watched.take() {
+                    tail::grew(&node, &resident);
+                    later::grew(&node, &resident);
+                }
             }
         }
     });

@@ -110,12 +110,15 @@ pub(crate) fn heard(id: &ResidentId, happened: &Happened, at: Timestamp) {
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut timer = tokio::time::interval(SWEEP);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            timer.tick().await;
-            sweep(&node).await;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut timer = tokio::time::interval(SWEEP);
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                timer.tick().await;
+                sweep(&node).await;
+            }
         }
     });
 }
@@ -173,42 +176,45 @@ async fn sweep(node: &Arc<Node>) {
             .lock()
             .insert(found.id.clone(), Place { login: found.login.clone(), taken: Instant::now(), begun: false });
         let (node, id, after) = (node.clone(), found.id, found.after);
-        fastctx_platform::task::spawn(async move {
-            // Looked at again under the conversation's action gate: what was
-            // true a moment ago in the sweep may not be now. Its record is
-            // read there, once, and last: a compaction the user asked for
-            // just before is in it by then.
-            let (looking, again, before) = (node.clone(), id.clone(), after.clone());
-            let still = move || {
-                let now = looking
-                    .residents
-                    .on_record(&again)
-                    .and_then(|record| idle(&looking, record, Timestamp::now(), any));
-                if now.is_none_or(|now| now.after != before) {
-                    return Err("it is no longer idle as it was".to_string());
+        fastctx_platform::lasting::spawn(move || {
+            let (node, id, after) = (node.clone(), id.clone(), after.clone());
+            async move {
+                // Looked at again under the conversation's action gate: what was
+                // true a moment ago in the sweep may not be now. Its record is
+                // read there, once, and last: a compaction the user asked for
+                // just before is in it by then.
+                let (looking, again, before) = (node.clone(), id.clone(), after.clone());
+                let still = move || {
+                    let now = looking
+                        .residents
+                        .on_record(&again)
+                        .and_then(|record| idle(&looking, record, Timestamp::now(), any));
+                    if now.is_none_or(|now| now.after != before) {
+                        return Err("it is no longer idle as it was".to_string());
+                    }
+                    compacted::since_answer(&looking, &again)
+                };
+                node.log.line(format_args!("compacting {id}, idle since its turn {after}"));
+                let begun = match crate::control::compact_idle(&node, &id, still).await {
+                    Ok(Controlled::Refused { said, .. }) => {
+                        node.log.line(format_args!("idle compaction of {id} not made: {said}"));
+                        false
+                    }
+                    Ok(_) => true,
+                    Err(error) => {
+                        node.log.line(format_args!("idle compaction of {id} failed: {}", error.message));
+                        false
+                    }
+                };
+                // One begun holds its place until nothing of it is under way.
+                let mut under_way = UNDER_WAY_NOW.lock();
+                if begun {
+                    if let Some(place) = under_way.get_mut(&id) {
+                        place.begun = true;
+                    }
+                } else {
+                    under_way.remove(&id);
                 }
-                compacted::since_answer(&looking, &again)
-            };
-            node.log.line(format_args!("compacting {id}, idle since its turn {after}"));
-            let begun = match crate::control::compact_idle(&node, &id, still).await {
-                Ok(Controlled::Refused { said, .. }) => {
-                    node.log.line(format_args!("idle compaction of {id} not made: {said}"));
-                    false
-                }
-                Ok(_) => true,
-                Err(error) => {
-                    node.log.line(format_args!("idle compaction of {id} failed: {}", error.message));
-                    false
-                }
-            };
-            // One begun holds its place until nothing of it is under way.
-            let mut under_way = UNDER_WAY_NOW.lock();
-            if begun {
-                if let Some(place) = under_way.get_mut(&id) {
-                    place.begun = true;
-                }
-            } else {
-                under_way.remove(&id);
             }
         });
     }

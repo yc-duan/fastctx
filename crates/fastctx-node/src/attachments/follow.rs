@@ -121,13 +121,17 @@ pub(crate) async fn bring(
                     bringing.insert(directory.clone(), receiver.clone());
                     let (node, acting, attachment, base) =
                         (node.clone(), acting.clone(), attachment.clone(), base.clone());
-                    fastctx_platform::task::spawn(async move {
-                        let result = fetch(&node, &acting, &attachment, &base).await.map_err(|(said, why)| {
-                            node.log.line(format_args!("bringing {} to {}: {why}", attachment.id, base.display()));
-                            said
-                        });
-                        BRINGING.lock().remove(&base.join(attachment.id.as_str()));
-                        sender.send_replace(Some(result));
+                    fastctx_platform::lasting::spawn(move || {
+                        let (node, acting, attachment, base, sender) =
+                            (node.clone(), acting.clone(), attachment.clone(), base.clone(), sender.clone());
+                        async move {
+                            let result = fetch(&node, &acting, &attachment, &base).await.map_err(|(said, why)| {
+                                node.log.line(format_args!("bringing {} to {}: {why}", attachment.id, base.display()));
+                                said
+                            });
+                            BRINGING.lock().remove(&base.join(attachment.id.as_str()));
+                            sender.send_replace(Some(result));
+                        }
                     });
                     receiver
                 }

@@ -10,31 +10,34 @@ use std::sync::Arc;
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut views = node.views.subscribe();
-        let mut residents = node.residents.changes();
-        loop {
-            let mut accounts = BTreeSet::new();
-            for link in node.links() {
-                for account in node.accounts_on(&link, &Acting::Here) {
-                    accounts.insert(HubAccount { hub: link.membership().id.clone(), account });
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut views = node.views.subscribe();
+            let mut residents = node.residents.changes();
+            loop {
+                let mut accounts = BTreeSet::new();
+                for link in node.links() {
+                    for account in node.accounts_on(&link, &Acting::Here) {
+                        accounts.insert(HubAccount { hub: link.membership().id.clone(), account });
+                    }
                 }
-            }
-            for record in node.residents.everyone() {
-                if let Acting::Accounts { accounts: serving } = record.about.acting {
-                    accounts.extend(serving);
+                for record in node.residents.everyone() {
+                    if let Acting::Accounts { accounts: serving } = record.about.acting {
+                        accounts.extend(serving);
+                    }
                 }
-            }
-            for account in accounts {
-                if node.goals.watching.lock().insert(account.clone()) {
-                    let node = node.clone();
-                    super::archive::start(&node, &account);
-                    fastctx_platform::task::spawn(async move { follow(node, account).await });
+                for account in accounts {
+                    if node.goals.watching.lock().insert(account.clone()) {
+                        let node = node.clone();
+                        super::archive::start(&node, &account);
+                        fastctx_platform::lasting::spawn(move || follow(node.clone(), account.clone()));
+                    }
                 }
-            }
-            tokio::select! {
-                result = views.changed() => { if result.is_err() { return; } },
-                result = residents.changed() => { if result.is_err() { return; } },
+                tokio::select! {
+                    result = views.changed() => { if result.is_err() { return; } },
+                    result = residents.changed() => { if result.is_err() { return; } },
+                }
             }
         }
     });
@@ -90,21 +93,24 @@ fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
         return;
     }
     let (node, account) = (node.clone(), account.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut told = None;
-        loop {
-            tokio::time::sleep(again.next()).await;
-            match refresh(&node, &account, Changed { key: key.clone(), version: 0 }).await {
-                Ok(()) => break,
-                Err(failure) if told.as_ref() != Some(&failure.message) => {
-                    node.log.line(format_args!("goal of {key}: {}; reading it again", failure.message));
-                    told = Some(failure.message);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, account, key) = (node.clone(), account.clone(), key.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut told = None;
+            loop {
+                tokio::time::sleep(again.next()).await;
+                match refresh(&node, &account, Changed { key: key.clone(), version: 0 }).await {
+                    Ok(()) => break,
+                    Err(failure) if told.as_ref() != Some(&failure.message) => {
+                        node.log.line(format_args!("goal of {key}: {}; reading it again", failure.message));
+                        told = Some(failure.message);
+                    }
+                    Err(_) => {}
                 }
-                Err(_) => {}
             }
+            node.goals.retrying.lock().remove(&(account, key));
         }
-        node.goals.retrying.lock().remove(&(account, key));
     });
 }
 

@@ -29,45 +29,48 @@ fn request(node: &Arc<Node>, held: Arc<Held>) {
         return;
     }
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        let mut retry = crate::again::Again::default();
-        let mut previous = String::new();
-        loop {
-            held.dirty.store(false, Ordering::Release);
-            let Some(node) = weak.upgrade() else {
-                return;
-            };
-            let asker = Asker {
-                machine: node.machine(),
-                hub: held.account.hub.clone(),
-                account: held.account.account.clone(),
-                hands: true,
-                born: None,
-            };
-            match prepare(&node, &asker, None, &held.name, None).await {
-                Ok(_) => {
-                    previous.clear();
-                    retry = Default::default();
+    fastctx_platform::lasting::spawn(move || {
+        let (held, weak) = (held.clone(), weak.clone());
+        async move {
+            let mut retry = crate::again::Again::default();
+            let mut previous = String::new();
+            loop {
+                held.dirty.store(false, Ordering::Release);
+                let Some(node) = weak.upgrade() else {
+                    return;
+                };
+                let asker = Asker {
+                    machine: node.machine(),
+                    hub: held.account.hub.clone(),
+                    account: held.account.account.clone(),
+                    hands: true,
+                    born: None,
+                };
+                match prepare(&node, &asker, None, &held.name, None).await {
+                    Ok(_) => {
+                        previous.clear();
+                        retry = Default::default();
+                    }
+                    Err(error) => {
+                        if error.message != previous {
+                            node.log.line(format_args!("synchronizing skill {}: {}", held.name, error.message));
+                            previous = error.message;
+                        }
+                        if !node.skill_copies.held.lock().contains_key(&(held.account.clone(), held.name.clone())) {
+                            break;
+                        }
+                        drop(node);
+                        tokio::time::sleep(retry.next()).await;
+                        continue;
+                    }
                 }
-                Err(error) => {
-                    if error.message != previous {
-                        node.log.line(format_args!("synchronizing skill {}: {}", held.name, error.message));
-                        previous = error.message;
-                    }
-                    if !node.skill_copies.held.lock().contains_key(&(held.account.clone(), held.name.clone())) {
-                        break;
-                    }
-                    drop(node);
-                    tokio::time::sleep(retry.next()).await;
-                    continue;
+                held.running.store(false, Ordering::Release);
+                if !held.dirty.load(Ordering::Acquire) || held.running.swap(true, Ordering::AcqRel) {
+                    return;
                 }
             }
             held.running.store(false, Ordering::Release);
-            if !held.dirty.load(Ordering::Acquire) || held.running.swap(true, Ordering::AcqRel) {
-                return;
-            }
         }
-        held.running.store(false, Ordering::Release);
     });
 }
 pub(crate) fn changed(

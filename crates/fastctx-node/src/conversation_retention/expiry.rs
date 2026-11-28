@@ -56,17 +56,20 @@ static LET_BE_UNTIL: Mutex<Option<HashMap<ResidentId, Instant>>> = Mutex::new(No
 pub(crate) fn start(node: &Arc<Node>) {
     let weak = Arc::downgrade(node);
     let started = Instant::now();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(EVERY).await;
-            let Some(node) = weak.upgrade() else { return };
-            // The clock is looked at every pass, the settling hour too, so
-            // that a jump in it is seen from the first.
-            let jumped = jumped();
-            if started.elapsed() < SETTLING || jumped {
-                continue;
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            loop {
+                tokio::time::sleep(EVERY).await;
+                let Some(node) = weak.upgrade() else { return };
+                // The clock is looked at every pass, the settling hour too, so
+                // that a jump in it is seen from the first.
+                let jumped = jumped();
+                if started.elapsed() < SETTLING || jumped {
+                    continue;
+                }
+                pass(&node).await;
             }
-            pass(&node).await;
         }
     });
 }

@@ -394,45 +394,48 @@ fn request(node: &Arc<Node>, slot: Arc<Slot>) {
         return;
     }
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        let mut retry = crate::again::Again::default();
-        let mut previous = String::new();
-        loop {
-            slot.dirty.store(false, Ordering::Release);
-            let Some(node) = weak.upgrade() else { return };
-            if !node.copies.slots.lock().contains_key(&slot.key) {
-                break;
-            }
-            let synchronized = {
-                let _turn = node.copies.at_once.acquire().await.expect("never closed");
-                synchronize(&node, &slot).await
-            };
-            match synchronized {
-                Ok(()) => {
-                    previous.clear();
-                    retry = Default::default();
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, slot) = (weak.clone(), slot.clone());
+        async move {
+            let mut retry = crate::again::Again::default();
+            let mut previous = String::new();
+            loop {
+                slot.dirty.store(false, Ordering::Release);
+                let Some(node) = weak.upgrade() else { return };
+                if !node.copies.slots.lock().contains_key(&slot.key) {
+                    break;
                 }
-                Err(error) => {
-                    if previous != error.message {
-                        node.log.line(format_args!("synchronizing plan copy {}: {}", slot.key, error.message));
-                        previous = error.message;
+                let synchronized = {
+                    let _turn = node.copies.at_once.acquire().await.expect("never closed");
+                    synchronize(&node, &slot).await
+                };
+                match synchronized {
+                    Ok(()) => {
+                        previous.clear();
+                        retry = Default::default();
                     }
-                    drop(node);
-                    // A save or a record change meanwhile is taken at once;
-                    // the wait only paces a failure that stays.
-                    tokio::select! {
-                        () = tokio::time::sleep(retry.next()) => {}
-                        () = slot.wake.notified() => {}
+                    Err(error) => {
+                        if previous != error.message {
+                            node.log.line(format_args!("synchronizing plan copy {}: {}", slot.key, error.message));
+                            previous = error.message;
+                        }
+                        drop(node);
+                        // A save or a record change meanwhile is taken at once;
+                        // the wait only paces a failure that stays.
+                        tokio::select! {
+                            () = tokio::time::sleep(retry.next()) => {}
+                            () = slot.wake.notified() => {}
+                        }
+                        continue;
                     }
-                    continue;
+                }
+                slot.running.store(false, Ordering::Release);
+                if !slot.dirty.load(Ordering::Acquire) || slot.running.swap(true, Ordering::AcqRel) {
+                    return;
                 }
             }
             slot.running.store(false, Ordering::Release);
-            if !slot.dirty.load(Ordering::Acquire) || slot.running.swap(true, Ordering::AcqRel) {
-                return;
-            }
         }
-        slot.running.store(false, Ordering::Release);
     });
 }
 

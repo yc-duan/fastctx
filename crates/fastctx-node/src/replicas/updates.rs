@@ -113,7 +113,7 @@ fn start(node: &Arc<Node>, hub: &HubId, news: bool, add: impl FnOnce(&mut Pendin
         pending.wake.clone()
     };
     let (node, hub) = (node.clone(), hub.clone());
-    fastctx_platform::task::spawn(async move { run(node, hub, wake).await });
+    fastctx_platform::lasting::spawn(move || run(node.clone(), hub.clone(), wake.clone()));
 }
 
 async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {

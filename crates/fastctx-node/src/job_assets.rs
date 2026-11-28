@@ -144,63 +144,66 @@ pub(crate) fn start(node: &Arc<Node>) {
     let weak: Weak<Node> = Arc::downgrade(node);
     // Every job that starts, writes output or ends says so here: the look
     // follows them, and with no job moving there is nothing to look at.
-    let mut moving = node.jobs.subscribe();
-    fastctx_platform::task::spawn(async move {
-        // The first look takes in every job since then, as does one after a
-        // scope is held anew (NN07, L04).
-        let mut whole = true;
-        let mut held = 0u64;
-        let mut written = Whole::new();
-        let mut first = true;
-        // Whether a job here is still open after the last look: running, its
-        // output not all taken in, or its conversation's scope not writable
-        // yet. Those are looked at again every `EVERY`, as they always were;
-        // with none open nothing moves here until a job does.
-        let mut open = false;
-        loop {
-            if !first && !open {
-                // A scope held anew (`holdings`) is taken up by the quiet look.
-                tokio::select! {
-                    job = moving.recv() => if matches!(job, Err(tokio::sync::broadcast::error::RecvError::Closed)) { return },
-                    () = tokio::time::sleep(QUIET) => {}
-                }
-            }
-            if !first {
-                // Output comes many times a second: one look takes in all
-                // of it that came within `EVERY`.
-                tokio::time::sleep(EVERY).await;
-                loop {
-                    match moving.try_recv() {
-                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
-                        Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+    let moving = node.jobs.subscribe();
+    fastctx_platform::lasting::spawn(move || {
+        let (mut moving, weak) = (moving.resubscribe(), weak.clone());
+        async move {
+            // The first look takes in every job since then, as does one after a
+            // scope is held anew (NN07, L04).
+            let mut whole = true;
+            let mut held = 0u64;
+            let mut written = Whole::new();
+            let mut first = true;
+            // Whether a job here is still open after the last look: running, its
+            // output not all taken in, or its conversation's scope not writable
+            // yet. Those are looked at again every `EVERY`, as they always were;
+            // with none open nothing moves here until a job does.
+            let mut open = false;
+            loop {
+                if !first && !open {
+                    // A scope held anew (`holdings`) is taken up by the quiet look.
+                    tokio::select! {
+                        job = moving.recv() => if matches!(job, Err(tokio::sync::broadcast::error::RecvError::Closed)) { return },
+                        () = tokio::time::sleep(QUIET) => {}
                     }
                 }
-            }
-            first = false;
-            let Some(node) = weak.upgrade() else { return };
-            if node.assets.is_some() {
-                let working = node.clone();
-                let mut known = std::mem::take(&mut written);
-                let (looked, known) = fastctx_platform::task::blocking(move || {
-                    let looked = look(&working, whole, held, &mut known);
-                    (looked, known)
-                })
-                .await;
-                written = known;
-                match looked {
-                    Ok((now, still_open)) => {
-                        whole = false;
-                        held = now;
-                        open = still_open;
-                    }
-                    Err(error) => {
-                        open = true;
-                        node.log.line(format_args!("writing the jobs here into the asset library: {error}"));
+                if !first {
+                    // Output comes many times a second: one look takes in all
+                    // of it that came within `EVERY`.
+                    tokio::time::sleep(EVERY).await;
+                    loop {
+                        match moving.try_recv() {
+                            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                        }
                     }
                 }
+                first = false;
+                let Some(node) = weak.upgrade() else { return };
+                if node.assets.is_some() {
+                    let working = node.clone();
+                    let mut known = std::mem::take(&mut written);
+                    let (looked, known) = fastctx_platform::task::blocking(move || {
+                        let looked = look(&working, whole, held, &mut known);
+                        (looked, known)
+                    })
+                    .await;
+                    written = known;
+                    match looked {
+                        Ok((now, still_open)) => {
+                            whole = false;
+                            held = now;
+                            open = still_open;
+                        }
+                        Err(error) => {
+                            open = true;
+                            node.log.line(format_args!("writing the jobs here into the asset library: {error}"));
+                        }
+                    }
+                }
+                drop(node);
             }
-            drop(node);
         }
     });
 }

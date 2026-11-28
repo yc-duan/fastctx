@@ -95,67 +95,71 @@ where
     fastctx_platform::task::spawn(async move {
         let _ = database.write_relaxed(64, move |db| fastctx_jobs::retire(db, pass.name)).await;
     });
-    let weak = Arc::downgrade(node);
+    let (weak, make) = (Arc::downgrade(node), Arc::new(make));
     let made: &'static Timing =
         fastctx_platform::readings::timing(Box::leak(format!("pass.made.{}", pass.name).into_boxed_str()));
-    let task = fastctx_platform::task::spawn(async move {
-        // Passes in a row that left work, and those that came to no end.
-        let (mut left, mut failed) = (0_u32, 0_u32);
-        // When the next pass is made unasked, and when the last began.
-        let mut due: Option<Instant> = None;
-        let mut began: Option<Instant> = None;
-        loop {
-            while !asked.wanted.swap(false, Ordering::AcqRel) {
-                match due {
-                    Some(at) => {
-                        if tokio::time::timeout_at(at.into(), asked.told.notified()).await.is_err() {
-                            break;
+    let task = fastctx_platform::lasting::spawn(move || {
+        let (asked, weak, make) = (asked.clone(), weak.clone(), make.clone());
+        async move {
+            // Passes in a row that left work, and those that came to no end.
+            let (mut left, mut failed) = (0_u32, 0_u32);
+            // When the next pass is made unasked, and when the last began.
+            let mut due: Option<Instant> = None;
+            let mut began: Option<Instant> = None;
+            loop {
+                while !asked.wanted.swap(false, Ordering::AcqRel) {
+                    match due {
+                        Some(at) => {
+                            if tokio::time::timeout_at(at.into(), asked.told.notified()).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => asked.told.notified().await,
+                    }
+                }
+                if let Some(since) = began
+                    && let Some(wait) = pass.apart.checked_sub(since.elapsed())
+                {
+                    tokio::time::sleep(wait).await;
+                    // What was asked for meanwhile is this pass's too.
+                    asked.wanted.store(false, Ordering::Release);
+                }
+                let Some(node) = weak.upgrade() else { return };
+                let start = Instant::now();
+                began = Some(start);
+                // A pass that panics came to no end, as one that overstays: the
+                // sort is made again, and its task goes on.
+                let making =
+                    fastctx_platform::task::guarded(tokio::time::timeout(pass.within, make(node.clone()))).await;
+                made.record(start.elapsed());
+                let after = match making {
+                    Ok(Ok(Left::Nothing)) => {
+                        (left, failed) = (0, 0);
+                        pass.rests
+                    }
+                    Ok(Ok(Left::Work)) => {
+                        left = left.saturating_add(1);
+                        failed = 0;
+                        Some(fastctx_net::again::backoff(left))
+                    }
+                    ended => {
+                        failed += 1;
+                        match ended {
+                            Err(fault) => node.log.line(format_args!("{} stopped on a fault: {fault}", pass.name)),
+                            _ => node.log.line(format_args!("{} did not finish within {:?}", pass.name, pass.within)),
+                        }
+                        if failed >= TRIES {
+                            node.log.line(format_args!("{} is set aside until it is asked for again", pass.name));
+                            failed = 0;
+                            None
+                        } else {
+                            Some(fastctx_net::again::backoff(failed + 1))
                         }
                     }
-                    None => asked.told.notified().await,
-                }
+                };
+                drop(node);
+                due = after.map(|after| Instant::now() + after);
             }
-            if let Some(since) = began
-                && let Some(wait) = pass.apart.checked_sub(since.elapsed())
-            {
-                tokio::time::sleep(wait).await;
-                // What was asked for meanwhile is this pass's too.
-                asked.wanted.store(false, Ordering::Release);
-            }
-            let Some(node) = weak.upgrade() else { return };
-            let start = Instant::now();
-            began = Some(start);
-            // A pass that panics came to no end, as one that overstays: the
-            // sort is made again, and its task goes on.
-            let making = fastctx_platform::task::guarded(tokio::time::timeout(pass.within, make(node.clone()))).await;
-            made.record(start.elapsed());
-            let after = match making {
-                Ok(Ok(Left::Nothing)) => {
-                    (left, failed) = (0, 0);
-                    pass.rests
-                }
-                Ok(Ok(Left::Work)) => {
-                    left = left.saturating_add(1);
-                    failed = 0;
-                    Some(fastctx_net::again::backoff(left))
-                }
-                ended => {
-                    failed += 1;
-                    match ended {
-                        Err(fault) => node.log.line(format_args!("{} stopped on a fault: {fault}", pass.name)),
-                        _ => node.log.line(format_args!("{} did not finish within {:?}", pass.name, pass.within)),
-                    }
-                    if failed >= TRIES {
-                        node.log.line(format_args!("{} is set aside until it is asked for again", pass.name));
-                        failed = 0;
-                        None
-                    } else {
-                        Some(fastctx_net::again::backoff(failed + 1))
-                    }
-                }
-            };
-            drop(node);
-            due = after.map(|after| Instant::now() + after);
         }
     });
     node.passes.making.lock().push(task);
@@ -167,16 +171,19 @@ where
 pub(crate) fn follow(
     node: &Arc<Node>,
     name: &'static str,
-    mut changes: tokio::sync::watch::Receiver<u64>,
+    changes: tokio::sync::watch::Receiver<u64>,
     settles: Duration,
 ) {
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        while changes.changed().await.is_ok() {
-            tokio::time::sleep(settles).await;
-            changes.borrow_and_update();
-            let Some(node) = weak.upgrade() else { return };
-            ask(&node, name);
+    fastctx_platform::lasting::spawn(move || {
+        let (mut changes, weak) = (changes.clone(), weak.clone());
+        async move {
+            while changes.changed().await.is_ok() {
+                tokio::time::sleep(settles).await;
+                changes.borrow_and_update();
+                let Some(node) = weak.upgrade() else { return };
+                ask(&node, name);
+            }
         }
     });
 }

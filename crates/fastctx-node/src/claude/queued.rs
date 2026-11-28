@@ -48,88 +48,93 @@ fn unmark(directory: &ConversationDir) -> std::io::Result<()> {
 /// words. A conversation deleted meanwhile is let go.
 pub(super) fn wait(node: &Arc<Node>, id: ResidentId) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        node.ready_for(&id).await;
-        let directory = node.world.conversation(&id);
-        let mut again = ASK_AGAIN;
-        loop {
-            match node.residents.takes(&id) {
-                crate::residents::Takes::Now => {}
-                // A deletion under way may yet leave it as it was: it waits on.
-                crate::residents::Takes::Later => {
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            node.ready_for(&id).await;
+            let directory = node.world.conversation(&id);
+            let mut again = ASK_AGAIN;
+            loop {
+                match node.residents.takes(&id) {
+                    crate::residents::Takes::Now => {}
+                    // A deletion under way may yet leave it as it was: it waits on.
+                    crate::residents::Takes::Later => {
+                        tokio::time::sleep(ASK_AGAIN).await;
+                        continue;
+                    }
+                    crate::residents::Takes::Never => return,
+                }
+                let Some((about, _)) = node.residents.about(&id) else { return };
+                // Busy in line, where making it idle failed before, holds no turn
+                // of its login: it is made idle again, as often as it takes,
+                // before it waits for anything (codex-87c8bbd9's eighth look).
+                idle_again(&node, &id);
+                // Held back as any wake is: while its account is in Connect, its
+                // home is away, its assistance or its project's access does not
+                // hold; and while it may not be started as it was born, before it
+                // takes a turn of its login (codex-87c8bbd9).
+                if crate::lifecycle::wake::check(&node, &id, &about).await.is_err()
+                    || crate::assists::host::kept(&node, &id)
+                        .and_then(|isolated| crate::assists::may_still_start(&node, &about, isolated))
+                        .is_err()
+                {
                     tokio::time::sleep(ASK_AGAIN).await;
                     continue;
                 }
-                crate::residents::Takes::Never => return,
-            }
-            let Some((about, _)) = node.residents.about(&id) else { return };
-            // Busy in line, where making it idle failed before, holds no turn
-            // of its login: it is made idle again, as often as it takes,
-            // before it waits for anything (codex-87c8bbd9's eighth look).
-            idle_again(&node, &id);
-            // Held back as any wake is: while its account is in Connect, its
-            // home is away, its assistance or its project's access does not
-            // hold; and while it may not be started as it was born, before it
-            // takes a turn of its login (codex-87c8bbd9).
-            if crate::lifecycle::wake::check(&node, &id, &about).await.is_err()
-                || crate::assists::host::kept(&node, &id)
-                    .and_then(|isolated| crate::assists::may_still_start(&node, &about, isolated))
-                    .is_err()
-            {
-                tokio::time::sleep(ASK_AGAIN).await;
-                continue;
-            }
-            // Its first session started by an assistance holds off that
-            // assistance's closing for good until it was asked and answered
-            // (`purges::permit`); one closed already is not started.
-            let Ok(_permit) = crate::purges::permit(&node, about.born_as.as_deref().unwrap_or_default()) else {
-                tokio::time::sleep(ASK_AGAIN).await;
-                continue;
-            };
-            if crate::turn_slots::admit(&node, &id, &about).is_err() {
-                tokio::time::sleep(ASK_AGAIN).await;
-                continue;
-            }
-            let prepared = match super::prepare_launch(&node, &id).await {
-                Ok(prepared) => prepared,
-                Err(failure) => {
-                    // The turn of its login it took goes to the next meanwhile.
+                // Its first session started by an assistance holds off that
+                // assistance's closing for good until it was asked and answered
+                // (`purges::permit`); one closed already is not started.
+                let Ok(_permit) = crate::purges::permit(&node, about.born_as.as_deref().unwrap_or_default()) else {
+                    tokio::time::sleep(ASK_AGAIN).await;
+                    continue;
+                };
+                if crate::turn_slots::admit(&node, &id, &about).is_err() {
+                    tokio::time::sleep(ASK_AGAIN).await;
+                    continue;
+                }
+                let prepared = match super::prepare_launch(&node, &id).await {
+                    Ok(prepared) => prepared,
+                    Err(failure) => {
+                        // The turn of its login it took goes to the next meanwhile.
+                        crate::turn_slots::unstarted(&node, &id, &about);
+                        node.log.line(format_args!(
+                            "preparing {id}'s first turn, which waited for its login; tried again in {} s: {}",
+                            again.as_secs(),
+                            failure.message
+                        ));
+                        tokio::time::sleep(again).await;
+                        again = (again * 2).min(RETRY_AT_MOST);
+                        continue;
+                    }
+                };
+                let started = node
+                    .residents
+                    .change_now(&node.world, &id, |now| {
+                        now.activity = Activity::Busy;
+                        now.since = jiff::Timestamp::now();
+                    })
+                    .and_then(|()| {
+                        // Still in line, it is not busy: idle again, as it waits
+                        // (codex-87c8bbd9's seventh look).
+                        unmark(&directory).inspect_err(|_| idle_again(&node, &id))
+                    });
+                if let Err(error) = started {
                     crate::turn_slots::unstarted(&node, &id, &about);
                     node.log.line(format_args!(
-                        "preparing {id}'s first turn, which waited for its login; tried again in {} s: {}",
-                        again.as_secs(),
-                        failure.message
+                        "starting {id}'s first turn, which waited for its login; tried again: {error}"
                     ));
                     tokio::time::sleep(again).await;
                     again = (again * 2).min(RETRY_AT_MOST);
                     continue;
                 }
-            };
-            let started = node
-                .residents
-                .change_now(&node.world, &id, |now| {
-                    now.activity = Activity::Busy;
-                    now.since = jiff::Timestamp::now();
-                })
-                .and_then(|()| {
-                    // Still in line, it is not busy: idle again, as it waits
-                    // (codex-87c8bbd9's seventh look).
-                    unmark(&directory).inspect_err(|_| idle_again(&node, &id))
-                });
-            if let Err(error) = started {
-                crate::turn_slots::unstarted(&node, &id, &about);
-                node.log
-                    .line(format_args!("starting {id}'s first turn, which waited for its login; tried again: {error}"));
-                tokio::time::sleep(again).await;
-                again = (again * 2).min(RETRY_AT_MOST);
-                continue;
+                // Claude Code is asked from here: what comes of it is settled
+                // with the first words, as for any new conversation.
+                if let Err(failure) = super::begin_launch(&node, &id, prepared).await {
+                    node.log
+                        .line(format_args!("starting {id}'s session, which waited for its login: {}", failure.message));
+                }
+                return;
             }
-            // Claude Code is asked from here: what comes of it is settled
-            // with the first words, as for any new conversation.
-            if let Err(failure) = super::begin_launch(&node, &id, prepared).await {
-                node.log.line(format_args!("starting {id}'s session, which waited for its login: {}", failure.message));
-            }
-            return;
         }
     });
 }

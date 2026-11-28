@@ -121,9 +121,12 @@ pub(super) fn took(
 /// Asks whose `thread`, now being asked about, is, and settles it.
 fn ask(node: &Arc<Node>, thread: &str, plain: fn(&Arc<Node>, String, HostEvent) -> std::io::Result<()>) {
     let (node, thread) = (node.clone(), thread.to_string());
-    fastctx_platform::task::spawn(async move {
-        let found = whose(&node, &thread).await;
-        settle(&node, &thread, found, plain);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, thread) = (node.clone(), thread.clone());
+        async move {
+            let found = whose(&node, &thread).await;
+            settle(&node, &thread, found, plain);
+        }
     });
 }
 
@@ -194,9 +197,12 @@ fn settle(
             threads.insert(thread.to_string(), Thread::Unknown { asked: Instant::now(), since, waiting });
             drop(threads);
             let (node, thread) = (node.clone(), thread.to_string());
-            fastctx_platform::task::spawn(async move {
-                tokio::time::sleep(ASK_AGAIN).await;
-                again(&node, &thread, plain);
+            fastctx_platform::lasting::spawn(move || {
+                let (node, thread) = (node.clone(), thread.clone());
+                async move {
+                    tokio::time::sleep(ASK_AGAIN).await;
+                    again(&node, &thread, plain);
+                }
             });
         }
         Found::Other | Found::Unknown => {

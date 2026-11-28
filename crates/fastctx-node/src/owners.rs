@@ -63,20 +63,23 @@ pub(crate) fn start(node: &Arc<Node>) {
     if node.owners.node.set(Arc::downgrade(node)).is_err() {
         return;
     }
-    let mut changes = node.residents.changes();
+    let changes = node.residents.changes();
     let node = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        let mut seen = *changes.borrow();
-        while changes.changed().await.is_ok() {
-            let Some(node) = node.upgrade() else { return };
-            // A telling that stops on a fault is made again from the same
-            // place at the next change.
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gather(&node, seen))) {
-                Ok(at) => seen = at,
-                Err(_) => FAULTS.add(1),
+    fastctx_platform::lasting::spawn(move || {
+        let (mut changes, node) = (changes.clone(), node.clone());
+        async move {
+            let mut seen = *changes.borrow();
+            while changes.changed().await.is_ok() {
+                let Some(node) = node.upgrade() else { return };
+                // A telling that stops on a fault is made again from the same
+                // place at the next change.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gather(&node, seen))) {
+                    Ok(at) => seen = at,
+                    Err(_) => FAULTS.add(1),
+                }
+                drop(node);
+                tokio::time::sleep(GATHERED).await;
             }
-            drop(node);
-            tokio::time::sleep(GATHERED).await;
         }
     });
 }
@@ -110,7 +113,8 @@ pub(crate) fn tell(node: &Node, id: &ResidentId) {
             let mut live = owners.live.lock();
             let owner = live.entry(id.clone()).or_insert_with(|| {
                 let owner = Arc::new(Owner { told: tokio::sync::Notify::new(), last: Mutex::new(Instant::now()) });
-                fastctx_platform::task::spawn(keep(weak.clone(), id.clone(), owner.clone()));
+                let (weak, id, kept) = (weak.clone(), id.clone(), owner.clone());
+                fastctx_platform::lasting::spawn(move || keep(weak.clone(), id.clone(), kept.clone()));
                 owner
             });
             // Marked while the owners are held, so one about to end sees it.

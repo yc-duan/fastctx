@@ -291,12 +291,15 @@ pub(crate) async fn run(
             _ = words.changed(), if !told => {
                 told = true;
                 let (node, acting, to, resident) = (node.clone(), acting.clone(), to.clone(), resident.clone());
-                task::spawn(async move {
-                    // When it does not get there, the run answers when its
-                    // wait is over, and the words are read then.
-                    let nudge = RemoteCall::WordsCame { resident };
-                    if let Err(failure) = node.call(&acting, &to, Purpose::Hands, nudge).await {
-                        node.log.line(format_args!("telling {} that words came: {failure}", to.name));
+                fastctx_platform::lasting::spawn(move || {
+                    let (resident, node, acting, to) = (resident.clone(), node.clone(), acting.clone(), to.clone());
+                    async move {
+                        // When it does not get there, the run answers when its
+                        // wait is over, and the words are read then.
+                        let nudge = RemoteCall::WordsCame { resident };
+                        if let Err(failure) = node.call(&acting, &to, Purpose::Hands, nudge).await {
+                            node.log.line(format_args!("telling {} that words came: {failure}", to.name));
+                        }
                     }
                 });
             }

@@ -57,39 +57,42 @@ impl Changes {
             state.running = true;
         }
         let (changes, node) = (self.clone(), node.clone());
-        fastctx_platform::task::spawn(async move {
-            let mut again = crate::again::Again::default();
-            let mut previous = None;
-            loop {
-                let current = node.link_of(link.hub()).is_some_and(|current| Arc::ptr_eq(&current, &link));
-                {
-                    let mut state = changes.state.lock();
-                    if !state.pending || !current {
-                        state.running = false;
-                        return;
-                    }
-                    state.pending = false;
-                }
-                match crate::ledger::sync(&node, link.hub(), None).await {
-                    Ok(()) => {
-                        again = crate::again::Again::default();
-                        previous = None;
-                        cleanup(&node, &link);
-                        node.shown_changed();
-                    }
-                    Err(error) => {
-                        if previous.as_ref() != Some(&error) {
-                            node.log.line(format_args!("taking the projects of this computer's accounts: {error}"));
-                            previous = Some(error);
-                        }
-                        if !matches!(link.status(), Status::Online { .. }) {
-                            changes.state.lock().running = false;
+        fastctx_platform::lasting::spawn(move || {
+            let (node, link, changes) = (node.clone(), link.clone(), changes.clone());
+            async move {
+                let mut again = crate::again::Again::default();
+                let mut previous = None;
+                loop {
+                    let current = node.link_of(link.hub()).is_some_and(|current| Arc::ptr_eq(&current, &link));
+                    {
+                        let mut state = changes.state.lock();
+                        if !state.pending || !current {
+                            state.running = false;
                             return;
                         }
-                        changes.state.lock().pending = true;
-                        tokio::select! {
-                            () = tokio::time::sleep(again.next()) => {},
-                            () = changes.wake.notified() => {},
+                        state.pending = false;
+                    }
+                    match crate::ledger::sync(&node, link.hub(), None).await {
+                        Ok(()) => {
+                            again = crate::again::Again::default();
+                            previous = None;
+                            cleanup(&node, &link);
+                            node.shown_changed();
+                        }
+                        Err(error) => {
+                            if previous.as_ref() != Some(&error) {
+                                node.log.line(format_args!("taking the projects of this computer's accounts: {error}"));
+                                previous = Some(error);
+                            }
+                            if !matches!(link.status(), Status::Online { .. }) {
+                                changes.state.lock().running = false;
+                                return;
+                            }
+                            changes.state.lock().pending = true;
+                            tokio::select! {
+                                () = tokio::time::sleep(again.next()) => {},
+                                () = changes.wake.notified() => {},
+                            }
                         }
                     }
                 }

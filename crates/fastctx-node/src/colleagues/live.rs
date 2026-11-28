@@ -127,7 +127,9 @@ pub(crate) fn follow(
             let (told, came) = (Arc::new(told), Arc::new(Notify::new()));
             kept.insert(name.clone(), Kept { told: told.clone(), came: came.clone() });
             let node = node.clone();
-            fastctx_platform::task::spawn(async move { keep(node, key, name, told, came).await });
+            fastctx_platform::lasting::spawn(move || {
+                keep(node.clone(), key.clone(), name.clone(), told.clone(), came.clone())
+            });
             following
         }
     };

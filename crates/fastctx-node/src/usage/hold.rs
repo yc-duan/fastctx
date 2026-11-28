@@ -101,21 +101,25 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
             continue;
         }
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            // A report holds its session gate; stopping another session must
-            // never wait beneath that gate (world-concurrency.md).
-            if node.residents.now(&id).is_some_and(|now| now.turn.as_ref() == Some(&turn)) {
-                if let Err(failure) =
-                    crate::talk::stop_here_as(&node, &id, fastctx_types::turn_evidence::StopSource::Allowance).await
-                {
-                    node.log.line(format_args!("stopping {id} at its allowance: {}", failure.message));
+        fastctx_platform::lasting::spawn(move || {
+            let (node, id, turn, used, account, key) =
+                (node.clone(), id.clone(), turn.clone(), used.clone(), account.clone(), key.clone());
+            async move {
+                // A report holds its session gate; stopping another session must
+                // never wait beneath that gate (world-concurrency.md).
+                if node.residents.now(&id).is_some_and(|now| now.turn.as_ref() == Some(&turn)) {
+                    if let Err(failure) =
+                        crate::talk::stop_here_as(&node, &id, fastctx_types::turn_evidence::StopSource::Allowance).await
+                    {
+                        node.log.line(format_args!("stopping {id} at its allowance: {}", failure.message));
+                    }
+                    let health = Health { kind: HealthKind::Warning, text: used.said(account.as_ref()) };
+                    if let Err(error) = crate::turns::health(&node, &id, None, health) {
+                        node.log.line(format_args!("recording {id}'s usage hold: {error}"));
+                    }
                 }
-                let health = Health { kind: HealthKind::Warning, text: used.said(account.as_ref()) };
-                if let Err(error) = crate::turns::health(&node, &id, None, health) {
-                    node.log.line(format_args!("recording {id}'s usage hold: {error}"));
-                }
+                node.usage.stopping.lock().remove(&key);
             }
-            node.usage.stopping.lock().remove(&key);
         });
     }
     next
@@ -136,69 +140,73 @@ const QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// goes through every conversation here: heavy work, done on a thread that
 /// may block, and never on a timer with nothing to look at.
 pub(crate) fn watch(node: &Arc<Node>) {
-    let mut views = node.views.subscribe();
-    let mut residents = node.residents.changes();
+    let views = node.views.subscribe();
+    let residents = node.residents.changes();
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let (delay, mut known, mut seen) = {
-                let Some(node) = weak.upgrade() else { return };
-                // Where the residents stand as the check begins: one born or
-                // bound since is looked at by the next.
-                let seen = node.residents.changed_since(u64::MAX).at;
-                // Each one's host session: one bound, or bound to another
-                // (a continuation, a new registration), is looked at anew.
-                let known: std::collections::HashMap<ResidentId, Option<_>> = node
-                    .residents
-                    .ids()
-                    .into_iter()
-                    .map(|id| {
-                        let session = node.residents.about(&id).and_then(|(about, _)| about.session);
-                        (id, session)
-                    })
-                    .collect();
-                let until = fastctx_platform::task::blocking(move || refresh(&node, None)).await;
-                let delay = until.map_or(QUIET, |until| {
-                    let millis = until.duration_since(Timestamp::now()).as_millis().clamp(1, QUIET.as_millis() as i128);
-                    std::time::Duration::from_millis(millis as u64)
-                });
-                (delay, known, seen)
-            };
-            let deadline = tokio::time::Instant::now() + delay;
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, mut views, mut residents) = (weak.clone(), views.clone(), residents.clone());
+        async move {
             loop {
-                tokio::select! {
-                    result = views.changed() => {
-                        if result.is_err() {
-                            return;
-                        }
-                        tokio::time::sleep(VIEWS_SETTLE).await;
-                        views.borrow_and_update();
-                        break;
-                    }
-                    result = residents.changed() => {
-                        if result.is_err() {
-                            return;
-                        }
-                        let Some(node) = weak.upgrade() else { return };
-                        let changed = node.residents.changed_since(seen);
-                        seen = changed.at;
-                        if changed.everyone {
+                let (delay, mut known, mut seen) = {
+                    let Some(node) = weak.upgrade() else { return };
+                    // Where the residents stand as the check begins: one born or
+                    // bound since is looked at by the next.
+                    let seen = node.residents.changed_since(u64::MAX).at;
+                    // Each one's host session: one bound, or bound to another
+                    // (a continuation, a new registration), is looked at anew.
+                    let known: std::collections::HashMap<ResidentId, Option<_>> = node
+                        .residents
+                        .ids()
+                        .into_iter()
+                        .map(|id| {
+                            let session = node.residents.about(&id).and_then(|(about, _)| about.session);
+                            (id, session)
+                        })
+                        .collect();
+                    let until = fastctx_platform::task::blocking(move || refresh(&node, None)).await;
+                    let delay = until.map_or(QUIET, |until| {
+                        let millis =
+                            until.duration_since(Timestamp::now()).as_millis().clamp(1, QUIET.as_millis() as i128);
+                        std::time::Duration::from_millis(millis as u64)
+                    });
+                    (delay, known, seen)
+                };
+                let deadline = tokio::time::Instant::now() + delay;
+                loop {
+                    tokio::select! {
+                        result = views.changed() => {
+                            if result.is_err() {
+                                return;
+                            }
+                            tokio::time::sleep(VIEWS_SETTLE).await;
+                            views.borrow_and_update();
                             break;
                         }
-                        let mut anew = false;
-                        for id in changed.residents {
-                            let session = node.residents.about(&id).and_then(|(about, _)| about.session);
-                            let bound = session.is_some();
-                            match known.insert(id, session.clone()) {
-                                None => anew = true,
-                                Some(was) => anew |= bound && was != session,
+                        result = residents.changed() => {
+                            if result.is_err() {
+                                return;
+                            }
+                            let Some(node) = weak.upgrade() else { return };
+                            let changed = node.residents.changed_since(seen);
+                            seen = changed.at;
+                            if changed.everyone {
+                                break;
+                            }
+                            let mut anew = false;
+                            for id in changed.residents {
+                                let session = node.residents.about(&id).and_then(|(about, _)| about.session);
+                                let bound = session.is_some();
+                                match known.insert(id, session.clone()) {
+                                    None => anew = true,
+                                    Some(was) => anew |= bound && was != session,
+                                }
+                            }
+                            if anew {
+                                break;
                             }
                         }
-                        if anew {
-                            break;
-                        }
+                        () = tokio::time::sleep_until(deadline) => break,
                     }
-                    () = tokio::time::sleep_until(deadline) => break,
                 }
             }
         }

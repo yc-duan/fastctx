@@ -129,7 +129,7 @@ pub(super) async fn durable(
         if !state.running {
             state.running = true;
             let (settling, node) = (settling.clone(), Arc::downgrade(node));
-            fastctx_platform::task::spawn(async move { settle(settling, node).await });
+            fastctx_platform::lasting::spawn(move || settle(settling.clone(), node.clone()));
         }
         mine
     };

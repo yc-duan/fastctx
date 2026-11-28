@@ -203,16 +203,19 @@ async fn relieve_now(node: &Arc<Node>, target: u64, except: Option<&ResidentId>,
 
 pub(super) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        node.ready().await;
-        let mut timer = tokio::time::interval(Duration::from_secs(60));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            timer.tick().await;
-            let mut scan = crate::claude::lifecycle::Scan::default();
-            for resident in node.residents.everyone() {
-                if let Err(error) = consider(&node, &resident.about, &mut scan).await {
-                    node.log.line(format_args!("lifecycle {}: retaining host; {error}", resident.id));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            node.ready().await;
+            let mut timer = tokio::time::interval(Duration::from_secs(60));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                let mut scan = crate::claude::lifecycle::Scan::default();
+                for resident in node.residents.everyone() {
+                    if let Err(error) = consider(&node, &resident.about, &mut scan).await {
+                        node.log.line(format_args!("lifecycle {}: retaining host; {error}", resident.id));
+                    }
                 }
             }
         }

@@ -50,7 +50,7 @@ impl Sources {
         if previous.as_ref().is_some_and(|shared| !shared.publish.is_closed()) {
             return previous.expect("open source");
         }
-        let (publish, mut incoming) = watch_queue::channel(|packet: &Measured| (packet.bytes, None));
+        let (publish, incoming) = watch_queue::channel(|packet: &Measured| (packet.bytes, None));
         let consumers: Consumers = Arc::default();
         let shared = Arc::new(Shared {
             id: id.clone(),
@@ -61,20 +61,25 @@ impl Sources {
         entries.insert(id.clone(), Arc::downgrade(&shared));
         drop(entries);
         drop(previous);
-        fastctx_platform::task::spawn(async move {
-            loop {
-                match incoming.recv().await {
-                    Ok(Some(packet)) => {
-                        consumers.lock().retain(|_, consumer| {
-                            consumer.send_measured(packet.frame.clone(), packet.bytes, None).is_ok()
-                        });
-                    }
-                    Ok(None) => break,
-                    Err(_) => {
-                        for consumer in consumers.lock().values() {
-                            consumer.lag();
+        let incoming = fastctx_platform::lasting::Carried::new(incoming);
+        fastctx_platform::lasting::spawn(move || {
+            let (incoming, consumers) = (incoming.clone(), consumers.clone());
+            async move {
+                let mut incoming = incoming.hold().await;
+                loop {
+                    match incoming.recv().await {
+                        Ok(Some(packet)) => {
+                            consumers.lock().retain(|_, consumer| {
+                                consumer.send_measured(packet.frame.clone(), packet.bytes, None).is_ok()
+                            });
                         }
-                        break;
+                        Ok(None) => break,
+                        Err(_) => {
+                            for consumer in consumers.lock().values() {
+                                consumer.lag();
+                            }
+                            break;
+                        }
                     }
                 }
             }

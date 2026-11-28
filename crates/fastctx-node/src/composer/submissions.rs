@@ -316,9 +316,12 @@ fn mark(node: &Arc<Node>, id: &ResidentId, stop: Option<Stop>) {
 fn told(node: &Arc<Node>, id: &ResidentId) {
     node.residents.touch();
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        if let Err(error) = keep_stop(&node, &id).await {
-            node.log.line(format_args!("keeping {id}'s stop with its input: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            if let Err(error) = keep_stop(&node, &id).await {
+                node.log.line(format_args!("keeping {id}'s stop with its input: {error}"));
+            }
         }
     });
 }
@@ -462,17 +465,20 @@ pub(super) fn schedule(node: &Arc<Node>, id: &ResidentId) {
         releases.insert(id.clone(), false);
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        loop {
-            if let Err(error) = release(&node, &id).await {
-                node.log.line(format_args!("{id}'s deferred queue: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            loop {
+                if let Err(error) = release(&node, &id).await {
+                    node.log.line(format_args!("{id}'s deferred queue: {error}"));
+                }
+                let mut releases = node.composers.releases.lock();
+                if releases.get_mut(&id).is_some_and(std::mem::take) {
+                    continue;
+                }
+                releases.remove(&id);
+                break;
             }
-            let mut releases = node.composers.releases.lock();
-            if releases.get_mut(&id).is_some_and(std::mem::take) {
-                continue;
-            }
-            releases.remove(&id);
-            break;
         }
     });
 }

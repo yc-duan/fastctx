@@ -370,13 +370,7 @@ fn launch(node: &Arc<Node>, pending: Pending) {
                 node.log.line(format_args!("saving failed repair: {error:#}"));
             }
         }
-        {
-            let mut held = node.updates.held.lock();
-            held.fetching = None;
-            held.activity = None;
-        }
-        node.topics.changed(fastctx_types::topics::UPDATE);
-        node.updates.repair_launching.store(false, Ordering::Release);
+        launching.take_off();
         super::report(&node);
     });
 }

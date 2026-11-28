@@ -102,45 +102,51 @@ async fn consider(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
 pub(crate) fn start(node: &Arc<Node>) {
     super::sweep::start(node);
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        // Those being looked at, each with whether it was told of again
-        // meanwhile: it is looked at once more as that ends.
-        let running = Arc::new(Mutex::new(HashMap::<ResidentId, bool>::new()));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            // Those being looked at, each with whether it was told of again
+            // meanwhile: it is looked at once more as that ends.
+            let running = Arc::new(Mutex::new(HashMap::<ResidentId, bool>::new()));
 
-        let mut timer = tokio::time::interval(SWEEP);
-        loop {
-            // Each round looks at everyone; between rounds, at those whose
-            // watching or turns changed.
-            let everyone = tokio::select! {
-                _ = timer.tick() => true,
-                () = node.watchers.changed.told() => false,
-            };
-            // Coalesce reports before scanning. No gate or registry lock is held.
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let told = node.watchers.changed.take();
-            let ids: Vec<ResidentId> = if everyone {
-                node.residents.everyone().map(|resident| resident.id).collect()
-            } else {
-                told.into_iter().collect()
-            };
-            for id in ids {
-                {
-                    let mut running = running.lock();
-                    if let Some(again) = running.get_mut(&id) {
-                        *again = true;
-                        continue;
+            let mut timer = tokio::time::interval(SWEEP);
+            loop {
+                // Each round looks at everyone; between rounds, at those whose
+                // watching or turns changed.
+                let everyone = tokio::select! {
+                    _ = timer.tick() => true,
+                    () = node.watchers.changed.told() => false,
+                };
+                // Coalesce reports before scanning. No gate or registry lock is held.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let told = node.watchers.changed.take();
+                let ids: Vec<ResidentId> = if everyone {
+                    node.residents.everyone().map(|resident| resident.id).collect()
+                } else {
+                    told.into_iter().collect()
+                };
+                for id in ids {
+                    {
+                        let mut running = running.lock();
+                        if let Some(again) = running.get_mut(&id) {
+                            *again = true;
+                            continue;
+                        }
+                        running.insert(id.clone(), false);
                     }
-                    running.insert(id.clone(), false);
+                    let (node, running) = (node.clone(), running.clone());
+                    fastctx_platform::lasting::spawn(move || {
+                        let (node, id, running) = (node.clone(), id.clone(), running.clone());
+                        async move {
+                            if let Err(error) = consider(&node, &id).await {
+                                node.log.line(format_args!("lifecycle {id}: retaining host; {error}"));
+                            }
+                            if running.lock().remove(&id).unwrap_or(false) {
+                                node.watchers.changed.tell(&id);
+                            }
+                        }
+                    });
                 }
-                let (node, running) = (node.clone(), running.clone());
-                fastctx_platform::task::spawn(async move {
-                    if let Err(error) = consider(&node, &id).await {
-                        node.log.line(format_args!("lifecycle {id}: retaining host; {error}"));
-                    }
-                    if running.lock().remove(&id).unwrap_or(false) {
-                        node.watchers.changed.tell(&id);
-                    }
-                });
             }
         }
     });

@@ -287,16 +287,19 @@ fn local_owners(node: &Node, to: &ResidentId) -> Vec<Address> {
 /// Moves pre-upgrade held letters into the recoverable conversation queues.
 pub(crate) fn resume(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let recovering = node.clone();
-            match fastctx_platform::task::spawn_blocking(move || resume_once(&recovering)).await {
-                Ok(true) => break,
-                Ok(false) => {}
-                Err(error) => node.log.line(format_args!("restoring held completions: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let recovering = node.clone();
+                match fastctx_platform::task::spawn_blocking(move || resume_once(&recovering)).await {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(error) => node.log.line(format_args!("restoring held completions: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }

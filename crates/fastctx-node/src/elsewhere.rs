@@ -303,51 +303,55 @@ fn asking(node: &Arc<Node>, kind: Kind, key: Target, target: Reachable, number: 
     let place = (key.1.clone(), key.2.clone());
     let since = epoch(node, &key.1);
     let (weak, turns) = (Arc::downgrade(node), node.elsewhere.turns.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut tries = 0;
-        let (heard, changed) = loop {
-            tries += 1;
-            let moves =
-                weak.upgrade().map_or(0, |node| node.elsewhere.held.lock().moves.get(&place).copied().unwrap_or(0));
-            let heard = match tokio::time::timeout(WAITED, turns.clone().acquire_owned()).await {
-                Ok(Ok(_turn)) => fastctx_net::around::ask_known(vec![target.clone()], |_| kind.call(), WAITED)
-                    .await
-                    .pop()
-                    .map_or_else(|| Heard::NoAnswer("it was not asked".to_string()), |(_, heard)| heard),
-                _ => Heard::NoAnswer("it was not asked in time: too many were asked before it".to_string()),
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, place, turns, target, key, answer) =
+            (weak.clone(), place.clone(), turns.clone(), target.clone(), key.clone(), answer.clone());
+        async move {
+            let mut tries = 0;
+            let (heard, changed) = loop {
+                tries += 1;
+                let moves =
+                    weak.upgrade().map_or(0, |node| node.elsewhere.held.lock().moves.get(&place).copied().unwrap_or(0));
+                let heard = match tokio::time::timeout(WAITED, turns.clone().acquire_owned()).await {
+                    Ok(Ok(_turn)) => fastctx_net::around::ask_known(vec![target.clone()], |_| kind.call(), WAITED)
+                        .await
+                        .pop()
+                        .map_or_else(|| Heard::NoAnswer("it was not asked".to_string()), |(_, heard)| heard),
+                    _ => Heard::NoAnswer("it was not asked in time: too many were asked before it".to_string()),
+                };
+                let Some(node) = weak.upgrade() else { return };
+                if epoch(&node, &key.1) != since {
+                    break (
+                        Heard::NoAnswer("what it may show changed while it was asked; it is asked anew".to_string()),
+                        false,
+                    );
+                }
+                match keep(&node, &key, &heard, number, moves) {
+                    Some(changed) => break (heard, changed),
+                    // Changed here while it was asked: asked once more.
+                    None if tries < 2 => continue,
+                    None => break (heard, true),
+                }
             };
             let Some(node) = weak.upgrade() else { return };
-            if epoch(&node, &key.1) != since {
-                break (
-                    Heard::NoAnswer("what it may show changed while it was asked; it is asked anew".to_string()),
-                    false,
-                );
-            }
-            match keep(&node, &key, &heard, number, moves) {
-                Some(changed) => break (heard, changed),
-                // Changed here while it was asked: asked once more.
-                None if tries < 2 => continue,
-                None => break (heard, true),
-            }
-        };
-        let Some(node) = weak.upgrade() else { return };
-        node.elsewhere.asking.lock().remove(&key);
-        let again = match &heard {
-            Heard::NoAnswer(_) | Heard::Late(_) => Some(FAILED),
-            Heard::Answered(_) if number.is_none() => Some(FRESH),
-            _ => None,
-        };
-        answer.send_replace(Some(heard));
-        if changed {
-            node.topics.changed(TOPIC);
-        }
-        // One that did not answer, or tells no number, is read again once
-        // what is kept of it stands no longer, by whoever still reads.
-        if let Some(again) = again {
-            drop(node);
-            tokio::time::sleep(again + Duration::from_millis(100)).await;
-            if let Some(node) = weak.upgrade() {
+            node.elsewhere.asking.lock().remove(&key);
+            let again = match &heard {
+                Heard::NoAnswer(_) | Heard::Late(_) => Some(FAILED),
+                Heard::Answered(_) if number.is_none() => Some(FRESH),
+                _ => None,
+            };
+            answer.send_replace(Some(heard));
+            if changed {
                 node.topics.changed(TOPIC);
+            }
+            // One that did not answer, or tells no number, is read again once
+            // what is kept of it stands no longer, by whoever still reads.
+            if let Some(again) = again {
+                drop(node);
+                tokio::time::sleep(again + Duration::from_millis(100)).await;
+                if let Some(node) = weak.upgrade() {
+                    node.topics.changed(TOPIC);
+                }
             }
         }
     });

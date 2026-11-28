@@ -707,46 +707,50 @@ fn observe_activation(node: &Arc<Node>, host: &Host, directory: &Path) {
     let host = host.clone();
     let node = node.clone();
     let directory = directory.to_path_buf();
-    fastctx_platform::task::spawn(async move {
-        let exited = super::process::wait(&node, &process);
-        tokio::pin!(exited);
-        let result = loop {
-            let changed = node.claude.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let removed = node
-                .residents
-                .resident_of_thread(&host.session)
-                .is_some_and(|resident| node.residents.removed(&resident).is_some());
-            match session_present(&node, &directory) {
-                Ok(false) => break Ok(()),
-                Ok(true) => {}
-                Err(error) => break Err(error),
+    fastctx_platform::lasting::spawn(move || {
+        let (node, process, host, directory, key) =
+            (node.clone(), process.clone(), host.clone(), directory.clone(), key.clone());
+        async move {
+            let exited = super::process::wait(&node, &process);
+            tokio::pin!(exited);
+            let result = loop {
+                let changed = node.claude.changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let removed = node
+                    .residents
+                    .resident_of_thread(&host.session)
+                    .is_some_and(|resident| node.residents.removed(&resident).is_some());
+                match session_present(&node, &directory) {
+                    Ok(false) => break Ok(()),
+                    Ok(true) => {}
+                    Err(error) => break Err(error),
+                }
+                match files::active(&files::directory(node.world.path(), &host.session), &host) {
+                    Ok(false) => break Ok(()),
+                    Ok(true) if removed => break Ok(()),
+                    Ok(true) => {}
+                    Err(error) => break Err(error),
+                }
+                tokio::select! { () = &mut exited => break Ok(()), () = changed => {} }
+            };
+            match result {
+                Ok(()) => {
+                    super::look(&node, &directory).await;
+                    // The helper may have ended with the plugin, the session's
+                    // Claude Code running on without it.
+                    let (looking, host, directory) = (node.clone(), host.clone(), directory.clone());
+                    fastctx_platform::task::spawn(async move {
+                        super::plugin_gone::check(&looking, &host, &directory).await;
+                    });
+                }
+                result => node.log.line(format_args!("observing Claude's control activation: {result:?}")),
             }
-            match files::active(&files::directory(node.world.path(), &host.session), &host) {
-                Ok(false) => break Ok(()),
-                Ok(true) if removed => break Ok(()),
-                Ok(true) => {}
-                Err(error) => break Err(error),
+            let mut observed = node.claude.bridge.observed.lock();
+            observed.remove(&key);
+            if observed.is_empty() {
+                *observed = HashSet::new();
             }
-            tokio::select! { () = &mut exited => break Ok(()), () = changed => {} }
-        };
-        match result {
-            Ok(()) => {
-                super::look(&node, &directory).await;
-                // The helper may have ended with the plugin, the session's
-                // Claude Code running on without it.
-                let (looking, host, directory) = (node.clone(), host.clone(), directory.clone());
-                fastctx_platform::task::spawn(async move {
-                    super::plugin_gone::check(&looking, &host, &directory).await;
-                });
-            }
-            result => node.log.line(format_args!("observing Claude's control activation: {result:?}")),
-        }
-        let mut observed = node.claude.bridge.observed.lock();
-        observed.remove(&key);
-        if observed.is_empty() {
-            *observed = HashSet::new();
         }
     });
 }

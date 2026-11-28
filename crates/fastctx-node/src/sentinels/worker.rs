@@ -87,57 +87,60 @@ const LIST_QUIET: Duration = Duration::from_secs(30 * 60);
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut watchers = HashMap::new();
-        let mut timers_started = false;
-        let mut ways = node.ways.subscribe();
-        let mut moved = node.topics.watch();
-        loop {
-            let sentinels = node.topics.revision(fastctx_types::topics::SENTINELS);
-            if let Ok(host) = engine(&node) {
-                if !timers_started {
-                    start_timers(&node);
-                    timers_started = true;
-                }
-                let mut scopes = BTreeSet::new();
-                for link in node.links() {
-                    for account in node.accounts_on(&link, &Acting::Here) {
-                        scopes.insert(HubAccount { hub: link.membership().id.clone(), account });
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut watchers = HashMap::new();
+            let mut timers_started = false;
+            let mut ways = node.ways.subscribe();
+            let mut moved = node.topics.watch();
+            loop {
+                let sentinels = node.topics.revision(fastctx_types::topics::SENTINELS);
+                if let Ok(host) = engine(&node) {
+                    if !timers_started {
+                        start_timers(&node);
+                        timers_started = true;
                     }
-                }
-                for resident in node.residents.everyone() {
-                    if let Acting::Accounts { accounts } = resident.about.acting {
-                        scopes.extend(accounts);
-                    }
-                }
-                match host.known() {
-                    Ok(known) => {
-                        for registration in known {
-                            scopes.insert(registration.scope);
+                    let mut scopes = BTreeSet::new();
+                    for link in node.links() {
+                        for account in node.accounts_on(&link, &Acting::Here) {
+                            scopes.insert(HubAccount { hub: link.membership().id.clone(), account });
                         }
                     }
-                    Err(error) => report(&node, "discovery", Some(error)),
-                }
-                for scope in scopes {
-                    if watchers.get(&scope).is_none_or(|task: &tokio::task::JoinHandle<()>| task.is_finished()) {
-                        let (node, scope_copy) = (node.clone(), scope.clone());
-                        watchers.insert(
-                            scope,
-                            fastctx_platform::task::spawn(async move { watch_scope(node, scope_copy).await }),
-                        );
+                    for resident in node.residents.everyone() {
+                        if let Acting::Accounts { accounts } = resident.about.acting {
+                            scopes.extend(accounts);
+                        }
+                    }
+                    match host.known() {
+                        Ok(known) => {
+                            for registration in known {
+                                scopes.insert(registration.scope);
+                            }
+                        }
+                        Err(error) => report(&node, "discovery", Some(error)),
+                    }
+                    for scope in scopes {
+                        if watchers.get(&scope).is_none_or(|task: &tokio::task::JoinHandle<()>| task.is_finished()) {
+                            let (node, scope_copy) = (node.clone(), scope.clone());
+                            watchers.insert(
+                                scope,
+                                fastctx_platform::lasting::spawn(move || watch_scope(node.clone(), scope_copy.clone())),
+                            );
+                        }
                     }
                 }
-            }
-            let quiet = tokio::time::sleep(DISCOVERY_QUIET);
-            tokio::pin!(quiet);
-            loop {
-                tokio::select! {
-                    changed = ways.changed() => { if changed.is_err() { return } break }
-                    changed = moved.changed() => {
-                        if changed.is_err() { return }
-                        if node.topics.revision(fastctx_types::topics::SENTINELS) != sentinels { break }
+                let quiet = tokio::time::sleep(DISCOVERY_QUIET);
+                tokio::pin!(quiet);
+                loop {
+                    tokio::select! {
+                        changed = ways.changed() => { if changed.is_err() { return } break }
+                        changed = moved.changed() => {
+                            if changed.is_err() { return }
+                            if node.topics.revision(fastctx_types::topics::SENTINELS) != sentinels { break }
+                        }
+                        () = &mut quiet => break,
                     }
-                    () = &mut quiet => break,
                 }
             }
         }
@@ -241,33 +244,36 @@ async fn watch_scope(node: Arc<Node>, scope: HubAccount) {
 }
 fn start_timers(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let timers = node.sentinels.timers.get().expect("engine has timer service");
-        let mut retry = crate::again::Again::default();
-        loop {
-            let subscribed = tokio::time::timeout(Duration::from_secs(60), timers.subscribe()).await;
-            let result = match subscribed {
-                Ok(Ok(mut events)) => {
-                    retry.reset();
-                    loop {
-                        match events.recv().await {
-                            Ok(fired) => {
-                                use fastctx_sentinel::ports::TimerAction;
-                                let (scope, id) = match &fired.timer.action {
-                                    TimerAction::RunReflex { scope, id, .. }
-                                    | TimerAction::WakeSentinel { scope, id, .. } => (scope.clone(), id.clone()),
-                                };
-                                enqueue(&node, scope, id, Some(fired)).await;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let timers = node.sentinels.timers.get().expect("engine has timer service");
+            let mut retry = crate::again::Again::default();
+            loop {
+                let subscribed = tokio::time::timeout(Duration::from_secs(60), timers.subscribe()).await;
+                let result = match subscribed {
+                    Ok(Ok(mut events)) => {
+                        retry.reset();
+                        loop {
+                            match events.recv().await {
+                                Ok(fired) => {
+                                    use fastctx_sentinel::ports::TimerAction;
+                                    let (scope, id) = match &fired.timer.action {
+                                        TimerAction::RunReflex { scope, id, .. }
+                                        | TimerAction::WakeSentinel { scope, id, .. } => (scope.clone(), id.clone()),
+                                    };
+                                    enqueue(&node, scope, id, Some(fired)).await;
+                                }
+                                Err(error) => break error.to_string(),
                             }
-                            Err(error) => break error.to_string(),
                         }
                     }
-                }
-                Ok(Err(error)) => error,
-                Err(_) => "subscribing to sentinel timers timed out".into(),
-            };
-            report(&node, "timers", Some(result));
-            tokio::time::sleep(retry.next()).await;
+                    Ok(Err(error)) => error,
+                    Err(_) => "subscribing to sentinel timers timed out".into(),
+                };
+                report(&node, "timers", Some(result));
+                tokio::time::sleep(retry.next()).await;
+            }
         }
     });
 }
@@ -305,23 +311,26 @@ async fn enqueue(node: &Arc<Node>, scope: HubAccount, id: SentinelId, fired: Opt
         }
     };
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let _slot = slot;
-        let mut fired = fired;
-        loop {
-            let result = work(&node, &scope, &id, fired).await;
-            report(&node, &format!("{} {:?}", id, scope), result.err());
-            let next = {
-                let mut active = node.sentinels.worker.active.lock();
-                let next = active.get_mut(&key).and_then(Again::next);
-                if next.is_none() {
-                    active.remove(&key);
+    fastctx_platform::lasting::spawn(move || {
+        let _slot = &slot;
+        let (fired, node, scope, id, key) = (fired.clone(), node.clone(), scope.clone(), id.clone(), key.clone());
+        async move {
+            let mut fired = fired;
+            loop {
+                let result = work(&node, &scope, &id, fired).await;
+                report(&node, &format!("{} {:?}", id, scope), result.err());
+                let next = {
+                    let mut active = node.sentinels.worker.active.lock();
+                    let next = active.get_mut(&key).and_then(Again::next);
+                    if next.is_none() {
+                        active.remove(&key);
+                    }
+                    next
+                };
+                match next {
+                    Some(next) => fired = next,
+                    None => break,
                 }
-                next
-            };
-            match next {
-                Some(next) => fired = next,
-                None => break,
             }
         }
     });

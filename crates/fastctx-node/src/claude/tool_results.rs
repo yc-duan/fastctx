@@ -53,29 +53,34 @@ const READ_KEPT: usize = 512;
 /// Starts looking at the sessions here every hour.
 pub(crate) fn start(node: &Arc<Node>) {
     let weak: Weak<Node> = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        // Machines updated together do not all begin at the same moment.
-        let spread = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |since| u64::from(since.subsec_nanos()) % EVERY.as_secs());
-        tokio::time::sleep(Duration::from_secs(spread)).await;
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let (gone, mut failures) = look(&node).await;
-            if gone > 0 {
-                node.log.line(format_args!(
-                    "let go of {gone} picture file(s) Claude Code kept beside its sessions' records, five days old"
-                ));
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            // Machines updated together do not all begin at the same moment.
+            let spread = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| u64::from(since.subsec_nanos()) % EVERY.as_secs());
+            tokio::time::sleep(Duration::from_secs(spread)).await;
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let (gone, mut failures) = look(&node).await;
+                if gone > 0 {
+                    node.log.line(format_args!(
+                        "let go of {gone} picture file(s) Claude Code kept beside its sessions' records, five days old"
+                    ));
+                }
+                if !failures.is_empty() {
+                    let more = failures.len().saturating_sub(FAILURES_TOLD);
+                    failures.truncate(FAILURES_TOLD);
+                    let more = if more > 0 { format!("; and {more} more") } else { String::new() };
+                    node.log.line(format_args!(
+                        "letting go of Claude Code's old picture files: {}{more}",
+                        failures.join("; ")
+                    ));
+                }
+                drop(node);
+                tokio::time::sleep(EVERY).await;
             }
-            if !failures.is_empty() {
-                let more = failures.len().saturating_sub(FAILURES_TOLD);
-                failures.truncate(FAILURES_TOLD);
-                let more = if more > 0 { format!("; and {more} more") } else { String::new() };
-                node.log
-                    .line(format_args!("letting go of Claude Code's old picture files: {}{more}", failures.join("; ")));
-            }
-            drop(node);
-            tokio::time::sleep(EVERY).await;
         }
     });
 }

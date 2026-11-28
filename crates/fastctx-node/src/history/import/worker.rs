@@ -31,7 +31,7 @@ pub(crate) fn schedule(node: &Arc<Node>) {
     }
     work.running = true;
     let node = node.clone();
-    fastctx_platform::task::spawn(async move { run(node).await });
+    fastctx_platform::lasting::spawn(move || run(node.clone()));
 }
 
 async fn run(node: Arc<Node>) {

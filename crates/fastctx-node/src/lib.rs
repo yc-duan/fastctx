@@ -766,6 +766,15 @@ pub async fn run_prepared(
                 panics.line(format_args!("panicked: {info}"));
                 panics.flush(std::time::Duration::from_millis(500));
             }));
+            // And so is what the machinery under its tasks has to tell, as
+            // one stopped on a fault and made again.
+            let (told, flushed) = (log.clone(), log.clone());
+            fastctx_platform::process_log::to(fastctx_platform::process_log::Sink {
+                line: Box::new(move |text| told.line(text)),
+                flush: Box::new(move |within| {
+                    flushed.flush(within);
+                }),
+            });
             // What went wrong, written down while it lasts, and how long tasks wait
             // for a thread (`specs/world-engine.md`, 量与告警).
             fastctx_platform::scene::set_place(world.path().join("scenes"));
@@ -1102,15 +1111,18 @@ pub async fn run_prepared(
         claude::register(&node);
         owners::start(&node);
         let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
-        fastctx_platform::task::spawn(async move {
-            let (mut again, mut said) = (crate::again::Again::default(), String::new());
-            while let Err(error) = durable_jobs.start().await {
-                let error = error.to_string();
-                if error != said {
-                    log.line(format_args!("starting durable jobs; trying again: {error}"));
-                    said = error;
+        fastctx_platform::lasting::spawn(move || {
+            let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
+            async move {
+                let (mut again, mut said) = (crate::again::Again::default(), String::new());
+                while let Err(error) = durable_jobs.start().await {
+                    let error = error.to_string();
+                    if error != said {
+                        log.line(format_args!("starting durable jobs; trying again: {error}"));
+                        said = error;
+                    }
+                    tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
                 }
-                tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
             }
         });
         if let Err(error) = node.record_migration.wait_started().await {
@@ -1169,35 +1181,41 @@ pub async fn run_prepared(
     // The job runners sleep until the earliest job falls due by the clock
     // they slept by: a machine that wakes from sleep, or whose ways changed
     // as it does, has them look again at once (codex-8cc17361).
-    let mut ways = node.ways.subscribe();
-    fastctx_platform::task::spawn(async move {
-        while ways.changed().await.is_ok() {
-            fastctx_jobs::stir_all();
+    let ways = node.ways.subscribe();
+    fastctx_platform::lasting::spawn(move || {
+        let mut ways = ways.clone();
+        async move {
+            while ways.changed().await.is_ok() {
+                fastctx_jobs::stir_all();
+            }
         }
     });
     let jobs_node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        if jobs_node.record_migration.wait_started().await.is_err() {
-            return;
-        }
-        if jobs_node.database.fault().is_some() {
-            return;
-        }
-        let mut again = again::Again::default();
-        loop {
-            match inbox::settle_jobs(&jobs_node).await {
-                Ok(problems) if problems.is_empty() => break,
-                Ok(problems) => {
-                    // Records still moving in are not yet, not a problem.
-                    for (path, error) in
-                        problems.iter().filter(|(_, error)| error.kind() != std::io::ErrorKind::WouldBlock)
-                    {
-                        jobs_node.log.line(format_args!("could not tell what {} owes: {error}", path.display()));
-                    }
-                }
-                Err(error) => jobs_node.log.line(format_args!("recovering job notifications: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let jobs_node = jobs_node.clone();
+        async move {
+            if jobs_node.record_migration.wait_started().await.is_err() {
+                return;
             }
-            tokio::time::sleep(again.next()).await;
+            if jobs_node.database.fault().is_some() {
+                return;
+            }
+            let mut again = again::Again::default();
+            loop {
+                match inbox::settle_jobs(&jobs_node).await {
+                    Ok(problems) if problems.is_empty() => break,
+                    Ok(problems) => {
+                        // Records still moving in are not yet, not a problem.
+                        for (path, error) in
+                            problems.iter().filter(|(_, error)| error.kind() != std::io::ErrorKind::WouldBlock)
+                        {
+                            jobs_node.log.line(format_args!("could not tell what {} owes: {error}", path.display()));
+                        }
+                    }
+                    Err(error) => jobs_node.log.line(format_args!("recovering job notifications: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
+            }
         }
     });
 

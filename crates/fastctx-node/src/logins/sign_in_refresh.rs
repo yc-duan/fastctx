@@ -29,26 +29,29 @@ pub(crate) fn register(node: &Arc<Node>) {
     });
     let weak = Arc::downgrade(node);
     let rewatch = node.logins.sign_in_watch.clone();
-    fastctx_platform::task::spawn(async move {
-        let (changed, mut changes) = mpsc::channel(1);
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let watching = node.clone();
-            let sender = changed.clone();
-            let watcher = fastctx_platform::task::spawn_blocking(move || watch(&watching, sender)).await;
-            drop(node);
-            tokio::select! {
-                _ = changes.recv() => {}
-                () = rewatch.notified() => continue,
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, rewatch) = (weak.clone(), rewatch.clone());
+        async move {
+            let (changed, mut changes) = mpsc::channel(1);
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let watching = node.clone();
+                let sender = changed.clone();
+                let watcher = fastctx_platform::task::spawn_blocking(move || watch(&watching, sender)).await;
+                drop(node);
+                tokio::select! {
+                    _ = changes.recv() => {}
+                    () = rewatch.notified() => continue,
+                }
+                tokio::time::sleep(SETTLED).await;
+                while changes.try_recv().is_ok() {}
+                let Some(node) = weak.upgrade() else { return };
+                ask(&node);
+                super::snapshot::ask(&node);
+                // A missing login directory may just have been created. Rebuild
+                // its watch before waiting for the next change.
+                drop(watcher);
             }
-            tokio::time::sleep(SETTLED).await;
-            while changes.try_recv().is_ok() {}
-            let Some(node) = weak.upgrade() else { return };
-            ask(&node);
-            super::snapshot::ask(&node);
-            // A missing login directory may just have been created. Rebuild
-            // its watch before waiting for the next change.
-            drop(watcher);
         }
     });
 }

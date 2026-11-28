@@ -243,7 +243,7 @@ pub fn start(node: &Arc<Node>) -> std::io::Result<()> {
     fastctx_platform::task::spawn_blocking(move || plugin_check::run(&checking, &plugin));
     let sessions = exchange::sessions(node.world.path());
     fastctx_platform::ensure_private_dir(&sessions)?;
-    let (changed, mut changes) = mpsc::unbounded_channel::<PathBuf>();
+    let (changed, changes) = mpsc::unbounded_channel::<PathBuf>();
     let root = sessions.clone();
     let seen = crate::file_events::named(&sessions)?;
     let conversations = node.world.conversations();
@@ -294,42 +294,47 @@ pub fn start(node: &Arc<Node>) -> std::io::Result<()> {
         })
         .map_err(std::io::Error::other)?;
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
+    let changes = fastctx_platform::lasting::Carried::new(changes);
+    fastctx_platform::lasting::spawn(move || {
         // Kept for as long as the node watches.
-        let _watcher = watcher;
-        look_all(&node, &sessions).await;
-        let mut retry = tokio::time::interval(std::time::Duration::from_secs(300));
-        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        retry.tick().await;
-        loop {
-            let first = tokio::select! {
-                first = changes.recv() => match first {
-                    Some(first) => first,
-                    None => break,
-                },
-                // Only sessions whose host is not watched as a process are
-                // looked at for it: the others are heard of when it ends.
-                _ = retry.tick() => {
-                    for session in unwatched(&node) {
-                        look_soon(&node, sessions.join(session));
+        let _watching = &watcher;
+        let (node, sessions, changes) = (node.clone(), sessions.clone(), changes.clone());
+        async move {
+            let mut changes = changes.hold().await;
+            look_all(&node, &sessions).await;
+            let mut retry = tokio::time::interval(std::time::Duration::from_secs(300));
+            retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            retry.tick().await;
+            loop {
+                let first = tokio::select! {
+                    first = changes.recv() => match first {
+                        Some(first) => first,
+                        None => break,
+                    },
+                    // Only sessions whose host is not watched as a process are
+                    // looked at for it: the others are heard of when it ends.
+                    _ = retry.tick() => {
+                        for session in unwatched(&node) {
+                            look_soon(&node, sessions.join(session));
+                        }
+                        continue;
                     }
-                    continue;
+                };
+                let mut directories = HashSet::from([first]);
+                while let Ok(more) = changes.try_recv() {
+                    directories.insert(more);
                 }
-            };
-            let mut directories = HashSet::from([first]);
-            while let Ok(more) = changes.try_recv() {
-                directories.insert(more);
-            }
-            // Each session is looked at beside the others: one waiting on
-            // its speech, as while its host is being woken, holds no other's
-            // reports back.
-            for directory in directories {
-                if directory == sessions {
-                    for directory in session_directories(&node, &sessions) {
+                // Each session is looked at beside the others: one waiting on
+                // its speech, as while its host is being woken, holds no other's
+                // reports back.
+                for directory in directories {
+                    if directory == sessions {
+                        for directory in session_directories(&node, &sessions) {
+                            look_soon(&node, directory);
+                        }
+                    } else {
                         look_soon(&node, directory);
                     }
-                } else {
-                    look_soon(&node, directory);
                 }
             }
         }
@@ -382,39 +387,42 @@ fn look_soon(node: &Arc<Node>, directory: PathBuf) {
         looking.insert(directory.clone(), false);
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut wait = AGAIN_FIRST;
-        loop {
-            let settled = {
-                let _room = node.claude.looks.clone().acquire_owned().await;
-                look_alone(&node, directory.clone()).await
-            };
-            {
-                let mut looking = node.claude.looking.lock();
-                match looking.get_mut(&directory) {
-                    Some(again) if *again && settled => {
-                        *again = false;
-                        wait = AGAIN_FIRST;
-                        continue;
-                    }
-                    // A look that left something over waits out its time even
-                    // when the session wrote meanwhile, as a live one keeps
-                    // doing: what it wrote is looked at after. Looking again at
-                    // once, while its records cannot be read yet (as they are
-                    // moved in), only failed again, many times a second.
-                    Some(again) if *again => *again = false,
-                    _ if !settled => {}
-                    _ => {
-                        looking.remove(&directory);
-                        if looking.is_empty() {
-                            *looking = HashMap::new();
+    fastctx_platform::lasting::spawn(move || {
+        let (node, directory) = (node.clone(), directory.clone());
+        async move {
+            let mut wait = AGAIN_FIRST;
+            loop {
+                let settled = {
+                    let _room = node.claude.looks.clone().acquire_owned().await;
+                    look_alone(&node, directory.clone()).await
+                };
+                {
+                    let mut looking = node.claude.looking.lock();
+                    match looking.get_mut(&directory) {
+                        Some(again) if *again && settled => {
+                            *again = false;
+                            wait = AGAIN_FIRST;
+                            continue;
                         }
-                        return;
+                        // A look that left something over waits out its time even
+                        // when the session wrote meanwhile, as a live one keeps
+                        // doing: what it wrote is looked at after. Looking again at
+                        // once, while its records cannot be read yet (as they are
+                        // moved in), only failed again, many times a second.
+                        Some(again) if *again => *again = false,
+                        _ if !settled => {}
+                        _ => {
+                            looking.remove(&directory);
+                            if looking.is_empty() {
+                                *looking = HashMap::new();
+                            }
+                            return;
+                        }
                     }
                 }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(AGAIN_LAST);
             }
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(AGAIN_LAST);
         }
     });
 }

@@ -57,11 +57,15 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
         let home = codex.config_home().to_path_buf();
         if WARMING.lock().insert(home.clone()) {
             let (node, resident) = (node.clone(), resident.clone());
-            fastctx_platform::task::spawn(async move {
-                if let Err(error) = codex.offers(&thread, goals).await {
-                    node.log.line(format_args!("starting Codex for what {resident} offers: {error}"));
+            fastctx_platform::lasting::spawn(move || {
+                let (codex, thread, node, resident, home) =
+                    (codex.clone(), thread.clone(), node.clone(), resident.clone(), home.clone());
+                async move {
+                    if let Err(error) = codex.offers(&thread, goals).await {
+                        node.log.line(format_args!("starting Codex for what {resident} offers: {error}"));
+                    }
+                    WARMING.lock().remove(&home);
                 }
-                WARMING.lock().remove(&home);
             });
         }
         return Ok(Offers { gathering: true, model: about.model, ..Offers::default() });

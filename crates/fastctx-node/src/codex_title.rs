@@ -55,29 +55,32 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
         }
     };
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        match codex.make_title(&thread, &words).await {
-            // Named by the user, or by its host, while the title was being
-            // made: that name stays.
-            Ok(Some(_)) if node.residents.now(&id).is_some_and(|now| now.title.is_some()) => {
-                node.log.line(format_args!("{id} was named while its title was made; the title is not used"));
-            }
-            Ok(Some(title)) => match codex.rename(&thread, &title).await {
-                Ok(()) => {
-                    node.log.line(format_args!("named {id} {title:?}"));
-                    super::codex::titled(&node, &id, title).await;
+    fastctx_platform::lasting::spawn(move || {
+        let (codex, thread, words, node, id) = (codex.clone(), thread.clone(), words.clone(), node.clone(), id.clone());
+        async move {
+            match codex.make_title(&thread, &words).await {
+                // Named by the user, or by its host, while the title was being
+                // made: that name stays.
+                Ok(Some(_)) if node.residents.now(&id).is_some_and(|now| now.title.is_some()) => {
+                    node.log.line(format_args!("{id} was named while its title was made; the title is not used"));
                 }
+                Ok(Some(title)) => match codex.rename(&thread, &title).await {
+                    Ok(()) => {
+                        node.log.line(format_args!("named {id} {title:?}"));
+                        super::codex::titled(&node, &id, title).await;
+                    }
+                    Err(error) => {
+                        STARTED.lock().remove(&id);
+                        node.log.line(format_args!("naming {id} {title:?} failed: {error}"));
+                    }
+                },
+                Ok(None) => node.log.line(format_args!("no title was made for {id}")),
                 Err(error) => {
+                    // A failed try does not come again on its own, but a later
+                    // node may: it is no longer counted as started.
                     STARTED.lock().remove(&id);
-                    node.log.line(format_args!("naming {id} {title:?} failed: {error}"));
+                    node.log.line(format_args!("naming {id} failed: {error}"));
                 }
-            },
-            Ok(None) => node.log.line(format_args!("no title was made for {id}")),
-            Err(error) => {
-                // A failed try does not come again on its own, but a later
-                // node may: it is no longer counted as started.
-                STARTED.lock().remove(&id);
-                node.log.line(format_args!("naming {id} failed: {error}"));
             }
         }
     });

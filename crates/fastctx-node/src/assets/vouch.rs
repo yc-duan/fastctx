@@ -105,13 +105,16 @@ pub(super) fn start(node: &Arc<crate::Node>, hub: &HubId, link: &Arc<Link>) {
         vouching.looking.insert(hub.to_string());
     }
     let (node, hub, link) = (node.clone(), hub.clone(), link.clone());
-    fastctx_platform::task::spawn(async move {
-        let told = tell(&node, &hub, &link).await;
-        if let Some(assets) = node.assets.as_ref() {
-            assets.vouched.lock().looking.remove(hub.as_str());
-        }
-        if let Err(why) = told {
-            node.log.line(format_args!("assets with {hub}: vouching for what this machine holds: {why}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, hub, link) = (node.clone(), hub.clone(), link.clone());
+        async move {
+            let told = tell(&node, &hub, &link).await;
+            if let Some(assets) = node.assets.as_ref() {
+                assets.vouched.lock().looking.remove(hub.as_str());
+            }
+            if let Err(why) = told {
+                node.log.line(format_args!("assets with {hub}: vouching for what this machine holds: {why}"));
+            }
         }
     });
 }

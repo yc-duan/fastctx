@@ -95,26 +95,29 @@ fn watch_legacy(node: &Arc<Node>) {
 pub(crate) fn start(node: &Arc<Node>) {
     watch_legacy(node);
     let weak = Arc::downgrade(node);
-    let mut views = node.views.subscribe();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let working = node.clone();
-            if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
-                watch_legacy(&working);
-                for resident in
-                    working.residents.everyone().filter(|resident| resident.here && resident.removed.is_none())
+    let views = node.views.subscribe();
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, mut views) = (weak.clone(), views.clone());
+        async move {
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let working = node.clone();
+                if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
+                    watch_legacy(&working);
+                    for resident in
+                        working.residents.everyone().filter(|resident| resident.here && resident.removed.is_none())
+                    {
+                        request(&working, &resident.id);
+                    }
+                })
+                .await
                 {
-                    request(&working, &resident.id);
+                    node.log.line(format_args!("watching legacy plans: {error}"));
                 }
-            })
-            .await
-            {
-                node.log.line(format_args!("watching legacy plans: {error}"));
-            }
-            drop(node);
-            if views.changed().await.is_err() {
-                return;
+                drop(node);
+                if views.changed().await.is_err() {
+                    return;
+                }
             }
         }
     });
@@ -125,25 +128,28 @@ pub(crate) fn request(node: &Arc<Node>, id: &ResidentId) {
         return;
     }
     let (weak, id) = (Arc::downgrade(node), id.clone());
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            node.plan_files.1.lock().insert(id.clone(), false);
-            look(&node, &id).await;
-            let retry = node.plan_files.0.lock().get(&id).and_then(|state| state.retry);
-            if let Some(at) = retry {
-                drop(node);
-                tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
-                continue;
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, id) = (weak.clone(), id.clone());
+        async move {
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                node.plan_files.1.lock().insert(id.clone(), false);
+                look(&node, &id).await;
+                let retry = node.plan_files.0.lock().get(&id).and_then(|state| state.retry);
+                if let Some(at) = retry {
+                    drop(node);
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+                    continue;
+                }
+                let changed =
+                    node.plan_files.0.lock().get(&id).is_some_and(|state| state.stamp != stamp(&path(&node, &id)));
+                let mut workers = node.plan_files.1.lock();
+                if changed || workers.get(&id) == Some(&true) {
+                    continue;
+                }
+                workers.remove(&id);
+                return;
             }
-            let changed =
-                node.plan_files.0.lock().get(&id).is_some_and(|state| state.stamp != stamp(&path(&node, &id)));
-            let mut workers = node.plan_files.1.lock();
-            if changed || workers.get(&id) == Some(&true) {
-                continue;
-            }
-            workers.remove(&id);
-            return;
         }
     });
 }

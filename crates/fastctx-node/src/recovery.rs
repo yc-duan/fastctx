@@ -39,88 +39,108 @@ pub(crate) fn prepare(world: &WorldDir, log: &Log) {
 /// does not retire its worker: a later request can leave a new intent.
 pub(crate) fn start(node: &Arc<Node>, jobs_reconciled: bool) {
     let sentinels = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut previous = Vec::new();
-        let mut ways = sentinels.ways.subscribe();
-        loop {
-            let (errors, left) = crate::sentinels::deletion::recover(&sentinels).await;
-            for error in &errors {
-                if !previous.contains(error) {
-                    sentinels.log.line(error);
+    fastctx_platform::lasting::spawn(move || {
+        let sentinels = sentinels.clone();
+        async move {
+            let mut previous = Vec::new();
+            let mut ways = sentinels.ways.subscribe();
+            loop {
+                let (errors, left) = crate::sentinels::deletion::recover(&sentinels).await;
+                for error in &errors {
+                    if !previous.contains(error) {
+                        sentinels.log.line(error);
+                    }
                 }
-            }
-            previous = errors;
-            // With nothing left to do this sleeps until a deletion leaves a
-            // removal, a way to a hub changes, or the hourly safety net that
-            // lets go of markers whose tombstones have since gone.
-            let wait = if left { Duration::from_secs(30) } else { Duration::from_secs(60 * 60) };
-            tokio::select! {
-                () = crate::sentinels::deletion::asked() => {}
-                changed = ways.changed() => if changed.is_err() { return },
-                () = tokio::time::sleep(wait) => {}
+                previous = errors;
+                // With nothing left to do this sleeps until a deletion leaves a
+                // removal, a way to a hub changes, or the hourly safety net that
+                // lets go of markers whose tombstones have since gone.
+                let wait = if left { Duration::from_secs(30) } else { Duration::from_secs(60 * 60) };
+                tokio::select! {
+                    () = crate::sentinels::deletion::asked() => {}
+                    changed = ways.changed() => if changed.is_err() { return },
+                    () = tokio::time::sleep(wait) => {}
+                }
             }
         }
     });
     let deleting = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            crate::data::delete::finish_interrupted(&deleting).await;
-            crate::attachments::lifetime::collect(&deleting).await;
-            for link in deleting.links() {
-                crate::ledger::letgo::let_go(&deleting, &link).await;
+    fastctx_platform::lasting::spawn(move || {
+        let deleting = deleting.clone();
+        async move {
+            loop {
+                crate::data::delete::finish_interrupted(&deleting).await;
+                crate::attachments::lifetime::collect(&deleting).await;
+                for link in deleting.links() {
+                    crate::ledger::letgo::let_go(&deleting, &link).await;
+                }
+                tokio::time::sleep(RETRY).await;
             }
-            tokio::time::sleep(RETRY).await;
         }
     });
 
     // Who runs how many: the jobs left running when the node started.
     let counting = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let scanning = counting.clone();
-            match fastctx_platform::task::spawn_blocking(move || crate::job_accounts::recover(&scanning)).await {
-                Ok(Ok(())) => break,
-                Ok(Err(error)) => {
-                    counting.log.line(format_args!("counting the jobs left running; will retry: {error}"))
+    fastctx_platform::lasting::spawn(move || {
+        let counting = counting.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let scanning = counting.clone();
+                match fastctx_platform::task::spawn_blocking(move || crate::job_accounts::recover(&scanning)).await {
+                    Ok(Ok(())) => break,
+                    Ok(Err(error)) => {
+                        counting.log.line(format_args!("counting the jobs left running; will retry: {error}"))
+                    }
+                    Err(error) => {
+                        counting.log.line(format_args!("counting the jobs left running; will retry: {error}"))
+                    }
                 }
-                Err(error) => counting.log.line(format_args!("counting the jobs left running; will retry: {error}")),
+                tokio::time::sleep(again.next().max(Duration::from_secs(1))).await;
             }
-            tokio::time::sleep(again.next().max(Duration::from_secs(1))).await;
         }
     });
 
     let jobs = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut complete = jobs_reconciled;
-        while !complete {
-            tokio::time::sleep(again.next().max(Duration::from_secs(1))).await;
-            let checking = jobs.clone();
-            let reconciled =
-                fastctx_platform::task::spawn_blocking(move || reconcile(&checking.world, &checking.log)).await;
-            match reconciled {
-                Ok(done) => complete = done,
-                Err(error) => jobs.log.line(format_args!("recovering interrupted jobs: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let jobs = jobs.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut complete = jobs_reconciled;
+            while !complete {
+                tokio::time::sleep(again.next().max(Duration::from_secs(1))).await;
+                let checking = jobs.clone();
+                let reconciled =
+                    fastctx_platform::task::spawn_blocking(move || reconcile(&checking.world, &checking.log)).await;
+                match reconciled {
+                    Ok(done) => complete = done,
+                    Err(error) => jobs.log.line(format_args!("recovering interrupted jobs: {error}")),
+                }
             }
         }
     });
 
     let reports = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(RETRY).await;
-            crate::codex::replay(&reports).await;
+    fastctx_platform::lasting::spawn(move || {
+        let reports = reports.clone();
+        async move {
+            loop {
+                tokio::time::sleep(RETRY).await;
+                crate::codex::replay(&reports).await;
+            }
         }
     });
 
     let answers = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(RETRY).await;
-            for resident in answers.residents.everyone() {
-                let directory = answers.world.conversation(&resident.id);
-                crate::turns::pay(&answers, &resident.id, &directory).await;
+    fastctx_platform::lasting::spawn(move || {
+        let answers = answers.clone();
+        async move {
+            loop {
+                tokio::time::sleep(RETRY).await;
+                for resident in answers.residents.everyone() {
+                    let directory = answers.world.conversation(&resident.id);
+                    crate::turns::pay(&answers, &resident.id, &directory).await;
+                }
             }
         }
     });

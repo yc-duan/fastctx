@@ -82,7 +82,7 @@ pub(crate) fn wake(node: &Arc<Node>, to: &ResidentId) {
     let wake = Arc::new(Notify::new());
     workers.insert(to.clone(), Worker { wake: wake.clone(), dirty: false });
     let (node, to) = (node.clone(), to.clone());
-    fastctx_platform::task::spawn(async move { drain(node, to, wake).await });
+    fastctx_platform::lasting::spawn(move || drain(node.clone(), to.clone(), wake.clone()));
 }
 
 pub(crate) fn resume(node: &Arc<Node>) {

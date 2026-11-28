@@ -109,7 +109,7 @@ pub(crate) fn wake(node: &Arc<Node>, hub: &HubId) {
     };
     if let Some(wake) = started {
         let (node, hub) = (Arc::downgrade(node), hub.clone());
-        fastctx_platform::task::spawn(async move { run(node, hub, wake).await });
+        fastctx_platform::lasting::spawn(move || run(node.clone(), hub.clone(), wake.clone()));
     }
 }
 
@@ -314,13 +314,16 @@ fn wake_later(node: &Arc<Node>, hub: &HubId) {
         return;
     }
     let (node, hub) = (Arc::downgrade(node), hub.clone());
-    fastctx_platform::task::spawn(async move {
-        tokio::time::sleep(ROUND_AFTER).await;
-        let Some(node) = node.upgrade() else { return };
-        if let Some(assets) = node.assets.as_ref() {
-            assets.rounds_later.lock().remove(&hub);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, hub) = (node.clone(), hub.clone());
+        async move {
+            tokio::time::sleep(ROUND_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            if let Some(assets) = node.assets.as_ref() {
+                assets.rounds_later.lock().remove(&hub);
+            }
+            wake(&node, &hub);
         }
-        wake(&node, &hub);
     });
 }
 
@@ -338,20 +341,23 @@ pub(crate) fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
         return wake(node, hub);
     };
     let (node, hub, scope) = (node.clone(), hub.clone(), scope.to_string());
-    fastctx_platform::task::spawn(async move {
-        if let Some(assets) = node.assets.as_ref() {
-            let turning = assets.turn_of(&scope);
-            // A few scopes at once: one more than that is left to the pass.
-            if let Ok(_room) = assets.quick.clone().try_acquire_owned()
-                && let Ok(_turn) = turning.try_lock()
-            {
-                // What does not go up now is left to the pass, which says why.
-                if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
-                    return wake_later(&node, &hub);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, scope, hub, link) = (node.clone(), scope.clone(), hub.clone(), link.clone());
+        async move {
+            if let Some(assets) = node.assets.as_ref() {
+                let turning = assets.turn_of(&scope);
+                // A few scopes at once: one more than that is left to the pass.
+                if let Ok(_room) = assets.quick.clone().try_acquire_owned()
+                    && let Ok(_turn) = turning.try_lock()
+                {
+                    // What does not go up now is left to the pass, which says why.
+                    if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
+                        return wake_later(&node, &hub);
+                    }
                 }
             }
+            wake(&node, &hub);
         }
-        wake(&node, &hub);
     });
 }
 

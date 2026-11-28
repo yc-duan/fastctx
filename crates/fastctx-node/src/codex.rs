@@ -243,12 +243,16 @@ fn enqueue(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Resul
 fn plain(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Result<()> {
     let (flush, drain) = reports::push(node, thread.clone(), event);
     if flush {
-        fastctx_platform::task::spawn(reports::persist(node.clone(), thread.clone()));
+        let (node, thread) = (node.clone(), thread.clone());
+        fastctx_platform::lasting::spawn(move || reports::persist(node.clone(), thread.clone()));
     }
     if drain {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            self::drain(&node, &thread).await;
+        fastctx_platform::lasting::spawn(move || {
+            let (node, thread) = (node.clone(), thread.clone());
+            async move {
+                self::drain(&node, &thread).await;
+            }
         });
     }
     Ok(())
@@ -401,8 +405,11 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
         .collect();
     for thread in threads {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            drain(&node, &thread).await;
+        fastctx_platform::lasting::spawn(move || {
+            let (node, thread) = (node.clone(), thread.clone());
+            async move {
+                drain(&node, &thread).await;
+            }
         });
     }
     let cleaning = node.clone();

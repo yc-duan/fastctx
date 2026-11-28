@@ -93,11 +93,15 @@ pub(crate) fn register(node: &Arc<Node>) {
         })
     };
     jobs.register(Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None }, Arc::new(run));
-    let (database, jobs, mut ways) = (node.database.clone(), node.durable_jobs.clone(), node.ways.subscribe());
-    fastctx_platform::task::spawn(async move {
-        while ways.changed().await.is_ok() {
-            if database.write_relaxed(256, |db| fastctx_jobs::rouse(db, KIND)).await.is_ok_and(|roused| roused > 0) {
-                jobs.stir(KIND);
+    let (database, jobs, ways) = (node.database.clone(), node.durable_jobs.clone(), node.ways.subscribe());
+    fastctx_platform::lasting::spawn(move || {
+        let (mut ways, database, jobs) = (ways.clone(), database.clone(), jobs.clone());
+        async move {
+            while ways.changed().await.is_ok() {
+                if database.write_relaxed(256, |db| fastctx_jobs::rouse(db, KIND)).await.is_ok_and(|roused| roused > 0)
+                {
+                    jobs.stir(KIND);
+                }
             }
         }
     });

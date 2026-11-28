@@ -49,26 +49,29 @@ pub(super) fn overlay(node: &Node, value: &mut MachineLogins) {
 /// Announces changing counters only while this particular search is running.
 pub(super) fn follow(node: &Arc<Node>, key: &str, searching: &Arc<Searching>) {
     let (weak, key, searching) = (Arc::downgrade(node), key.to_owned(), Arc::downgrade(searching));
-    fastctx_platform::task::spawn(async move {
-        let mut last = None;
-        loop {
-            let (Some(node), Some(searching)) = (weak.upgrade(), searching.upgrade()) else { return };
-            if !node.logins.searches.current(&key, &searching) {
-                return;
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, searching, key) = (weak.clone(), searching.clone(), key.clone());
+        async move {
+            let mut last = None;
+            loop {
+                let (Some(node), Some(searching)) = (weak.upgrade(), searching.upgrade()) else { return };
+                if !node.logins.searches.current(&key, &searching) {
+                    return;
+                }
+                let now = (
+                    searching.counters.directories.load(Ordering::Relaxed),
+                    searching.counters.unreadable.load(Ordering::Relaxed),
+                    searching.found.lock().len(),
+                    searching.stop.load(Ordering::Relaxed),
+                );
+                if last != Some(now) {
+                    crate::logins::changed(&node);
+                    last = Some(now);
+                }
+                drop(node);
+                drop(searching);
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             }
-            let now = (
-                searching.counters.directories.load(Ordering::Relaxed),
-                searching.counters.unreadable.load(Ordering::Relaxed),
-                searching.found.lock().len(),
-                searching.stop.load(Ordering::Relaxed),
-            );
-            if last != Some(now) {
-                crate::logins::changed(&node);
-                last = Some(now);
-            }
-            drop(node);
-            drop(searching);
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
     });
 }

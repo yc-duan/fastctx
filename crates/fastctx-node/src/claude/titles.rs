@@ -29,7 +29,7 @@ pub(super) async fn start(node: &Arc<Node>, resident: &ResidentId, directory: &P
     if !fastctx_platform::disk::exists(folder)? {
         return Ok(());
     }
-    let (changed, mut changes) = tokio::sync::mpsc::channel(1);
+    let (changed, changes) = tokio::sync::mpsc::channel(1);
     let watched = match path.file_name() {
         Some(name) => crate::file_events::named(folder)?.join(name),
         None => path.clone(),
@@ -47,65 +47,75 @@ pub(super) async fn start(node: &Arc<Node>, resident: &ResidentId, directory: &P
     }
     let node = Arc::downgrade(node);
     let resident = resident.clone();
-    fastctx_platform::task::spawn(async move {
-        let _watcher = watcher;
-        let mut tail = Tail::default();
-        let mut titles = Titles::default();
-        // What the file held when it was first read, or when it was read
-        // again after a rewrite, came before: only later rows are new.
-        let mut followed = false;
-        loop {
-            let Some(node) = node.upgrade() else { return };
-            // A conversation removed or deleted is followed no longer, nor
-            // one whose login the workbench was closed in; one brought back
-            // or opened again is followed again from its session's next report.
-            if !node.residents.knows(&resident)
-                || node.residents.removed(&resident).is_some()
-                || node
-                    .residents
-                    .about(&resident)
-                    .is_none_or(|(about, _)| !crate::logins::workbench::reads_host(&node, &about))
-            {
-                node.claude.title_files.lock().remove(&path);
-                return;
-            }
-            let (read_tail, read_titles, read, restarted, thoughts) =
-                follow(path.clone(), std::mem::take(&mut tail), std::mem::take(&mut titles)).await;
-            (tail, titles) = (read_tail, read_titles);
-            if restarted {
-                node.claude.thoughts.restarted(&path);
-            }
-            let new = followed && !restarted;
-            for thought in thoughts {
-                if let Some(ready) = node.claude.thoughts.read(&path, thought, new)
-                    && let Err(error) = super::thoughts::show(&node, ready).await
+    let changes = fastctx_platform::lasting::Carried::new(changes);
+    fastctx_platform::lasting::spawn(move || {
+        let _watching = &watcher;
+        let (node, resident, path, changes) = (node.clone(), resident.clone(), path.clone(), changes.clone());
+        async move {
+            let mut changes = changes.hold().await;
+            let mut tail = Tail::default();
+            let mut titles = Titles::default();
+            // What the file held when it was first read, or when it was read
+            // again after a rewrite, came before: only later rows are new.
+            let mut followed = false;
+            loop {
+                let Some(node) = node.upgrade() else { return };
+                // A conversation removed or deleted is followed no longer, nor
+                // one whose login the workbench was closed in; one brought back
+                // or opened again is followed again from its session's next report.
+                if !node.residents.knows(&resident)
+                    || node.residents.removed(&resident).is_some()
+                    || node
+                        .residents
+                        .about(&resident)
+                        .is_none_or(|(about, _)| !crate::logins::workbench::reads_host(&node, &about))
                 {
-                    node.log.line(format_args!("showing Claude's thinking as recorded: {error}"));
+                    node.claude.title_files.lock().remove(&path);
+                    return;
                 }
-            }
-            match read {
-                Ok(()) => {
-                    followed = true;
-                    match titles.title() {
-                        Some(title)
-                            if node.residents.now(&resident).is_some_and(|now| now.title.as_ref() != Some(&title)) =>
-                        {
-                            let event = SessionEvent { at: Timestamp::now(), happened: Happened::Titled { title } };
-                            if let Err(error) = crate::turns::apply(&node, &resident, event).await {
-                                node.log.line(format_args!("observing Claude's title: {error}"));
-                            }
-                        }
-                        _ => {}
+                let (read_tail, read_titles, read, restarted, thoughts) =
+                    follow(path.clone(), std::mem::take(&mut tail), std::mem::take(&mut titles)).await;
+                (tail, titles) = (read_tail, read_titles);
+                if restarted {
+                    node.claude.thoughts.restarted(&path);
+                }
+                let new = followed && !restarted;
+                for thought in thoughts {
+                    if let Some(ready) = node.claude.thoughts.read(&path, thought, new)
+                        && let Err(error) = super::thoughts::show(&node, ready).await
+                    {
+                        node.log.line(format_args!("showing Claude's thinking as recorded: {error}"));
                     }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => node.log.line(format_args!("following Claude's record in {}: {error}", path.display())),
-            }
-            drop(node);
-            // Removal changes nothing in the file: it is noticed at the
-            // latest after a while.
-            if let Ok(None) = tokio::time::timeout(LOOK_AGAIN, changes.recv()).await {
-                return;
+                match read {
+                    Ok(()) => {
+                        followed = true;
+                        match titles.title() {
+                            Some(title)
+                                if node
+                                    .residents
+                                    .now(&resident)
+                                    .is_some_and(|now| now.title.as_ref() != Some(&title)) =>
+                            {
+                                let event = SessionEvent { at: Timestamp::now(), happened: Happened::Titled { title } };
+                                if let Err(error) = crate::turns::apply(&node, &resident, event).await {
+                                    node.log.line(format_args!("observing Claude's title: {error}"));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        node.log.line(format_args!("following Claude's record in {}: {error}", path.display()))
+                    }
+                }
+                drop(node);
+                // Removal changes nothing in the file: it is noticed at the
+                // latest after a while.
+                if let Ok(None) = tokio::time::timeout(LOOK_AGAIN, changes.recv()).await {
+                    return;
+                }
             }
         }
     });

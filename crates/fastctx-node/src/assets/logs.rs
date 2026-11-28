@@ -17,16 +17,19 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 /// Starts letting the pieces of the logs held here go as they grow old.
 pub(crate) fn start(node: &Arc<Node>) {
     let weak: Weak<Node> = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(EVERY).await;
-            let Some(node) = weak.upgrade() else { return };
-            if node.assets.is_none() {
-                continue;
-            }
-            let working = node.clone();
-            if let Err(error) = fastctx_platform::task::blocking(move || prune(&working)).await {
-                node.log.line(format_args!("letting the oldest pieces of the logs here go: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            loop {
+                tokio::time::sleep(EVERY).await;
+                let Some(node) = weak.upgrade() else { return };
+                if node.assets.is_none() {
+                    continue;
+                }
+                let working = node.clone();
+                if let Err(error) = fastctx_platform::task::blocking(move || prune(&working)).await {
+                    node.log.line(format_args!("letting the oldest pieces of the logs here go: {error}"));
+                }
             }
         }
     });

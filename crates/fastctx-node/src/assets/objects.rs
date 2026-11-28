@@ -377,27 +377,30 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
         return;
     }
     let (weak, hub) = (Arc::downgrade(node), hub.clone());
-    fastctx_platform::task::spawn(async move {
-        let _doing = fastctx_platform::doing::doing(format!("fetching objects from {hub}"));
-        let mut came = false;
-        loop {
+    fastctx_platform::lasting::spawn(move || {
+        let (hub, weak) = (hub.clone(), weak.clone());
+        async move {
+            let _doing = fastctx_platform::doing::doing(format!("fetching objects from {hub}"));
+            let mut came = false;
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let Some(link) = node.link_of(&hub).filter(|link| link.keeps_asset_lines()) else { break };
+                let (fetched, failed) = round(&node, &hub, &link).await;
+                for failed in failed {
+                    node.log.line(format_args!("assets with {hub}: {failed}; asked again later"));
+                }
+                came |= fetched > 0;
+                if fetched == 0 {
+                    break;
+                }
+            }
             let Some(node) = weak.upgrade() else { return };
-            let Some(link) = node.link_of(&hub).filter(|link| link.keeps_asset_lines()) else { break };
-            let (fetched, failed) = round(&node, &hub, &link).await;
-            for failed in failed {
-                node.log.line(format_args!("assets with {hub}: {failed}; asked again later"));
+            if let Some(assets) = node.assets.as_ref() {
+                assets.fetching.lock().remove(&hub);
             }
-            came |= fetched > 0;
-            if fetched == 0 {
-                break;
+            if came {
+                super::wake(&node, &hub);
             }
-        }
-        let Some(node) = weak.upgrade() else { return };
-        if let Some(assets) = node.assets.as_ref() {
-            assets.fetching.lock().remove(&hub);
-        }
-        if came {
-            super::wake(&node, &hub);
         }
     });
 }

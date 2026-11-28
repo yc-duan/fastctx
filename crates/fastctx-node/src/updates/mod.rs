@@ -169,45 +169,48 @@ pub(crate) fn start(node: &Arc<Node>) {
     }
     doctor::start(node);
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let settled = tokio::time::Instant::now() + Duration::from_secs(90);
-        // Watched before the first look, so a change during it is not missed.
-        let mut moved = node.topics.watch();
-        loop {
-            let seen = node.topics.revision(fastctx_types::topics::UPDATE);
-            let due = fastctx_update::github::wait(&node.updates.held.lock().looked);
-            let now = tokio::time::Instant::now();
-            if due.is_zero() && now >= settled {
-                look(&node);
-            }
-            auto(&node);
-            report(&node);
-            // What is under way is followed closely, as it always was. Else
-            // nothing here moves until the state of updates changes (every
-            // change of it says so on the UPDATE topic: a hub's news of
-            // versions, a download, the application opening or closing, a
-            // repair, a choice), GitHub falls due, or the long safety net.
-            let next = if under_way(&node) {
-                UNDER_WAY
-            } else {
-                let (github, retry) = {
-                    let held = node.updates.held.lock();
-                    (fastctx_update::github::wait(&held.looked), held.attempt.delay.next)
-                };
-                let github = if now < settled { github.max(settled - now) } else { github };
-                // A failed attempt is tried again when its delay ends.
-                let retry = retry.map(|next| {
-                    Duration::from_millis(next.duration_since(jiff::Timestamp::now()).as_millis().max(0) as u64)
-                });
-                retry.map_or(github, |retry| github.min(retry)).clamp(UNDER_WAY, QUIET)
-            };
-            let deadline = tokio::time::Instant::now() + next;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let settled = tokio::time::Instant::now() + Duration::from_secs(90);
+            // Watched before the first look, so a change during it is not missed.
+            let mut moved = node.topics.watch();
             loop {
-                tokio::select! {
-                    () = tokio::time::sleep_until(deadline) => break,
-                    changed = moved.changed() => {
-                        if changed.is_err() || node.topics.revision(fastctx_types::topics::UPDATE) != seen {
-                            break;
+                let seen = node.topics.revision(fastctx_types::topics::UPDATE);
+                let due = fastctx_update::github::wait(&node.updates.held.lock().looked);
+                let now = tokio::time::Instant::now();
+                if due.is_zero() && now >= settled {
+                    look(&node);
+                }
+                auto(&node);
+                report(&node);
+                // What is under way is followed closely, as it always was. Else
+                // nothing here moves until the state of updates changes (every
+                // change of it says so on the UPDATE topic: a hub's news of
+                // versions, a download, the application opening or closing, a
+                // repair, a choice), GitHub falls due, or the long safety net.
+                let next = if under_way(&node) {
+                    UNDER_WAY
+                } else {
+                    let (github, retry) = {
+                        let held = node.updates.held.lock();
+                        (fastctx_update::github::wait(&held.looked), held.attempt.delay.next)
+                    };
+                    let github = if now < settled { github.max(settled - now) } else { github };
+                    // A failed attempt is tried again when its delay ends.
+                    let retry = retry.map(|next| {
+                        Duration::from_millis(next.duration_since(jiff::Timestamp::now()).as_millis().max(0) as u64)
+                    });
+                    retry.map_or(github, |retry| github.min(retry)).clamp(UNDER_WAY, QUIET)
+                };
+                let deadline = tokio::time::Instant::now() + next;
+                loop {
+                    tokio::select! {
+                        () = tokio::time::sleep_until(deadline) => break,
+                        changed = moved.changed() => {
+                            if changed.is_err() || node.topics.revision(fastctx_types::topics::UPDATE) != seen {
+                                break;
+                            }
                         }
                     }
                 }
@@ -252,26 +255,32 @@ fn look(node: &Arc<Node>) {
     node.topics.changed(fastctx_types::topics::UPDATE);
     report(node);
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let running = application(&node).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-        let looked =
-            fastctx_update::github::look_after(Some(&running), &previous, Some(&dir(&node).join("github-list.json")))
-                .await;
-        if let Some(why) = &looked.why {
-            node.log.line(format_args!("looking for new versions on GitHub: {why}"));
-        }
-        {
-            let mut held = node.updates.held.lock();
-            let mut looked = looked;
-            looked.github_at = looked.github_at.max(held.looked.github_at);
-            held.looked = looked;
-            if let Err(error) = keep(&node, "looked.json", &held.looked) {
-                node.log.line(format_args!("keeping what was found of new versions: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, previous) = (node.clone(), previous.clone());
+        async move {
+            let running = application(&node).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+            let looked = fastctx_update::github::look_after(
+                Some(&running),
+                &previous,
+                Some(&dir(&node).join("github-list.json")),
+            )
+            .await;
+            if let Some(why) = &looked.why {
+                node.log.line(format_args!("looking for new versions on GitHub: {why}"));
             }
+            {
+                let mut held = node.updates.held.lock();
+                let mut looked = looked;
+                looked.github_at = looked.github_at.max(held.looked.github_at);
+                held.looked = looked;
+                if let Err(error) = keep(&node, "looked.json", &held.looked) {
+                    node.log.line(format_args!("keeping what was found of new versions: {error}"));
+                }
+            }
+            node.topics.changed(fastctx_types::topics::UPDATE);
+            report(&node);
+            auto(&node);
         }
-        node.topics.changed(fastctx_types::topics::UPDATE);
-        report(&node);
-        auto(&node);
     });
 }
 

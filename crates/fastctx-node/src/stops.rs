@@ -75,24 +75,28 @@ impl Stops {
 /// it: a try before then is made again at once, and less often as it fails.
 pub(crate) fn deliver(node: &Arc<Node>, resident: &ResidentId, turn: &str, inputs: Vec<NoticeId>) {
     let (node, resident, turn) = (node.clone(), resident.clone(), turn.to_string());
-    fastctx_platform::task::spawn(async move {
-        let mut problem = None;
-        let mut pause = Duration::from_millis(25);
-        loop {
-            if node.residents.about(&resident).is_none() {
-                return;
-            }
-            match apply(&node, &resident, &turn, &inputs).await {
-                Ok(()) => return,
-                Err(error) => {
-                    if problem.as_ref() != Some(&error.message) {
-                        node.log.line(format_args!("stopping {resident}'s consuming turn {turn}; retrying: {error}"));
-                        problem = Some(error.message);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident, turn, inputs) = (node.clone(), resident.clone(), turn.clone(), inputs.clone());
+        async move {
+            let mut problem = None;
+            let mut pause = Duration::from_millis(25);
+            loop {
+                if node.residents.about(&resident).is_none() {
+                    return;
+                }
+                match apply(&node, &resident, &turn, &inputs).await {
+                    Ok(()) => return,
+                    Err(error) => {
+                        if problem.as_ref() != Some(&error.message) {
+                            node.log
+                                .line(format_args!("stopping {resident}'s consuming turn {turn}; retrying: {error}"));
+                            problem = Some(error.message);
+                        }
                     }
                 }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(3));
             }
-            tokio::time::sleep(pause).await;
-            pause = (pause * 2).min(Duration::from_secs(3));
         }
     });
 }

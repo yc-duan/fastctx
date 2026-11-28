@@ -160,30 +160,33 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
         due.insert(path.clone(), Timestamp::MAX);
     }
     let (node, dir) = (node.clone(), dir.to_path_buf());
-    fastctx_platform::task::spawn(async move {
-        let (working, at) = (node.clone(), path.clone());
-        let measured = fastctx_platform::task::blocking(move || {
-            with_book(&working, &at, |book| reckoning::measure_due(&at, book, "claude", Timestamp::now()))
-        })
-        .await;
-        // Looked at again within the hour however long nothing is due: the
-        // login may be in another account by then, whose weeks are not
-        // measured yet.
-        let hour = Timestamp::now() + jiff::SignedDuration::from_hours(1);
-        let until = match &measured {
-            Ok((until, _)) => {
-                until.map_or(Timestamp::now() + jiff::SignedDuration::from_mins(10), |until| until.min(hour))
-            }
-            Err(_) => hour,
-        };
-        node.usage.measuring.lock().insert(path.clone(), until);
-        match measured {
-            // The week's figure may have moved: what holds those the login
-            // assists is looked at again.
-            Ok((_, true)) => after_reading(&node, "claude", &dir).await,
-            Ok(_) => {}
-            Err(error) => {
-                node.log.line(format_args!("measuring what the weeks of {} came to: {error}", path.display()))
+    fastctx_platform::lasting::spawn(move || {
+        let (node, path, dir) = (node.clone(), path.clone(), dir.clone());
+        async move {
+            let (working, at) = (node.clone(), path.clone());
+            let measured = fastctx_platform::task::blocking(move || {
+                with_book(&working, &at, |book| reckoning::measure_due(&at, book, "claude", Timestamp::now()))
+            })
+            .await;
+            // Looked at again within the hour however long nothing is due: the
+            // login may be in another account by then, whose weeks are not
+            // measured yet.
+            let hour = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+            let until = match &measured {
+                Ok((until, _)) => {
+                    until.map_or(Timestamp::now() + jiff::SignedDuration::from_mins(10), |until| until.min(hour))
+                }
+                Err(_) => hour,
+            };
+            node.usage.measuring.lock().insert(path.clone(), until);
+            match measured {
+                // The week's figure may have moved: what holds those the login
+                // assists is looked at again.
+                Ok((_, true)) => after_reading(&node, "claude", &dir).await,
+                Ok(_) => {}
+                Err(error) => {
+                    node.log.line(format_args!("measuring what the weeks of {} came to: {error}", path.display()))
+                }
             }
         }
     });

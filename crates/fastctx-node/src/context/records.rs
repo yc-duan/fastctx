@@ -186,58 +186,61 @@ pub(super) fn start(node: &std::sync::Arc<crate::Node>) {
         signals.insert(node.world.path().to_path_buf(), std::sync::Arc::downgrade(&signal));
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        // A repair that keeps failing is tried again later each time, and
-        // told when it starts failing or fails otherwise (`crate::said`).
-        let mut again = crate::again::Again::default();
-        loop {
-            let notified = signal.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let working = node.clone();
-            let result=fastctx_platform::task::spawn_blocking(move ||->io::Result<bool> {
-                let mut after=String::new();let mut failed=false;
-                loop {
-                    let keys=working.database.read_now(|db| {
-                        let mut query=db.prepare_cached("SELECT conversation FROM context_projection_dirty WHERE conversation>?1 ORDER BY conversation LIMIT 16")?;
-                        Ok(query.query_map([&after],|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
-                    }).map_err(io::Error::other)?;
-                    let Some(last)=keys.last() else {break};after=last.clone();
-                    for key in keys {
-                        let Ok(id) = key.parse::<ResidentId>() else {
-                            // Names no conversation, so nothing can repair it.
-                            working.log.line(format_args!("letting go of a context projection mark that names no conversation: {key}"));
-                            working.database.write_now(128, move |db| {
-                                db.execute("DELETE FROM context_projection_dirty WHERE conversation=?1", [&key])?;
-                                Ok(())
-                            }).map_err(io::Error::other)?;
-                            continue;
-                        };
-                        let failure = repair(&working.world, &id).err().map(|error| error.to_string());
-                        failed |= failure.is_some();
-                        if working.said.changed(&id, "context projection", failure.as_deref()) {
-                            working.log.line(format_args!("repairing context projection for {key}: {}", failure.unwrap_or_default()));
+    fastctx_platform::lasting::spawn(move || {
+        let (signal, node) = (signal.clone(), node.clone());
+        async move {
+            // A repair that keeps failing is tried again later each time, and
+            // told when it starts failing or fails otherwise (`crate::said`).
+            let mut again = crate::again::Again::default();
+            loop {
+                let notified = signal.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let working = node.clone();
+                let result=fastctx_platform::task::spawn_blocking(move ||->io::Result<bool> {
+                    let mut after=String::new();let mut failed=false;
+                    loop {
+                        let keys=working.database.read_now(|db| {
+                            let mut query=db.prepare_cached("SELECT conversation FROM context_projection_dirty WHERE conversation>?1 ORDER BY conversation LIMIT 16")?;
+                            Ok(query.query_map([&after],|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
+                        }).map_err(io::Error::other)?;
+                        let Some(last)=keys.last() else {break};after=last.clone();
+                        for key in keys {
+                            let Ok(id) = key.parse::<ResidentId>() else {
+                                // Names no conversation, so nothing can repair it.
+                                working.log.line(format_args!("letting go of a context projection mark that names no conversation: {key}"));
+                                working.database.write_now(128, move |db| {
+                                    db.execute("DELETE FROM context_projection_dirty WHERE conversation=?1", [&key])?;
+                                    Ok(())
+                                }).map_err(io::Error::other)?;
+                                continue;
+                            };
+                            let failure = repair(&working.world, &id).err().map(|error| error.to_string());
+                            failed |= failure.is_some();
+                            if working.said.changed(&id, "context projection", failure.as_deref()) {
+                                working.log.line(format_args!("repairing context projection for {key}: {}", failure.unwrap_or_default()));
+                            }
                         }
                     }
+                    Ok(failed)
+                }).await;
+                let failed = match result {
+                    Ok(Ok(failed)) => failed,
+                    Ok(Err(error)) => {
+                        node.log.line(format_args!("reading context projections to repair: {error}"));
+                        true
+                    }
+                    Err(error) => {
+                        node.log.line(format_args!("context projection repair worker failed: {error}"));
+                        true
+                    }
+                };
+                if failed {
+                    tokio::select! {()=&mut notified=>{},()=tokio::time::sleep(again.next())=>{}}
+                } else {
+                    again.reset();
+                    notified.await;
                 }
-                Ok(failed)
-            }).await;
-            let failed = match result {
-                Ok(Ok(failed)) => failed,
-                Ok(Err(error)) => {
-                    node.log.line(format_args!("reading context projections to repair: {error}"));
-                    true
-                }
-                Err(error) => {
-                    node.log.line(format_args!("context projection repair worker failed: {error}"));
-                    true
-                }
-            };
-            if failed {
-                tokio::select! {()=&mut notified=>{},()=tokio::time::sleep(again.next())=>{}}
-            } else {
-                again.reset();
-                notified.await;
             }
         }
     });

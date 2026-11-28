@@ -232,12 +232,15 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
     let watching = node.clone();
     let say_yielded = say.clone();
     node.handoff.watching.store(true, std::sync::atomic::Ordering::SeqCst);
-    fastctx_platform::task::spawn(async move { yield_when_idle(watching, say_yielded).await });
+    fastctx_platform::lasting::spawn(move || yield_when_idle(watching.clone(), say_yielded.clone()));
     let reading = node.clone();
     let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         loop {
-            match control.recv().expect("the pipe reader exits the process on closure") {
+            let command = control.recv().expect("the pipe reader exits the process on closure");
+            // A command whose handling faults is lost alone: the guardian's next
+            // one is heard all the same.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match command {
                 ServiceCommand::YieldWhenIdle => {
                     reading.log.line("the guardian asks for the World to be handed on when idle");
                     let mut state = reading.handoff.state.lock();
@@ -265,7 +268,7 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
                 }
                 // Activate is for a node not yet serving.
                 ServiceCommand::Activate => {}
-            }
+            }));
         }
     });
 }
@@ -282,7 +285,7 @@ pub(crate) fn hand_over(node: Arc<Node>) {
     }
     node.handoff.changed();
     if !node.handoff.watching.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        fastctx_platform::task::spawn(async move { yield_when_idle(node, |_| {}).await });
+        fastctx_platform::lasting::spawn(move || yield_when_idle(node.clone(), |_| {}));
     }
 }
 

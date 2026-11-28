@@ -7,30 +7,33 @@ use std::io;
 /// Archive recovery and completed-proof cleanup do not expire source assets.
 pub(super) fn start(node: &std::sync::Arc<crate::Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let working = node.clone();
-            let result = fastctx_platform::task::spawn_blocking(move || {
-                collect(&working.database)?;
-                archive_left(&working.database, working.world.path())?;
-                let (settled, failure) = super::archive::settle_duplicates(&working.database, working.world.path());
-                if settled > 0 {
-                    working
-                        .log
-                        .line(format_args!("{settled} originals set aside held records stored already: archived"));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            loop {
+                let working = node.clone();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    collect(&working.database)?;
+                    archive_left(&working.database, working.world.path())?;
+                    let (settled, failure) = super::archive::settle_duplicates(&working.database, working.world.path());
+                    if settled > 0 {
+                        working
+                            .log
+                            .line(format_args!("{settled} originals set aside held records stored already: archived"));
+                    }
+                    if let Some(error) = failure {
+                        working.log.line(format_args!("settling originals set aside: {error}"));
+                    }
+                    super::archive::damaged_kept(working.world.path())
+                })
+                .await;
+                match result {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => node.log.line(format_args!("maintaining legacy archives: {error}")),
+                    Err(error) => node.log.line(format_args!("archive maintenance worker: {error}")),
                 }
-                if let Some(error) = failure {
-                    working.log.line(format_args!("settling originals set aside: {error}"));
-                }
-                super::archive::damaged_kept(working.world.path())
-            })
-            .await;
-            match result {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => node.log.line(format_args!("maintaining legacy archives: {error}")),
-                Err(error) => node.log.line(format_args!("archive maintenance worker: {error}")),
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
         }
     });
 }

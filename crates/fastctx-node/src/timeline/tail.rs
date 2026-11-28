@@ -2121,23 +2121,28 @@ pub(super) fn check_wanted(node: &Arc<Node>, resident: &ResidentId) {
     let asked = Timestamp::now().as_nanosecond().to_le_bytes().to_vec();
     let job = Job { kind: VERIFY, key: resident.to_string(), unit: resident.to_string(), payload: asked };
     let (database, jobs, log) = (node.database.clone(), node.durable_jobs.clone(), node.log.clone());
-    fastctx_platform::task::spawn(async move {
-        let bytes = job.key.len() * 2 + 64;
-        let key = job.key.clone();
-        // Refused, it is asked again each minute until it is taken (N5).
-        loop {
-            let asked = job.clone();
-            match database.write_relaxed(bytes, move |db| fastctx_jobs::submit_unless_waiting(db, &asked, pause)).await
-            {
-                Ok(()) => {
-                    jobs.stir(VERIFY);
-                    return;
-                }
-                Err(error) => {
-                    log.line(format_args!(
-                        "asking for {key}'s history to be checked: {error}; asked again in a minute"
-                    ));
-                    tokio::time::sleep(SUBMIT_LATER).await;
+    fastctx_platform::lasting::spawn(move || {
+        let (job, database, jobs, log) = (job.clone(), database.clone(), jobs.clone(), log.clone());
+        async move {
+            let bytes = job.key.len() * 2 + 64;
+            let key = job.key.clone();
+            // Refused, it is asked again each minute until it is taken (N5).
+            loop {
+                let asked = job.clone();
+                match database
+                    .write_relaxed(bytes, move |db| fastctx_jobs::submit_unless_waiting(db, &asked, pause))
+                    .await
+                {
+                    Ok(()) => {
+                        jobs.stir(VERIFY);
+                        return;
+                    }
+                    Err(error) => {
+                        log.line(format_args!(
+                            "asking for {key}'s history to be checked: {error}; asked again in a minute"
+                        ));
+                        tokio::time::sleep(SUBMIT_LATER).await;
+                    }
                 }
             }
         }

@@ -22,21 +22,24 @@ pub(crate) fn start(node: &Arc<Node>) {
         return;
     }
     let world = node.world.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(EVERY).await;
-            let trying = world.clone();
-            let opens = fastctx_platform::task::blocking(move || {
-                (!records || crate::record_database::open(&trying).fault().is_none())
-                    && (!book || crate::activity_book::open(&trying).fault().is_none())
-            })
-            .await;
-            if opens {
-                crate::ending::with_reason(
-                    1,
-                    "storage that did not open at start opens now; exiting for the service to start the node with it"
-                        .into(),
-                );
+    fastctx_platform::lasting::spawn(move || {
+        let world = world.clone();
+        async move {
+            loop {
+                tokio::time::sleep(EVERY).await;
+                let trying = world.clone();
+                let opens = fastctx_platform::task::blocking(move || {
+                    (!records || crate::record_database::open(&trying).fault().is_none())
+                        && (!book || crate::activity_book::open(&trying).fault().is_none())
+                })
+                .await;
+                if opens {
+                    crate::ending::with_reason(
+                        1,
+                        "storage that did not open at start opens now; exiting for the service to start the node with it"
+                            .into(),
+                    );
+                }
             }
         }
     });

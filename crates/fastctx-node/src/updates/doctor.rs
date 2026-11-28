@@ -44,11 +44,14 @@ impl Default for Seen {
 
 pub(super) fn start(node: &Arc<Node>) {
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            tokio::time::sleep(LOOK).await;
-            let Some(node) = weak.upgrade() else { return };
-            heard(&node);
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            loop {
+                tokio::time::sleep(LOOK).await;
+                let Some(node) = weak.upgrade() else { return };
+                heard(&node);
+            }
         }
     });
 }
@@ -106,45 +109,58 @@ pub(super) fn heard(node: &Arc<Node>) {
                 state.helping.insert(key.clone());
                 let (node, link, machine, owner, due, slots) =
                     (node.clone(), link.clone(), member.name.clone(), owner.clone(), due.clone(), state.slots.clone());
-                fastctx_platform::task::spawn(async move {
-                    let _slot = slots.acquire_owned().await.expect("repair slots remain open");
-                    if let Err(why) = super::legacy_repair::help(&node, &link, &machine, &owner, &due).await {
-                        node.log.line(format_args!("delivering repair {} to {machine}: {why}", due.id));
-                        match fastctx_platform::current_identity() {
-                            Ok(process) => {
-                                let now = jiff::Timestamp::now();
-                                let report = Report {
-                                    id: due.id.clone(),
-                                    version: due.version,
-                                    by: due.by.to_string(),
-                                    started: now,
-                                    finished: Some(now),
-                                    process,
-                                    steps: vec![Step {
-                                        layer: "delivery".into(),
-                                        outcome: Outcome::Failed,
-                                        detail: why.clone(),
-                                        actions: Vec::new(),
-                                    }],
-                                    success: false,
-                                    unchanged: false,
-                                    error: Some(why),
-                                };
-                                if let Err(error) = link
-                                    .network_updates(
-                                        &owner,
-                                        ViewCall::RepairResult { machine, result: Box::new(report) },
-                                    )
-                                    .await
-                                {
-                                    node.log
-                                        .line(format_args!("reporting repair {} delivery failure: {error}", due.id));
+                fastctx_platform::lasting::spawn(move || {
+                    let (slots, node, link, machine, owner, due, key) = (
+                        slots.clone(),
+                        node.clone(),
+                        link.clone(),
+                        machine.clone(),
+                        owner.clone(),
+                        due.clone(),
+                        key.clone(),
+                    );
+                    async move {
+                        let _slot = slots.acquire_owned().await.expect("repair slots remain open");
+                        if let Err(why) = super::legacy_repair::help(&node, &link, &machine, &owner, &due).await {
+                            node.log.line(format_args!("delivering repair {} to {machine}: {why}", due.id));
+                            match fastctx_platform::current_identity() {
+                                Ok(process) => {
+                                    let now = jiff::Timestamp::now();
+                                    let report = Report {
+                                        id: due.id.clone(),
+                                        version: due.version,
+                                        by: due.by.to_string(),
+                                        started: now,
+                                        finished: Some(now),
+                                        process,
+                                        steps: vec![Step {
+                                            layer: "delivery".into(),
+                                            outcome: Outcome::Failed,
+                                            detail: why.clone(),
+                                            actions: Vec::new(),
+                                        }],
+                                        success: false,
+                                        unchanged: false,
+                                        error: Some(why),
+                                    };
+                                    if let Err(error) = link
+                                        .network_updates(
+                                            &owner,
+                                            ViewCall::RepairResult { machine, result: Box::new(report) },
+                                        )
+                                        .await
+                                    {
+                                        node.log.line(format_args!(
+                                            "reporting repair {} delivery failure: {error}",
+                                            due.id
+                                        ));
+                                    }
                                 }
+                                Err(error) => node.log.line(format_args!("identifying the repair delivery: {error}")),
                             }
-                            Err(error) => node.log.line(format_args!("identifying the repair delivery: {error}")),
                         }
+                        node.updates.doctor.lock().helping.remove(&key);
                     }
-                    node.updates.doctor.lock().helping.remove(&key);
                 });
                 continue;
             }
@@ -181,17 +197,21 @@ pub(super) fn heard(node: &Arc<Node>) {
             state.helping.insert(key.clone());
             let (node, link, owner, machine, version) =
                 (node.clone(), link.clone(), owner.clone(), member.name.clone(), offer.version.clone());
-            fastctx_platform::task::spawn(async move {
-                if let Err(error) = link
-                    .network_updates(
-                        &owner,
-                        ViewCall::Repair { machines: vec![machine.clone()], version: Some(version) },
-                    )
-                    .await
-                {
-                    node.log.line(format_args!("arranging automatic repair for {machine}: {error}"));
+            fastctx_platform::lasting::spawn(move || {
+                let (link, owner, machine, version, node, key) =
+                    (link.clone(), owner.clone(), machine.clone(), version.clone(), node.clone(), key.clone());
+                async move {
+                    if let Err(error) = link
+                        .network_updates(
+                            &owner,
+                            ViewCall::Repair { machines: vec![machine.clone()], version: Some(version) },
+                        )
+                        .await
+                    {
+                        node.log.line(format_args!("arranging automatic repair for {machine}: {error}"));
+                    }
+                    node.updates.doctor.lock().helping.remove(&key);
                 }
-                node.updates.doctor.lock().helping.remove(&key);
             });
         }
     }

@@ -40,32 +40,35 @@ pub(crate) fn schedule(node: &Arc<Node>) {
         pending.running = true;
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut previous = None;
-        loop {
-            {
-                let mut pending = node.replicas.cleanup.pending.lock();
-                if !std::mem::take(&mut pending.asked) {
-                    pending.running = false;
-                    return;
-                }
-            }
-            let working = node.clone();
-            match fastctx_platform::task::blocking(move || super::publication::prune_now(&working)).await {
-                Ok(()) => {
-                    again.reset();
-                    previous = None;
-                }
-                Err(error) => {
-                    if previous.as_ref() != Some(&error) {
-                        node.log.line(format_args!("withdrawing document replicas: {error}"));
-                        previous = Some(error);
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut previous = None;
+            loop {
+                {
+                    let mut pending = node.replicas.cleanup.pending.lock();
+                    if !std::mem::take(&mut pending.asked) {
+                        pending.running = false;
+                        return;
                     }
-                    node.replicas.cleanup.pending.lock().asked = true;
-                    tokio::select! {
-                        () = tokio::time::sleep(again.next()) => {},
-                        () = node.replicas.cleanup.wake.notified() => {},
+                }
+                let working = node.clone();
+                match fastctx_platform::task::blocking(move || super::publication::prune_now(&working)).await {
+                    Ok(()) => {
+                        again.reset();
+                        previous = None;
+                    }
+                    Err(error) => {
+                        if previous.as_ref() != Some(&error) {
+                            node.log.line(format_args!("withdrawing document replicas: {error}"));
+                            previous = Some(error);
+                        }
+                        node.replicas.cleanup.pending.lock().asked = true;
+                        tokio::select! {
+                            () = tokio::time::sleep(again.next()) => {},
+                            () = node.replicas.cleanup.wake.notified() => {},
+                        }
                     }
                 }
             }

@@ -226,64 +226,73 @@ async fn deliver_stop(node: &Arc<Node>, pending: &PendingStop, path: &Path) -> R
 /// Sends again the stops a node that stopped had not delivered.
 pub(crate) async fn resume(node: &Arc<Node>) {
     let recovering = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = Again::default();
-        loop {
-            let working = recovering.clone();
-            let result = fastctx_platform::task::spawn_blocking(move || {
-                resume_local_stops(&working).inspect_err(|error| {
-                    let _ = crate::obligations::retry(
-                        &working,
-                        &working.world.path().join("local-stop-recovery"),
-                        &error.to_string(),
-                    );
-                })
-            })
-            .await;
-            match result {
-                Ok(Ok(())) => {
-                    let settling = recovering.clone();
-                    let _ = fastctx_platform::task::spawn_blocking(move || {
-                        crate::obligations::settled(&settling, &settling.world.path().join("local-stop-recovery"))
+    fastctx_platform::lasting::spawn(move || {
+        let recovering = recovering.clone();
+        async move {
+            let mut again = Again::default();
+            loop {
+                let working = recovering.clone();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    resume_local_stops(&working).inspect_err(|error| {
+                        let _ = crate::obligations::retry(
+                            &working,
+                            &working.world.path().join("local-stop-recovery"),
+                            &error.to_string(),
+                        );
                     })
-                    .await;
-                    break;
+                })
+                .await;
+                match result {
+                    Ok(Ok(())) => {
+                        let settling = recovering.clone();
+                        let _ = fastctx_platform::task::spawn_blocking(move || {
+                            crate::obligations::settled(&settling, &settling.world.path().join("local-stop-recovery"))
+                        })
+                        .await;
+                        break;
+                    }
+                    Ok(Err(_)) => {}
+                    Err(error) => recovering.log.line(format_args!("recovering local stops: {error}")),
                 }
-                Ok(Err(_)) => {}
-                Err(error) => recovering.log.line(format_args!("recovering local stops: {error}")),
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
     let recovering = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = Again::default();
-        loop {
-            match resume_pending_stops(&recovering).await {
-                Ok(()) => {
-                    let settling = recovering.clone();
-                    let _ = fastctx_platform::task::spawn_blocking(move || {
-                        crate::obligations::settled(&settling, &settling.world.path().join("outgoing-stop-recovery"))
-                    })
-                    .await;
-                    break;
+    fastctx_platform::lasting::spawn(move || {
+        let recovering = recovering.clone();
+        async move {
+            let mut again = Again::default();
+            loop {
+                match resume_pending_stops(&recovering).await {
+                    Ok(()) => {
+                        let settling = recovering.clone();
+                        let _ = fastctx_platform::task::spawn_blocking(move || {
+                            crate::obligations::settled(
+                                &settling,
+                                &settling.world.path().join("outgoing-stop-recovery"),
+                            )
+                        })
+                        .await;
+                        break;
+                    }
+                    // The records being moved to their newer form fill the queue
+                    // for a while after an update: waited for, not a failure.
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(error) => {
+                        let working = recovering.clone();
+                        let _ = fastctx_platform::task::spawn_blocking(move || {
+                            crate::obligations::retry(
+                                &working,
+                                &working.world.path().join("outgoing-stop-recovery"),
+                                &error.to_string(),
+                            )
+                        })
+                        .await;
+                    }
                 }
-                // The records being moved to their newer form fill the queue
-                // for a while after an update: waited for, not a failure.
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => {
-                    let working = recovering.clone();
-                    let _ = fastctx_platform::task::spawn_blocking(move || {
-                        crate::obligations::retry(
-                            &working,
-                            &working.world.path().join("outgoing-stop-recovery"),
-                            &error.to_string(),
-                        )
-                    })
-                    .await;
-                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }
@@ -324,15 +333,18 @@ async fn resume_pending_stops(node: &Arc<Node>) -> std::io::Result<()> {
                     continue;
                 }
                 let node = node.clone();
-                fastctx_platform::task::spawn(async move {
-                    match deliver_stop(&node, &pending, &path).await {
-                        Ok(()) => settle_stop(&node, &pending, &path, None).await,
-                        Err(error) if crate::obligations::permanent(&error) => {
-                            settle_stop(&node, &pending, &path, Some(error.message)).await
+                fastctx_platform::lasting::spawn(move || {
+                    let (node, pending, path) = (node.clone(), pending.clone(), path.clone());
+                    async move {
+                        match deliver_stop(&node, &pending, &path).await {
+                            Ok(()) => settle_stop(&node, &pending, &path, None).await,
+                            Err(error) if crate::obligations::permanent(&error) => {
+                                settle_stop(&node, &pending, &path, Some(error.message)).await
+                            }
+                            Err(error) => node.log.line(format_args!("{} remains pending: {error}", path.display())),
                         }
-                        Err(error) => node.log.line(format_args!("{} remains pending: {error}", path.display())),
+                        node.on_delivering.lock().remove(&path);
                     }
-                    node.on_delivering.lock().remove(&path);
                 });
             }
         }
@@ -446,33 +458,36 @@ fn stop_worker(node: &Arc<Node>, path: &Path, request: fastctx_types::run::StopR
         return;
     }
     let (node, path) = (node.clone(), path.to_path_buf());
-    fastctx_platform::task::spawn(async move {
-        let mut again = Again::default();
-        loop {
-            let looking = path.clone();
-            if fastctx_platform::task::blocking(move || fastctx_platform::disk::exists(&looking))
-                .await
-                .is_ok_and(|exists| !exists)
-            {
-                break;
+    fastctx_platform::lasting::spawn(move || {
+        let (path, node, request) = (path.clone(), node.clone(), request.clone());
+        async move {
+            let mut again = Again::default();
+            loop {
+                let looking = path.clone();
+                if fastctx_platform::task::blocking(move || fastctx_platform::disk::exists(&looking))
+                    .await
+                    .is_ok_and(|exists| !exists)
+                {
+                    break;
+                }
+                let failed = match crate::jobs::stop(&node, &path, &request.by, &request.reason).await {
+                    Ok(record) => stopped(&record).err(),
+                    Err(error) => Some(error),
+                };
+                let Some(error) = failed else { break };
+                let permanent = crate::obligations::permanent(&error);
+                let (keeping, stopped_at) = (node.clone(), path.with_extension("on-stopped"));
+                let _ = fastctx_platform::task::blocking(move || {
+                    crate::obligations::retry_job(&keeping, &stopped_at, &error.message)
+                })
+                .await;
+                if permanent {
+                    break;
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            let failed = match crate::jobs::stop(&node, &path, &request.by, &request.reason).await {
-                Ok(record) => stopped(&record).err(),
-                Err(error) => Some(error),
-            };
-            let Some(error) = failed else { break };
-            let permanent = crate::obligations::permanent(&error);
-            let (keeping, stopped_at) = (node.clone(), path.with_extension("on-stopped"));
-            let _ = fastctx_platform::task::blocking(move || {
-                crate::obligations::retry_job(&keeping, &stopped_at, &error.message)
-            })
-            .await;
-            if permanent {
-                break;
-            }
-            tokio::time::sleep(again.next()).await;
+            node.on_stopping.lock().remove(&path);
         }
-        node.on_stopping.lock().remove(&path);
     });
 }
 

@@ -41,16 +41,19 @@ pub(crate) fn long(node: &Node, id: &ResidentId, control: &Control) -> bool {
 pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> Controlled {
     node.long_controls.0.lock().insert(id.clone());
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        let result = crate::control::execute(&node, &id, row.control.clone()).await;
-        if let Err(error) = crate::control_queue::end(&node, &id, row, result).await
-            && error.code != Some(fastctx_types::ipc::FailureCode::Told)
-        {
-            node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id, row) = (node.clone(), id.clone(), row.clone());
+        async move {
+            let result = crate::control::execute(&node, &id, row.control.clone()).await;
+            if let Err(error) = crate::control_queue::end(&node, &id, row, result).await
+                && error.code != Some(fastctx_types::ipc::FailureCode::Told)
+            {
+                node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
+            }
+            node.long_controls.0.lock().remove(&id);
+            crate::control_queue::schedule(&node, &id);
+            crate::lifecycle::retry::kick(&node, &id);
         }
-        node.long_controls.0.lock().remove(&id);
-        crate::control_queue::schedule(&node, &id);
-        crate::lifecycle::retry::kick(&node, &id);
     });
     Controlled::Reported { said: None, queued: None }
 }

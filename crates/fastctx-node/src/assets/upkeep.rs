@@ -24,7 +24,7 @@ pub(crate) fn start(node: &Arc<Node>) {
         return;
     }
     let node = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move { run(node).await });
+    fastctx_platform::lasting::spawn(move || run(node.clone()));
 }
 
 /// Brings the upkeep round.

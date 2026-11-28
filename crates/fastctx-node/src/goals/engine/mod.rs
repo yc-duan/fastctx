@@ -146,55 +146,58 @@ const OTHERS_AFTER: Duration = Duration::from_secs(5);
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut changed = node.goals.changed.subscribe();
-        let mut residents = node.residents.changes();
-        let mut tick = tokio::time::interval(Duration::from_secs(30));
-        // Where the residents' changes stood when last looked at, whether
-        // every goal is driven this round, and when those of conversations
-        // that did not change are driven next.
-        let (mut seen, mut all) = (0u64, true);
-        let mut others: Option<tokio::time::Instant> = None;
-        loop {
-            node.goals.engine.uptime.read();
-            let moved = node.residents.changed_since(seen);
-            seen = moved.at;
-            let everyone = all || moved.everyone;
-            let ids: Vec<_> = node
-                .goals
-                .views
-                .lock()
-                .iter()
-                .filter(|(id, view)| {
-                    (everyone || moved.has(id))
-                        && view.pending.is_none()
-                        && view.goal.as_ref().is_some_and(|goal| {
-                            goal.retired.is_none()
-                                && (goal.active() || goal.claim.is_some() || goal.runtime.pending.is_some())
-                        })
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in ids {
-                schedule(&node, id);
-            }
-            if everyone {
-                others = None;
-            } else if moved.any() && others.is_none() {
-                others = Some(tokio::time::Instant::now() + OTHERS_AFTER);
-            }
-            let rest = async {
-                match others {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut changed = node.goals.changed.subscribe();
+            let mut residents = node.residents.changes();
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            // Where the residents' changes stood when last looked at, whether
+            // every goal is driven this round, and when those of conversations
+            // that did not change are driven next.
+            let (mut seen, mut all) = (0u64, true);
+            let mut others: Option<tokio::time::Instant> = None;
+            loop {
+                node.goals.engine.uptime.read();
+                let moved = node.residents.changed_since(seen);
+                seen = moved.at;
+                let everyone = all || moved.everyone;
+                let ids: Vec<_> = node
+                    .goals
+                    .views
+                    .lock()
+                    .iter()
+                    .filter(|(id, view)| {
+                        (everyone || moved.has(id))
+                            && view.pending.is_none()
+                            && view.goal.as_ref().is_some_and(|goal| {
+                                goal.retired.is_none()
+                                    && (goal.active() || goal.claim.is_some() || goal.runtime.pending.is_some())
+                            })
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in ids {
+                    schedule(&node, id);
                 }
-            };
-            all = tokio::select! {
-                result = changed.changed() => { if result.is_err() { return; } true },
-                result = residents.changed() => { if result.is_err() { return; } false },
-                _ = tick.tick() => true,
-                () = rest => true,
-            };
+                if everyone {
+                    others = None;
+                } else if moved.any() && others.is_none() {
+                    others = Some(tokio::time::Instant::now() + OTHERS_AFTER);
+                }
+                let rest = async {
+                    match others {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                all = tokio::select! {
+                    result = changed.changed() => { if result.is_err() { return; } true },
+                    result = residents.changed() => { if result.is_err() { return; } false },
+                    _ = tick.tick() => true,
+                    () = rest => true,
+                };
+            }
         }
     });
 }
@@ -209,29 +212,32 @@ fn schedule(node: &Arc<Node>, id: ResidentId) {
         workers.insert(id.clone(), false);
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let result = driver::reconcile(&node, &id).await;
-            {
-                let mut errors = node.goals.engine.errors.lock();
-                match result {
-                    Ok(()) => {
-                        errors.remove(&id);
-                    }
-                    Err(error) => {
-                        if errors.get(&id) != Some(&error.message) {
-                            node.log.line(format_args!("driving {id}'s goal: {}", error.message));
-                            errors.insert(id.clone(), error.message);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            loop {
+                let result = driver::reconcile(&node, &id).await;
+                {
+                    let mut errors = node.goals.engine.errors.lock();
+                    match result {
+                        Ok(()) => {
+                            errors.remove(&id);
+                        }
+                        Err(error) => {
+                            if errors.get(&id) != Some(&error.message) {
+                                node.log.line(format_args!("driving {id}'s goal: {}", error.message));
+                                errors.insert(id.clone(), error.message);
+                            }
                         }
                     }
                 }
+                let mut workers = node.goals.engine.workers.lock();
+                if workers.get_mut(&id).is_some_and(std::mem::take) {
+                    continue;
+                }
+                workers.remove(&id);
+                break;
             }
-            let mut workers = node.goals.engine.workers.lock();
-            if workers.get_mut(&id).is_some_and(std::mem::take) {
-                continue;
-            }
-            workers.remove(&id);
-            break;
         }
     });
 }

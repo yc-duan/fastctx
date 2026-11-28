@@ -66,10 +66,13 @@ pub(crate) fn start(node: &Arc<Node>) -> io::Result<()> {
     });
     // What a finished job leaves is collected as it finishes, between passes.
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            node.job_files.changed.notified().await;
-            collect(&node, false).await;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            loop {
+                node.job_files.changed.notified().await;
+                collect(&node, false).await;
+            }
         }
     });
     Ok(())

@@ -695,7 +695,10 @@ fn health_event(
         crate::inbox::owe(&directory, &Owing { to: reader, delivery: Delivery { id, at, notice } })?;
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move { pay(&node, &id, &directory).await });
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id, directory) = (node.clone(), id.clone(), directory.clone());
+        async move { pay(&node, &id, &directory).await }
+    });
     Ok(())
 }
 
@@ -708,15 +711,18 @@ pub async fn recover(node: &Arc<Node>, unfinished: Vec<(ResidentId, String)>) {
     for (id, turn) in unfinished {
         if let Err(error) = recover_one(node, &id, &turn).await {
             node.log.line(format_args!("recovering {id}'s turn {turn}; will retry: {error}"));
-            let node = node.clone();
-            fastctx_platform::task::spawn(async move {
-                let (mut again, mut told) = (crate::again::Again::default(), error.to_string());
-                loop {
-                    tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
-                    let Err(error) = recover_one(&node, &id, &turn).await else { break };
-                    if error.to_string() != told {
-                        told = error.to_string();
-                        node.log.line(format_args!("recovering {id}'s turn {turn}; will retry: {told}"));
+            let (node, error) = (node.clone(), error.to_string());
+            fastctx_platform::lasting::spawn(move || {
+                let (error, node, id, turn) = (error.clone(), node.clone(), id.clone(), turn.clone());
+                async move {
+                    let (mut again, mut told) = (crate::again::Again::default(), error);
+                    loop {
+                        tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
+                        let Err(error) = recover_one(&node, &id, &turn).await else { break };
+                        if error.to_string() != told {
+                            told = error.to_string();
+                            node.log.line(format_args!("recovering {id}'s turn {turn}; will retry: {told}"));
+                        }
                     }
                 }
             });

@@ -42,12 +42,15 @@ impl Watchdog {
         // beating, nothing scheduled there runs, whatever the control loop
         // on the main thread still answers.
         let beating = progress.clone();
-        fastctx_platform::task::spawn(async move {
-            let mut every = tokio::time::interval(BEAT);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                every.tick().await;
-                beating.workers.fetch_add(1, Ordering::Release);
+        fastctx_platform::lasting::spawn(move || {
+            let beating = beating.clone();
+            async move {
+                let mut every = tokio::time::interval(BEAT);
+                every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    every.tick().await;
+                    beating.workers.fetch_add(1, Ordering::Release);
+                }
             }
         });
         let (stop, stopped) = mpsc::channel();

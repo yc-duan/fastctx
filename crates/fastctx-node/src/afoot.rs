@@ -22,39 +22,43 @@ const SETTLE: Duration = Duration::from_secs(1);
 /// Tells the hubs what is afoot here from now on, each time a resident or a
 /// job changes, or a hub's view does, until the node stops.
 pub(crate) fn start(node: &Arc<Node>) {
-    let mut residents = node.residents.changes();
-    let mut jobs = node.jobs.subscribe();
-    let mut views = node.views.subscribe();
+    let residents = node.residents.changes();
+    let jobs = node.jobs.subscribe();
+    let views = node.views.subscribe();
     let node = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        loop {
-            {
-                let Some(node) = node.upgrade() else { return };
-                match crate::server::who_here(&node, true, None, None).await {
-                    Ok(reply) => {
-                        for link in node.links() {
-                            link.tell_afoot(of(&node, &link, &reply));
-                        }
-                    }
-                    Err(failure) => node.log.line(format_args!("reading what is afoot here: {failure}")),
-                }
-            }
-            tokio::select! {
-                changed = residents.changed() => if changed.is_err() { return },
-                changed = views.changed() => if changed.is_err() { return },
-                job = jobs.recv() => match job {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-                },
-            }
-            tokio::time::sleep(SETTLE).await;
-            residents.borrow_and_update();
-            views.borrow_and_update();
+    fastctx_platform::lasting::spawn(move || {
+        let (node, mut residents, mut views, mut jobs) =
+            (node.clone(), residents.clone(), views.clone(), jobs.resubscribe());
+        async move {
             loop {
-                match jobs.try_recv() {
-                    Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
-                    Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                {
+                    let Some(node) = node.upgrade() else { return };
+                    match crate::server::who_here(&node, true, None, None).await {
+                        Ok(reply) => {
+                            for link in node.links() {
+                                link.tell_afoot(of(&node, &link, &reply));
+                            }
+                        }
+                        Err(failure) => node.log.line(format_args!("reading what is afoot here: {failure}")),
+                    }
+                }
+                tokio::select! {
+                    changed = residents.changed() => if changed.is_err() { return },
+                    changed = views.changed() => if changed.is_err() { return },
+                    job = jobs.recv() => match job {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    },
+                }
+                tokio::time::sleep(SETTLE).await;
+                residents.borrow_and_update();
+                views.borrow_and_update();
+                loop {
+                    match jobs.try_recv() {
+                        Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                        Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                    }
                 }
             }
         }

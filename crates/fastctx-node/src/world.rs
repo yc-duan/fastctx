@@ -183,9 +183,12 @@ pub fn start(node: &Arc<Node>, membership: Membership) -> io::Result<Arc<Link>> 
     crate::assets::wake(node, &hub);
     if dissolved {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            if let Err(failure) = left_dissolved(&node, &hub).await {
-                node.log.line(format_args!("leaving the dissolved network: {failure}"));
+        fastctx_platform::lasting::spawn(move || {
+            let (node, hub) = (node.clone(), hub.clone());
+            async move {
+                if let Err(failure) = left_dissolved(&node, &hub).await {
+                    node.log.line(format_args!("leaving the dissolved network: {failure}"));
+                }
             }
         });
     }

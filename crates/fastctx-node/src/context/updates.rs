@@ -211,51 +211,54 @@ fn start_pending(node: &Arc<Node>, id: &ResidentId) {
         pending.working = true;
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        let _doing = fastctx_platform::doing::doing(format!("refreshing {id}'s context"));
-        let mut again = crate::again::Again::default();
-        loop {
-            let revision = node.contexts.pending.lock().get(&id).expect("worker owns entry").revision;
-            let result = async {
-                let _turn = node.contexts.background.acquire().await.expect("never closed");
-                let gate = node.residents.management(&id)?;
-                let _using = gate.read().await;
-                if !node.residents.host_open(&id) {
-                    return Ok(());
+    fastctx_platform::lasting::spawn(move || {
+        let (id, node) = (id.clone(), node.clone());
+        async move {
+            let _doing = fastctx_platform::doing::doing(format!("refreshing {id}'s context"));
+            let mut again = crate::again::Again::default();
+            loop {
+                let revision = node.contexts.pending.lock().get(&id).expect("worker owns entry").revision;
+                let result = async {
+                    let _turn = node.contexts.background.acquire().await.expect("never closed");
+                    let gate = node.residents.management(&id)?;
+                    let _using = gate.read().await;
+                    if !node.residents.host_open(&id) {
+                        return Ok(());
+                    }
+                    refresh(&node, &id).await
                 }
-                refresh(&node, &id).await
-            }
-            .await;
-            let failure = result.err().map(|error| error.to_string());
-            let failed = failure.is_some();
-            let active = node.residents.active(&id).is_ok();
-            if active {
-                told(&node, &id, failure.as_deref());
-            }
-            {
-                let mut entries = node.contexts.pending.lock();
-                if !active {
-                    entries.remove(&id);
-                    break;
+                .await;
+                let failure = result.err().map(|error| error.to_string());
+                let failed = failure.is_some();
+                let active = node.residents.active(&id).is_ok();
+                if active {
+                    told(&node, &id, failure.as_deref());
                 }
-                let pending = entries.get_mut(&id).expect("worker owns its entry");
-                if !node.residents.host_open(&id) {
-                    pending.working = false;
-                    break;
+                {
+                    let mut entries = node.contexts.pending.lock();
+                    if !active {
+                        entries.remove(&id);
+                        break;
+                    }
+                    let pending = entries.get_mut(&id).expect("worker owns its entry");
+                    if !node.residents.host_open(&id) {
+                        pending.working = false;
+                        break;
+                    }
+                    if pending.completed(revision, failure) {
+                        break;
+                    }
                 }
-                if pending.completed(revision, failure) {
-                    break;
+                // A refresh that failed is tried again, later each time. One that
+                // a change outdated while it ran waits for changes to settle, so a
+                // stream of them, as a replica's sync sends, runs it a few times
+                // rather than back to back.
+                if failed {
+                    tokio::time::sleep(again.next()).await;
+                } else {
+                    again.reset();
+                    tokio::time::sleep(SETTLE).await;
                 }
-            }
-            // A refresh that failed is tried again, later each time. One that
-            // a change outdated while it ran waits for changes to settle, so a
-            // stream of them, as a replica's sync sends, runs it a few times
-            // rather than back to back.
-            if failed {
-                tokio::time::sleep(again.next()).await;
-            } else {
-                again.reset();
-                tokio::time::sleep(SETTLE).await;
             }
         }
     });
@@ -297,26 +300,29 @@ fn scan(node: &Arc<Node>) {
 pub(crate) fn start(node: &Arc<Node>) {
     super::records::start(node);
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut views = node.views.subscribe();
-        let mut ways = node.ways.subscribe();
-        let mut residents = node.residents.changes();
-        loop {
-            let working = node.clone();
-            if let Err(error) = fastctx_platform::task::spawn_blocking(move || scan(&working)).await {
-                node.log.line(format_args!("refreshing conversation contexts: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut views = node.views.subscribe();
+            let mut ways = node.ways.subscribe();
+            let mut residents = node.residents.changes();
+            loop {
+                let working = node.clone();
+                if let Err(error) = fastctx_platform::task::spawn_blocking(move || scan(&working)).await {
+                    node.log.line(format_args!("refreshing conversation contexts: {error}"));
+                }
+                tokio::select! {
+                    _ = views.changed() => {},
+                    _ = ways.changed() => {},
+                    _ = residents.changed() => {},
+                    () = node.contexts.wake.notified() => {},
+                }
+                tokio::time::sleep(SETTLE).await;
+                // Changes during the next scan stay pending for the following scan.
+                views.mark_unchanged();
+                ways.mark_unchanged();
+                residents.mark_unchanged();
             }
-            tokio::select! {
-                _ = views.changed() => {},
-                _ = ways.changed() => {},
-                _ = residents.changed() => {},
-                () = node.contexts.wake.notified() => {},
-            }
-            tokio::time::sleep(SETTLE).await;
-            // Changes during the next scan stay pending for the following scan.
-            views.mark_unchanged();
-            ways.mark_unchanged();
-            residents.mark_unchanged();
         }
     });
 }

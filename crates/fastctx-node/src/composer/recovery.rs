@@ -108,43 +108,46 @@ pub(super) async fn settle(node: &Node, id: &ResidentId, state: &mut Stored) -> 
 
 pub(super) fn migrate(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut previous = String::new();
-        loop {
-            let mut failed = false;
-            let mut moved = 0;
-            for resident in node.residents.everyone() {
-                if resident.removed.is_some() {
-                    continue;
-                }
-                let result = async {
-                    if pending(&node, &resident.id) && needed(&node, &resident.id).await? {
-                        storage::recover_one(&node, &resident.id).await?;
-                        return Ok(true);
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut previous = String::new();
+            loop {
+                let mut failed = false;
+                let mut moved = 0;
+                for resident in node.residents.everyone() {
+                    if resident.removed.is_some() {
+                        continue;
                     }
-                    migrate_one(&node, &resident.id).await
-                }
-                .await;
-                match result {
-                    Ok(true) => moved += 1,
-                    Ok(false) => {}
-                    Err(error) => {
-                        failed = true;
-                        if previous != error.message {
-                            node.log.line(format_args!("recovering or migrating a composer: {error}; will retry"));
-                            previous = error.message;
+                    let result = async {
+                        if pending(&node, &resident.id) && needed(&node, &resident.id).await? {
+                            storage::recover_one(&node, &resident.id).await?;
+                            return Ok(true);
+                        }
+                        migrate_one(&node, &resident.id).await
+                    }
+                    .await;
+                    match result {
+                        Ok(true) => moved += 1,
+                        Ok(false) => {}
+                        Err(error) => {
+                            failed = true;
+                            if previous != error.message {
+                                node.log.line(format_args!("recovering or migrating a composer: {error}; will retry"));
+                                previous = error.message;
+                            }
                         }
                     }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                if moved > 0 {
+                    node.log.line(format_args!("recovered or migrated {moved} composers"));
+                }
+                if !failed {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }
-            if moved > 0 {
-                node.log.line(format_args!("recovered or migrated {moved} composers"));
-            }
-            if !failed {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }
     });
 }

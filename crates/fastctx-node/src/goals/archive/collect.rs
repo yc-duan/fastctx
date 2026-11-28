@@ -86,17 +86,20 @@ pub(crate) async fn for_resident(node: &Arc<Node>, account: &HubAccount, residen
 pub(crate) fn start(node: &Arc<Node>, account: &HubAccount) {
     for kind in [TEXT, HISTORY, WRITES] {
         let (node, account) = (node.clone(), account.clone());
-        fastctx_platform::task::spawn(async move {
-            let mut again = crate::again::Again::default();
-            let mut previous = None;
-            loop {
-                if let Err(error) = follow(&node, &account, kind).await
-                    && previous.as_ref() != Some(&error.message)
-                {
-                    node.log.line(format_args!("collecting account goal archives: {}", error.message));
-                    previous = Some(error.message);
+        fastctx_platform::lasting::spawn(move || {
+            let (node, account) = (node.clone(), account.clone());
+            async move {
+                let mut again = crate::again::Again::default();
+                let mut previous = None;
+                loop {
+                    if let Err(error) = follow(&node, &account, kind).await
+                        && previous.as_ref() != Some(&error.message)
+                    {
+                        node.log.line(format_args!("collecting account goal archives: {}", error.message));
+                        previous = Some(error.message);
+                    }
+                    tokio::time::sleep(again.next()).await;
                 }
-                tokio::time::sleep(again.next()).await;
             }
         });
     }

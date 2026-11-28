@@ -224,23 +224,26 @@ pub(super) fn start(node: &Arc<Node>) -> io::Result<()> {
         return Ok(());
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let listener = match tokio::net::TcpListener::from_std(listener) {
-            Ok(listener) => listener,
-            Err(error) => {
-                node.log.line(format_args!("the Claude sessions' loopback channel did not start: {error}"));
-                return;
-            }
-        };
-        loop {
-            match listener.accept().await {
-                Ok((stream, _)) => {
-                    let _ = stream.set_nodelay(true);
-                    fastctx_platform::task::spawn(serve(node.clone(), stream));
-                }
+    fastctx_platform::lasting::spawn(move || {
+        let (listener, node) = (listener.try_clone(), node.clone());
+        async move {
+            let listener = match listener.and_then(tokio::net::TcpListener::from_std) {
+                Ok(listener) => listener,
                 Err(error) => {
-                    node.log.line(format_args!("accepting on the Claude sessions' loopback channel: {error}"));
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    node.log.line(format_args!("the Claude sessions' loopback channel did not start: {error}"));
+                    return;
+                }
+            };
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nodelay(true);
+                        fastctx_platform::task::spawn(serve(node.clone(), stream));
+                    }
+                    Err(error) => {
+                        node.log.line(format_args!("accepting on the Claude sessions' loopback channel: {error}"));
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
                 }
             }
         }
@@ -424,7 +427,11 @@ fn queue(node: &Arc<Node>, channel: &Channel, session: &str) -> Arc<Queue> {
     let number = channel.queues_made.fetch_add(1, Ordering::AcqRel) + 1;
     let queue = Arc::new(Queue { number, sender, state: Mutex::default() });
     queues.insert(session.to_string(), queue.clone());
-    fastctx_platform::task::spawn(apply_in_order(node.clone(), session.to_string(), queue.clone(), receiver));
+    let (node, session, held, receiver) =
+        (node.clone(), session.to_string(), queue.clone(), fastctx_platform::lasting::Carried::new(receiver));
+    fastctx_platform::lasting::spawn(move || {
+        apply_in_order(node.clone(), session.clone(), held.clone(), receiver.clone())
+    });
     queue
 }
 
@@ -438,8 +445,9 @@ async fn apply_in_order(
     node: Arc<Node>,
     session: String,
     queue: Arc<Queue>,
-    mut receiver: tokio::sync::mpsc::UnboundedReceiver<Batch>,
+    receiver: fastctx_platform::lasting::Carried<tokio::sync::mpsc::UnboundedReceiver<Batch>>,
 ) {
+    let mut receiver = receiver.hold().await;
     let directory = fastctx_hosts::claude::exchange::sessions(node.world.path()).join(&session);
     loop {
         let first = match tokio::time::timeout(IDLE, receiver.recv()).await {
