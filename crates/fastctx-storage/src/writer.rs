@@ -257,6 +257,9 @@ pub(super) fn run(
             });
             outcome = Some(result.clone());
             crate::rows::ended(&metrics.readings, result.is_ok());
+            // What writing the batch read of the database, as its reads count
+            // theirs.
+            metrics.read_pages(crate::pages::read_from_file(&connection));
             if let Some(guard) = &guard {
                 told = true;
                 guard::lock(guard).committed(result.is_ok());

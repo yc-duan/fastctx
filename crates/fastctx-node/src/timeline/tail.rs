@@ -41,7 +41,7 @@ pub(crate) fn forget_windows() {
 
 /// The kind of job that brings a conversation's timeline in the asset
 /// library to its history.
-pub(crate) const KIND: &str = "timeline-assets";
+const KIND: &str = "timeline-assets";
 const AT_ONCE: usize = 2;
 const WITHIN: Duration = Duration::from_secs(600);
 /// How long before its job's time a check ends itself (`register_check`).
@@ -2461,28 +2461,6 @@ pub(super) fn wanted_draft(node: &Node, resident: &ResidentId) {
 /// grew, the facts of a run it tells of changed: what is kept beside the
 /// timeline is not made again for it.
 pub(super) fn wanted_history(node: &Node, resident: &ResidentId) {
-    // A drill loses askings, to see its owner find the history the
-    // timeline was not brought to (`crate::owners::laws`).
-    if !fastctx_platform::lab::drop_at("timeline") {
-        ask_history(node, resident);
-    }
-}
-
-/// The version `resident`'s history has now, where its timeline was last
-/// brought to another one; none where it was brought to this one, or where
-/// no timeline of it is kept here (for its owner, `crate::owners::laws`).
-pub(crate) async fn behind(node: &Arc<Node>, resident: &ResidentId) -> Option<String> {
-    let kept = node.assets.as_ref()?;
-    let (reading, name) = (kept.library.clone(), assets::checkpoint(resident));
-    let state = fastctx_platform::task::blocking(move || reading.checkpoint(&name)).await.ok()??;
-    let following = serde_json::from_slice::<Following>(&state).ok().filter(|state| state.form == FORM)?;
-    let version = crate::held_history::version(node, resident).await.ok()?;
-    (version != following.version).then_some(version)
-}
-
-/// Asks for `resident`'s timeline to be brought to its history, as
-/// `wanted_history` does and the conversation's owner does by itself.
-pub(crate) fn ask_history(node: &Node, resident: &ResidentId) {
     if node.assets.is_none() {
         return;
     }

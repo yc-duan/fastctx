@@ -289,6 +289,8 @@ def measured(pid):
 def readings(lab):
     """The node's own counters, where its `doctor readings` tells them as name and number."""
     told = lab.fastctx("doctor", "readings", timeout=60, check=False)
+    if told.returncode:
+        raise RuntimeError(f"the node told no readings ({told.returncode}): {told.stdout[-300:]}{told.stderr[-300:]}")
     counted = {}
     for name, value in re.findall(r"^\s*((?:storage\.[\w.\-]+(?:\.rows\.[\w\-]+|\.log_pages|\.read_pages|\.page_bytes"
                                   r"|\.commits|\.operations))|content\.(?:frame|object)_bytes)\D+(\d+)\s*$",
@@ -404,8 +406,13 @@ def main():
         print(f"  database writers, MB to disk: " + ", ".join(
             f"{name} {written / 1e6:.1f}" for name, written in sorted(spent["writers"].items(), key=lambda item: -item[1])))
         amplified = summary["amplification"]
-        print(f"  content made {amplified['content_bytes'] / 1e6:.2f} MB; per byte of it, read and logged: " + ", ".join(
-            f"{name} {ratio['read_per_content']}/{ratio['logged_per_content']}" for name, ratio in amplified["databases"].items()))
+        if amplified["content_bytes"]:
+            print(f"  content made {amplified['content_bytes'] / 1e6:.2f} MB; per byte of it, read and logged: " + ", ".join(
+                f"{name} {ratio['read_per_content']}/{ratio['logged_per_content']}" for name, ratio in amplified["databases"].items()))
+        else:
+            # A lab of no hub keeps no asset timeline, and a release before counts none.
+            print("  no content was counted made, so nothing is set against it; read and logged, MB: " + ", ".join(
+                f"{name} {ratio['read_mb']}/{ratio['logged_mb']}" for name, ratio in amplified["databases"].items()))
         for name, value in sorted(rows.items(), key=lambda item: -item[1])[:24]:
             print(f"  {value:9d}  {name}")
     except Exception as error:  # noqa: BLE001 - a failed setup is a failed drill, told with what it left
@@ -417,15 +424,18 @@ def main():
                 print("\n".join(lab.node_log().splitlines()[-40:]))
             lab.close()
             print(f"lab: {lab.root}")
-        sweep()
+        if sweep():
+            check("everything of the drill's network ended", False, "processes survived ten seconds of ending")
     return 0 if passed and all(passed) else 1
 
 
 def sweep():
     """Ends everything left in this network of its own, which is the drill's: Claude Code's daemon among
-    it, which outlives the sessions it started and starts spare ones again, and the node."""
+    it, which outlives the sessions it started and starts spare ones again, and the node. How many were
+    still there after ten seconds of it."""
     namespace = os.readlink("/proc/self/ns/net")
     give_up = time.monotonic() + 10
+    left = 0
     while time.monotonic() < give_up:
         left = 0
         for path in Path("/proc").iterdir():
@@ -437,8 +447,9 @@ def sweep():
                 except OSError:
                     pass
         if not left:
-            return
+            return 0
         time.sleep(0.5)
+    return left
 
 
 if __name__ == "__main__":

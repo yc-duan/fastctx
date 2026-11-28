@@ -38,8 +38,9 @@ pub(crate) struct Readings {
     /// Pages its commits added to the log, where a hook counts them
     /// (`crate::checkpointer`).
     pub log_pages: &'static Counter,
-    /// Pages its reads took from its files, the database's and its log's,
-    /// where the connection's cache did not hold them (`crate::pages`).
+    /// Pages its reads and its writer took from its files, the database's
+    /// and its log's, where the connection's cache did not hold them
+    /// (`crate::pages`).
     pub read_pages: &'static Counter,
     /// Rows changed, by table (`crate::rows`).
     rows: Mutex<HashMap<String, &'static Counter>>,

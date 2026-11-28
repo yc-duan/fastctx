@@ -17,6 +17,9 @@ pub fn run(machine: Option<String>, all: bool, json: bool) -> anyhow::Result<()>
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     if !all {
         let machine = machine.as_deref().map(Written::parse).transpose()?;
+        if machine.is_none() {
+            runtime.block_on(answers_here(&world))?;
+        }
         let checks = runtime.block_on(ask(&world, machine))?;
         if json {
             println!("{}", serde_json::to_string(&checks)?);
@@ -48,6 +51,18 @@ pub fn run(machine: Option<String>, all: bool, json: bool) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Whether this computer's node keeps checks to tell: one of a release before
+/// cannot read the call.
+async fn answers_here(world: &World) -> anyhow::Result<()> {
+    if let Reply::Nodes(nodes) = world.call(Call::Nodes).await?.0
+        && let Some(facts) = nodes.facts
+        && !facts.checks
+    {
+        anyhow::bail!("this computer's node runs Fastctx {}, which keeps no checks to tell; update it", facts.version);
+    }
+    Ok(())
+}
+
 async fn ask(world: &World, machine: Option<Written>) -> anyhow::Result<Checks> {
     match world.call(Call::DoctorChecks { machine }).await?.0 {
         Reply::DoctorChecks { checks } => Ok(*checks),
@@ -61,12 +76,19 @@ async fn every(world: World) -> anyhow::Result<Vec<(String, Result<Checks, Strin
     let Reply::Nodes(nodes) = world.call(Call::Nodes).await?.0 else {
         anyhow::bail!("the node answered something other than its machines");
     };
+    // Every machine is asked through this computer's node, which must read
+    // the call itself.
+    if let Some(facts) = nodes.facts.as_ref().filter(|facts| !facts.checks) {
+        anyhow::bail!("this computer's node runs Fastctx {}, which keeps no checks to tell; update it", facts.version);
+    }
     let mut lines = vec![(nodes.machine.to_string(), ask(&world, None).await.map_err(|error| error.to_string()))];
     let mut seen = std::collections::HashSet::from([nodes.machine.to_string()]);
     let mut asking = tokio::task::JoinSet::new();
     let room = Arc::new(tokio::sync::Semaphore::new(AT_ONCE));
     for node in nodes.hubs.iter().flat_map(|hub| hub.machines.iter()) {
-        if node.name == nodes.machine || !seen.insert(node.written.clone()) {
+        // This computer is the one listed under its own name as it is written;
+        // another of that name on another hub is written with its hub.
+        if !seen.insert(node.written.clone()) {
             continue;
         }
         let shown = node.written.clone();
@@ -115,7 +137,7 @@ fn exceptions(checks: &Checks) -> Vec<String> {
         ("lasting tasks lost", faults.lost),
         ("made again", faults.restarted),
         ("locks left by a panic", faults.locks_left),
-        ("gates held over a wait outside", checks.held_outside.iter().map(|place| place.count).sum()),
+        ("gates held over a wait outside", checks.broken.get("held-outside").copied().unwrap_or_default()),
         ("starts faulted", checks.start.faults),
         ("owners found", checks.owners.found.values().sum()),
         ("told apart from the ledger", told),
@@ -130,6 +152,17 @@ fn summary(checks: &Checks) -> String {
     let found = exceptions(checks);
     let verdict = if found.is_empty() { "ok".to_string() } else { found.join(", ") };
     let mut line = format!("{}  since {}  {verdict}", checks.version, at(checks.since));
+    // The rules broken are told beside: work slow at once or held up is a
+    // measure of the machine's load, not of what must stay at none.
+    let others: std::collections::BTreeMap<String, u64> = checks
+        .broken
+        .iter()
+        .filter(|(kind, _)| kind.as_str() != "held-outside")
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    if !others.is_empty() {
+        line.push_str(&format!("; rules broken: {}", counts(&others)));
+    }
     let through: u64 = checks.held_through.values().sum();
     if through > 0 {
         line.push_str(&format!("; held through by design {through}"));
@@ -158,13 +191,8 @@ fn details(checks: &Checks) -> String {
     if !checks.held_outside.is_empty() {
         text.push_str("held over a wait outside, not by design:\n");
         for place in &checks.held_outside {
-            text.push_str(&format!(
-                "  {}x {} ({}), last {}\n",
-                place.count,
-                place.place,
-                place.doing,
-                at(Some(place.last))
-            ));
+            let doing = if place.doing.is_empty() { String::new() } else { format!(" ({})", place.doing) };
+            text.push_str(&format!("  {}x {}{doing}, last {}\n", place.count, place.place, at(Some(place.last))));
         }
     }
     if !checks.held_through.is_empty() {
@@ -190,7 +218,8 @@ fn details(checks: &Checks) -> String {
     } else {
         text.push_str(&format!(", found {}\n", counts(&owners.found)));
         for finding in &owners.latest {
-            text.push_str(&format!("  {} {} {}\n", at(Some(finding.at)), finding.conversation, finding.law));
+            let conversation = if finding.conversation.is_empty() { "a conversation" } else { &finding.conversation };
+            text.push_str(&format!("  {} {conversation} {}\n", at(Some(finding.at)), finding.law));
         }
     }
     for login in &checks.logins {

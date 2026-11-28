@@ -24,6 +24,7 @@ use fastctx_types::remote::{RemoteCall, RemoteReply};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -137,20 +138,38 @@ fn this_process() -> &'static (Timestamp, String) {
 
 /// One writer of the file at a time within the process.
 static WRITING: Mutex<()> = Mutex::new(());
+/// The World's directory, for the counts written down as the process ends.
+static WORLD: OnceLock<PathBuf> = OnceLock::new();
 
-fn read(node: &Node) -> Kept {
-    fastctx_platform::disk::read(node.world.path().join(FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// What the file holds; none where there is none, and an error where it
+/// cannot be read, `InvalidData` where it cannot be understood.
+fn read(world: &Path) -> std::io::Result<Kept> {
+    match fastctx_platform::disk::read(world.join(FILE)) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Kept::default()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Writes this process's counts down, adding those of the processes that
-/// ended to the rest.
-fn write(node: &Node) {
+/// ended to the rest. A file that cannot be understood is set aside, not
+/// written over, and counting begins anew beside it; one that cannot be read
+/// now is written another time.
+fn write(world: &Path) -> std::io::Result<()> {
     let _writing = WRITING.lock();
     let now = Timestamp::now();
-    let mut kept = read(node);
+    let mut kept = match read(world) {
+        Ok(kept) => kept,
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            let aside = world.join(format!("{FILE}.unread"));
+            fastctx_platform::disk::rename(world.join(FILE), &aside)
+                .map_err(|moving| std::io::Error::other(format!("{error}; setting it aside: {moving}")))?;
+            Kept::default()
+        }
+        Err(error) => return Err(error),
+    };
     kept.since.get_or_insert(this_process().0);
     let key = &this_process().1;
     let ended: Vec<String> = kept
@@ -165,17 +184,22 @@ fn write(node: &Node) {
         }
     }
     kept.running.insert(key.clone(), Running { written: now, counts: Counts::now() });
-    let written = serde_json::to_vec(&kept)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| fastctx_platform::publish(&node.world.path().join(FILE), &bytes, Permissions::Private));
-    if let Err(error) = written {
-        node.log.line(format_args!("the node's checks are not written: {error}"));
+    let bytes = serde_json::to_vec(&kept).map_err(std::io::Error::other)?;
+    fastctx_platform::publish(&world.join(FILE), &bytes, Permissions::Private)
+}
+
+/// Writes this process's counts down as it ends, if they can be at once:
+/// what came in its last seconds is not lost to an orderly end.
+pub(crate) fn flush() {
+    if let Some(world) = WORLD.get() {
+        let _ = write(world);
     }
 }
 
 /// Begins writing this process's counts down, from now until it ends.
 pub(crate) fn start(node: &Arc<Node>) {
     this_process();
+    let _ = WORLD.set(node.world.path().to_path_buf());
     let node = Arc::downgrade(node);
     fastctx_platform::lasting::spawn(move || {
         let node = node.clone();
@@ -183,7 +207,11 @@ pub(crate) fn start(node: &Arc<Node>) {
             loop {
                 {
                     let Some(node) = node.upgrade() else { return };
-                    let _ = fastctx_platform::task::spawn_blocking(move || write(&node)).await;
+                    let world = node.world.path().to_path_buf();
+                    let written = fastctx_platform::task::spawn_blocking(move || write(&world)).await;
+                    if let Ok(Err(error)) = written {
+                        node.log.line(format_args!("the node's checks are not written: {error}"));
+                    }
                 }
                 tokio::select! {
                     () = fastctx_platform::conduct::stirred() => tokio::time::sleep(GATHERED).await,
@@ -196,7 +224,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 
 /// This machine's checks.
 fn here(node: &Node) -> Checks {
-    let kept = read(node);
+    let kept = read(node.world.path()).unwrap_or_default();
     let key = &this_process().1;
     let mut counts = kept.ended.clone();
     for (other, running) in &kept.running {
@@ -219,6 +247,19 @@ fn here(node: &Node) -> Checks {
         owners: crate::owners::checks(node),
         logins: crate::usage::login_checks(node),
     }
+}
+
+/// What `checks` tells one who is not this machine's user: which
+/// conversations the owners found work of and what the holders of gates said
+/// they did are left out, as they may be another account's; the counts stay.
+pub(crate) fn for_others(mut checks: Checks) -> Checks {
+    for finding in &mut checks.owners.latest {
+        finding.conversation.clear();
+    }
+    for place in &mut checks.held_outside {
+        place.doing.clear();
+    }
+    checks
 }
 
 /// This machine's checks, read off the node's own threads.

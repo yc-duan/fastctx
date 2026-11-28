@@ -1592,12 +1592,13 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let caller = caller::of(node, peer)?;
             let acting = crate::around::acting_of(node, &caller);
             let here = machine.as_ref().is_none_or(|machine| node.is_here(machine));
-            if here && !matches!(caller, Caller::User) && !crate::around::works_here(node, &acting) {
+            let user = matches!(caller, Caller::User);
+            if here && !user && !crate::around::works_here(node, &acting) {
                 return Err(Failure::refused("only who may work on this machine reads its checks"));
             }
-            crate::checks::query(node, &acting, machine)
-                .await
-                .map(|checks| Reply::DoctorChecks { checks: Box::new(checks) })
+            crate::checks::query(node, &acting, machine).await.map(|checks| Reply::DoctorChecks {
+                checks: Box::new(if user { checks } else { crate::checks::for_others(checks) }),
+            })
         }
         Call::Stats { machine, after, seen } => {
             users_voice(node, peer)?;

@@ -73,6 +73,9 @@ pub(crate) fn with_reason(code: i32, reason: String) -> ! {
     {
         std::process::exit(code);
     }
+    // What the process counted of its own work since it last wrote it down
+    // (`crate::checks`), while the final exit allows.
+    crate::checks::flush();
     if let Some(log) = LOG.get() {
         log.line(&reason);
         crate::intake::dump(log);

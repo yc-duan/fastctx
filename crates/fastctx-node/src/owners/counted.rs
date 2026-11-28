@@ -63,14 +63,18 @@ pub(super) fn keep(node: &Node) {
 /// What the file counted, with the looks not written yet, for the node's
 /// checks.
 pub(super) fn told(node: &Node) -> OwnerChecks {
+    // Read as no writer moves looks from memory into the file meanwhile.
+    let writing = WRITING.lock();
     let counted: Counted = fastctx_platform::disk::read(node.world.path().join(FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let unwritten = LOOKS.load(Ordering::Relaxed);
+    drop(writing);
     let latest = counted.latest.into_iter().map(|(at, conversation, law)| Finding { at, conversation, law });
     OwnerChecks {
         since: counted.since,
-        looks: counted.looks + LOOKS.load(Ordering::Relaxed),
+        looks: counted.looks + unwritten,
         found: counted.found,
         latest: latest.collect(),
     }

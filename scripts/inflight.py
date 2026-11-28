@@ -49,11 +49,15 @@ SEEN = re.compile(r"#[jt][A-Z]\d+\b")
 RECOVERED_WITHIN = concurrency.RECOVERY_OBSERVATION
 
 
-def counted(mock):
-    """For each mark of `SEEN`, the most items of one request that carry it."""
+def counted(mock, thread=None):
+    """For each mark of `SEEN`, the most items of one request that carry it: of the requests of the
+    Codex thread `thread` alone where it is given (Codex names its thread as the request's
+    `prompt_cache_key`), of every request otherwise."""
     most = {}
     with mock.lock:
         requests = list(mock.requests)
+    if thread is not None:
+        requests = [request for request in requests if (request.get("body") or {}).get("prompt_cache_key") == thread]
     for request in requests:
         found = {}
         for item in (request.get("body") or {}).get("input") or []:
@@ -64,12 +68,37 @@ def counted(mock):
     return most
 
 
+def elsewhere(mock, thread, mark):
+    """Whether a request of a thread other than `thread` carries `mark`: one delivered to the wrong
+    conversation, or to more than one."""
+    with mock.lock:
+        requests = list(mock.requests)
+    return any(mark in json.dumps((request.get("body") or {}).get("input") or [], ensure_ascii=False)
+               for request in requests if (request.get("body") or {}).get("prompt_cache_key") != thread)
+
+
+def taken_into_a_turn(lab, mark):
+    """Whether the node's records say a turn of its host took the words marked `mark`: a delivery the
+    host heard, with the turn it went into (the database and its log are read as bytes, the node not
+    asked)."""
+    heard = re.compile(rb'"event":"heard"[^\n]{0,400}?"turn":"[^"]+"[^\n]{0,400}?' + re.escape(mark.encode()))
+    world = lab.home / "world"
+    for name in ("node.sqlite3", "node.sqlite3-wal"):
+        try:
+            if heard.search((world / name).read_bytes()):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 class Round:
     """One round: work left under way in the release now in place, taken over by the other."""
 
     def __init__(self, lab, mock, index, rng):
         self.lab, self.mock, self.index, self.rng = lab, mock, index, rng
         self.marks = {}
+        self.threads = {}
         self.words = {}
         self.deleting = None
 
@@ -78,6 +107,7 @@ class Round:
         found = re.search(r"=== opened (\S+) on ", out)
         if code != 0 or not found:
             raise RuntimeError(f"opening a conversation failed ({code}): {out[-600:]}")
+        self.threads[found.group(1)] = thread_of(self.lab, found.group(1))
         return found.group(1)
 
     def leave(self):
@@ -130,13 +160,17 @@ class Round:
         code = speaking.get("result", (-1, ""))[0]
         # The end of the command, the timer: once each.
         for seen, conversation in self.marks.items():
-            ok = until(f"{seen} reached {conversation}", lambda seen=seen: counted(self.mock).get(seen), limit=180)
-            check(f"round {index}: {seen} reached its conversation once", ok and counted(self.mock).get(seen) == 1,
-                  (conversation, counted(self.mock).get(seen)))
+            thread = self.threads[conversation]
+            ok = until(f"{seen} reached {conversation}", lambda seen=seen, thread=thread: counted(self.mock, thread).get(seen),
+                       limit=180)
+            check(f"round {index}: {seen} reached its conversation once, and no other",
+                  ok and counted(self.mock, thread).get(seen) == 1 and not elsewhere(self.mock, thread, seen),
+                  (conversation, counted(self.mock, thread).get(seen), elsewhere(self.mock, thread, seen)))
         # The words: once where their command said they were taken, at most once where it failed;
-        # taken into the turn the node's end cut off and never read, a loss known of every release.
+        # taken into the turn the node's end cut off and never read, a loss known of every release,
+        # known only where the node's records say a turn took them.
         times = self.mock.marked.get(mark, 0)
-        if code == 0 and times == 0:
+        if code == 0 and times == 0 and taken_into_a_turn(lab, mark):
             say(f"KNOWN round {index}: words taken into the turn the node's end cut off never reached the "
                 f"model ({waiting})")
         else:

@@ -255,7 +255,8 @@ def main():
                 print("\n".join(lab.node_log().splitlines()[-40:]))
             lab.close()
             print(f"lab: {lab.root}")
-        peak.sweep()
+        if peak.sweep():
+            check("everything of the drill's network ended", False, "processes survived ten seconds of ending")
     return 0 if passed and all(passed) else 1
 
 

@@ -1436,9 +1436,9 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Book { query } => crate::activity_book::answer_here(&node, Some(&acting), query)
                         .await
                         .map(|answer| RemoteReply::Book(Box::new(answer))),
-                    RemoteCall::Checks => {
-                        crate::checks::local(&node).await.map(|checks| RemoteReply::Checks(Box::new(checks)))
-                    }
+                    RemoteCall::Checks => crate::checks::local(&node)
+                        .await
+                        .map(|checks| RemoteReply::Checks(Box::new(crate::checks::for_others(checks)))),
                     RemoteCall::Stats { after, seen } => {
                         // Where this machine's cards are reached is not told
                         // to a machine kept from linking with it directly.

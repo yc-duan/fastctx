@@ -27,9 +27,8 @@ Everything above must hold all the same, and the log may tell of no panic but th
 builds itself as it starts: it must end, and is started again as its service would start it.
 
 With --drops, every EVERY-th thing told to a conversation is not handed over at once but left to
-the handing over that is asked for, and every EVERY-th asking for a conversation's waiting work, and
-for its timeline to be brought to its history, is lost (`FASTCTX_LAB_DROP_AT`): 1 is all of them.
-Everything above must hold all the same, the work
+the handing over that is asked for, and every EVERY-th asking for a conversation's waiting work is
+lost (`FASTCTX_LAB_DROP_AT`): 1 is all of them. Everything above must hold all the same, the work
 found and asked for again by its conversation's owner (`fastctx-node/src/owners.rs`); words left
 waiting so go with a conversation deleted meanwhile. With 1 and no restarts the owners must have
 found work, as nothing else hands it over. Without --drops and without --panics, they must have
@@ -90,23 +89,32 @@ CHECKS_GATHERED = 12
 
 def faults_told(log):
     """The faults of tasks the node's log tells, by kind (`fastctx-platform/src/task.rs`, `lasting.rs`):
-    those whose process ran on long enough to have written them down in its checks, and all of them."""
+    those its process surely wrote down in its checks, and all of them. The process that serves now tells
+    its own as they stand; one before it surely wrote a fault down where it wrote to the log long enough
+    after it, which says it was still running then."""
     def stamp(line):
         found = STAMP.match(line)
         if not found:
             return None
         return calendar.timegm(time.strptime(found[1], "%Y-%m-%dT%H:%M:%S")) + float(found[2] or 0)
-    lines = [(stamp(line), line) for line in log.splitlines()]
-    starts = [at for at, line in lines if at is not None and " starting as " in line]
-    sure, every = {"tasks": 0, "restarted": 0}, {"tasks": 0, "restarted": 0}
-    for at, line in lines:
-        if at is None or " stopped on a fault after " not in line:
+    processes = []
+    for line in log.splitlines():
+        at = stamp(line)
+        if at is None:
             continue
-        kind = "restarted" if ", and is made again" in line else "tasks"
-        every[kind] += 1
-        ended = next((start for start in starts if start > at), None)
-        if ended is None or ended - at >= CHECKS_GATHERED:
-            sure[kind] += 1
+        if " starting as " in line or not processes:
+            processes.append([])
+        processes[-1].append((at, line))
+    sure, every = {"tasks": 0, "restarted": 0}, {"tasks": 0, "restarted": 0}
+    for index, lines in enumerate(processes):
+        serving, last = index == len(processes) - 1, lines[-1][0]
+        for at, line in lines:
+            if " stopped on a fault after " not in line:
+                continue
+            kind = "restarted" if ", and is made again" in line else "tasks"
+            every[kind] += 1
+            if serving or last - at >= CHECKS_GATHERED:
+                sure[kind] += 1
     return sure, every
 
 
@@ -291,7 +299,7 @@ class Lab:
         if self.drops:
             # What would be handed over at once waits for the handing over asked for, and that
             # asking is lost: only the conversation's owner finds it.
-            env.update(FASTCTX_LAB_DROP_AT=f"direct:{self.drops},ask:{self.drops},timeline:{self.drops}")
+            env.update(FASTCTX_LAB_DROP_AT=f"direct:{self.drops},ask:{self.drops}")
         with open(self.root / "node.out", "ab") as log:
             self.node = subprocess.Popen(command, env=env, stdout=log,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
