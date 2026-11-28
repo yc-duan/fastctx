@@ -1072,6 +1072,9 @@ pub async fn run_prepared(
     // part way would take in words and never hand them over.
     fastctx_platform::task::spawn_vital("starting the node's work", async move {
         let node = recovering;
+        // A drill has the start stop on a fault here, to see the process end
+        // and be started anew.
+        fastctx_platform::lab::panic_at("node-start", String::new);
         // The queue starts whatever becomes of recovery: controls, answers
         // and waking a host wait on it, and what runs them waits for its
         // conversation to be ready itself. What is started with recovered
