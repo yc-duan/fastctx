@@ -245,6 +245,8 @@ pub(crate) struct Node {
     database: fastctx_storage::Database,
     /// Durable service work submitted with its triggering state change.
     durable_jobs: Arc<fastctx_jobs::Jobs>,
+    /// What this machine asks to go the earlier way (`earlier-ways.json`).
+    earlier: earlier_ways::Ways,
     /// The sorts of passes the node makes over what it keeps.
     passes: passes::Passes,
     /// The owners of the conversations at work.
@@ -898,10 +900,12 @@ pub async fn run_prepared(
             }
             // Built cyclically so the goal services can hold a weak handle back to the
             // node they reach account records and context through.
+            let earlier = earlier_ways::Ways::read(&world, &log);
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
                 durable_jobs: fastctx_jobs::Jobs::new(database.clone()),
+                earlier,
                 passes: Default::default(),
                 owners: Default::default(),
                 submission_kinds: submission_fallback::Started::default(),

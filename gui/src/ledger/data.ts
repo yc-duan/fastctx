@@ -81,13 +81,19 @@ export interface Login {
    *  whether the whole login's line has stopped it. */
   fable?: number;
   fableHeld?: boolean;
+  /** Whether the login's machine told its week with the login: its pages
+   *  fetch nothing to show it then. When the week ends, where a reading
+   *  told it. */
+  ledgerTold?: boolean;
+  weekEnds?: Date;
   /** Another person's login that assists me. `limit` is the part of its
    *  week I may use, of a hundred. Where its owner has me manage it with
    *  them (`manages`) I see the account whole and set the shares of those
    *  it assists, my own among them, and may have no limit; otherwise I see
    *  only my part. `used` and `fable` are what I used, of a hundred of its
-   *  week. */
-  lent?: { by: string; limit: number | null; used: number; fable: number; until: string | null; manages?: boolean; as?: { hub: string; account: string } };
+   *  week; `told` where the login's machine told them with the login, and
+   *  `ends` when that week ends. */
+  lent?: { by: string; limit: number | null; used: number; fable: number; until: string | null; manages?: boolean; as?: { hub: string; account: string }; told?: boolean; ends?: Date };
   /** What keeps it from working: logged out, its program too old, its
    *  connection changed by hand, a change under way. */
   loggedOut?: boolean;
@@ -143,6 +149,9 @@ export interface Line {
 /** A login's week in quota dollars, which its percents are reckoned of,
  *  where its owner expected none. */
 export const PLATE = 3000;
+/** The part of a login's week Fable may use, of a hundred (用户
+ *  2026-11-15): at it, the whole login stops Fable. */
+export const FABLE_LINE = 50;
 /** How far a week's figure may stand from what its owner expects, of a
  *  hundred either way, where they set no other. */
 export const SWING = 10;

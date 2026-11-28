@@ -487,6 +487,12 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
     }
 }
 fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::AgentsReply) -> Result<(), Failure> {
+    // What each Claude Code login's ledger comes to this week, rounded to
+    // what the pages show (`crate::usage::ledger_week`).
+    let told = node.earlier.ledger_in_logins();
+    for login in value.claude.listed.iter_mut() {
+        login.ledger = if told { crate::usage::ledger_week(node, &login.dir) } else { None };
+    }
     validate(&value)?;
     for side in [&mut value.codex, &mut value.claude].into_iter().chain(value.others.values_mut()) {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {

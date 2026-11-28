@@ -96,6 +96,8 @@ pub fn fixtures() -> Fixtures {
             reason: "the fastctx block differs from the recorded bytes".into(),
         }),
         workbench: true,
+        ledger: None,
+        mine: None,
     };
     let candidate = Login {
         dir: "/home/me/.claude-work".into(),
@@ -131,6 +133,27 @@ pub fn fixtures() -> Fixtures {
         }),
         drift: None,
         workbench: false,
+        ledger: Some(LedgerWeek {
+            fable: 37,
+            fable_held: false,
+            shares: vec![WeekShare {
+                account: fastctx_types::access::HubAccount {
+                    hub: "w-0123456789abcdef".parse().unwrap(),
+                    account: "friend".parse().unwrap(),
+                },
+                week: 120,
+                fable: 40,
+            }],
+            ends: Some(at),
+        }),
+        mine: None,
+    };
+    // What one the owner's login assists with a part of it is told of it.
+    let assisted = Login {
+        dir: "/home/owner/.claude".into(),
+        ledger: None,
+        mine: Some(MyWeek { week: 120, fable: 40, ends: Some(at) }),
+        ..candidate.clone()
     };
     let never = Login {
         dir: "C:/Users/me/CodexHomes/b".into(),
@@ -163,6 +186,8 @@ pub fn fixtures() -> Fixtures {
             limit: OutputLimit { location: "config.toml".into(), current: 1000, requested: 26000 },
         }),
         workbench: false,
+        ledger: None,
+        mine: None,
     };
     let record = MachineLogins {
         machine: machine.clone(),
@@ -213,7 +238,7 @@ pub fn fixtures() -> Fixtures {
                 }),
                 on_path: false,
             }],
-            listed: vec![],
+            listed: vec![assisted],
             candidates: vec![candidate],
             elsewhere: vec![],
         },
@@ -249,6 +274,8 @@ pub fn fixtures() -> Fixtures {
                     change: None,
                     drift: None,
                     workbench: false,
+                    ledger: None,
+                    mine: None,
                 }],
                 candidates: vec![],
                 elsewhere: vec![],

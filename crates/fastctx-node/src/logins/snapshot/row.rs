@@ -153,5 +153,7 @@ pub(super) async fn one(
         change: None,
         drift: if integration == Integration::In || program_unreadable { drift } else { None },
         workbench: integration == Integration::In && workbench,
+        ledger: None,
+        mine: None,
     })
 }

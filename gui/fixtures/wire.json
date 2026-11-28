@@ -20587,7 +20587,62 @@
                     "on_path": false
                   }
                 ],
-                "listed": [],
+                "listed": [
+                  {
+                    "dir": "/home/owner/.claude",
+                    "default": false,
+                    "found": "home",
+                    "identity": {
+                      "at": "2026-10-11T12:00:00Z",
+                      "who": {
+                        "kind": "known",
+                        "value": {
+                          "logged_in": true,
+                          "method": "oauth_token"
+                        }
+                      }
+                    },
+                    "limits": {
+                      "kind": "unavailable",
+                      "reason": "no session in this login has reported its limits yet"
+                    },
+                    "programs": [],
+                    "integration": "out",
+                    "unattended": false,
+                    "launcher": {
+                      "path": "/home/me/.local/bin/claude",
+                      "desktop_app": false
+                    },
+                    "model_edits": {
+                      "removed": [
+                        "claude-haiku-4-5-20251001"
+                      ],
+                      "added": [
+                        "deepseek-flash"
+                      ]
+                    },
+                    "change": {
+                      "into": true,
+                      "started_at": "2026-10-11T12:00:00Z",
+                      "steps": [
+                        {
+                          "step": {
+                            "step": "command",
+                            "command": "claude plugin install fastctx-world@fastctx --scope user"
+                          },
+                          "state": {
+                            "state": "running"
+                          }
+                        }
+                      ]
+                    },
+                    "mine": {
+                      "week": 120,
+                      "fable": 40,
+                      "ends": "2026-10-11T12:00:00Z"
+                    }
+                  }
+                ],
                 "candidates": [
                   {
                     "dir": "/home/me/.claude-work",
@@ -20636,6 +20691,20 @@
                           }
                         }
                       ]
+                    },
+                    "ledger": {
+                      "fable": 37,
+                      "shares": [
+                        {
+                          "account": {
+                            "hub": "w-0123456789abcdef",
+                            "account": "friend"
+                          },
+                          "week": 120,
+                          "fable": 40
+                        }
+                      ],
+                      "ends": "2026-10-11T12:00:00Z"
                     }
                   }
                 ],
@@ -20973,7 +21042,62 @@
               "on_path": false
             }
           ],
-          "listed": [],
+          "listed": [
+            {
+              "dir": "/home/owner/.claude",
+              "default": false,
+              "found": "home",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "oauth_token"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "no session in this login has reported its limits yet"
+              },
+              "programs": [],
+              "integration": "out",
+              "unattended": false,
+              "launcher": {
+                "path": "/home/me/.local/bin/claude",
+                "desktop_app": false
+              },
+              "model_edits": {
+                "removed": [
+                  "claude-haiku-4-5-20251001"
+                ],
+                "added": [
+                  "deepseek-flash"
+                ]
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "command",
+                      "command": "claude plugin install fastctx-world@fastctx --scope user"
+                    },
+                    "state": {
+                      "state": "running"
+                    }
+                  }
+                ]
+              },
+              "mine": {
+                "week": 120,
+                "fable": 40,
+                "ends": "2026-10-11T12:00:00Z"
+              }
+            }
+          ],
           "candidates": [
             {
               "dir": "/home/me/.claude-work",
@@ -21022,6 +21146,20 @@
                     }
                   }
                 ]
+              },
+              "ledger": {
+                "fable": 37,
+                "shares": [
+                  {
+                    "account": {
+                      "hub": "w-0123456789abcdef",
+                      "account": "friend"
+                    },
+                    "week": 120,
+                    "fable": 40
+                  }
+                ],
+                "ends": "2026-10-11T12:00:00Z"
               }
             }
           ],
@@ -21503,7 +21641,62 @@
               "on_path": false
             }
           ],
-          "listed": [],
+          "listed": [
+            {
+              "dir": "/home/owner/.claude",
+              "default": false,
+              "found": "home",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "oauth_token"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "no session in this login has reported its limits yet"
+              },
+              "programs": [],
+              "integration": "out",
+              "unattended": false,
+              "launcher": {
+                "path": "/home/me/.local/bin/claude",
+                "desktop_app": false
+              },
+              "model_edits": {
+                "removed": [
+                  "claude-haiku-4-5-20251001"
+                ],
+                "added": [
+                  "deepseek-flash"
+                ]
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "command",
+                      "command": "claude plugin install fastctx-world@fastctx --scope user"
+                    },
+                    "state": {
+                      "state": "running"
+                    }
+                  }
+                ]
+              },
+              "mine": {
+                "week": 120,
+                "fable": 40,
+                "ends": "2026-10-11T12:00:00Z"
+              }
+            }
+          ],
           "candidates": [
             {
               "dir": "/home/me/.claude-work",
@@ -21552,6 +21745,20 @@
                     }
                   }
                 ]
+              },
+              "ledger": {
+                "fable": 37,
+                "shares": [
+                  {
+                    "account": {
+                      "hub": "w-0123456789abcdef",
+                      "account": "friend"
+                    },
+                    "week": 120,
+                    "fable": 40
+                  }
+                ],
+                "ends": "2026-10-11T12:00:00Z"
               }
             }
           ],

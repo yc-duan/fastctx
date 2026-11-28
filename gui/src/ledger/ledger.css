@@ -754,6 +754,13 @@
   display: block;
   margin-top: 2px;
   color: var(--text-3);
+  /* A long machine name wraps under the login rather than running into the
+     next column. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lg-who small > span {
+  display: inline-block;
 }
 .lg-row-end {
   justify-self: end;

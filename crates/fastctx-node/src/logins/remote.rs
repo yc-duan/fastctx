@@ -131,6 +131,19 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
             };
             if assists(login).iter().any(|assist| !sees(assist)) {
                 login.limits = fastctx_types::agents::Fact::unavailable(OWNERS_WINDOWS);
+                // Of the login's week, one held to a part of it sees its own
+                // use alone.
+                login.mine = login.ledger.take().map(|ledger| {
+                    let own = ledger
+                        .shares
+                        .iter()
+                        .find(|share| share.account.hub == asker.hub && share.account.account == asker.account);
+                    fastctx_types::logins::MyWeek {
+                        week: own.map_or(0, |share| share.week),
+                        fable: own.map_or(0, |share| share.fable),
+                        ends: ledger.ends,
+                    }
+                });
             }
         }
     }

@@ -12,7 +12,7 @@ import type { WorldNow } from "../world/bridge";
 import type { AgentLogins, FoundProgram, Login as WorldLogin, MachineLogins, MachineLoginsHeard } from "../world/logins";
 import type { UsageHandReset, UsageReport } from "../world/usage";
 import type { CallOutcome, UsageCall, UsageCallsPage, UsageCallsQuery } from "../world/usage-calls";
-import { FABLE_TIMES, isFable, planNames, PLATE, SWING, timesOf, type Call, type CallsPage, type CallsQuery, type Days, type Expect, type Grant, type Line, type Login, type Machine, type Net, type Outcome, type PlanLabel, type Reset, type Series, type Split, type Unit } from "./data";
+import { FABLE_LINE, FABLE_TIMES, isFable, planNames, PLATE, SWING, timesOf, type Call, type CallsPage, type CallsQuery, type Days, type Expect, type Grant, type Line, type Login, type Machine, type Net, type Outcome, type PlanLabel, type Reset, type Series, type Split, type Unit } from "./data";
 import { resetsSaid } from "./format";
 
 /** A login's key in the pages and their addresses. */
@@ -251,6 +251,11 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     ...(unread && listed ? { unread } : {}),
     ...(credits ? { credits: credits.unlimited ? "不限" : (credits.balance ?? "") } : {}),
     ...(lent ? { lent } : {}),
+    // The week its machine told with it: Fable of a hundred of the line,
+    // which is half the week.
+    ...(agent === "claude" && one.ledger
+      ? { fable: (one.ledger.fable * FABLE_LINE) / 100, ...(one.ledger.fable_held ? { fableHeld: true } : {}), ledgerTold: true, ...(one.ledger.ends ? { weekEnds: new Date(one.ledger.ends) } : {}) }
+      : {}),
     ...(identity && !identity.logged_in ? { loggedOut: true } : {}),
     ...(old ? { tooOld: old } : {}),
     ...(one.drift ? { drift: one.drift.kind === "changed" ? "接入设置已被修改" : "Codex 输出上限需调高" } : {}),
@@ -276,21 +281,25 @@ function planOf(world: WorldNow | null, machine: string, agent: string, one: Wor
 function lentOf(world: WorldNow | null, machine: Pickable, agent: string, one: WorldLogin, plate: number): Login["lent"] {
   const home = one.default ? null : one.dir;
   const mine = loginsOf(world?.accounts);
+  // What I used of its week, as its machine told with the login: each of a
+  // thousand of the week there, of a hundred here.
+  const told = one.mine
+    ? { used: one.mine.week / 10, fable: one.mine.fable / 10, told: true, ...(one.mine.ends ? { ends: new Date(one.mine.ends) } : {}) }
+    : { used: 0, fable: 0 };
   for (const hub of world?.accounts.hubs ?? []) {
     const assist = hub.assists.find((given) => given.machine === machine.name && given.agent === agent && sameHome(given.home, home) && mine.some((login) => login.hub === hub.hub && login.account === given.account));
     if (assist)
       return {
         by: machine.owner ?? "",
         limit: limitOf(assist, plate),
-        used: 0,
-        fable: 0,
+        ...told,
         until: assist.until ? momentSaid(new Date(assist.until)) : null,
         ...(managesOf(assist) ? { manages: true } : {}),
         // The account of mine the login assists, which asks of its machine as itself.
         as: { hub: hub.hub, account: assist.account },
       };
   }
-  return { by: machine.owner ?? "", limit: null, used: 0, fable: 0, until: null };
+  return { by: machine.owner ?? "", limit: null, ...told, until: null };
 }
 
 /** Whose a row of a report or the ledger is, as the pages name them: the

@@ -21,10 +21,13 @@ mod report;
 mod resets;
 mod tail;
 pub(crate) mod terminal_record;
+mod told;
+mod told_checks;
 mod week_read;
 
 use crate::Node;
 pub(crate) use allowance::{after_reading, fable_line, used_up};
+pub(crate) use told::week as ledger_week;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
@@ -58,6 +61,8 @@ pub(crate) struct Usage {
     measuring: Mutex<HashMap<PathBuf, Timestamp>>,
     logins: Mutex<HashMap<ResidentId, PathBuf>>,
     legacy: Mutex<Option<HashMap<String, claude::Legacy>>>,
+    /// What was last told of each Claude Code login's week (`told`).
+    told: told::Told,
 }
 
 fn root(node: &Node) -> PathBuf {
