@@ -6,7 +6,7 @@ use std::future::Future;
 use std::panic::Location;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,29 @@ const HELD_UP: Duration = Duration::from_secs(1);
 const QUEUED: usize = 64;
 
 static POLLS: LazyLock<&'static Timing> = LazyLock::new(|| readings::timing("tasks.poll"));
+
+/// The runtime a task starts on from a thread that is in none.
+static HOME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+/// Names the runtime that work started from a thread outside any runtime
+/// runs on: the process's main one, said once as it starts. A thread the
+/// process starts for work that blocks may reach code that starts a task;
+/// with no runtime to start it on, that thread panicked there.
+pub fn home(runtime: tokio::runtime::Handle) {
+    let _ = HOME.set(runtime);
+}
+
+/// The runtime this thread is in, or else the process's main one.
+#[track_caller]
+fn runtime() -> tokio::runtime::Handle {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => runtime,
+        Err(outside) => match HOME.get() {
+            Some(home) => home.clone(),
+            None => panic!("{outside}"),
+        },
+    }
+}
 
 /// A task's future with its type let go. The runtime's machinery for a task
 /// is generic in what it runs: spawned as itself, each of the node's
@@ -47,7 +70,7 @@ where
     F::Output: Send + 'static,
 {
     let future: Erased<F::Output> = Box::pin(future);
-    tokio::spawn(Timed { future, started_at: Location::caller(), account: crate::cost::passed_on() })
+    runtime().spawn(Timed { future, started_at: Location::caller(), account: crate::cost::passed_on() })
 }
 
 /// Starts `future` on the runtime `handle` names, timed as `spawn` times it.
@@ -80,7 +103,7 @@ where
         let _role = roles::scoped(Role::Blocking);
         charged_blocking(account, work)
     }));
-    tokio::task::spawn_blocking(work)
+    runtime().spawn_blocking(work)
 }
 
 /// Runs `work`, charging how long it takes to `account`.

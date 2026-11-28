@@ -791,6 +791,7 @@ fn node(
         .on_thread_unpark(|| fastctx_platform::roles::set(fastctx_platform::roles::Role::Work))
         .enable_all()
         .build()?;
+    fastctx_platform::task::home(runtime.handle().clone());
     // The node's main thread runs its accepting loop, as a task does.
     fastctx_platform::roles::set(fastctx_platform::roles::Role::Work);
     let ran = runtime.block_on(fastctx_node::run_prepared(

@@ -758,6 +758,7 @@ pub fn run(dir: &Path, leave: Leave, mut threads: tokio::runtime::Builder) -> an
         .on_thread_unpark(|| fastctx_platform::roles::set(fastctx_platform::roles::Role::Work))
         .enable_all()
         .build()?;
+    fastctx_platform::task::home(runtime.handle().clone());
     // This thread runs the hub's tasks as the runtime's own threads do.
     fastctx_platform::roles::set(fastctx_platform::roles::Role::Work);
     runtime.block_on(serve(dir, leave))
