@@ -283,8 +283,15 @@ impl Troubles {
         let writing = shelf.clone();
         std::thread::Builder::new().name("hub troubles".into()).spawn(move || {
             for (id, changes) in writes {
-                if let Err(error) = writing.write(changes) {
-                    log.line(format_args!("keeping trouble {id}: {error}"));
+                // A write that faults loses that trouble's keeping alone; the
+                // thread goes on to the next.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writing.write(changes))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => log.line(format_args!("keeping trouble {id}: {error}")),
+                    Err(panic) => log.line(format_args!(
+                        "keeping trouble {id} stopped on a fault: {}",
+                        fastctx_platform::task::said(panic.as_ref())
+                    )),
                 }
             }
         })?;

@@ -176,45 +176,50 @@ fn produce(node: &std::sync::Weak<crate::Node>) {
 /// stopped, its job not yet written, is not left behind (AA09).
 fn rescan(node: &std::sync::Weak<crate::Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        tokio::time::sleep(RESCAN_AFTER).await;
-        let Some(node) = node.upgrade() else { return };
-        // Archived ones are brought too — their metadata and words, whose
-        // job may not have been written as the node stopped (J06) — and
-        // their histories not checked.
-        let archived: Vec<ResidentId> = node
-            .residents
-            .everyone()
-            .filter(|record| record.here && record.removed.is_some())
-            .map(|record| record.id)
-            .collect();
-        for resident in &archived {
-            tail::wanted(&node, resident);
-        }
-        let here: Vec<ResidentId> = node
-            .residents
-            .everyone()
-            .filter(|record| record.here && record.removed.is_none())
-            .map(|record| record.id)
-            .collect();
-        // The asset timeline of each, whose version — what its history is
-        // read from, as cheaply as it can be told — tells at once whether
-        // anything is to do (BB06): one unchanged is not read, one changed
-        // read on from where it was. None is checked whole for the node
-        // having started (design §28.53: a change that hid itself from its
-        // version is found by the week's check), nor the content database's
-        // made again unless a reader asks.
-        for resident in &here {
-            tail::wanted(&node, resident);
-        }
-        drop(here);
-        // And each one not checked for a week, every day after.
-        let weak = std::sync::Arc::downgrade(&node);
-        drop(node);
-        loop {
-            tokio::time::sleep(STALE_SWEEP).await;
-            let Some(node) = weak.upgrade() else { return };
-            tail::check_stale(&node).await;
+    // Made again after a fault: what it brings is read again from the
+    // conversations as they are, and bringing one twice does nothing more.
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            tokio::time::sleep(RESCAN_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            // Archived ones are brought too — their metadata and words, whose
+            // job may not have been written as the node stopped (J06) — and
+            // their histories not checked.
+            let archived: Vec<ResidentId> = node
+                .residents
+                .everyone()
+                .filter(|record| record.here && record.removed.is_some())
+                .map(|record| record.id)
+                .collect();
+            for resident in &archived {
+                tail::wanted(&node, resident);
+            }
+            let here: Vec<ResidentId> = node
+                .residents
+                .everyone()
+                .filter(|record| record.here && record.removed.is_none())
+                .map(|record| record.id)
+                .collect();
+            // The asset timeline of each, whose version — what its history is
+            // read from, as cheaply as it can be told — tells at once whether
+            // anything is to do (BB06): one unchanged is not read, one changed
+            // read on from where it was. None is checked whole for the node
+            // having started (design §28.53: a change that hid itself from its
+            // version is found by the week's check), nor the content database's
+            // made again unless a reader asks.
+            for resident in &here {
+                tail::wanted(&node, resident);
+            }
+            drop(here);
+            // And each one not checked for a week, every day after.
+            let weak = std::sync::Arc::downgrade(&node);
+            drop(node);
+            loop {
+                tokio::time::sleep(STALE_SWEEP).await;
+                let Some(node) = weak.upgrade() else { return };
+                tail::check_stale(&node).await;
+            }
         }
     });
 }

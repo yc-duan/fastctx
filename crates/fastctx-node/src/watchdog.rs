@@ -67,56 +67,73 @@ impl Watchdog {
                     Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Err(mpsc::RecvTimeoutError::Timeout) => {},
                 }
-                let now = match Sample::now() {
-                    Ok(now) => now,
-                    Err(error) => {
-                        crate::ending::with_reason(1, format!("watchdog cannot read the running-time clock: {error}"));
+                // A fault in one observation loses that one alone: the
+                // counting begins again from a fresh window, as after a stop.
+                let looked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let now = match Sample::now() {
+                        Ok(now) => now,
+                        Err(error) => {
+                            crate::ending::with_reason(1, format!("watchdog cannot read the running-time clock: {error}"));
+                        }
+                    };
+                    // This detects a failed responsiveness contract,
+                    // not a proof of deadlock. The existing wire contract gives
+                    // H = 10 s and S = 3H = 30 s. The accept loop does no jobs or
+                    // remote I/O: it only dispatches clients and answers this
+                    // challenge. Three consecutive observations without a single
+                    // dispatch or acknowledgement establish no control progress
+                    // across the interval that also makes a node offline.
+                    //
+                    // Work duration, hub reachability and CPU use are not evidence
+                    // of a stall. No job has a watchdog deadline. Sleep is excluded
+                    // by the OS clocks. If this observer itself missed a complete
+                    // opportunity (elapsed >= 2H), discard the observation window
+                    // and issue a fresh challenge. A long process stop therefore
+                    // cannot spend its whole budget while nobody ran. This is a
+                    // responsiveness policy, not a real-time scheduler guarantee:
+                    // selective starvation or repeated shorter process stops can
+                    // still prevent the loop running throughout three observations.
+                    let interrupted = now.suspended_since(&previous)
+                        || now.awake.saturating_sub(previous.awake) >= HEARTBEAT * 2;
+                    let current = watched.answered.load(Ordering::Acquire);
+                    if interrupted || current != answered {
+                        missed = 0;
+                    } else {
+                        missed += 1;
                     }
-                };
-                // This detects a failed responsiveness contract,
-                // not a proof of deadlock. The existing wire contract gives
-                // H = 10 s and S = 3H = 30 s. The accept loop does no jobs or
-                // remote I/O: it only dispatches clients and answers this
-                // challenge. Three consecutive observations without a single
-                // dispatch or acknowledgement establish no control progress
-                // across the interval that also makes a node offline.
-                //
-                // Work duration, hub reachability and CPU use are not evidence
-                // of a stall. No job has a watchdog deadline. Sleep is excluded
-                // by the OS clocks. If this observer itself missed a complete
-                // opportunity (elapsed >= 2H), discard the observation window
-                // and issue a fresh challenge. A long process stop therefore
-                // cannot spend its whole budget while nobody ran. This is a
-                // responsiveness policy, not a real-time scheduler guarantee:
-                // selective starvation or repeated shorter process stops can
-                // still prevent the loop running throughout three observations.
-                let interrupted = now.suspended_since(&previous)
-                    || now.awake.saturating_sub(previous.awake) >= HEARTBEAT * 2;
-                let current = watched.answered.load(Ordering::Acquire);
-                if interrupted || current != answered {
-                    missed = 0;
-                } else {
-                    missed += 1;
+                    if HEARTBEAT * missed >= SILENCE {
+                        crate::ending::with_reason(1, format!("watchdog: the node control loop did not run for {missed} consecutive heartbeat observations; exiting for the service to restart it"));
+                    }
+                    // The worker threads, by the same observations: every one of
+                    // them blocked in a synchronous wait leaves the tasks that
+                    // answer calls, talk to the hub and watch the node unrun.
+                    let beat = watched.workers.load(Ordering::Acquire);
+                    if interrupted || beat != beats {
+                        silent = 0;
+                    } else {
+                        silent += 1;
+                    }
+                    if HEARTBEAT * silent >= WORKERS_SILENT {
+                        crate::ending::with_reason(1, format!("watchdog: no task ran on the node's worker threads for {silent} consecutive heartbeat observations; exiting for the service to restart it"));
+                    }
+                    previous = now;
+                    answered = current;
+                    beats = beat;
+                    watched.wake.notify_one();
+                }));
+                if let Err(panic) = looked {
+                    fastctx_platform::process_log::line(&format!(
+                        "the node's watchdog lost an observation to a fault: {}",
+                        fastctx_platform::task::said(panic.as_ref())
+                    ));
+                    (missed, silent) = (0, 0);
+                    if let Ok(now) = Sample::now() {
+                        previous = now;
+                    }
+                    answered = watched.answered.load(Ordering::Acquire);
+                    beats = watched.workers.load(Ordering::Acquire);
+                    watched.wake.notify_one();
                 }
-                if HEARTBEAT * missed >= SILENCE {
-                    crate::ending::with_reason(1, format!("watchdog: the node control loop did not run for {missed} consecutive heartbeat observations; exiting for the service to restart it"));
-                }
-                // The worker threads, by the same observations: every one of
-                // them blocked in a synchronous wait leaves the tasks that
-                // answer calls, talk to the hub and watch the node unrun.
-                let beat = watched.workers.load(Ordering::Acquire);
-                if interrupted || beat != beats {
-                    silent = 0;
-                } else {
-                    silent += 1;
-                }
-                if HEARTBEAT * silent >= WORKERS_SILENT {
-                    crate::ending::with_reason(1, format!("watchdog: no task ran on the node's worker threads for {silent} consecutive heartbeat observations; exiting for the service to restart it"));
-                }
-                previous = now;
-                answered = current;
-                beats = beat;
-                watched.wake.notify_one();
             }
         })?;
         Ok(Self { progress, stop, thread: Some(thread) })

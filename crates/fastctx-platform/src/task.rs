@@ -362,7 +362,9 @@ pub fn watch(runtime: &'static str) -> Watched {
     let watched = Watched(run.clone());
     tokio::spawn(async move {
         while let Some(handed) = arriving.recv().await {
-            waited.record(handed.elapsed());
+            // A tick is counted however its measuring went: one left
+            // uncounted would stand for a runtime that fell behind.
+            let _ = unmeasured(|| waited.record(handed.elapsed()));
             counted.fetch_add(1, Ordering::Relaxed);
         }
     });
@@ -379,29 +381,35 @@ pub fn watch(runtime: &'static str) -> Watched {
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
             }
-            let unrun = handed.saturating_sub(run.load(Ordering::Relaxed));
-            if unrun > 1 {
-                let (since, written) = behind.get_or_insert_with(|| {
-                    let since = Instant::now() - TICK;
-                    if let Some(lag) = lag {
-                        lag.fell_behind(since);
+            // A fault in telling of it loses that telling alone.
+            let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let unrun = handed.saturating_sub(run.load(Ordering::Relaxed));
+                if unrun > 1 {
+                    let (since, written) = behind.get_or_insert_with(|| {
+                        let since = Instant::now() - TICK;
+                        if let Some(lag) = lag {
+                            lag.fell_behind(since);
+                        }
+                        (since, false)
+                    });
+                    if !*written && since.elapsed() >= HELD_UP {
+                        *written = true;
+                        crate::scene::capture(format!(
+                            "the {runtime} runtime's tasks have waited {} ms for a thread",
+                            since.elapsed().as_millis()
+                        ));
                     }
-                    (since, false)
-                });
-                if !*written && since.elapsed() >= HELD_UP {
-                    *written = true;
-                    crate::scene::capture(format!(
-                        "the {runtime} runtime's tasks have waited {} ms for a thread",
-                        since.elapsed().as_millis()
-                    ));
+                } else if let Some((since, _)) = behind.take() {
+                    if let Some(lag) = lag {
+                        lag.caught_up(since.elapsed());
+                    }
+                    if since.elapsed() >= HELD_UP {
+                        crate::conduct::held_up(runtime, since.elapsed());
+                    }
                 }
-            } else if let Some((since, _)) = behind.take() {
-                if let Some(lag) = lag {
-                    lag.caught_up(since.elapsed());
-                }
-                if since.elapsed() >= HELD_UP {
-                    crate::conduct::held_up(runtime, since.elapsed());
-                }
+            }));
+            if told.is_err() {
+                behind = None;
             }
         }
     });

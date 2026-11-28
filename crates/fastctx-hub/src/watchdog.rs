@@ -66,59 +66,76 @@ impl Watchdog {
             let mut circle: Option<(Vec<String>, Instant)> = None;
             while matches!(stopped.recv_timeout(LOOK), Err(mpsc::RecvTimeoutError::Timeout)) {
                 let Some(hub) = weak.upgrade() else { break };
-                // A machine that slept stood still with every runtime on it.
-                let now_sample = fastctx_platform::awake::Sample::now().ok();
-                let suspended =
-                    previous.as_ref().zip(now_sample.as_ref()).is_some_and(|(before, now)| now.suspended_since(before));
-                previous = now_sample;
-                for runtime in &mut runtimes {
-                    let ran = runtime.watched.ran();
-                    runtime.quiet =
-                        if !suspended && ran == runtime.ran { runtime.quiet + LOOK } else { Duration::ZERO };
-                    runtime.ran = ran;
-                    if runtime.quiet >= runtime.still {
-                        fatal(
-                            &hub,
-                            &format!("the {} runtime ran nothing for {} s", runtime.name, runtime.quiet.as_secs()),
-                        );
-                    }
-                }
-                let snapshot = doing::snapshot(WAITS, HOLDS);
-                fastctx_platform::health::set_stuck(snapshot.stuck.len());
-                let now = Instant::now();
-                told.retain(|key, _| snapshot.stuck.iter().any(|item| &item.key == key));
-                for item in &snapshot.stuck {
-                    if told.get(&item.key).is_none_or(|at| now.duration_since(*at) >= AGAIN) {
-                        told.insert(item.key.clone(), now);
-                        hub.log.line(format_args!(
-                            "stuck for {} s: {} {}",
-                            item.since.as_secs(),
-                            item.doing,
-                            item.what
-                        ));
-                        fastctx_platform::scene::capture(format!(
-                            "stuck for {} s: {}",
-                            item.since.as_secs(),
-                            item.doing
-                        ));
-                    }
-                }
-                match snapshot.cycles.first() {
-                    Some(cycle) => {
-                        let mut links = cycle.links.clone();
-                        links.sort();
-                        match &circle {
-                            Some((known, since)) if *known == links && since.elapsed() >= CIRCLE => {
-                                fatal(&hub, &format!("tasks waited on each other in a circle: {}", links.join("; ")))
-                            }
-                            Some((known, _)) if *known == links => {}
-                            _ => {
-                                hub.log.line(format_args!("tasks wait in a circle: {}", links.join("; ")));
-                                circle = Some((links, now));
-                            }
+                // A fault in one look loses that one alone; what stood still
+                // and a circle are timed again from the next look.
+                let looked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // A machine that slept stood still with every runtime on it.
+                    let now_sample = fastctx_platform::awake::Sample::now().ok();
+                    let suspended = previous
+                        .as_ref()
+                        .zip(now_sample.as_ref())
+                        .is_some_and(|(before, now)| now.suspended_since(before));
+                    previous = now_sample;
+                    for runtime in &mut runtimes {
+                        let ran = runtime.watched.ran();
+                        runtime.quiet =
+                            if !suspended && ran == runtime.ran { runtime.quiet + LOOK } else { Duration::ZERO };
+                        runtime.ran = ran;
+                        if runtime.quiet >= runtime.still {
+                            fatal(
+                                &hub,
+                                &format!("the {} runtime ran nothing for {} s", runtime.name, runtime.quiet.as_secs()),
+                            );
                         }
                     }
-                    None => circle = None,
+                    let snapshot = doing::snapshot(WAITS, HOLDS);
+                    fastctx_platform::health::set_stuck(snapshot.stuck.len());
+                    let now = Instant::now();
+                    told.retain(|key, _| snapshot.stuck.iter().any(|item| &item.key == key));
+                    for item in &snapshot.stuck {
+                        if told.get(&item.key).is_none_or(|at| now.duration_since(*at) >= AGAIN) {
+                            told.insert(item.key.clone(), now);
+                            hub.log.line(format_args!(
+                                "stuck for {} s: {} {}",
+                                item.since.as_secs(),
+                                item.doing,
+                                item.what
+                            ));
+                            fastctx_platform::scene::capture(format!(
+                                "stuck for {} s: {}",
+                                item.since.as_secs(),
+                                item.doing
+                            ));
+                        }
+                    }
+                    match snapshot.cycles.first() {
+                        Some(cycle) => {
+                            let mut links = cycle.links.clone();
+                            links.sort();
+                            match &circle {
+                                Some((known, since)) if *known == links && since.elapsed() >= CIRCLE => fatal(
+                                    &hub,
+                                    &format!("tasks waited on each other in a circle: {}", links.join("; ")),
+                                ),
+                                Some((known, _)) if *known == links => {}
+                                _ => {
+                                    hub.log.line(format_args!("tasks wait in a circle: {}", links.join("; ")));
+                                    circle = Some((links, now));
+                                }
+                            }
+                        }
+                        None => circle = None,
+                    }
+                }));
+                if let Err(panic) = looked {
+                    hub.log.line(format_args!(
+                        "the hub's watchdog lost a look to a fault: {}",
+                        fastctx_platform::task::said(panic.as_ref())
+                    ));
+                    for runtime in &mut runtimes {
+                        (runtime.ran, runtime.quiet) = (runtime.watched.ran(), Duration::ZERO);
+                    }
+                    circle = None;
                 }
             }
         })?;
