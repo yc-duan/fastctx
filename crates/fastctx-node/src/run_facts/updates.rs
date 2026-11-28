@@ -55,7 +55,9 @@ pub(crate) fn job(node: &Node, record_path: &Path) -> io::Result<()> {
     // them again from the job's journal. Those for another machine go out
     // in letters, each numbered here; they wait for the disk as before, so
     // that a number once sent is never given to another letter.
-    if before.owner.resident().is_some_and(|owner| node.is_me(&owner.machine)) {
+    if before.owner.resident().is_some_and(|owner| node.is_me(&owner.machine))
+        && !node.earlier.waits_for_disk("job_facts")
+    {
         return fastctx_storage::unwaited(|| emit(node, record_path, before));
     }
     emit(node, record_path, before)

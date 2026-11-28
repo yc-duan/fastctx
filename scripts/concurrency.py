@@ -907,6 +907,8 @@ def main():
     parser.add_argument("--swap", metavar="OTHER", help="another release's program, put in place at every other restart")
     parser.add_argument("--faults", action="store_true", help="on Linux as root, a slow and a full disk now and then")
     parser.add_argument("--clock", action="store_true", help="with --faults, the system's clock moved both ways too")
+    parser.add_argument("--earlier-ways", metavar="JSON",
+                        help="the lab's earlier-ways.json: the pieces its node does the earlier way")
     parser.add_argument("--seed", type=int, default=int(time.time()))
     parser.add_argument("--root", help="where the lab's directory goes; the system's temporary directory without it")
     args = parser.parse_args()
@@ -924,6 +926,12 @@ def main():
     try:
         mock = Mock()
         lab = Lab(args.program, args.codex, root, mock)
+        if args.earlier_ways:
+            # Read by the node as it starts: the pieces it does the earlier way.
+            (lab.home / "world").mkdir(parents=True, exist_ok=True)
+            (lab.home / "world" / "earlier-ways.json").write_text(
+                json.dumps(json.loads(args.earlier_ways)), encoding="utf-8")
+            say(f"  earlier ways: {args.earlier_ways}")
         if args.swap:
             lab.programs.append(Path(args.swap))
         if args.faults:
@@ -1031,7 +1039,10 @@ def main():
         found = counted.get("found", {})
         say(f"  owners looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
             + (f"; the latest: {counted.get('latest', [])[-5:]}" if found else ""))
-        if args.drops == 1 and not args.restarts:
+        owners = not args.earlier_ways or json.loads(args.earlier_ways).get("owners") != "off"
+        if not owners:
+            say("  the lab asked for no owners: nothing they would count is held to")
+        elif args.drops == 1 and not args.restarts:
             # With every asking lost and no node started anew, which asks for everything once more,
             # nothing but the owners hands over what waits.
             check("work whose asking was lost was found and asked for again", bool(found), counted)

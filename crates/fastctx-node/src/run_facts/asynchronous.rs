@@ -24,6 +24,9 @@ async fn noted<T: Send + 'static>(
     node: &Arc<Node>,
     action: impl FnOnce(&Node) -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
+    if node.earlier.waits_for_disk("own_calls") {
+        return work(node, action).await;
+    }
     work(node, move |node| fastctx_storage::unwaited(|| action(node))).await
 }
 

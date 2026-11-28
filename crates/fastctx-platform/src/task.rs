@@ -102,14 +102,22 @@ pub fn timed<F: Future>(future: F) -> impl Future<Output = F::Output> {
 /// process ends, as it would had the fault fallen on its main thread, and
 /// whatever keeps the process starts it anew. Left running, the process
 /// would serve with part of itself never built, and take in work that
-/// nothing in it then does.
+/// nothing in it then does. Unless `stays`, told the fault, says the
+/// process goes on: as where starting anew has not helped.
 #[track_caller]
-pub fn spawn_vital<F>(what: &'static str, future: F) -> JoinHandle<()>
+pub fn spawn_vital<F, S>(what: &'static str, future: F, stays: S) -> JoinHandle<()>
 where
     F: Future<Output = ()> + Send + 'static,
+    S: FnOnce(&str) -> bool + Send + 'static,
 {
     spawn(async move {
         if let Err(fault) = guarded(future).await {
+            if stays(&fault) {
+                crate::process_log::line(&format!(
+                    "{what} stopped on a fault, and the process goes on without what it left undone: {fault}"
+                ));
+                return;
+            }
             let said =
                 format!("{what} stopped on a fault, and the process ends for its keeper to start it anew: {fault}");
             crate::process_log::line(&said);

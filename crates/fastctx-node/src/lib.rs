@@ -185,6 +185,7 @@ mod stats;
 mod step_command;
 mod stop;
 mod stops;
+mod start_faults;
 mod stuck;
 mod submission_fallback;
 mod submitted;
@@ -901,6 +902,7 @@ pub async fn run_prepared(
             // Built cyclically so the goal services can hold a weak handle back to the
             // node they reach account records and context through.
             let earlier = earlier_ways::Ways::read(&world, &log);
+            fastctx_platform::lasting::remaking(earlier.remakes_tasks());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
@@ -1080,6 +1082,7 @@ pub async fn run_prepared(
     })
     .await??;
     let recovering = node.clone();
+    let stays = start_faults::stays(node.world.clone(), node.earlier.vital_start_earlier());
     // What follows names the node's kinds of work, recovers each
     // conversation and starts what serves them: a node whose start stopped
     // part way would take in words and never hand them over.
@@ -1113,7 +1116,9 @@ pub async fn run_prepared(
         composer::compaction::register(&node);
         lifecycle::retry::register(&node);
         claude::register(&node);
-        owners::start(&node);
+        if node.earlier.owners() {
+            owners::start(&node);
+        }
         let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
         fastctx_platform::lasting::spawn(move || {
             let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
@@ -1181,7 +1186,7 @@ pub async fn run_prepared(
                 std::panic::resume_unwind(fault);
             }
         }
-    });
+    }, stays);
     // The job runners sleep until the earliest job falls due by the clock
     // they slept by: a machine that wakes from sleep, or whose ways changed
     // as it does, has them look again at once (codex-8cc17361).

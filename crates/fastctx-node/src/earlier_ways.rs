@@ -18,6 +18,20 @@
 //! - `fable_in_logins: false` leaves the week a Claude Code login's ledger
 //!   reckons out of the login's record (`crate::usage::told`): the pages
 //!   fetch the login's usage and reckon it themselves, as before.
+//! - `owners: "off"` starts no owner of conversations (`crate::owners`):
+//!   nothing looks for work that waits with no one to do it.
+//! - `wait_for_disk` names the records whose commits wait for the disk
+//!   again, `"job_facts"` (the facts of jobs whose owner lives here) and
+//!   `"own_calls"` (what a conversation's own adapter tells of its calls),
+//!   or is `"all"`.
+//! - `remake_tasks: false` has a task that serves as long as the process
+//!   runs end on a fault rather than be made again
+//!   (`fastctx_platform::lasting`).
+//! - `vital_start: "earlier"` keeps the process up where the task that
+//!   starts its work stopped on a fault, rather than end it for its service
+//!   to start it anew (`crate::start_faults`).
+//! - `passes_in_table: true` makes the passes over everything of a sort
+//!   jobs in the table of jobs again, each asking a row (`crate::passes`).
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -35,6 +49,11 @@ pub(crate) struct Ways {
 struct Asked {
     jobs_in_table: Kinds,
     fable_in_logins: Option<bool>,
+    owners: Option<String>,
+    wait_for_disk: Kinds,
+    remake_tasks: Option<bool>,
+    vital_start: Option<String>,
+    passes_in_table: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -48,6 +67,16 @@ enum Kinds {
 impl Default for Kinds {
     fn default() -> Self {
         Self::Named(Vec::new())
+    }
+}
+
+impl Kinds {
+    /// Whether it names `one`, or is `"all"`.
+    fn names(&self, one: &str) -> bool {
+        match self {
+            Kinds::Named(names) => names.iter().any(|name| name == one),
+            Kinds::Word(word) => word == "all",
+        }
     }
 }
 
@@ -67,18 +96,54 @@ impl Ways {
                 Asked::default()
             }
         };
-        if asked.fable_in_logins == Some(false) {
-            log.line(format_args!("Claude Code logins' records leave out their ledger's week, as {FILE} asks"));
+        let ways = Self { asked };
+        for (earlier, said) in [
+            (!ways.ledger_in_logins(), "Claude Code logins' records leave out their ledger's week"),
+            (!ways.owners(), "no owner of conversations starts"),
+            (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
+            (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
+            (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
+            (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
+            (ways.passes_in_table(), "passes are jobs in the table of jobs"),
+        ] {
+            if earlier {
+                log.line(format_args!("{said}, as {FILE} asks"));
+            }
         }
-        Self { asked }
+        ways
     }
 
     /// Whether jobs of `kind` are kept in the table of jobs.
     fn job_in_table(&self, kind: &str) -> bool {
-        match &self.asked.jobs_in_table {
-            Kinds::Named(names) => names.iter().any(|name| name == kind),
-            Kinds::Word(word) => word == "all",
-        }
+        self.asked.jobs_in_table.names(kind)
+    }
+
+    /// Whether the owners of conversations start.
+    pub(crate) fn owners(&self) -> bool {
+        self.asked.owners.as_deref() != Some("off")
+    }
+
+    /// Whether commits of `records` (`"job_facts"`, `"own_calls"`) wait for
+    /// the disk.
+    pub(crate) fn waits_for_disk(&self, records: &str) -> bool {
+        self.asked.wait_for_disk.names(records)
+    }
+
+    /// Whether a task that serves as long as the process runs is made again
+    /// after a fault.
+    pub(crate) fn remakes_tasks(&self) -> bool {
+        self.asked.remake_tasks != Some(false)
+    }
+
+    /// Whether the process stays up where the task that starts its work
+    /// stopped on a fault.
+    pub(crate) fn vital_start_earlier(&self) -> bool {
+        self.asked.vital_start.as_deref() == Some("earlier")
+    }
+
+    /// Whether passes are jobs in the table of jobs, each asking a row.
+    pub(crate) fn passes_in_table(&self) -> bool {
+        self.asked.passes_in_table == Some(true)
     }
 
     /// Whether a Claude Code login's record tells the week its ledger

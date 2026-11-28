@@ -72,6 +72,17 @@ impl<T> Carried<T> {
     }
 }
 
+/// Whether a task that stops on a fault is made again; a machine that asks
+/// for the earlier way has it end there instead, its fault told as any
+/// task's is (`crate::task`).
+static REMAKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Has the tasks of this process made again after a fault, or not, from now
+/// on; the process says so as it starts.
+pub fn remaking(on: bool) {
+    REMAKING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 async fn made_again<M, F>(at: &'static Location<'static>, mut make: M)
 where
     M: FnMut() -> F,
@@ -81,6 +92,11 @@ where
     loop {
         let began = Instant::now();
         let Err(fault) = crate::task::guarded(async { make().await }).await else { return };
+        if !REMAKING.load(std::sync::atomic::Ordering::Relaxed) {
+            // The earlier way: the fault ends the task, as it would have
+            // ended a task that was not made again.
+            std::panic::panic_any(fault);
+        }
         let ran = began.elapsed();
         if ran >= SETTLED {
             rest = FIRST_REST;

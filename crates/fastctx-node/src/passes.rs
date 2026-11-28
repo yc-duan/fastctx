@@ -11,6 +11,8 @@
 //! in the node's records once: a pass asked for with every step of a turn
 //! then made most of what the records' writer wrote.
 
+mod earlier;
+
 use crate::Node;
 use fastctx_platform::readings::Timing;
 use fastctx_platform::sync::Mutex;
@@ -74,6 +76,9 @@ impl Drop for Passes {
 
 /// Asks for a pass now.
 pub(crate) fn ask(node: &Node, name: &'static str) {
+    if node.earlier.passes_in_table() {
+        return earlier::ask(node, name);
+    }
     // One not named yet makes its first pass as it is named.
     if let Some(asked) = node.passes.asked.lock().get(name) {
         asked.wanted.store(true, Ordering::Release);
@@ -87,6 +92,9 @@ where
     F: Fn(Arc<Node>) -> Making + Send + Sync + 'static,
     Making: Future<Output = Left> + Send + 'static,
 {
+    if node.earlier.passes_in_table() {
+        return earlier::register(node, pass, make);
+    }
     let asked = Arc::new(Asked { wanted: AtomicBool::new(true), told: Notify::new() });
     node.passes.asked.lock().insert(pass.name, asked.clone());
     // An earlier release kept each asking as a job of the pass's name: what
