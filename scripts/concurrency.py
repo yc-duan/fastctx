@@ -22,7 +22,8 @@ outside a fresh directory is used, and no `claude` is on the PATH the World sees
 With --panics, each node started has one holder of a lock panic while it holds it, at a moment of
 the seed's (`FASTCTX_LAB_PANIC_AT`, `fastctx-platform/src/lab.rs`): a fault in one piece of work.
 Everything above must hold all the same, and the log may tell of no panic but those. With
---restarts every node started in the run has its own.
+--restarts every node started in the run has its own. One node of the run has its fault where it
+builds itself as it starts: it must end, and is started again as its service would start it.
 
 With --drops, every EVERY-th thing told to a conversation is not handed over at once but left to
 the handing over that is asked for, and every EVERY-th asking for a conversation's waiting work is
@@ -125,6 +126,8 @@ class Lab:
         # With --panics, what chooses the moment of each node's fault, and the moments chosen.
         self.panics = None
         self.armed = []
+        # Whether a node's start has stopped on the drill's fault yet: once in a run.
+        self.start_faulted = False
         # With --drops, every how many askings for waiting work one is lost, once the lab is set up.
         self.drops = None
         # With --swap, the two programs, the one in the lab's place first.
@@ -211,7 +214,7 @@ class Lab:
         if not self.panics:
             return False
         log = self.node_log()
-        return "a lab panic at held/" in log[max(log.rfind(" starting as "), 0):]
+        return "a lab panic at " in log[max(log.rfind(" starting as "), 0):]
 
     def revive(self):
         """Starts the node again after it ended by itself, as the service that keeps it does;
@@ -246,8 +249,16 @@ class Lab:
             # From its first locks to those of a minute or two of work: a moment the node does not
             # live to is no fault, and the next node has its own.
             nth = int(10 ** self.panics.uniform(1.5, 6.5))
-            self.armed.append(nth)
-            env.update(FASTCTX_LAB_PANIC_AT=f"held:{nth}", FASTCTX_LAB_PANIC_IN="node")
+            point = f"held:{nth}"
+            self.start_faulted = self.start_faulted or "a lab panic at node-start/" in self.node_log()
+            if not self.start_faulted:
+                # Once in a run the fault falls where the node builds itself as it starts: that
+                # node ends rather than serve half built, and is started again as any that ended.
+                # A node that lost the World to one a command started never got there, and the
+                # next node has it again.
+                point = "node-start"
+            self.armed.append(point)
+            env.update(FASTCTX_LAB_PANIC_AT=point, FASTCTX_LAB_PANIC_IN="node")
         if self.drops:
             # What would be handed over at once waits for the handing over asked for, and that
             # asking is lost: only the conversation's owner finds it.
@@ -1032,9 +1043,24 @@ def main():
         if args.panics:
             check("the node ended by itself only on the drill's own fault", not lab.unasked, lab.unasked)
             say(f"  nodes that ended by themselves and were started again: {lab.fell}")
-            met = re.findall(r"a lab panic at held/(\S+)", lab.node_log())
+            # What a node writes to its log, and one before it to its standard error.
+            out = lab.root / "node.out"
+            log = lab.node_log() + (out.read_text(encoding="utf-8", errors="replace") if out.exists() else "")
+            # The panic's own line, without the lines that tell of the task it stopped.
+            met = re.findall(r"^a lab panic at (?:held/)?(\S+)$", lab.node_log(), re.M)
+            # Told by the node as it ends, and followed by a node starting: whichever way the drill
+            # came to start it, as one a command started took the World meanwhile.
+            ended = log.find("the process ends for its keeper to start it anew: a lab panic at node-start/")
+            check("a node whose start stopped on a fault ended, and was started again",
+                  ended >= 0 and " starting as " in log[ended:], (met, lab.fell))
             say(f"  holders that panicked: {len(met)} of {len(lab.armed)} nodes started ({', '.join(met) or 'none'}); "
                 f"moments chosen: {lab.armed}")
+            # A task that had served a while and stopped for good, and one made again after its fault
+            # (`fastctx-platform/src/task.rs`, `lasting.rs`): where each was started.
+            lost = re.findall(r"a task started at (\S+) stopped on a fault after \d+ s; what it served", log)
+            again = re.findall(r"a task started at (\S+) stopped on a fault after \d+ s, and is made again", log)
+            say(f"  tasks lost to a fault after serving a while: {len(lost)} ({', '.join(sorted(set(lost))) or 'none'})")
+            say(f"  tasks made again after a fault: {len(again)} ({', '.join(sorted(set(again))) or 'none'})")
     except Exception as error:  # noqa: BLE001 - keep the lab and a failed verdict on setup or inspection errors
         check("the drill completed", False, f"{type(error).__name__}: {error}")
     finally:
