@@ -12,7 +12,6 @@ pub use fastctx_types::device::{ConnectionMode as Mode, ConnectionState as State
 use fastctx_types::{ipc::Peer, layout::WorldDir};
 
 pub struct Connection {
-    directory: PathBuf,
     current: RwLock<Selected>,
 }
 
@@ -52,7 +51,7 @@ impl Connection {
             publish(&directory.join("connection.json"), b"\"device\"", Permissions::Private)
                 .map_err(|error| error.to_string())?;
         }
-        Ok(Self { directory, current: RwLock::new(current) })
+        Ok(Self { current: RwLock::new(current) })
     }
 
     pub fn world(&self) -> World {
@@ -62,24 +61,6 @@ impl Connection {
     pub fn state(&self) -> State {
         let selected = self.current.read();
         State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }
-    }
-
-    pub fn select(&self, mode: Mode) -> Result<(State, bool), String> {
-        let mut selected = self.current.write();
-        let changed = selected.mode != mode;
-        if changed {
-            if let Some(device) = selected.world.device()
-                && device.state().name.is_some()
-            {
-                return Err("leave this device's network before switching to a local node".into());
-            }
-            let next = Self::make(&self.directory, mode)?;
-            let bytes = serde_json::to_vec(&mode).map_err(|error| error.to_string())?;
-            publish(&self.directory.join("connection.json"), &bytes, Permissions::Private)
-                .map_err(|error| error.to_string())?;
-            *selected = next;
-        }
-        Ok((State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }, changed))
     }
 
     #[cfg(desktop)]
