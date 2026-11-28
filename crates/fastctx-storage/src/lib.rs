@@ -20,6 +20,7 @@ mod rows;
 pub mod receipts;
 mod recovery;
 mod settled;
+mod unwaited;
 pub mod versions;
 mod writer;
 
@@ -29,6 +30,7 @@ pub use guard::Guard;
 pub use metrics::Statistics;
 pub use queue::Priority;
 pub use rusqlite;
+pub use unwaited::unwaited;
 pub type Result<T> = std::result::Result<T, Error>;
 
 use std::cell::Cell;
@@ -646,6 +648,7 @@ impl Database {
             .await
             .map_err(|_| busy("write admission"))??;
         self.admitted(priority);
+        fastctx_platform::cost::database_write(durable);
         let (send, receive) = oneshot::channel();
         self.submit(
             priority,
@@ -750,6 +753,7 @@ impl Database {
             // commit failed: the writer answers a transaction's writes before
             // it begins the next.
             let failed = Arc::new(AtomicBool::new(false));
+            let durable = !unwaited::asked();
             let admitted_by = Instant::now() + QUEUE_WAIT;
             for (index, (bytes, write)) in writes.into_iter().enumerate() {
                 let left = admitted_by.saturating_duration_since(Instant::now());
@@ -775,7 +779,8 @@ impl Database {
                     write(connection)
                 };
                 let stood = move || kept.store(false, Ordering::Release);
-                let job = writer::job_in_run(permit, true, index + 1 < total, stood, write, |_: &T| {}, move |result: Result<T>| {
+                fastctx_platform::cost::database_write(durable);
+                let job = writer::job_in_run(permit, durable, index + 1 < total, stood, write, |_: &T| {}, move |result: Result<T>| {
                     if result.is_err() {
                         answered.store(true, Ordering::Release);
                     }
@@ -852,6 +857,8 @@ impl Database {
             let permit = blocking::wait(self.0.writes.admit(priority, bytes), QUEUE_WAIT)
                 .ok_or_else(|| busy("write admission"))??;
             self.admitted(priority);
+            let durable = durable && !unwaited::asked();
+            fastctx_platform::cost::database_write(durable);
             let (send, receive) = oneshot::channel();
             self.submit(
                 priority,

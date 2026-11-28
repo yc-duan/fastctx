@@ -1,12 +1,14 @@
 //! What work costs, by what it was done for (`specs/world-engine.md`, 量与告警):
 //! how long its tasks held a task thread, how long it blocked (in place, or
-//! on the blocking pool), how many bytes it read from files, and how many
-//! times it read the database. Work begun for a call is charged to the call's
+//! on the blocking pool), how many bytes it read from files, how many times
+//! it read the database, and how many times it wrote it and waited for the
+//! disk to have it. Work begun for a call is charged to the call's
 //! kind and who asked, and so is every task it starts and every blocking
 //! closure it hands over; a task started for nothing in particular is charged
 //! to where it was started, and each task it starts to where that one was.
-//! The sums are counters, `cost.<what>.task_us`, `.blocking_us`, `.read_bytes`
-//! and `.database_reads`: what costs most is read off a node's readings.
+//! The sums are counters, `cost.<what>.task_us`, `.blocking_us`, `.read_bytes`,
+//! `.database_reads`, `.database_writes` and `.disk_waits`: what costs most is
+//! read off a node's readings.
 
 use crate::sync::Mutex;
 use std::cell::Cell;
@@ -29,6 +31,8 @@ pub struct Account {
     blocking: &'static Counter,
     read: &'static Counter,
     reads: &'static Counter,
+    writes: &'static Counter,
+    waits: &'static Counter,
     /// Whether the tasks started under it are charged to it too: a call's
     /// are; a long-lived worker's own tasks are charged where they start.
     passed_on: bool,
@@ -63,6 +67,8 @@ fn named(what: &str, passed_on: bool) -> &'static Account {
         blocking: counter("blocking_us"),
         read: counter("read_bytes"),
         reads: counter("database_reads"),
+        writes: counter("database_writes"),
+        waits: counter("disk_waits"),
         passed_on,
     }));
     kept.insert(what.to_string(), made);
@@ -128,6 +134,17 @@ pub(crate) fn blocked(took: Duration) {
 pub fn database_read() {
     if let Some(account) = current() {
         account.reads.add(1);
+    }
+}
+
+/// A write of a database, charged to the current account, and whether its
+/// commit waits for the disk: what asks for the disk most is read off these.
+pub fn database_write(waits: bool) {
+    if let Some(account) = current() {
+        account.writes.add(1);
+        if waits {
+            account.waits.add(1);
+        }
     }
 }
 

@@ -49,6 +49,19 @@ pub(crate) enum Recovery {
 /// can replay the same sequence without skipping any committed row.
 pub(crate) fn job(node: &Node, record_path: &Path) -> io::Result<()> {
     let before = fastctx_hands::run::record::read(record_path)?;
+    // The facts of a job whose owner lives here go into this machine's own
+    // records and are told to no other: none of that waits for the disk,
+    // commit by commit. A machine that lost its power makes the last of
+    // them again from the job's journal. Those for another machine go out
+    // in letters, each numbered here; they wait for the disk as before, so
+    // that a number once sent is never given to another letter.
+    if before.owner.resident().is_some_and(|owner| node.is_me(&owner.machine)) {
+        return fastctx_storage::unwaited(|| emit(node, record_path, before));
+    }
+    emit(node, record_path, before)
+}
+
+fn emit(node: &Node, record_path: &Path, before: JobRecord) -> io::Result<()> {
     super::step_view::report(node, super::step_view::refresh(record_path));
     if let Err(error) = crate::activity_book::observe(node, record_path) {
         // The journal remains pinned by the book cursor; its separate database
