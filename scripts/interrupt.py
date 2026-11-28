@@ -8,17 +8,20 @@ few seconds. While a command runs, words are sent to the conversation; once the 
 them, the turn is stopped. Each round tells:
 
 - how long the words took to reach the model (the stand-in seeing them in a request it is sent);
-- how long the stop took to end the turn (the `talk` that opened it telling the turn's end);
+- how long the stop took to end the turn (the `talk` that opened it telling the turn interrupted,
+  after the stop was asked, the stop's command saying it stopped it);
 - whether anything was answered as busy, or the node's log tells of anything stuck.
 
     python3 scripts/interrupt.py --kernel PROGRAM --claude CLAUDE --root NEW_DIRECTORY
-        [--rounds 5] [--slow-build SECONDS] [--slow-agents SECONDS] [--earlier-ways JSON]
+        [--rounds 5] [--slow-build SECONDS] [--earlier-ways JSON]
 
 With --slow-build every build of a conversation's timeline takes that long while it holds the
 conversation's producers (`FASTCTX_LAB_SLOW_AT=timeline-build:SECONDS`), as reading a long history
-from its start after a compaction does. With --slow-agents `claude agents` takes that long, as a
-slow host does. With --earlier-ways the node's `earlier-ways.json` says it: `{"delivery":
-"earlier"}` hands words over as the release before did. The numbers are kept in
+from its start after a compaction does: from once the conversation is watched until the round ends
+(`FASTCTX_LAB_SLOW_WHILE`), as the words go from a watch already open, as from a page. With
+--earlier-ways the node's `earlier-ways.json` says it: `{"delivery": "earlier"}` keeps words as
+the release before did. The lab's node is in no network, so words are not written to an asset
+library here; what is timed is what they wait for first. The numbers are kept in
 `ROOT/interrupt.json`. Linux, root, iproute2 and unshare; tested with Claude Code 2.1.322.
 """
 import argparse
@@ -79,14 +82,15 @@ class Model(peak.Model):
 
 
 class Talk:
-    """A `fastctx talk` that runs on its own, its output read as it comes."""
+    """A `fastctx talk` that runs on its own, its output read as it comes; given no words, it says
+    each line written to it (`say`)."""
 
     def __init__(self, lab, *args):
         self.began = time.monotonic()
         self.lines = []
         self.ended = None
         self.process = subprocess.Popen([lab.kernel, "talk", *args], env=lab.env, cwd=lab.root, text=True,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
 
@@ -107,17 +111,25 @@ class Talk:
             time.sleep(0.05)
         raise RuntimeError("the conversation did not open: " + " | ".join(line for _, line in self.lines[-10:]))
 
-    def turn_end(self):
-        """When it told a turn's end, and how."""
+    def turn_end(self, after=0.0):
+        """When it told a turn's end after `after`, and how."""
         for at, line in self.lines:
-            if line.startswith("── ") and "turn started" not in line:
+            if at >= after and line.startswith("── turn "):
                 return at, line
         return None, None
 
     def text(self):
         return "\n".join(line for _, line in self.lines)
 
+    def say(self, words):
+        self.process.stdin.write(words + "\n")
+        self.process.stdin.flush()
+
     def close(self, within=60):
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
         try:
             self.process.wait(timeout=within)
         except subprocess.TimeoutExpired:
@@ -142,30 +154,28 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--slow-build", type=float, default=0.0)
-    parser.add_argument("--slow-agents", type=float, default=0.0)
     parser.add_argument("--earlier-ways", metavar="JSON")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("run as root inside a disposable Linux environment")
+    if args.rounds < 1:
+        parser.error("at least one round")
     if not args.inside:
         if Path(args.root).exists():
             parser.error("the drill's root must not exist")
         return subprocess.call(["unshare", "--net", "--mount", "--propagation", "private", sys.executable,
                                 str(Path(__file__).resolve()), *sys.argv[1:], "--inside"])
+    if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net") or \
+            os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
+        parser.error("the drill runs in a network and mounts of its own: start it without --inside")
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     if subprocess.check_output(["ip", "route"]).strip():
         parser.error("the drill's network must have no way out")
     args.agents = 20
-    node_env = {"FASTCTX_LAB_SLOW_AT": f"timeline-build:{args.slow_build}"} if args.slow_build else {}
-    claude = None
-    if args.slow_agents:
-        # `claude agents` as a slow host answers it; everything else as it is.
-        Path(args.root + "-shim").mkdir(parents=True, exist_ok=True)
-        claude = Path(args.root + "-shim") / "claude"
-        claude.write_text(f'#!/bin/sh\n[ "$1" = agents ] && sleep {args.slow_agents}\n'
-                          f'exec {Path(args.claude).resolve()} "$@"\n')
-        claude.chmod(0o755)
+    slowing = Path(args.root + "-slow")
+    node_env = {"FASTCTX_LAB_SLOW_AT": f"timeline-build:{args.slow_build}",
+                "FASTCTX_LAB_SLOW_WHILE": str(slowing)} if args.slow_build else {}
     earlier = json.loads(args.earlier_ways) if args.earlier_ways else None
     lab, passed, rounds = None, [], []
 
@@ -174,34 +184,46 @@ def main():
         print(f"{'PASS' if ok else 'FAIL'} {label}" + (f"\n     {detail}" if detail and not ok else ""), flush=True)
 
     try:
-        lab = peak.Lab(args, model=Model, node_env=node_env, earlier=earlier, claude=claude)
+        lab = peak.Lab(args, model=Model, node_env=node_env, earlier=earlier)
         command = f"on {lab.machine} <<'RUN'\nsleep 4; echo step\nRUN"
         for index in range(args.rounds):
             mark = f"#mid-{index}"
+            slowing.unlink(missing_ok=True)
             opening = Talk(lab, "--open", "claude", "--model", "claude-fable-5-2", f"[[work: 40 | 4 | {command}]] round {index}")
             conversation = opening.opened()
+            # Watched as from a page, before anything is slow: words go from this watch.
+            speaking = Talk(lab, conversation)
             # Two calls made: a command of the turn runs now.
             if not until(lambda: Model.requests and sum(1 for _, line in opening.lines if "Call " in line) >= 2, 120):
                 raise RuntimeError(f"round {index}: the turn made no calls: {opening.text()[-400:]}")
+            if args.slow_build:
+                slowing.touch()
+                # Builds begun from now on hold the producers long: one has begun once a step went by.
+                asked = Model.requests
+                until(lambda: Model.requests > asked, 30)
             time.sleep(1.0)
             sent = time.monotonic()
-            speaking = Talk(lab, conversation, f"{mark} one more thing, said while the command runs")
+            speaking.say(f"{mark} one more thing, said while the command runs")
             seen = until(lambda: Model.seen.get(mark), 180)
             time.sleep(0.5)
             stopping = time.monotonic()
             stop = subprocess.run([lab.kernel, "stop", conversation], env=lab.env, cwd=lab.root, text=True,
                                   capture_output=True, timeout=180)
             stopped = time.monotonic()
-            ended = until(lambda: opening.turn_end()[0], 180)
+            ended = until(lambda: opening.turn_end(after=stopping)[0], 180)
+            slowing.unlink(missing_ok=True)
             opening.close()
-            speaking.close()
+            speaking.close(within=10)
             told = opening.text() + "\n" + speaking.text() + "\n" + stop.stdout + stop.stderr
+            how = opening.turn_end(after=stopping)[1] or ""
+            # Stopped by the stop: the command said so, and the turn ended interrupted after it.
+            stopped_it = stop.returncode == 0 and "(stopped)" in stop.stdout and "interrupted" in how
             measure = {
                 "round": index,
                 "words_to_model_s": round(seen - sent, 2) if seen else None,
                 "stop_command_s": round(stopped - stopping, 2),
-                "stop_to_turn_end_s": round(ended - stopping, 2) if ended else None,
-                "turn_end": opening.turn_end()[1],
+                "stop_to_turn_end_s": round(ended - stopping, 2) if ended and stopped_it else None,
+                "turn_end": how,
                 "busy": [line for line in told.splitlines() if BUSY.search(line)][:5],
                 "stop_said": (stop.stdout + stop.stderr).strip()[-200:],
             }
@@ -220,7 +242,7 @@ def main():
         numbers = {key: [measure[key] for measure in rounds if measure[key] is not None]
                    for key in ("words_to_model_s", "stop_command_s", "stop_to_turn_end_s")}
         summary = {key: {"median": round(statistics.median(values), 2), "max": max(values)} for key, values in numbers.items() if values}
-        summary.update(rounds=rounds, slow_build=args.slow_build, slow_agents=args.slow_agents, earlier_ways=earlier)
+        summary.update(rounds=rounds, slow_build=args.slow_build, earlier_ways=earlier)
         (lab.root / "interrupt.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
         for key, value in summary.items():
             if key != "rounds":

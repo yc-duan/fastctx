@@ -190,11 +190,10 @@ class Server(ThreadingHTTPServer):
 class Lab:
     """A World of its own with a Claude Code login that asks the stand-in.
 
-    Another drill may give its own stand-in (`model`), more of the node's environment (`node_env`),
-    the World's `earlier-ways.json` (`earlier`) and a program to run in place of `claude` (`claude`,
-    a script that runs the real one, given as its path)."""
+    Another drill may give its own stand-in (`model`), more of the node's environment (`node_env`)
+    and the World's `earlier-ways.json` (`earlier`)."""
 
-    def __init__(self, args, model=None, node_env=None, earlier=None, claude=None):
+    def __init__(self, args, model=None, node_env=None, earlier=None):
         self.root = Path(args.root)
         self.root.mkdir()
         for name in ("bin", "home/.claude", "data/bin"):
@@ -202,7 +201,7 @@ class Lab:
         self.kernel = str(self.root / "data/bin/fastctx")
         shutil.copy2(args.kernel, self.kernel)
         (self.root / "bin/fastctx").symlink_to(self.kernel)
-        (self.root / "bin/claude").symlink_to(Path(claude or args.claude).resolve())
+        (self.root / "bin/claude").symlink_to(Path(args.claude).resolve())
         self.env = {
             "PATH": f"{self.root}/bin:/usr/bin:/bin", "HOME": str(self.root / "home"), "LANG": "C.UTF-8",
             "CLAUDE_CONFIG_DIR": str(self.root / "home/.claude"), "FASTCTX_HOME": str(self.root / "data"),
@@ -314,6 +313,9 @@ def main():
             parser.error("the drill's root must not exist")
         return subprocess.call(["unshare", "--net", "--mount", "--propagation", "private", sys.executable,
                                 str(Path(__file__).resolve()), *sys.argv[1:], "--inside"])
+    if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net") or \
+            os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
+        parser.error("the drill runs in a network and mounts of its own: start it without --inside")
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     if subprocess.check_output(["ip", "route"]).strip():
         parser.error("the drill's network must have no way out")
