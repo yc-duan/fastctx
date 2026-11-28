@@ -97,6 +97,25 @@ pub fn timed<F: Future>(future: F) -> impl Future<Output = F::Output> {
     Timed::new(Box::pin(future), Location::caller())
 }
 
+/// Starts `future` as a task the process cannot go on without, as the one
+/// that builds a service while it starts. Where it stops on a fault the
+/// process ends, as it would had the fault fallen on its main thread, and
+/// whatever keeps the process starts it anew. Left running, the process
+/// would serve with part of itself never built, and take in work that
+/// nothing in it then does.
+#[track_caller]
+pub fn spawn_vital<F>(what: &'static str, future: F) -> JoinHandle<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    spawn(async move {
+        if let Err(fault) = guarded(future).await {
+            eprintln!("{what} stopped on a fault, and the process ends for its keeper to start it anew: {fault}");
+            std::process::exit(101);
+        }
+    })
+}
+
 /// What `work` comes to, or the words of its panic. A loop that serves many
 /// units does each one's piece of work so: a fault in one is told and the
 /// loop goes on, where it ended the loop, and with it the serving of them

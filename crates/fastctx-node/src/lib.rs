@@ -1067,7 +1067,10 @@ pub async fn run_prepared(
     })
     .await??;
     let recovering = node.clone();
-    fastctx_platform::task::spawn(async move {
+    // What follows names the node's kinds of work, recovers each
+    // conversation and starts what serves them: a node whose start stopped
+    // part way would take in words and never hand them over.
+    fastctx_platform::task::spawn_vital("starting the node's work", async move {
         let node = recovering;
         // The queue starts whatever becomes of recovery: controls, answers
         // and waking a host wait on it, and what runs them waits for its
@@ -1154,6 +1157,10 @@ pub async fn run_prepared(
         .await
         {
             log.line(format_args!("starting recovered work: {error}"));
+            // Stopped on a fault, it left what comes after it unstarted.
+            if let Ok(fault) = error.try_into_panic() {
+                std::panic::resume_unwind(fault);
+            }
         }
     });
     // The job runners sleep until the earliest job falls due by the clock
