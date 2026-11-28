@@ -36,22 +36,29 @@ impl Places {
         self.gates.get_or_insert_with(&name.to_string(), || doing::RwLock::new(doing::Rank::PLACE, "place", name, ()))
     }
 
-    /// Shares the gate of the place named `name`.
-    pub(crate) async fn using(&self, name: &str) -> Using {
-        let gate = self.gate(name);
-        let guard = gate.read_owned().await;
-        Using { _guard: guard, _gate: gate }
+    /// Shares the gate of the place named `name`. Taken where it is asked
+    /// for: a holder that says nothing it does is told by that place.
+    #[track_caller]
+    pub(crate) fn using(&self, name: &str) -> impl std::future::Future<Output = Using> + use<> {
+        let (gate, at) = (self.gate(name), std::panic::Location::caller());
+        async move {
+            let guard = gate.read_owned_at(at).await;
+            Using { _guard: guard, _gate: gate }
+        }
     }
 
     /// Holds the gate of the place named `name` alone, once what uses it
     /// lets go; `None` when that takes longer than a deletion waits.
-    pub(crate) async fn deleting(&self, name: &str) -> Option<Deleting> {
-        let gate = self.gate(name);
-        let guard = match crate::gate_waits::remaining() {
-            Some(within) => tokio::time::timeout(within, gate.write_owned()).await.ok()?,
-            None => gate.write_owned().await,
-        };
-        Some(Deleting { _guard: guard, _gate: gate })
+    #[track_caller]
+    pub(crate) fn deleting(&self, name: &str) -> impl std::future::Future<Output = Option<Deleting>> + use<> {
+        let (gate, at) = (self.gate(name), std::panic::Location::caller());
+        async move {
+            let guard = match crate::gate_waits::remaining() {
+                Some(within) => tokio::time::timeout(within, gate.write_owned_at(at)).await.ok()?,
+                None => gate.write_owned_at(at).await,
+            };
+            Some(Deleting { _guard: guard, _gate: gate })
+        }
     }
 }
 

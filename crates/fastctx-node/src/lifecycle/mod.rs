@@ -37,6 +37,8 @@ pub(crate) async fn release(node: &Arc<Node>, id: &ResidentId, reason: ReleaseRe
     let _action = actions.lock().await;
     let gate = node.residents.management(id)?;
     let _exclusive = gate.write().await;
+    // A host let go of is held alone while its host lets it go, by design.
+    let _through = fastctx_platform::doing::held_through("rest");
     let (about, _) = node.residents.about(id).ok_or_else(crate::authorization::no_subject)?;
     release_locked(node, &about, reason, None).await
 }

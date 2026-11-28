@@ -717,6 +717,9 @@ async fn submit_thread(
     single: bool,
     idle_only: bool,
 ) -> Result<Option<Landed>, Failure> {
+    // A Codex turn is started holding its conversation's gates, by design:
+    // one start at a time, in order with its controls.
+    let _through = fastctx_platform::doing::held_through("codex-turn");
     // Its home's app-server holds its thread.
     let (about, _) = node.residents.about(id).ok_or_else(|| Failure::new(format!("{id} has no record here")))?;
     let finding = {

@@ -116,6 +116,10 @@ pub async fn here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Resu
     crate::submitted::submit(node, &FAMILY, id.as_str(), &Asked { resident: id.clone(), action }).await
 }
 
+/// How long archiving waits for the turn it stopped to end: the host ends a
+/// stopped turn in a second or so, and one that does not end is left as it is.
+const ARCHIVE_STOPS: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Result<Managed, Failure> {
     let _doing = fastctx_platform::doing::doing(format!("{action:?} of {id}"));
     let actions = crate::control_queue::gate(node, id);
@@ -134,13 +138,20 @@ async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> R
     // A turn it runs is stopped before it is archived, outside the gate:
     // what ends a turn may wait on it, as a tool call it answers does.
     if matches!(action, Management::Archive) && node.residents.removed(id).is_none() {
-        crate::talk::stop_and_wait(node, id).await?;
+        tokio::time::timeout(ARCHIVE_STOPS, crate::talk::stop_and_wait(node, id)).await.map_err(|_| {
+            Failure::new(format!(
+                "its turn did not end within {} s of being stopped; it was not archived",
+                ARCHIVE_STOPS.as_secs()
+            ))
+        })??;
     }
     let (_shared, _exclusive) = if matches!(action, Management::Wake) {
         (Some(crate::gate_waits::shared(node, id, &gate).await?), None)
     } else {
         (None, Some(Arc::new((gate.clone(), crate::gate_waits::alone_owned(node, id, &gate).await?))))
     };
+    // What changes its life asks its host holding its gates, by design.
+    let _through = fastctx_platform::doing::held_through("management");
     if !matches!(action, Management::Archive | Management::Restore) {
         node.residents.active(id)?;
     }

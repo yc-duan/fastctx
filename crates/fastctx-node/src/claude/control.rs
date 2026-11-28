@@ -587,6 +587,9 @@ async fn answer_request(
             failure(error)
         }
     })?;
+    // Told of as stuck past two minutes; its helper ending settles it too
+    // (`supervise`).
+    let _waiting = fastctx_platform::doing::waiting_outside("Claude's helper to take the answer", ANSWER_TAKEN);
     loop {
         if let Some(resolution) = completed.borrow_and_update().clone() {
             return match resolution? {
@@ -761,6 +764,10 @@ pub(super) fn session_present(node: &Node, directory: &Path) -> std::io::Result<
         None => Ok(false),
     }
 }
+
+/// How long Claude's helper takes an answer given to it in, at most, before
+/// that is told of as stuck.
+const ANSWER_TAKEN: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn supervise(node: &Arc<Node>, key: String, request: Request) {
     let node = node.clone();

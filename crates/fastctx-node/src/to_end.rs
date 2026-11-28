@@ -18,12 +18,14 @@ where
     F::Output: Send + 'static,
 {
     let (deadline, access) = (crate::gate_waits::carried(), crate::record_access::carried());
-    // What the asker said it does is said by the task doing it.
-    let label = fastctx_platform::doing::label();
+    // What the asker said it does is said by the task doing it, and what
+    // the task waits for outside, the asker waits for too.
+    let (label, asker) = (fastctx_platform::doing::label(), tokio::task::try_id());
     // Boxed before it is wrapped, so each wrapper holds a pointer.
     let work = Box::pin(work);
     let task = fastctx_platform::task::spawn(async move {
         let _doing = fastctx_platform::doing::doing(label);
+        let _working = fastctx_platform::doing::working_for(asker);
         crate::record_access::carry(access, crate::gate_waits::carry(deadline, work)).await
     });
     async move {

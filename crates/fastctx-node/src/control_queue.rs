@@ -498,6 +498,9 @@ fn drain_now<'a>(
     id: &'a ResidentId,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send + 'a>> {
     Box::pin(crate::gate_waits::internal(Box::pin(async move {
+        // What waits in the queue asks its host holding the conversation's
+        // actions, by design, as a control given directly does.
+        let _through = fastctx_platform::doing::held_through("control");
         loop {
             node.residents.active(id)?;
             if RECOVERING.lock().contains(id) || busy(node, id).await? {

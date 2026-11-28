@@ -34,6 +34,14 @@ const OPEN_AT_ONCE: usize = 500;
 /// old notice may be long past (NN03).
 const GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// One writer of a conversation's words at a time: words said (`said`) and
+/// where they stand, followed from the inbox (`produce`). Apart from the
+/// conversation's other producers: a build of its timeline may read its
+/// whole history, for minutes after a compaction of a long one, and the
+/// user's words never wait for that. Taken after `PRODUCING` where both are
+/// held, never the other way.
+static WRITING: super::serial::Serial = super::serial::Serial::new();
+
 /// When this node first saw each of the words on their way nowhere in the
 /// inbox.
 static MISSING: std::sync::LazyLock<
@@ -231,12 +239,30 @@ async fn keep(node: &Arc<Node>, to: &ResidentId, delivery: &Delivery) -> Result<
         return Err(Failure::new(fastctx_content::v2::OP_REUSED));
     }
     let Some((about, _)) = node.residents.about(to) else { return Ok(Wrote::Skipped) };
-    // One at a time with the conversation's producers: where the words stand
-    // is never written over on what was read before they were said again
-    // (OO03); and where they go is chosen then, as a producer that went
-    // first left it (PP08).
-    let _producing = super::tail::PRODUCING.hold(to).await;
-    let Some(placed) = placed(node, &about)? else { return Ok(Wrote::Skipped) };
+    // One at a time with where the words stand: that is never written over
+    // on what was read before they were said again (OO03). Where they go is
+    // chosen then: into the scope held here already, else with the
+    // conversation's producers, as the first of them leaves it (PP08).
+    let (writing, producing, placed) = if node.earlier.delivery_earlier() {
+        // As before this release: after whatever the producers do.
+        let producing = super::tail::PRODUCING.hold(to).await;
+        let Some(placed) = placed(node, &about)? else { return Ok(Wrote::Skipped) };
+        (None, Some(producing), placed)
+    } else {
+        let mut producing = None;
+        loop {
+            let writing = WRITING.hold(to).await;
+            let Some(placed) = placed(node, &about)? else { return Ok(Wrote::Skipped) };
+            let (asking, scope) = (kept.library.clone(), placed.scope.clone());
+            let held =
+                fastctx_platform::task::blocking(move || asking.holding(&scope)).await.map_err(failure)?.is_some();
+            if held || producing.is_some() {
+                break (Some(writing), producing, placed);
+            }
+            drop(writing);
+            producing = Some(super::tail::PRODUCING.hold(to).await);
+        }
+    };
     // Let go to another machine with its export: the inbox keeps them
     // alone (J08), once what is held here of this number was looked at
     // (PP03).
@@ -253,6 +279,8 @@ async fn keep(node: &Arc<Node>, to: &ResidentId, delivery: &Delivery) -> Result<
     let (item, order) = (delivery.id.as_str().as_bytes().to_vec(), order(false, delivery.at));
     let refused = || fastctx_content::Error::Invalid(fastctx_content::v2::OP_REUSED.to_string());
     let wrote = fastctx_platform::task::blocking(move || {
+        // Held until the write ends, though its asker went away (CC02).
+        let _held = (writing, producing);
         // Kept here before under this number as other words: refused,
         // whatever else holds (AR16, NN02, L01).
         if library.op_digest(&op.id)?.is_some_and(|digest| digest != op.digest) {
@@ -349,8 +377,9 @@ pub(super) async fn produce(
     producing: &super::serial::Serial,
 ) -> Result<usize, Failure> {
     // Held by each piece of blocking work too: one its job gave up on ends
-    // before the next build reads (LL16).
-    let held = producing.hold(resident).await;
+    // before the next build reads (LL16). Words said meanwhile wait for it
+    // alone (`WRITING`).
+    let held = (producing.hold(resident).await, WRITING.hold(resident).await);
     let Some(kept) = node.assets.as_ref() else { return Ok(0) };
     let Some((about, _)) = node.residents.about(resident) else { return Ok(0) };
     let Some(placed) = placed(node, &about)? else { return Ok(0) };

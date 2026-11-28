@@ -299,6 +299,10 @@ const COMPUTER_USE: &str = "node_repl";
 /// What the app's helper answers while another request is in flight.
 const HELPER_BUSY: &str = "Computer Use helper already has an active request";
 
+/// How long the end of a replaced app-server, or the node applying a
+/// thread's events, takes before it is told of as stuck.
+const REPLACED_ENDS: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct CodexHost {
     codex_home: PathBuf,
     assisted: Option<assisted::Assisted>,
@@ -657,9 +661,11 @@ impl CodexHost {
     /// message Codex makes of them, in its live items and its history alike.
     pub async fn send(self: &Arc<Self>, thread: &str, input: Input, client: Option<String>) -> Result<Sent, SendError> {
         let (host, thread) = (self.clone(), thread.to_string());
-        tokio::spawn(async move { host.send_inner(&thread, input, client).await })
-            .await
-            .map_err(|error| SendError::Unknown(format!("the turn submission task stopped: {error}")))?
+        tokio::spawn(fastctx_platform::doing::for_this_task(
+            async move { host.send_inner(&thread, input, client).await },
+        ))
+        .await
+        .map_err(|error| SendError::Unknown(format!("the turn submission task stopped: {error}")))?
     }
 
     async fn send_inner(
@@ -942,6 +948,9 @@ impl CodexHost {
         self.events
             .send(HostEvent::Synchronized { thread: thread.into(), done: Arc::new(Mutex::new(Some(done))) })
             .map_err(|_| "the Codex event consumer stopped".to_string())?;
+        // Told of as stuck past a minute: the node's consumer applies a
+        // thread's events in far less.
+        let _waiting = fastctx_platform::doing::waiting_outside("the node to apply Codex's events", REPLACED_ENDS);
         applied.await.map_err(|_| "the Codex event consumer stopped before applying its queue".to_string())?
     }
 
@@ -1149,6 +1158,10 @@ impl CodexHost {
             }
         };
         if let Some(replaced) = replaced {
+            // Its end and its last events reach the node first; told of as
+            // stuck past a minute, which ending it takes far less than.
+            let _waiting =
+                fastctx_platform::doing::waiting_outside("the replaced Codex app-server to end", REPLACED_ENDS);
             replaced.wait().await;
         }
         let (server, inbound) =

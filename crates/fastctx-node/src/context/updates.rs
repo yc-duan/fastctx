@@ -222,6 +222,8 @@ fn start_pending(node: &Arc<Node>, id: &ResidentId) {
                     let _turn = node.contexts.background.acquire().await.expect("never closed");
                     let gate = node.residents.management(&id)?;
                     let _using = gate.read().await;
+                    // Brought up to date sharing the gate, by design.
+                    let _through = fastctx_platform::doing::held_through("context");
                     if !node.residents.host_open(&id) {
                         return Ok(());
                     }

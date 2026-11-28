@@ -924,6 +924,11 @@ async fn produce_step(
 ) -> Result<onward::Step, Failure> {
     use onward::Step::Done;
     let producing = PRODUCING.hold(resident).await;
+    // A drill has a build take long while it holds the conversation's
+    // producers, as reading a long history from its start does.
+    if let Some(took) = fastctx_platform::lab::slow_at("timeline-build") {
+        tokio::time::sleep(took).await;
+    }
     let Some(kept) = node.assets.as_ref() else { return Ok(Done(Produced::default())) };
     let Some((about, _)) = node.residents.about(resident) else { return Ok(Done(Produced::default())) };
     let Some(placed) = assets::placed(node, &about)? else { return Ok(Done(Produced::default())) };

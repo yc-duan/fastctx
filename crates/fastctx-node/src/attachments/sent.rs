@@ -441,10 +441,8 @@ pub(super) async fn upload(
         let mut skipped = Skipping(arriving.received);
         let mut sent = 0u64;
         loop {
-            let piece = source
-                .recv_up_to(UPLOAD_CHUNK)
-                .await
-                .map_err(broke)?
+            let piece = next_piece(&mut source)
+                .await?
                 .ok_or_else(|| broke("the uploader disconnected before ending the file"))?;
             if piece.is_empty() {
                 break;

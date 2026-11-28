@@ -84,6 +84,8 @@ async fn consider(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     let Ok(_action) = action.try_lock() else { return Ok(()) };
     let management = node.residents.management(id)?;
     let Ok(_exclusive) = management.try_write() else { return Ok(()) };
+    // Held alone while its host is let go, by design.
+    let _through = fastctx_platform::doing::held_through("rest");
     if node.residents.removed(id).is_some() || held(node, id).await? {
         return Ok(());
     }

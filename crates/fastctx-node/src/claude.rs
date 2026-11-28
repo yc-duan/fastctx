@@ -1739,6 +1739,9 @@ pub async fn deliver(
 ) -> Option<Result<Landed, Failure>> {
     let delivering = node.claude.delivering.get_or_insert_with(to, || crate::ranked::delivering(to));
     let _delivering = delivering.lock().await;
+    // Whether its session runs is asked, and a stopped one woken, holding
+    // the conversation's gates, by design: the words that wake it go first.
+    let _through = fastctx_platform::doing::held_through("claude-host");
     match crate::inbox::read(directory, &pending.delivery.id) {
         Ok(Some(current)) if current.state == PendingState::Waiting => {}
         Ok(_) => return Some(Ok(Landed::Handed { id: pending.delivery.id.clone() })),

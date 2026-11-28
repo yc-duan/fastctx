@@ -16,9 +16,11 @@ impl CodexHost {
         client: Option<String>,
     ) -> Result<Option<Sent>, SendError> {
         let (host, thread) = (self.clone(), thread.to_string());
-        tokio::spawn(async move { host.steer_inner(&thread, text, client).await })
-            .await
-            .map_err(|error| SendError::Unknown(format!("the turn steering task stopped: {error}")))?
+        tokio::spawn(fastctx_platform::doing::for_this_task(
+            async move { host.steer_inner(&thread, text, client).await },
+        ))
+        .await
+        .map_err(|error| SendError::Unknown(format!("the turn steering task stopped: {error}")))?
     }
 
     async fn steer_inner(

@@ -50,6 +50,8 @@ async fn release_idle(node: &Arc<Node>, about: &About, going: Going) -> Result<b
     let Ok(_action) = action.try_lock() else { return Ok(false) };
     let management = node.residents.management(id)?;
     let Ok(_exclusive) = management.try_write() else { return Ok(false) };
+    // Held alone while its idle host is asked and let go, by design.
+    let _through = fastctx_platform::doing::held_through("rest");
     let Some((current, _)) = node.residents.about(id) else { return Ok(false) };
     if current.session != about.session || current.home != about.home || !eligible(node, &current, timed).await? {
         return Ok(false);
