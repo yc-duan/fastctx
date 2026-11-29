@@ -93,6 +93,7 @@ impl Counts {
                 lost: count("tasks.lasting_lost"),
                 restarted: count("tasks.restarted"),
                 locks_left: fastctx_platform::sync::left(),
+                usage_index_differed: count("usage.day_index.differed"),
             },
             broken,
             held_outside: readings
@@ -111,6 +112,7 @@ impl Counts {
         faults.lost += more.lost;
         faults.restarted += more.restarted;
         faults.locks_left += more.locks_left;
+        faults.usage_index_differed += more.usage_index_differed;
         for (kind, count) in &other.broken {
             *self.broken.entry(kind.clone()).or_default() += count;
         }

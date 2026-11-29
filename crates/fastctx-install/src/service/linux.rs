@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use fastctx_platform::FileLock;
@@ -194,6 +195,23 @@ impl Registration {
     /// containing non-UTF-8 argv cannot be serialized as a D-Bus string, so
     /// GetAll fails. Get reads only the requested, representable property.
     fn property(&self, interface: &str, property: &str) -> anyhow::Result<serde_json::Value> {
+        let output = checked(&mut self.getting(interface, property))?;
+        busctl_value(&output)
+    }
+
+    /// `property`, given up after `within`.
+    fn property_within(&self, interface: &str, property: &str, within: Duration) -> anyhow::Result<serde_json::Value> {
+        let output = fastctx_platform::bounded::output(self.getting(interface, property), "asking systemd", within)?;
+        anyhow::ensure!(
+            output.status.success(),
+            "busctl exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        busctl_value(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn getting(&self, interface: &str, property: &str) -> Command {
         let path = format!(
             "/org/freedesktop/systemd1/unit/{}",
             self.name
@@ -203,15 +221,16 @@ impl Registration {
                 })
                 .collect::<String>()
         );
-        let output = checked(Command::new("busctl").args([
+        let mut command = Command::new("busctl");
+        command.args([
             "--system",
             "get-property",
             "org.freedesktop.systemd1",
             &path,
             &format!("org.freedesktop.systemd1.{interface}"),
             property,
-        ]))?;
-        busctl_value(&output)
+        ]);
+        command
     }
 }
 
@@ -235,9 +254,18 @@ pub(super) fn main_pid(service: &Service) -> anyhow::Result<u64> {
 }
 
 pub(super) fn control_group(service: &Service) -> anyhow::Result<Option<PathBuf>> {
-    let group = Registration::new(service).property("Service", "ControlGroup")?;
+    let group = Registration::new(service).property_within("Service", "ControlGroup", Duration::from_secs(5))?;
     let group = group.as_str().context("systemd gave the service's ControlGroup as no string")?;
     Ok((!group.is_empty()).then(|| PathBuf::from(group)))
+}
+
+/// The cgroup the service is kept in, as systemd says it, or else where
+/// systemd keeps a unit that names no slice of its own: never another's.
+pub(super) fn group(service: &Service) -> PathBuf {
+    control_group(service)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| PathBuf::from("/system.slice").join(Registration::new(service).name))
 }
 
 /// Whether the service's main process runs the program whose SHA-256 is
@@ -471,15 +499,23 @@ pub(super) fn release(service: &Service) -> anyhow::Result<Status> {
 /// (`fastctx_platform::cpu_share::before_restart`), as an earlier release
 /// may have left them, so installing or repairing the service frees one
 /// that could not start for it. Whether that was enough the start says.
+///
+/// A node that serves is left as it is: starting the service does nothing
+/// to it, and letting go would take its shares from it.
 fn ready_to_start(service: &Service, reg: &Registration) {
-    if service.kind != super::Kind::Node {
+    if service.kind != super::Kind::Node || serving(reg) {
         return;
     }
-    let group = control_group(service)
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| PathBuf::from("/system.slice").join(&reg.name));
-    let _ = fastctx_platform::cpu_share::before_restart(Some(&group));
+    let _ = fastctx_platform::cpu_share::before_restart(Some(&group(service)));
+}
+
+/// Whether the service runs, as systemd says it within a few seconds; not
+/// one starting again and again.
+fn serving(reg: &Registration) -> bool {
+    let mut command = Command::new("systemctl");
+    command.args(["--system", "is-active", &reg.name]);
+    fastctx_platform::bounded::output(command, "asking whether the service runs", Duration::from_secs(5))
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "active")
 }
 
 pub(super) fn systemctl(args: &[&str]) -> anyhow::Result<String> {

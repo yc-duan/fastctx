@@ -71,11 +71,15 @@ pub(super) async fn read(
         super::heard(node, id).await?;
         if still(node, id, availability, options, fixed, &scope).await? {
             // The conversation goes on being shown a newer version that came
-            // in while this one was found.
-            let shown_newer = page.version().is_some()
-                && observed::load(node, id).await?.is_some_and(|seen| {
-                    seen.account == scope && seen.owner == page.owner && seen.version > page.version()
-                });
+            // in while this one was found: any version is newer than a plan
+            // found not yet written (one written empty has a version).
+            let shown_newer = observed::load(node, id).await?.is_some_and(|seen| {
+                seen.account == scope
+                    && match page.version() {
+                        None => seen.version.is_some(),
+                        Some(_) => seen.owner == page.owner && seen.version > page.version(),
+                    }
+            });
             if !shown_newer {
                 super::publish_observed(node, id, scope, &page).await?;
             }

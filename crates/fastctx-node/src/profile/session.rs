@@ -341,9 +341,10 @@ async fn refresh(
         if node.residents.active(&resident.id).is_err() {
             continue;
         }
-        // As before, brought up to date from its hub sharing the gate; the
-        // new way waits for nothing outside under it, and says nothing.
-        let _through = held.then(|| fastctx_platform::doing::held_through("profile"));
+        // As before, brought up to date sharing the gate. What it may still
+        // wait for outside under it, by design until the context is read
+        // apart from it, is the plan its context shows, read from the hub.
+        let _through = fastctx_platform::doing::held_through("profile");
         let result = if resident.about.host.agent.as_str() == "claude" {
             load_claude(node, &resident.id, false).await.map(|_| ())
         } else if codex && !held {

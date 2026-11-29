@@ -2377,17 +2377,30 @@ async fn run_started(
         };
         kept.map_err(|error| Failure::new(format!("recording tool call facts: {error}")))?;
     }
+    // The scratch places seen and the action done are committed before the
+    // answer, but no confirmation that must outlast a loss of power stands on
+    // them: a machine that lost its power loses the last of them, as its log
+    // loses its end, and observes the places again at the next call; the
+    // answer does not wait for the disk for them.
+    let unwaited = !node.earlier.waits_for_disk("call_records");
     {
         let (observing, whose, source, scratch) =
             (node.clone(), resident.clone(), source.clone(), reply.scratch.clone());
-        fastctx_platform::task::blocking(move || crate::scratch::observed(&observing, &whose, &source, &scratch))
-            .await
-            .map_err(|error| Failure::new(format!("recording scratch locations: {error}")))?;
+        fastctx_platform::task::blocking(move || {
+            let observe = || crate::scratch::observed(&observing, &whose, &source, &scratch);
+            if unwaited { fastctx_storage::unwaited(observe) } else { observe() }
+        })
+        .await
+        .map_err(|error| Failure::new(format!("recording scratch locations: {error}")))?;
     }
     let mut action = crate::jobs::action(&reply, &script, started_at);
     action.turn = turn;
     let world = node.world.clone();
-    blocking("recording the action", move || crate::residents::record_action(&world, &resident, &action)).await?;
+    blocking("recording the action", move || {
+        let record = || crate::residents::record_action(&world, &resident, &action);
+        if unwaited { fastctx_storage::unwaited(record) } else { record() }
+    })
+    .await?;
     node.shown_changed();
     Ok(reply)
 }

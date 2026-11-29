@@ -51,6 +51,20 @@ impl Asked {
     }
 }
 
+/// Rewrites the index at `index` as `change` makes it, its digest made again,
+/// as an index this release wrote with other contents would be.
+fn rewrite(index: &Path, change: impl FnOnce(&mut serde_json::Value)) -> io::Result<()> {
+    let bytes = disk::read(index)?;
+    let split = bytes.iter().position(|byte| *byte == b'\n').ok_or_else(|| io::Error::other("an index with no digest"))?;
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes[split + 1..])?;
+    change(&mut saved);
+    let body = serde_json::to_vec(&saved)?;
+    let mut written = super::day_index::hex(&<sha2::Sha256 as sha2::Digest>::digest(&body)).into_bytes();
+    written.push(b'\n');
+    written.extend_from_slice(&body);
+    disk::write(index, written)
+}
+
 /// Runs the drill on a copy in `scratch` of the ledger at `source`, which is
 /// only read; what it found, or an error where anything differed.
 pub fn run(source: &Path, scratch: &Path) -> io::Result<String> {
@@ -155,11 +169,23 @@ pub fn run(source: &Path, scratch: &Path) -> io::Result<String> {
         ("a day file gone", 4, Box::new(|| disk::remove_file(&past[3]))),
         ("an index that cannot be read", 5, Box::new(|| disk::write(index_of(&past[4]), b"{not an index"))),
         ("the index of another day", 7, Box::new(|| disk::copy(index_of(&past[5]), index_of(&past[6])).map(drop))),
-        ("an index of another version", 8, Box::new(|| {
-            let index = index_of(&past[7]);
-            let mut saved: serde_json::Value = serde_json::from_slice(&disk::read(&index)?)?;
-            saved["version"] = 0.into();
-            disk::write(index, serde_json::to_vec(&saved)?)
+        ("an index of another version", 8, Box::new(|| rewrite(&index_of(&past[7]), |saved| saved["version"] = 0.into()))),
+        ("an index whose bytes changed", 9, Box::new(|| {
+            let index = index_of(&past[8]);
+            let mut bytes = disk::read(&index)?;
+            let at = bytes.len() - 2;
+            bytes[at] ^= 0x01;
+            disk::write(index, bytes)
+        })),
+        ("an index holding a day no ledger could make", 10, Box::new(|| {
+            rewrite(&index_of(&past[9]), |saved| {
+                if let Some(points) = saved.pointer_mut("/groups/0/points").and_then(serde_json::Value::as_array_mut)
+                    && points.len() >= 2
+                {
+                    points[1][2] = 0.into();
+                    points[0][2] = 1_000_000_000_u64.into();
+                }
+            })
         })),
     ];
     for (what, days, change) in &changes {
@@ -189,14 +215,20 @@ pub fn run(source: &Path, scratch: &Path) -> io::Result<String> {
         return if wrong.is_empty() { Ok(told) } else { Err(io::Error::other(format!("{told}differed: {}", wrong.join("; ")))) };
     }
     for entry in disk::read_dir(ledger.join("days"))?.flatten() {
-        let mut saved: serde_json::Value = serde_json::from_slice(&disk::read(entry.path())?)?;
-        // What the day used, or else when its first reading was taken.
-        if let Some(point) = saved.pointer_mut("/groups/0/points/0").and_then(serde_json::Value::as_array_mut) {
-            point[2] = (point[2].as_u64().unwrap_or(0) + 1).into();
-        } else if let Some(reading) = saved.pointer_mut("/readings/0/at") {
-            *reading = "2001-01-01T00:00:00Z".into();
-        }
-        disk::write(entry.path(), serde_json::to_vec(&saved)?)?;
+        // What the day used through its last point, which stays no less than
+        // through the one before; or else when its first reading was taken.
+        rewrite(&entry.path(), |saved| {
+            if let Some(point) = saved
+                .pointer_mut("/groups/0/points")
+                .and_then(serde_json::Value::as_array_mut)
+                .and_then(|points| points.last_mut())
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                point[2] = (point[2].as_u64().unwrap_or(0) + 1).into();
+            } else if let Some(reading) = saved.pointer_mut("/readings/0/at") {
+                *reading = "2001-01-01T00:00:00Z".into();
+            }
+        })?;
     }
     let differed = DIFFERED.get();
     let (files_alone, read) = (asked.rows(false, now)?, asked.rows(true, now)?);

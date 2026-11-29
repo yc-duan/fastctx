@@ -140,6 +140,7 @@ fn exceptions(checks: &Checks) -> Vec<String> {
         ("lasting tasks lost", faults.lost),
         ("made again", faults.restarted),
         ("locks left by a panic", faults.locks_left),
+        ("usage indexes unlike their ledgers", faults.usage_index_differed),
         ("gates held over a wait outside", checks.broken.get("held-outside").copied().unwrap_or_default()),
         ("starts faulted", checks.start.faults),
         ("owners found", checks.owners.found.values().sum()),
@@ -188,8 +189,8 @@ fn details(checks: &Checks) -> String {
     text.push_str(&format!("{}\n", if found.is_empty() { "ok".to_string() } else { found.join(", ") }));
     let faults = &checks.faults;
     text.push_str(&format!(
-        "faults: tasks {}, lasting lost {}, made again {}, locks left {}\n",
-        faults.tasks, faults.lost, faults.restarted, faults.locks_left
+        "faults: tasks {}, lasting lost {}, made again {}, locks left {}, usage indexes unlike their ledgers {}\n",
+        faults.tasks, faults.lost, faults.restarted, faults.locks_left, faults.usage_index_differed
     ));
     if !checks.held_outside.is_empty() {
         text.push_str("held over a wait outside, not by design:\n");

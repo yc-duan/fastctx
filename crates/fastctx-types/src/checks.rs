@@ -175,6 +175,9 @@ pub struct Faults {
     pub restarted: u64,
     /// Locks found left by a holder that panicked.
     pub locks_left: u64,
+    /// Days of a usage ledger whose index beside it held other than their
+    /// files (`usage.day_index.differed`): the index was put aside.
+    pub usage_index_differed: u64,
 }
 
 /// The node's start stopping on a fault (`start-faults.json`).

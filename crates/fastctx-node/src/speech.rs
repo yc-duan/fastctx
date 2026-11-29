@@ -493,6 +493,9 @@ async fn hand_over_locked(
     directory: &ConversationDir,
     pending: Pending,
 ) -> Result<Landed, Failure> {
+    // Under way while it hands over, whichever way it was reached: words told
+    // here at once, words that ride with a turn, the handing over job.
+    let _doing = crate::owners::doing(node, to, crate::owners::Work::HandOver);
     // Background delivery can load a thread before it submits a turn. Keep
     // that opening and its durable outcome inside the handover boundary too.
     let Some(_answering) = node.handoff.call() else {

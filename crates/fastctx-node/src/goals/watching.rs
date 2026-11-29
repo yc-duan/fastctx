@@ -142,10 +142,19 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
         return Ok(());
     }
     let address = Address { machine: node.machine(), resident: resident.clone() };
+    let before = applied(node, &resident);
     let mut view = operations::read(node, &address, account).await?;
     let gate = crate::control_queue::gate(node, &resident);
-    let _action = gate.lock().await;
-    let _place = node.places.using(resident.as_str()).await;
+    let action = gate.lock().await;
+    let place = node.places.using(resident.as_str()).await;
+    // Whatever was applied while it was read, a goal made or ended, may be
+    // newer than what was read: it is read again with the gates held.
+    if applied(node, &resident) != before {
+        drop((place, action));
+        return refresh_held(node, account, &resident).await;
+    }
+    // What is applied may still ask the hub, by design.
+    let _through = fastctx_platform::doing::held_through("goal-view");
     // Applied only where nothing it was read for changed meanwhile: the
     // conversation still works for the account it is pinned to, and no newer
     // version of its goal was applied; a stop held here since is taken in.
@@ -172,6 +181,14 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
         super::archive::for_resident(node, account, &resident).await?;
     }
     operations::apply(node, &resident, &view).await
+}
+
+/// What is applied of the conversation's goal now: for which account, its
+/// version, and which goal.
+fn applied(node: &Node, resident: &ResidentId) -> Option<(HubAccount, Option<u64>, Option<String>)> {
+    node.goals.views.lock().get(resident).map(|view| {
+        (view.account.clone(), view.version, view.goal.as_ref().map(|goal| goal.id.to_string()))
+    })
 }
 
 /// Whether a version of the goal newer than `view`'s was applied to the

@@ -162,11 +162,12 @@ mod linux {
         if let Err(error) = std::fs::OpenOptions::new().write(true).open(root.join("cgroup.subtree_control")) {
             return Err(io::Error::other(format!("{} cannot be written: {error}", root.display())));
         }
-        if !hands_down_safely() {
+        let version = manager_version();
+        if !hands_down_safely(version) {
             let_go(&root)?;
             return Err(io::Error::other(format!(
                 "systemd {} would refuse the node's next start in a cgroup handing a controller down; nothing is shared",
-                manager_version().map_or_else(|| "of a version not read".to_string(), |(major, minor)| format!("{major}.{minor}"))
+                version.map_or_else(|| "of a version not read".to_string(), |(major, minor)| format!("{major}.{minor}"))
             )));
         }
         let earlier = made(&root.join(EARLIER))?;
@@ -201,7 +202,7 @@ mod linux {
             return Ok(());
         }
         let_go_nested(&root);
-        if hands_down_safely() { Ok(()) } else { let_go(&root) }
+        if hands_down_safely(manager_version()) { Ok(()) } else { let_go(&root) }
     }
 
     /// The cgroup systemd delegated to this process's fastctx service, and
@@ -246,15 +247,15 @@ mod linux {
         Ok(())
     }
 
-    /// Whether the systemd running starts a service's next process where a
-    /// controller handed down from the service's own cgroup does not have it
-    /// refused: in its leaf straight away (before 258), or in the service's
-    /// cgroup once it has cleared it (258.8, 259.6, 260.2, and 261 on). A
-    /// version not read, or a distribution's build numbered before its fix,
-    /// is taken not to.
-    fn hands_down_safely() -> bool {
-        manager_version().is_some_and(|(major, minor)| {
-            major < 258 || major >= 261 || matches!((major, minor), (258, 8..) | (259, 6..) | (260, 2..))
+    /// Whether the systemd of `version` starts a service's next process where
+    /// a controller handed down from the service's own cgroup does not have
+    /// it refused: in its leaf straight away (before 258), or in the
+    /// service's cgroup once it has cleared it (258.8, 259.6, 260.2, and 261
+    /// on). A version not read, or a distribution's build numbered before its
+    /// fix, is taken not to.
+    fn hands_down_safely(version: Option<(u32, u32)>) -> bool {
+        version.is_some_and(|(major, minor)| {
+            !(258..261).contains(&major) || matches!((major, minor), (258, 8..) | (259, 6..) | (260, 2..))
         })
     }
 

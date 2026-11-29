@@ -24,7 +24,7 @@ pub(crate) struct Running(Mutex<HashSet<ResidentId>>);
 impl Running {
     /// Whether a long control of `id` is running now.
     pub(crate) fn of(&self, id: &ResidentId) -> bool {
-        self.0.lock().contains(id)
+        self.0.lock_spared().contains(id)
     }
 }
 
@@ -39,7 +39,9 @@ pub(crate) fn long(node: &Node, id: &ResidentId, control: &Control) -> bool {
 /// go; it is told in its conversation as it ends, and what waited for it
 /// goes on then. The caller hears at once that it began.
 pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> Controlled {
-    node.long_controls.0.lock().insert(id.clone());
+    // Bookkeeping a drill's panic must not cut short (`lock_spared`): past the
+    // control's end, a fault here would have its task run the control again.
+    node.long_controls.0.lock_spared().insert(id.clone());
     let (node, id) = (node.clone(), id.clone());
     fastctx_platform::lasting::spawn(move || {
         let (node, id, row) = (node.clone(), id.clone(), row.clone());
@@ -50,7 +52,7 @@ pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> C
             {
                 node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
             }
-            node.long_controls.0.lock().remove(&id);
+            node.long_controls.0.lock_spared().remove(&id);
             // What waited for it goes on: the queue, then the words.
             crate::owners::continue_after(&node, &id, true, true);
         }

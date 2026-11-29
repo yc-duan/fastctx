@@ -190,9 +190,6 @@ fn subtract(to: &mut Use, from: &Use) {
 }
 
 impl History {
-    pub fn insert(&mut self, file: PathBuf, rows: &[Entry]) {
-        self.days.insert(file, Day::new(rows));
-    }
     pub fn invalidate(&mut self, file: &Path) {
         self.days.remove(file);
     }
@@ -217,6 +214,8 @@ impl History {
         }
         let today = ledger::day_file(path, now);
         let mut current = None;
+        // Days read from the index wait here until one of them was held
+        // against its file in this life of the book.
         let mut indexed = Vec::new();
         for file in &files {
             if *file == today {
@@ -235,19 +234,20 @@ impl History {
                 }
                 current = Some(());
             } else if !self.days.contains_key(file) {
-                let day = match lasting.then(|| super::day_index::load(path, file)).flatten() {
-                    Some(day) => {
-                        indexed.push(file.clone());
-                        day
+                match lasting.then(|| super::day_index::load(path, file)).flatten() {
+                    Some(day) => indexed.push((file.clone(), day)),
+                    None => {
+                        let day = past(path, file, lasting)?;
+                        self.days.insert(file.clone(), day);
                     }
-                    None => past(path, file, lasting)?,
-                };
-                self.days.insert(file.clone(), day);
+                }
             }
         }
-        if !self.checked && !indexed.is_empty() {
-            self.checked = true;
-            self.check(path, &indexed)?;
+        if !indexed.is_empty() {
+            if !self.checked {
+                indexed = self.check(path, indexed)?;
+            }
+            self.days.extend(indexed);
         }
         let today_day = current.and(self.today.as_ref()).map(|(_, _, day)| day);
         let days: Vec<&Day> = files
@@ -270,23 +270,29 @@ impl History {
     }
 
     /// Holds one of the days just read from the index of the ledger at
-    /// `path`, of the files `indexed`, against its file; where they differ,
-    /// the index is put aside and those days are read from their files.
-    fn check(&mut self, path: &Path, indexed: &[PathBuf]) -> io::Result<()> {
+    /// `path`, `indexed`, against its file: the days to take, those read
+    /// from the index where they agree, else every one of them read from its
+    /// file, the index put aside. Nothing of them is taken where a read
+    /// fails, and the next report holds one of them against its file again.
+    fn check(&mut self, path: &Path, indexed: Vec<(PathBuf, Day)>) -> io::Result<Vec<(PathBuf, Day)>> {
         let picked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.subsec_nanos() as usize);
-        let file = &indexed[picked % indexed.len()];
-        let read = Day::new(&ledger::read(file)?);
-        if self.days.get(file).is_some_and(|day| super::day_index::same(day, &read)) {
+        let (file, day) = &indexed[picked % indexed.len()];
+        if super::day_index::same(day, &Day::new(&ledger::read(file)?)) {
             super::day_index::CHECKED.add(1);
-            return Ok(());
+            self.checked = true;
+            return Ok(indexed);
         }
         super::day_index::DIFFERED.add(1);
         super::day_index::discard(path);
         self.distrusted = true;
-        for file in indexed {
-            self.insert(file.clone(), &ledger::read(file)?);
-        }
-        Ok(())
+        self.checked = true;
+        indexed
+            .into_iter()
+            .map(|(file, _)| {
+                let day = Day::new(&ledger::read(&file)?);
+                Ok((file, day))
+            })
+            .collect()
     }
 }
 

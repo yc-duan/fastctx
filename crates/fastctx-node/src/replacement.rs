@@ -28,7 +28,9 @@ pub async fn prepare(root: &Path, digest: &str) -> anyhow::Result<()> {
         // Let go before the node serving is asked to yield: what an earlier
         // release handed down in the service's cgroups would have systemd
         // refuse the node it starts as that one leaves (`cpu_share`).
-        if let Err(error) = fastctx_platform::cpu_share::before_restart(service_group(&root).as_deref()) {
+        if let Some(group) = service_group(&root)
+            && let Err(error) = fastctx_platform::cpu_share::before_restart(Some(&group))
+        {
             eprintln!("fastctx: letting go of the processor shares before the service starts anew: {error}");
         }
         store::write_json(&witness(&root, &digest), &identity)?;
@@ -150,9 +152,9 @@ pub(crate) fn validate(root: &Path, digest: &str, parent: &ProcessIdentity) -> a
     Ok(())
 }
 
-/// The cgroup of the world's node service, as systemd names it; none where
-/// it has no service or systemd does not say, and this process's own cgroup
-/// then stands for it.
+/// The cgroup of the world's node service, as systemd names it or else
+/// where it keeps the unit: never this process's own, which may be another
+/// service's; none off Linux.
 fn service_group(root: &Path) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     {
@@ -161,7 +163,7 @@ fn service_group(root: &Path) -> Option<std::path::PathBuf> {
             store::installed(root),
             root,
         );
-        service.control_group().ok().flatten()
+        service.group().ok()
     }
     #[cfg(not(target_os = "linux"))]
     {

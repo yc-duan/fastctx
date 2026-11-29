@@ -23,9 +23,10 @@
 //! - `shadow: "off"` has the owners hold no conversation's state against its
 //!   records (`crate::owners::shadow`).
 //! - `wait_for_disk` names the records whose commits wait for the disk
-//!   again, `"job_facts"` (the facts of jobs whose owner lives here) and
-//!   `"own_calls"` (what a conversation's own adapter tells of its calls),
-//!   or is `"all"`.
+//!   again, `"job_facts"` (the facts of jobs whose owner lives here),
+//!   `"own_calls"` (what a conversation's own adapter tells of its calls)
+//!   and `"call_records"` (the scratch places and the action a `run` call
+//!   records before it answers), or is `"all"`.
 //! - `remake_tasks: false` has a task that serves as long as the process
 //!   runs end on a fault rather than be made again
 //!   (`fastctx_platform::lasting`).
@@ -137,6 +138,7 @@ impl Ways {
             (ways.owners() && !ways.shadows(), "the owners hold no conversation's state against its records"),
             (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
             (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
+            (ways.waits_for_disk("call_records"), "what a run call records before it answers waits for the disk"),
             (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
             (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
             (ways.passes_in_table(), "passes are jobs in the table of jobs"),

@@ -7,7 +7,9 @@
 //! with the task.
 //!
 //! The owners count work under way as set to do what waits (`super::laws`),
-//! and tell work under way longer than it may take once, as stuck.
+//! and tell work under way longer than it may take once, as stuck. Its lock
+//! is never where a drill makes its holder panic (`lock_spared`): a mark a
+//! panic kept from going would tell of work under way for good.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,6 +39,11 @@ impl Work {
             Work::HandOver => "hand-over",
             Work::Drain => "drain",
         }
+    }
+
+    /// The least of how long each kind may be under way.
+    pub(super) fn soonest_stuck() -> Duration {
+        Work::HandOver.longest().min(Work::Drain.longest())
     }
 
     /// How long one may be under way before it is told as stuck: what its
@@ -82,7 +89,7 @@ impl Ledger {
     pub(super) fn begin(self: &Arc<Self>, node: &Arc<Node>, id: &ResidentId, work: Work) -> Doing {
         let mark = self.marked.fetch_add(1, Ordering::Relaxed);
         let key = (id.clone(), work);
-        let mut under = self.under.lock();
+        let mut under = self.under.lock_spared();
         under.entry(key.clone()).or_default().insert(mark, Instant::now());
         UNDER_WAY.set(under.values().map(HashMap::len).sum::<usize>() as i64);
         Doing { ledger: Arc::downgrade(self), node: Arc::downgrade(node), key, mark }
@@ -90,18 +97,18 @@ impl Ledger {
 
     /// Whether `work` of `id` is under way.
     pub(super) fn of(&self, id: &ResidentId, work: Work) -> bool {
-        self.under.lock().contains_key(&(id.clone(), work))
+        self.under.lock_spared().contains_key(&(id.clone(), work))
     }
 
     /// Whether any work of `id` is under way.
     pub(super) fn any(&self, id: &ResidentId) -> bool {
-        let under = self.under.lock();
+        let under = self.under.lock_spared();
         [Work::HandOver, Work::Drain].into_iter().any(|work| under.contains_key(&(id.clone(), work)))
     }
 
     /// The work of `id` under way past the longest it may take.
     pub(super) fn stuck(&self, id: &ResidentId) -> Vec<Stuck> {
-        let under = self.under.lock();
+        let under = self.under.lock_spared();
         let mut stuck = Vec::new();
         for work in [Work::HandOver, Work::Drain] {
             for (mark, since) in under.get(&(id.clone(), work)).into_iter().flatten() {
@@ -117,7 +124,7 @@ impl Ledger {
 impl Drop for Doing {
     fn drop(&mut self) {
         if let Some(ledger) = self.ledger.upgrade() {
-            let mut under = ledger.under.lock();
+            let mut under = ledger.under.lock_spared();
             if let Some(marks) = under.get_mut(&self.key) {
                 marks.remove(&self.mark);
                 if marks.is_empty() {

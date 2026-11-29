@@ -10,6 +10,7 @@
 
 use crate::Node;
 use fastctx_platform::readings::{Counter, counter};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
@@ -32,8 +33,6 @@ static STUCK: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.stuck
 pub(super) struct Laws {
     words: Watch,
     controls: Watch,
-    /// The marks of the work told as stuck (`super::ledger`), each told once.
-    stuck: HashSet<u64>,
 }
 
 /// One piece of work that could be done, watched from when it was first
@@ -87,11 +86,12 @@ impl Laws {
         self.words.item.is_some() || self.controls.item.is_some()
     }
 
-    /// Looks at the conversation and asks for what nothing is set to do.
-    pub(super) async fn look(&mut self, node: &Arc<Node>, id: &ResidentId) {
+    /// Looks at the conversation and asks for what nothing is set to do;
+    /// `told` holds the marks of the work already told as stuck.
+    pub(super) async fn look(&mut self, node: &Arc<Node>, id: &ResidentId, told: &Mutex<HashSet<u64>>) {
         let ledger = node.earlier.owner_ledger().then_some(&node.owners.ledger);
         if let Some(ledger) = ledger {
-            self.stuck(node, id, ledger);
+            stuck(node, id, ledger, told);
         }
         // One that takes nothing more, or is being deleted, has nothing to
         // hand over and nothing to drain.
@@ -128,8 +128,9 @@ impl Laws {
         }
         if let Some(set) = jobs.unkept_set(crate::control_queue::DRAINING, id.as_str()) {
             let waits = crate::control_queue::startable(node, id).await;
-            // A control that waits for its host is begun by the handing over.
-            let set = set || handing.unwrap_or(true) || draining_now || handing_now;
+            // A control that waits for its host is begun by the handing over
+            // job; words that ride with a turn are handed over without it.
+            let set = set || handing.unwrap_or(true) || draining_now;
             if let Seen::Ask { first } = self.controls.see(waits, set) {
                 asked_again(
                     node,
@@ -143,28 +144,29 @@ impl Laws {
             }
         }
     }
+}
 
-    /// Tells, once, each piece of the conversation's work under way past the
-    /// longest it may take.
-    fn stuck(&mut self, node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger) {
-        let stuck = ledger.stuck(id);
-        self.stuck.retain(|mark| stuck.iter().any(|one| one.mark == *mark));
-        for one in stuck {
-            if !self.stuck.insert(one.mark) {
-                continue;
-            }
-            let law = match one.work {
-                super::Work::HandOver => "stuck.hand-over",
-                super::Work::Drain => "stuck.drain",
-            };
-            node.log.line(format_args!(
-                "{id}'s owner: {} under way for {} s, longer than it may take",
-                one.work.name(),
-                one.since.elapsed().as_secs()
-            ));
-            STUCK.add(1);
-            super::counted::found(node, id, law);
-        }
+/// Tells, once, each piece of the conversation's work under way past the
+/// longest it may take; `told` holds the marks of those told already.
+fn stuck(node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger, told: &Mutex<HashSet<u64>>) {
+    let stuck = ledger.stuck(id);
+    let fresh: Vec<_> = {
+        let mut told = told.lock_spared();
+        told.retain(|mark| stuck.iter().any(|one| one.mark == *mark));
+        stuck.into_iter().filter(|one| told.insert(one.mark)).collect()
+    };
+    for one in fresh {
+        let law = match one.work {
+            super::Work::HandOver => "stuck.hand-over",
+            super::Work::Drain => "stuck.drain",
+        };
+        node.log.line(format_args!(
+            "{id}'s owner: {} under way for {} s, longer than it may take",
+            one.work.name(),
+            one.since.elapsed().as_secs()
+        ));
+        STUCK.add(1);
+        super::counted::found(node, id, law);
     }
 }
 
