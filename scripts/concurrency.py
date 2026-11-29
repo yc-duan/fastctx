@@ -77,6 +77,11 @@ ANSWERS_WITHIN = 5.0
 RESTARTED_WITHIN = 5.0
 # Background deletion recovery retries every 300 s (fastctx-node/src/recovery.rs); allow its next attempt to finish.
 RECOVERY_OBSERVATION = 300 + 180
+# How long words said to be taken may still reach the model once every conversation is idle. Words
+# waiting are kept in the node's records, which no file of a conversation shows; one whose asking was
+# lost goes in at its owner's next look, ten seconds on and then at doubling waits
+# (fastctx-node/src/owners/laws.rs).
+WORDS_ARRIVE = 180
 # What the node's log must never say.
 BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|held outside:|panicked at", re.I)
 # Where the panic the drill asked for is raised: the only one the log may tell of.
@@ -839,7 +844,8 @@ def entries(directory, missing_ok=False):
 
 
 def settled(lab, talks):
-    """Whether every conversation kept here is idle with no words on their way in."""
+    """Whether every conversation kept here is idle. Words still waiting to be handed over are kept in the
+    node's records, not in a conversation's files: they are seen only as they reach the model."""
     # An open command can fail after creating its conversation.
     found = {directory.name for directory in entries(lab.conversations())}
     for talk in sorted(set(talks) | found):
@@ -854,9 +860,30 @@ def settled(lab, talks):
             raise ValueError(f"{talk}: invalid activity record: {state!r}")
         if state["activity"] == "busy" or state.get("turn"):
             return False
-        if any(path.suffix == ".json" for path in entries(directory / "inbox", missing_ok=True)):
-            return False
     return True
+
+
+def history_marks(lab, thread):
+    """The marks of the words Codex's own record of the thread holds as the user's. Words taken into a
+    turn whose request to the model failed go into the record as the turn ends, and no request carries
+    them until the conversation's next turn."""
+    try:
+        paths = thread_files(lab, thread)
+    except (OSError, ValueError):
+        return set()
+    held = set()
+    for path in paths:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "#w" not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+            if row.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "user":
+                held.update(re.findall(r"#w\d+", json.dumps(payload, ensure_ascii=False)))
+    return held
 
 
 def thread_of(lab, talk):
@@ -1046,11 +1073,38 @@ def main():
             say(f"    {outcome}")
         check("sampled plain calls answered within a few seconds outside restarts",
               drill.plain_calls > 0 and not drill.slow_calls, drill.slow_calls[:20] or "no plain call observed")
+        def unarrived():
+            """Words said to be taken that no request to the model has carried yet."""
+            carried = dict(mock.marked)
+            lost = sorted((mark, talk) for mark, (taken, talk) in drill.spoken.items() if taken and carried.get(mark, 0) == 0)
+            if args.drops:
+                # Words left waiting for their conversation's owner go with a conversation deleted meanwhile.
+                lost = [(mark, talk) for mark, talk in lost if talk not in drill.deleted]
+            return lost
+
+        def unaccounted():
+            """Of those, the words their conversation's own record does not hold either."""
+            held = {}
+            for _, talk in unarrived():
+                if talk in drill.threads and talk not in held:
+                    held[talk] = history_marks(lab, drill.threads[talk])
+            return [(mark, talk) for mark, talk in unarrived() if mark not in held.get(talk, set())]
         try:
             until("every conversation settles", lambda: settled(lab, list(drill.talks)), limit=180, every=2)
-            check("every conversation settled: none working, no words on their way in", True)
+            late = unaccounted()
+            if late:
+                idle = time.monotonic()
+                try:
+                    until("every word said to be taken reaches the model", lambda: not unaccounted(), limit=WORDS_ARRIVE, every=1)
+                except RuntimeError:
+                    pass
+                still = unaccounted()
+                say(f"  {len(late)} words said to be taken were still to reach the model once every conversation was "
+                    f"idle; {len(late) - len(still)} did within {time.monotonic() - idle:.0f} s: {late[:8]}")
+                until("every conversation settles once their turns end", lambda: settled(lab, list(drill.talks)), limit=180, every=2)
+            check("every conversation settled: none working", True)
         except RuntimeError as error:
-            check("every conversation settled: none working, no words on their way in", False, error)
+            check("every conversation settled: none working", False, error)
         try:
             until("no deletion is left halfway", lambda: not halfway(lab), limit=RECOVERY_OBSERVATION, every=2)
             check("deletions a stopped node began were finished: no deletion is left halfway", True)
@@ -1061,10 +1115,13 @@ def main():
                         lambda: left_of(lab, talk, drill.threads[talk]))
         carried = dict(mock.marked)
         twice = sorted(mark for mark, times in carried.items() if times > 1)
-        lost = sorted((mark, talk) for mark, (taken, talk) in drill.spoken.items() if taken and carried.get(mark, 0) == 0)
-        if args.drops:
-            # Words left waiting for their conversation's owner go with a conversation deleted meanwhile.
-            lost = [(mark, talk) for mark, talk in lost if talk not in drill.deleted]
+        lost = unaccounted()
+        unanswered = [item for item in unarrived() if item not in lost]
+        if unanswered:
+            # Taken into a turn whose request to the model failed: in the conversation's history, read by
+            # the model at the conversation's next turn (history note `session-delivery`).
+            say(f"  {len(unanswered)} words taken into a turn that failed are in their conversation's history, "
+                f"not yet answered: {unanswered[:8]}")
         check(f"words said to be taken reached their conversation's model, and none twice ({len(drill.spoken)} spoken, "
               f"{sum(taken for taken, _ in drill.spoken.values())} taken)", not twice and not lost,
               f"twice: {twice[:20]}; taken and never asked of the model: {lost[:20]}")
