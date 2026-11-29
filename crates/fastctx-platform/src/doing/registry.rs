@@ -111,7 +111,7 @@ struct Outside {
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
-    STATE.lock()
+    STATE.lock_spared()
 }
 
 /// A lock this registry knows of, as one of its acquisitions names it.

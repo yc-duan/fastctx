@@ -67,17 +67,25 @@ impl<T: ?Sized> Mutex<T> {
     /// Blocks this thread until the lock is taken.
     #[track_caller]
     pub fn lock(&self) -> MutexGuard<'_, T> {
-        let guard = match self.0.lock() {
+        let guard = self.lock_spared();
+        let at = Location::caller();
+        crate::lab::panic_at("held", || taker(at));
+        guard
+    }
+
+    /// Takes the lock as `lock` does, but is never where a drill makes its
+    /// holder panic (`crate::lab::panic_at`): for the registry of waits and
+    /// holds (`crate::doing`), which a panic there would leave telling of a
+    /// wait long over as stuck.
+    pub fn lock_spared(&self) -> MutexGuard<'_, T> {
+        match self.0.lock() {
             Ok(guard) => guard,
             Err(left) => {
                 self.0.clear_poison();
                 found_left();
                 left.into_inner()
             }
-        };
-        let at = Location::caller();
-        crate::lab::panic_at("held", || taker(at));
-        guard
+        }
     }
 
     /// The lock, if no one holds it now.

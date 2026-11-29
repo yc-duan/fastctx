@@ -194,7 +194,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
     let task = tokio::task::try_id();
     let token = registry::next();
     if let Some(task) = task {
-        let mut labels = LABELS.lock();
+        let mut labels = LABELS.lock_spared();
         labels.entry(task).or_default().push((token, label.into()));
     }
     Doing { task, token }
@@ -203,7 +203,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
 impl Drop for Doing {
     fn drop(&mut self) {
         let Some(task) = self.task else { return };
-        let mut labels = LABELS.lock();
+        let mut labels = LABELS.lock_spared();
         if let Some(said) = labels.get_mut(&task) {
             said.retain(|(token, _)| *token != self.token);
             if said.is_empty() {
@@ -316,7 +316,7 @@ pub fn label() -> Arc<str> {
     }
     match tokio::task::try_id() {
         Some(task) => {
-            let labels = LABELS.lock();
+            let labels = LABELS.lock_spared();
             labels
                 .get(&task)
                 .and_then(|said| said.last())
