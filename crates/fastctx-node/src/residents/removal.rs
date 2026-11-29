@@ -133,6 +133,13 @@ impl Residents {
         self.lock().live.get(id).filter(|live| live.removed.is_some()).map(|live| live.availability_revision)
     }
 
+    /// How many times `id` was archived or brought back: what is read across
+    /// a wait sees by it whether the conversation went away and came back
+    /// meanwhile.
+    pub(crate) fn availability(&self, id: &ResidentId) -> Option<u64> {
+        self.lock().live.get(id).map(|live| live.availability_revision)
+    }
+
     pub fn removed(&self, id: &ResidentId) -> Option<Timestamp> {
         self.lock().live.get(id).and_then(|live| live.removed)
     }
