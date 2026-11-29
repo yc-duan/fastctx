@@ -10,6 +10,9 @@ pub(crate) use calls::calls;
 pub(crate) use checks_here::logins as login_checks;
 mod claude;
 mod codex;
+mod day_index;
+#[cfg(feature = "storage-drill")]
+pub(crate) mod day_index_drill;
 mod health;
 mod history;
 mod hold;
@@ -205,6 +208,7 @@ fn with_book<T>(node: &Node, path: &Path, f: impl FnOnce(&mut Book) -> io::Resul
     let result = book.load(path).and_then(|()| {
         // What a write is marked as made under (7965 P08).
         book.sharing = Some(crate::timeline::born_shared::now(node));
+        book.history.lasting = !node.earlier.usage_days_earlier();
         f(&mut book)
     });
     let mut failures = node.usage.failures.lock();

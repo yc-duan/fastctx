@@ -1,4 +1,6 @@
-//! Completed days are indexed once. Prefix sums retain exact moving-day and reset boundaries.
+//! Completed days are indexed once, and kept indexed beside the ledger
+//! (`super::day_index`). Prefix sums retain exact moving-day and reset
+//! boundaries.
 use super::ledger::{self, Entry, Reading, Use};
 use super::tail::{Read, Tail};
 use fastctx_types::access::HubAccount;
@@ -7,6 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 pub(super) struct History {
@@ -14,7 +17,21 @@ pub(super) struct History {
     /// Today's, read on as its file grows rather than again each report
     /// (`tail`): the day still being written.
     today: Option<(PathBuf, Tail, Day)>,
+    /// Whether past days are read from their index beside the ledger, and
+    /// indexed there when read from their files (`super::day_index`), as
+    /// the book's holder says.
+    pub lasting: bool,
+    /// What this life of the book did with the index: pruned it of days that
+    /// are gone; held a day read from it against its file; and found one
+    /// that differed, after which it reads the files alone.
+    pruned: bool,
+    checked: bool,
+    distrusted: bool,
 }
+/// A group of a day's use as its index keeps it: its key, whose use it is,
+/// and the group's use through each of its points.
+pub(super) type GroupParts = (String, Option<HubAccount>, Vec<(Timestamp, Use)>);
+
 struct Group {
     who: Option<HubAccount>,
     /// Each point with the sum of the group's use through it, in time order.
@@ -32,6 +49,28 @@ impl Day {
         let mut day = Self::default();
         day.extend(rows);
         day
+    }
+
+    /// The day's readings and the logins' accounts, as written.
+    pub(super) fn readings(&self) -> &[Entry] {
+        &self.readings
+    }
+
+    /// When each summary the day holds was made.
+    pub(super) fn folded(&self) -> &[Timestamp] {
+        &self.folded
+    }
+
+    /// Each group of what was used, by its key: whose use it is, and the
+    /// group's use through each of its points.
+    pub(super) fn groups(&self) -> impl Iterator<Item = (&str, &Option<HubAccount>, &[(Timestamp, Use)])> {
+        self.groups.iter().map(|(key, group)| (key.as_str(), &group.who, group.points.as_slice()))
+    }
+
+    /// The day of these parts, as `groups`, `readings` and `folded` tell them.
+    pub(super) fn of_parts(readings: Vec<Entry>, groups: Vec<GroupParts>, folded: Vec<Timestamp>) -> Self {
+        let groups = groups.into_iter().map(|(key, who, points)| (key, Group { who, points })).collect();
+        Self { readings, groups, folded }
     }
 
     /// Adds rows written after those it holds: the day as `new` would make
@@ -171,8 +210,14 @@ impl History {
     ) -> io::Result<Vec<Entry>> {
         let files = ledger::days(path, since)?;
         self.days.retain(|file, _| files.contains(file));
+        let lasting = self.lasting && !self.distrusted;
+        if lasting && !self.pruned {
+            super::day_index::prune(path, &files);
+            self.pruned = true;
+        }
         let today = ledger::day_file(path, now);
         let mut current = None;
+        let mut indexed = Vec::new();
         for file in &files {
             if *file == today {
                 if self.today.as_ref().is_none_or(|(kept, _, _)| *kept != today) {
@@ -190,8 +235,19 @@ impl History {
                 }
                 current = Some(());
             } else if !self.days.contains_key(file) {
-                self.insert(file.clone(), &ledger::read(file)?);
+                let day = match lasting.then(|| super::day_index::load(path, file)).flatten() {
+                    Some(day) => {
+                        indexed.push(file.clone());
+                        day
+                    }
+                    None => past(path, file, lasting)?,
+                };
+                self.days.insert(file.clone(), day);
             }
+        }
+        if !self.checked && !indexed.is_empty() {
+            self.checked = true;
+            self.check(path, &indexed)?;
         }
         let today_day = current.and(self.today.as_ref()).map(|(_, _, day)| day);
         let days: Vec<&Day> = files
@@ -212,6 +268,40 @@ impl History {
         entries.sort_by_key(Entry::at);
         Ok(entries)
     }
+
+    /// Holds one of the days just read from the index of the ledger at
+    /// `path`, of the files `indexed`, against its file; where they differ,
+    /// the index is put aside and those days are read from their files.
+    fn check(&mut self, path: &Path, indexed: &[PathBuf]) -> io::Result<()> {
+        let picked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.subsec_nanos() as usize);
+        let file = &indexed[picked % indexed.len()];
+        let read = Day::new(&ledger::read(file)?);
+        if self.days.get(file).is_some_and(|day| super::day_index::same(day, &read)) {
+            super::day_index::CHECKED.add(1);
+            return Ok(());
+        }
+        super::day_index::DIFFERED.add(1);
+        super::day_index::discard(path);
+        self.distrusted = true;
+        for file in indexed {
+            self.insert(file.clone(), &ledger::read(file)?);
+        }
+        Ok(())
+    }
+}
+
+/// The past day of the file `file` of the ledger at `path`, read from it,
+/// and indexed beside the ledger where `lasting`: an index that cannot be
+/// kept leaves the next life of the book reading the file, as before.
+fn past(path: &Path, file: &Path, lasting: bool) -> io::Result<Day> {
+    // Its stamp before its rows: a row written meanwhile leaves the index
+    // one of a file that has changed since, which is read again.
+    let stamp = lasting.then(|| super::day_index::stamp(file).ok()).flatten();
+    let day = Day::new(&ledger::read(file)?);
+    if let Some(stamp) = stamp {
+        let _ = super::day_index::save(path, file, &day, stamp);
+    }
+    Ok(day)
 }
 
 #[cfg(test)]

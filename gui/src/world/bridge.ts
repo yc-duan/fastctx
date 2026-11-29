@@ -518,9 +518,10 @@ export function setIdleCompaction(machine: MachineName, agent: string, dir: stri
 }
 
 /** What a login on a machine was used for, as this device's accounts may
- *  see it. */
-export function agentUsage(machine: MachineName, agent: string, dir: string): Promise<UsageReport> {
-  return invoke("agent_usage", { machineName: machine, agentName: agent, dir });
+ *  see it; `lean`, only what the usage pages draw, which a node of a release
+ *  before answers whole. */
+export function agentUsage(machine: MachineName, agent: string, dir: string, lean = false): Promise<UsageReport> {
+  return invoke("agent_usage", { machineName: machine, agentName: agent, dir, lean });
 }
 
 /** Request records, already filtered and redacted by the login's machine. */

@@ -1527,9 +1527,9 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .await
                 .map(|page| Reply::AgentCalls(Box::new(page)))
         }
-        Call::AgentUsage { machine, agent, dir } => {
+        Call::AgentUsage { machine, agent, dir, lean } => {
             users_voice(node, peer)?;
-            crate::logins::remote::usage(node, machine, agent, dir)
+            crate::logins::remote::usage(node, machine, agent, dir, lean)
                 .await
                 .map(|report| Reply::AgentUsage(Box::new(report)))
         }

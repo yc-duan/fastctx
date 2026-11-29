@@ -25417,6 +25417,13 @@
         "machine": "desktop",
         "agent": "claude",
         "dir": "C:\\Users\\me\\.claude"
+      },
+      {
+        "call": "agent_usage",
+        "machine": "desktop",
+        "agent": "claude",
+        "dir": "C:\\Users\\me\\.claude",
+        "lean": true
       }
     ],
     "replies": [
@@ -25705,6 +25712,12 @@
         "call": "agent_usage",
         "agent": "claude",
         "dir": "C:\\Users\\me\\.claude"
+      },
+      {
+        "call": "agent_usage",
+        "agent": "claude",
+        "dir": "C:\\Users\\me\\.claude",
+        "lean": true
       }
     ],
     "remote_replies": [

@@ -1316,6 +1316,11 @@ pub async fn run_prepared(
 pub use storage_drill::{migration as record_migration_drill, run as record_drill, transfer as record_transfer_drill};
 #[cfg(feature = "storage-drill")]
 mod storage_drill;
+/// Holds a copy of a usage ledger's days' index against its day files (the
+/// drill `usage_days_drill`).
+#[cfg(feature = "storage-drill")]
+#[doc(hidden)]
+pub use usage::day_index_drill::run as usage_days_drill;
 
 /// A reader holding a line source leaves the rest of it going (the release
 /// test `line_sources`).

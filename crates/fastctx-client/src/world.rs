@@ -519,13 +519,15 @@ impl World {
         }
     }
 
+    /// What a login was used for; `lean`, only what the usage pages draw.
     pub async fn agent_usage(
         &self,
         machine: Written,
         agent: fastctx_types::AgentName,
         dir: std::path::PathBuf,
+        lean: bool,
     ) -> Result<fastctx_types::usage::UsageReport, Error> {
-        match self.ask(Call::AgentUsage { machine, agent, dir }).await? {
+        match self.ask(Call::AgentUsage { machine, agent, dir, lean }).await? {
             Reply::AgentUsage(report) => Ok(*report),
             other => Err(unexpected(other)),
         }

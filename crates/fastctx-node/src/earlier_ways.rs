@@ -42,6 +42,21 @@
 //!   take.
 //! - `plan_read: "earlier"` reads a conversation's plan with its management
 //!   gate held while the hub is asked, as before (`crate::plan`).
+//! - `profile_held: true` brings a Codex thread's configuration up to date
+//!   with its conversation's gate held while its hubs are waited for, as
+//!   before (`crate::profile::session`).
+//! - `goal_view_held: true` reads a conversation's goal from its hub with
+//!   the conversation's action and place gates held, as before
+//!   (`crate::goals::watching`).
+//! - `usage_days: "earlier"` reads every past day of a usage ledger from its
+//!   file once in each life of the node, as before, and keeps no index of
+//!   them beside it (`crate::usage::day_index`).
+//! - `owner_ledger: "off"` keeps no ledger of what each conversation has
+//!   under way where it is done (`crate::owners::doing`): the owners' laws
+//!   read the jobs alone, and nothing is told as stuck.
+//! - `owner_continues: "earlier"` has a long control's end ask for what
+//!   waited for it itself, as before, rather than leave it to the owner
+//!   (`crate::owners::continue_after`).
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -68,6 +83,11 @@ struct Asked {
     delivery: Option<String>,
     waits: Option<String>,
     plan_read: Option<String>,
+    profile_held: Option<bool>,
+    goal_view_held: Option<bool>,
+    usage_days: Option<String>,
+    owner_ledger: Option<String>,
+    owner_continues: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -123,6 +143,11 @@ impl Ways {
             (ways.delivery_earlier(), "words are kept as before this release"),
             (ways.waits_earlier(), "what this release set a limit to wait for waits as long as it takes"),
             (ways.plan_read_earlier(), "plans are read with the conversation's gate held while the hub is asked"),
+            (ways.profile_held(), "Codex threads' configuration waits for the hubs with the conversation's gate held"),
+            (ways.goal_view_held(), "goals are read from their hubs with the conversation's gates held"),
+            (ways.usage_days_earlier(), "usage ledgers' past days are read from their files, and not indexed"),
+            (!ways.owner_ledger(), "the owners keep no ledger of the work under way"),
+            (!ways.owner_continues(), "a long control's end asks for what waited for it itself"),
         ] {
             if earlier {
                 log.line(format_args!("{said}, as {FILE} asks"));
@@ -179,6 +204,36 @@ impl Ways {
     /// takes, as before.
     pub(crate) fn waits_earlier(&self) -> bool {
         self.asked.waits.as_deref() == Some("earlier")
+    }
+
+    /// Whether a conversation's goal is read from its hub with the
+    /// conversation's action and place gates held, as before.
+    pub(crate) fn goal_view_held(&self) -> bool {
+        self.asked.goal_view_held == Some(true)
+    }
+
+    /// Whether a Codex thread's configuration is brought up to date with
+    /// its conversation's gate held while its hubs are waited for.
+    pub(crate) fn profile_held(&self) -> bool {
+        self.asked.profile_held == Some(true)
+    }
+
+    /// Whether the owners keep a ledger of what each conversation has under
+    /// way where it is done.
+    pub(crate) fn owner_ledger(&self) -> bool {
+        self.asked.owner_ledger.as_deref() != Some("off")
+    }
+
+    /// Whether what waited for a long control is asked for by the
+    /// conversation's owner as the control ends.
+    pub(crate) fn owner_continues(&self) -> bool {
+        self.asked.owner_continues.as_deref() != Some("earlier")
+    }
+
+    /// Whether a usage ledger's past days are read from their files alone,
+    /// as before.
+    pub(crate) fn usage_days_earlier(&self) -> bool {
+        self.asked.usage_days.as_deref() == Some("earlier")
     }
 
     /// Whether a conversation's plan is read with its management gate held

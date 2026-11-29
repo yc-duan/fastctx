@@ -108,6 +108,18 @@ pub struct UsageReport {
     pub reckoning: Option<UsageReckoning>,
 }
 
+impl UsageReport {
+    /// Only what the usage pages draw: not every reading of the week, which
+    /// is most of a report, and not the weeks the readings recorded where
+    /// the week is reckoned, which then tells its own.
+    pub fn lean(&mut self) {
+        self.readings.clear();
+        if self.reckoning.is_some() {
+            self.weeks.clear();
+        }
+    }
+}
+
 /// What a login's week is reckoned to hold, in quota dollars (a request's
 /// API price, Fable's two and a half times): what its owner expects, how far
 /// a week's figure may stand from that, and this week's figure, fixed within

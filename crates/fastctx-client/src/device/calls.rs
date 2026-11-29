@@ -485,7 +485,7 @@ impl Device {
             Call::AgentCalls { machine, agent, dir, query } => {
                 (machine, RemoteCall::AgentCalls { agent, dir, query }, None)
             }
-            Call::AgentUsage { machine, agent, dir } => (machine, RemoteCall::AgentUsage { agent, dir }, None),
+            Call::AgentUsage { machine, agent, dir, lean } => (machine, RemoteCall::AgentUsage { agent, dir, lean }, None),
             Call::ReadAgentLimits { machine, agent, dir } => {
                 (machine, RemoteCall::ReadAgentLimits { agent, dir }, None)
             }

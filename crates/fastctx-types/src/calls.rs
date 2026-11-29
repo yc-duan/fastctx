@@ -757,6 +757,10 @@ pub enum Call {
         machine: Written,
         agent: AgentName,
         dir: std::path::PathBuf,
+        /// Only what the usage pages draw (`crate::usage::UsageReport::lean`);
+        /// a node of a release before answers whole.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lean: bool,
     },
     /// Up to one hundred request records, newest first, redacted for this reader.
     AgentCalls {

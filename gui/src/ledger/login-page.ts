@@ -16,6 +16,7 @@ import {
   admin,
   byId,
   callsOf,
+  daysKeptAt,
   daysOf,
   deeds,
   expectOf,
@@ -43,7 +44,7 @@ import {
   type Source,
   type Split,
 } from "./data";
-import { clock, count, dated, dollars, seconds, tokens, whole } from "./format";
+import { agoSaid, clock, count, dated, dollars, seconds, tokens, whole } from "./format";
 import { allotted, fableSaid, lentSpent, money, official, reckoned } from "./home";
 import { doubleRule, rule } from "./marks";
 import { draw, linkOf, on, say, state, type Tab } from "./state";
@@ -161,6 +162,8 @@ function readingOf(days: object): number {
 function usage(login: Login): string {
   const fetched = daysOf(login);
   const days = usable(fetched);
+  const keptAt = days ? daysKeptAt(login) : null;
+  const aged = keptAt === null ? "" : `<p class="lg-soft lg-aged">这是${agoSaid(keptAt, Date.now())}的数，正在读取新的…</p>`;
   const kinds: [typeof state.chart, string][] = [["days", "按日"], ["weeks", "按周"], ["year", "全年"], ["hours", "时段"]];
   const splits = days && (state.chart === "days" || state.chart === "weeks") ? splitsOf(login, days) : [];
   const split = splits.length > 0 && state.split !== "none" && splits.includes(state.split);
@@ -172,6 +175,7 @@ function usage(login: Login): string {
           ${state.chart === "hours" || login.family === "codex" ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="额度美元：请求的 API 价，Fable 另乘倍率">额度</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
         </span>
       </header>
+      ${aged}
       <div class="lg-stats-body" data-kind="${split ? "split" : state.chart}"><div class="lg-chart" data-chart="${readingOf(days)}"></div>${split ? legend(login, days) : ""}</div>
       ${figures(days)}`
     : `<p class="lg-soft lg-wait">${fetched instanceof Error ? `用量读取失败：${escape(fetched.message.slice(0, 120))}` : "正在读取用量…"}</p>`;

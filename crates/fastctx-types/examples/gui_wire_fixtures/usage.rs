@@ -247,14 +247,18 @@ pub fn fixtures() -> Fixtures {
     };
     let machine: fastctx_types::MachineName = "desktop".parse().unwrap();
     let agent: fastctx_types::AgentName = "claude".parse().unwrap();
+    // Asked whole, as every release before asks, and lean, as a usage page asks.
+    let dir: std::path::PathBuf = "C:\\Users\\me\\.claude".into();
     Fixtures {
-        calls: vec![Call::AgentUsage {
-            machine: machine.clone().into(),
-            agent: agent.clone(),
-            dir: "C:\\Users\\me\\.claude".into(),
-        }],
+        calls: vec![
+            Call::AgentUsage { machine: machine.clone().into(), agent: agent.clone(), dir: dir.clone(), lean: false },
+            Call::AgentUsage { machine: machine.clone().into(), agent: agent.clone(), dir: dir.clone(), lean: true },
+        ],
         replies: vec![Reply::AgentUsage(Box::new(claude.clone())), Reply::AgentUsage(Box::new(codex))],
-        remote_calls: vec![RemoteCall::AgentUsage { agent, dir: "C:\\Users\\me\\.claude".into() }],
+        remote_calls: vec![
+            RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean: false },
+            RemoteCall::AgentUsage { agent, dir, lean: true },
+        ],
         remote_replies: vec![RemoteReply::AgentUsage(Box::new(claude))],
     }
 }

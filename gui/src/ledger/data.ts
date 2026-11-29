@@ -10,6 +10,7 @@
 // conversation that made it works for an assisted account; a conversation
 // is named only to the one it belongs to.
 
+import { readerNow } from "../app/usage/kept";
 import type { IdleCompaction } from "../world/logins";
 import type { RetentionAnswer } from "../world/retention";
 
@@ -441,6 +442,8 @@ interface Kept {
   at: number;
   value: unknown;
   waiting: boolean;
+  /** What is held is a copy an earlier run kept, not yet read anew. */
+  kept?: boolean;
 }
 const kept = new Map<string, Kept>();
 /** How long a fetched answer is drawn before it is asked for again. */
@@ -464,16 +467,24 @@ export function whenArrived(then: (key: string) => void): void {
   arrived = then;
 }
 
-function fetched<T>(key: string, ask: () => Promise<T>): Fetched<T> {
-  const had = kept.get(key);
+function fetched<T>(key: string, ask: () => Promise<T>, lasting?: Lasting<T>): Fetched<T> {
+  let had = kept.get(key);
+  if (!had && lasting) {
+    const restored = lasting.restore(key);
+    if (restored) {
+      had = { at: restored.at, value: restored.value, waiting: false, kept: true };
+      keepAs(key, had);
+    }
+  }
   const stale = !had || Date.now() - had.at > FRESH;
   if (stale && !had?.waiting) {
-    const entry: Kept = { at: had?.at ?? 0, value: had?.value ?? null, waiting: true };
+    const entry: Kept = { at: had?.at ?? 0, value: had?.value ?? null, waiting: true, ...(had?.kept ? { kept: true } : {}) };
     keepAs(key, entry);
     // An answer to what was forgotten meanwhile is let go.
     const settle = (value: unknown) => {
       if (kept.get(key) !== entry) return;
       keepAs(key, { at: Date.now(), value, waiting: false });
+      if (lasting && !(value instanceof Error)) lasting.keep(key, value as T);
       arrived(key);
     };
     ask().then(settle, (error: unknown) => settle(error instanceof Error ? error : new Error(String(error))));
@@ -481,8 +492,70 @@ function fetched<T>(key: string, ask: () => Promise<T>): Fetched<T> {
   return (kept.get(key)?.value as Fetched<T>) ?? null;
 }
 
-/** A login's usage, fetched when first wanted and again once a minute old. */
-export const daysOf = (login: Login): Fetched<Days> => fetched(`days:${login.id}`, () => feed.days(login));
+/** What outlasts a restart of what is fetched: restored where nothing is
+ *  held yet, and kept again as each answer comes. */
+interface Lasting<T> {
+  restore(key: string): { at: number; value: T } | null;
+  keep(key: string, value: T): void;
+}
+
+/** The usage of the logins drawn last, kept across restarts for the accounts
+ *  that read it, the latest first: the first look after one draws it at once
+ *  while it is asked anew. Kept only for accounts known, and not past a size
+ *  that leaves the page's storage room for everything else it keeps. */
+const KEPT_DAYS = "kept-days";
+const KEEP_DAYS = 4;
+const KEPT_DAYS_MOST = 384 * 1024;
+const lastingDays: Lasting<Days> = {
+  restore(key) {
+    const who = readerNow();
+    if (!who) return null;
+    try {
+      const raw = localStorage.getItem(`${KEPT_DAYS}:${who}\n${key}`);
+      if (!raw) return null;
+      const { at, days } = JSON.parse(raw) as { at: number; days: Days };
+      return { at, value: revived(days) };
+    } catch {
+      return null;
+    }
+  },
+  keep(key, days) {
+    const who = readerNow();
+    if (!who) return;
+    const name = `${who}\n${key}`;
+    try {
+      const text = JSON.stringify({ at: Date.now(), days });
+      if (text.length > KEPT_DAYS_MOST) return;
+      localStorage.setItem(`${KEPT_DAYS}:${name}`, text);
+      const order = (JSON.parse(localStorage.getItem(KEPT_DAYS) ?? "[]") as string[]).filter((one) => one !== name);
+      order.unshift(name);
+      for (const gone of order.splice(KEEP_DAYS)) localStorage.removeItem(`${KEPT_DAYS}:${gone}`);
+      localStorage.setItem(KEPT_DAYS, JSON.stringify(order));
+    } catch {
+      // Not kept: the first look after a restart reads it anew.
+    }
+  },
+};
+
+/** A login's usage as an earlier run kept it, its moments made dates again. */
+function revived(days: Days): Days {
+  return {
+    ...days,
+    dates: days.dates.map((at) => new Date(at)),
+    weeks: days.weeks.map((week) => ({ ...week, start: new Date(week.start) })),
+    ...(days.resetsAt ? { resetsAt: new Date(days.resetsAt) } : {}),
+  };
+}
+
+/** A login's usage, fetched when first wanted and again once a minute old;
+ *  after a restart, drawn first as the run before left it. */
+export const daysOf = (login: Login): Fetched<Days> => fetched(`days:${login.id}`, () => feed.days(login), lastingDays);
+/** When the usage drawn for a login was read, where what is drawn is a copy
+ *  an earlier run kept and its fresh read is still on its way. */
+export function daysKeptAt(login: Login): number | null {
+  const had = kept.get(`days:${login.id}`);
+  return had?.kept && had.waiting ? had.at : null;
+}
 /** A page of a login's requests. */
 export const callsOf = (login: Login, query: CallsQuery): Fetched<CallsPage> => fetched(`calls:${login.id}:${JSON.stringify(query)}`, () => feed.calls(login, query));
 /** Forgets what was fetched for a login, so it is asked for again. */

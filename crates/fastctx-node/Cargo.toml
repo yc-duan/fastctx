@@ -21,6 +21,11 @@ name = "record_drill"
 harness = false
 required-features = ["storage-drill"]
 
+[[test]]
+name = "usage_days_drill"
+harness = false
+required-features = ["storage-drill"]
+
 [features]
 storage-drill = []
 timeline-drill = []
