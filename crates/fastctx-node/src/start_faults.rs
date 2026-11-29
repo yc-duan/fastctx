@@ -36,15 +36,17 @@ struct Noted {
 }
 
 /// What decides, when the start stops on a fault, whether the process stays;
-/// `earlier` where the machine asks for the earlier way.
+/// `earlier` where the machine asks for the earlier way. A count that could
+/// not be read or kept bounds no starts: the process stays then too, as one
+/// that ended would start again from the same count for ever.
 pub(crate) fn stays(world: WorldDir, earlier: bool) -> impl FnOnce(&str) -> bool + Send + 'static {
     move |_fault| {
         let now = Timestamp::now();
         let path = world.path().join(FILE);
-        let mut noted: Noted = fastctx_platform::disk::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let (mut noted, read): (Noted, bool) = match fastctx_platform::disk::read(&path) {
+            Ok(bytes) => (serde_json::from_slice(&bytes).unwrap_or_default(), true),
+            Err(error) => (Noted::default(), error.kind() == std::io::ErrorKind::NotFound),
+        };
         noted.at.retain(|at| now.duration_since(*at) < WITHIN);
         noted.at.push(now);
         let stays = earlier || noted.at.len() >= KEPT_UP_AT;
@@ -52,11 +54,21 @@ pub(crate) fn stays(world: WorldDir, earlier: bool) -> impl FnOnce(&str) -> bool
         noted.faults += 1;
         noted.stayed += u64::from(stays);
         noted.latest = Some(now);
-        if let Ok(bytes) = serde_json::to_vec(&noted) {
-            let _ = fastctx_platform::publish(&path, &bytes, Permissions::Private);
+        let kept = keep(&path, &noted) && read;
+        if kept || stays {
+            return stays;
         }
-        stays
+        noted.stayed += 1;
+        keep(&path, &noted);
+        true
     }
+}
+
+/// Whether `noted` was written down.
+fn keep(path: &std::path::Path, noted: &Noted) -> bool {
+    serde_json::to_vec(noted)
+        .ok()
+        .is_some_and(|bytes| fastctx_platform::publish(path, &bytes, Permissions::Private).is_ok())
 }
 
 /// What the file counted, for the node's checks.

@@ -114,7 +114,8 @@ fn check(code: u32) -> io::Result<()> {
 }
 
 unsafe fn notify(context: *const c_void) {
-    let signal = SIGNALS.lock().get(&(context as usize)).and_then(Weak::upgrade);
+    // Called from Windows, where a panic cannot unwind: never a drill's.
+    let signal = SIGNALS.lock_spared().get(&(context as usize)).and_then(Weak::upgrade);
     if let Some(signal) = signal {
         signal.notify_one();
     }

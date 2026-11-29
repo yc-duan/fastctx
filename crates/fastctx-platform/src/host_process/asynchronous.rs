@@ -18,7 +18,8 @@ pub async fn exited(identity: &ProcessIdentity) -> io::Result<()> {
     unsafe extern "system" fn complete(context: *mut c_void, _: bool) {
         // SAFETY: Wait owns this allocation until UnregisterWaitEx has joined the callback.
         let completion = unsafe { &*context.cast::<Completion>() };
-        if let Some(sender) = completion.lock().take() {
+        // Called from Windows, where a panic cannot unwind: never a drill's.
+        if let Some(sender) = completion.lock_spared().take() {
             let _ = sender.send(());
         }
     }

@@ -76,7 +76,8 @@ impl<T: ?Sized> Mutex<T> {
     /// Takes the lock as `lock` does, but is never where a drill makes its
     /// holder panic (`crate::lab::panic_at`): for the registry of waits and
     /// holds (`crate::doing`), which a panic there would leave telling of a
-    /// wait long over as stuck.
+    /// wait long over as stuck, and for code the system calls, where a panic
+    /// cannot unwind and ends the process.
     pub fn lock_spared(&self) -> MutexGuard<'_, T> {
         match self.0.lock() {
             Ok(guard) => guard,

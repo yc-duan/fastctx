@@ -92,12 +92,15 @@ fn write(node: &Node, change: impl FnOnce(&mut Counted)) {
         }
     };
     counted.since.get_or_insert_with(Timestamp::now);
-    counted.looks += LOOKS.swap(0, Ordering::Relaxed);
+    let looks = LOOKS.swap(0, Ordering::Relaxed);
+    counted.looks += looks;
     change(&mut counted);
     let written = serde_json::to_vec(&counted)
         .map_err(std::io::Error::other)
         .and_then(|bytes| fastctx_platform::publish(&file, &bytes, Permissions::Private));
     if let Err(error) = written {
+        // The looks go into the next write; what was found is in the log.
+        LOOKS.fetch_add(looks, Ordering::Relaxed);
         node.log.line(format_args!("the owners' counts are not written: {error}"));
     }
 }
