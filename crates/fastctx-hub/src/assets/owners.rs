@@ -13,10 +13,11 @@
 //! asking what changed since is answered without opening it (`latest`).
 
 use fastctx_content::v2::{Latest, Library};
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What a deleted library's directory is moved aside under, before it goes.
@@ -162,26 +163,26 @@ impl Owners {
     /// Where `owner`'s library stood as it was closed, while it is shut:
     /// nothing has changed in it since.
     pub(crate) fn latest(&self, owner: &Owner) -> Option<Latest> {
-        self.stood.lock().expect("stood libraries").get(owner).cloned()
+        self.stood.lock().get(owner).cloned()
     }
 
     /// `owner`'s library is to be opened or made anew: what this process
     /// knew of it is forgotten.
     fn forget(&self, owner: &Owner) {
-        self.settled.lock().expect("settled libraries").remove(owner);
-        self.stood.lock().expect("stood libraries").remove(owner);
+        self.settled.lock().remove(owner);
+        self.stood.lock().remove(owner);
     }
 
     /// Closes the library of the slot `owner` held, nobody holding it:
     /// where it stood is kept first, under the lock every opening takes.
     fn close(&self, owner: &Owner, slot: &Slot) {
-        let library = slot.library.lock().expect("owner library");
+        let library = slot.library.lock();
         match library.as_ref().map(Library::latest) {
             Some(Ok(Some(latest))) => {
-                self.stood.lock().expect("stood libraries").insert(owner.clone(), latest);
+                self.stood.lock().insert(owner.clone(), latest);
             }
             _ => {
-                self.stood.lock().expect("stood libraries").remove(owner);
+                self.stood.lock().remove(owner);
             }
         }
     }
@@ -204,24 +205,24 @@ impl Owners {
         for owner in &owners {
             self.forget(owner);
         }
-        self.coming.lock().expect("coming owners").extend(owners);
+        self.coming.lock().extend(owners);
     }
 
     /// The library at `path` came whole: it is opened from now on.
     pub(crate) fn came(&self, path: &str) -> Option<Owner> {
         let owner = Self::of_path(path)?;
-        self.coming.lock().expect("coming owners").remove(&owner);
+        self.coming.lock().remove(&owner);
         Some(owner)
     }
 
     /// Whether `owner`'s library is still coming.
     pub(crate) fn is_coming(&self, owner: &Owner) -> bool {
-        self.coming.lock().expect("coming owners").contains(owner)
+        self.coming.lock().contains(owner)
     }
 
     /// Whether any library is still coming.
     pub(crate) fn any_coming(&self) -> bool {
-        !self.coming.lock().expect("coming owners").is_empty()
+        !self.coming.lock().is_empty()
     }
 
     /// The accounts and bodies whose libraries are on this hub's disk, not
@@ -266,8 +267,8 @@ impl Owners {
         check: impl FnOnce(&Library) -> io::Result<Option<String>>,
     ) -> io::Result<Result<Library, String>> {
         let slot = {
-            let mut slots = self.slots.lock().expect("owner libraries");
-            if self.fenced.lock().expect("fenced owners").contains(owner) {
+            let mut slots = self.slots.lock();
+            if self.fenced.lock().contains(owner) {
                 return Err(io::Error::other(format!("the library of {} is being deleted", owner.key())));
             }
             if self.is_coming(owner) {
@@ -280,7 +281,7 @@ impl Owners {
                 let oldest = slots
                     .iter()
                     .filter(|(_, slot)| idle(slot))
-                    .min_by_key(|(_, slot)| *slot.used.lock().expect("owner library use"))
+                    .min_by_key(|(_, slot)| *slot.used.lock())
                     .map(|(owner, _)| owner.clone());
                 if let Some(oldest) = oldest
                     && let Some(slot) = slots.remove(&oldest)
@@ -293,24 +294,24 @@ impl Owners {
                 .or_insert_with(|| Arc::new(Slot { library: Mutex::new(None), used: Mutex::new(Instant::now()) }))
                 .clone()
         };
-        *slot.used.lock().expect("owner library use") = Instant::now();
-        let mut library = slot.library.lock().expect("owner library");
+        *slot.used.lock() = Instant::now();
+        let mut library = slot.library.lock();
         if let Some(library) = library.as_ref() {
             return Ok(Ok(library.clone()));
         }
         // From here it may change: where it stood as it closed holds no more.
-        self.stood.lock().expect("stood libraries").remove(owner);
+        self.stood.lock().remove(owner);
         let directory = self.root.join(owner.directory());
         fastctx_platform::ensure_private_dir(&directory)?;
         let kinds: Arc<dyn fastctx_content::v2::Authorizer> = super::serve::kinds();
-        let settled = self.settled.lock().expect("settled libraries").contains(owner);
+        let settled = self.settled.lock().contains(owner);
         if settled {
             let (opened, salvaged) = match Library::reopen_hub(&directory) {
                 Ok(reopened) => reopened,
                 // A database salvaged before what failed may have lost rows:
                 // the next opening checks it whole, as a first one does.
                 Err(error) => {
-                    self.settled.lock().expect("settled libraries").remove(owner);
+                    self.settled.lock().remove(owner);
                     return Err(io::Error::other(error.to_string()));
                 }
             };
@@ -321,7 +322,7 @@ impl Owners {
             }
             // A database salvaged as it opened may have lost rows: it is
             // checked again, as at its first opening.
-            self.settled.lock().expect("settled libraries").remove(owner);
+            self.settled.lock().remove(owner);
             return self.settle(owner, opened, kinds, check, &mut library);
         }
         let (opened, _) = Library::open_hub(&directory).map_err(|error| io::Error::other(error.to_string()))?;
@@ -352,7 +353,7 @@ impl Owners {
         // a running hub knows do not change, so once is enough.
         opened.know(kinds.clone());
         opened.reconsider(kinds, true).map_err(|error| io::Error::other(error.to_string()))?;
-        self.settled.lock().expect("settled libraries").insert(owner.clone());
+        self.settled.lock().insert(owner.clone());
         *library = Some(opened.clone());
         Ok(Ok(opened))
     }
@@ -366,8 +367,8 @@ impl Owners {
         {
             // Fenced first, under the lock every opening takes: none opens
             // it from now until `deleted`.
-            let mut slots = self.slots.lock().expect("owner libraries");
-            self.fenced.lock().expect("fenced owners").insert(owner.clone());
+            let mut slots = self.slots.lock();
+            self.fenced.lock().insert(owner.clone());
             if slots.get(owner).is_some_and(|slot| !idle(slot)) {
                 return Err(io::Error::other(format!("the library of {} is in use", owner.key())));
             }
@@ -422,22 +423,22 @@ impl Owners {
     /// The deletion of `owner`'s library is done: a library made for it from
     /// now is a new one.
     pub(crate) fn deleted(&self, owner: &Owner) {
-        self.fenced.lock().expect("fenced owners").remove(owner);
+        self.fenced.lock().remove(owner);
     }
 
     /// The owners whose libraries are fenced off for deletion now.
     pub(crate) fn fenced(&self) -> Vec<Owner> {
-        self.fenced.lock().expect("fenced owners").iter().cloned().collect()
+        self.fenced.lock().iter().cloned().collect()
     }
 
     /// Closes the libraries left idle past `IDLE` that nobody holds, and,
     /// past the bound, the least recently used that nobody holds down to it.
     pub(crate) fn sweep(&self) {
         let now = Instant::now();
-        let mut slots = self.slots.lock().expect("owner libraries");
+        let mut slots = self.slots.lock();
         let stale: Vec<Owner> = slots
             .iter()
-            .filter(|(_, slot)| idle(slot) && now.duration_since(*slot.used.lock().expect("owner library use")) >= IDLE)
+            .filter(|(_, slot)| idle(slot) && now.duration_since(*slot.used.lock()) >= IDLE)
             .map(|(owner, _)| owner.clone())
             .collect();
         for owner in stale {
@@ -449,7 +450,7 @@ impl Owners {
             let oldest = slots
                 .iter()
                 .filter(|(_, slot)| idle(slot))
-                .min_by_key(|(_, slot)| *slot.used.lock().expect("owner library use"))
+                .min_by_key(|(_, slot)| *slot.used.lock())
                 .map(|(owner, _)| owner.clone());
             let Some(oldest) = oldest else { break };
             if let Some(slot) = slots.remove(&oldest) {
@@ -464,8 +465,5 @@ fn idle(slot: &Arc<Slot>) -> bool {
     if Arc::strong_count(slot) > 1 {
         return false;
     }
-    match slot.library.try_lock() {
-        Ok(library) => library.as_ref().is_none_or(|library| !library.shared()),
-        Err(_) => false,
-    }
+    slot.library.try_lock().is_some_and(|library| library.as_ref().is_none_or(|library| !library.shared()))
 }

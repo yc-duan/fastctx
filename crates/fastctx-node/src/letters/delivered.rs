@@ -2,6 +2,7 @@
 //! Its receipt settles once the place its letter came at is acknowledged to
 //! that hub (`fastctx_storage::receipts`); legacy files carry no such proof.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
     Database,
     receipts::{self, Key},
@@ -9,7 +10,7 @@ use fastctx_storage::{
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -24,7 +25,7 @@ struct Gate {
 
 impl Drop for Gate {
     fn drop(&mut self) {
-        let mut active = ACTIVE.lock().expect("never poisoned");
+        let mut active = ACTIVE.lock();
         if active.get(&self.path).is_some_and(|gate| std::ptr::eq(gate.as_ptr(), self)) {
             active.remove(&self.path);
         }
@@ -50,7 +51,7 @@ impl Handoff {
     pub async fn begin(node: &crate::Node, identity: &super::Identity) -> Self {
         let path = node.world.path().join("letter-receipts").join(identity.id.as_str());
         let gate = {
-            let mut active = ACTIVE.lock().expect("never poisoned");
+            let mut active = ACTIVE.lock();
             match active.get(&path).and_then(Weak::upgrade) {
                 Some(gate) => gate,
                 None => {

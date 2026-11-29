@@ -72,7 +72,16 @@ where
     C: FnOnce(&T) + Send + 'static,
     R: FnOnce(Result<T>) + Send + 'static,
 {
-    Box::new(Operation { _permit: permit, durable, more: false, stood: None, write: Some(write), committed, reply, result: None })
+    Box::new(Operation {
+        _permit: permit,
+        durable,
+        more: false,
+        stood: None,
+        write: Some(write),
+        committed,
+        reply,
+        result: None,
+    })
 }
 
 /// As `job`, one of a run whose next comes after it where `more`; `stood`
@@ -93,7 +102,16 @@ where
     C: FnOnce(&T) + Send + 'static,
     R: FnOnce(Result<T>) + Send + 'static,
 {
-    Box::new(Operation { _permit: permit, durable, more, stood: Some(Box::new(stood)), write: Some(write), committed, reply, result: None })
+    Box::new(Operation {
+        _permit: permit,
+        durable,
+        more,
+        stood: Some(Box::new(stood)),
+        write: Some(write),
+        committed,
+        reply,
+        result: None,
+    })
 }
 
 impl<T, F, C, R> Work for Operation<T, F, C, R>
@@ -150,6 +168,14 @@ where
     }
 }
 
+/// The name of the thread that writes the database at `path`: `sqlw-` and
+/// the file's name, as much as a thread's name holds, so that what each
+/// database's writer costs can be told apart from outside the process.
+pub(super) fn thread_name(path: &std::path::Path) -> String {
+    let file = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("database");
+    format!("sqlw-{file}").chars().take(15).collect()
+}
+
 pub(super) fn run(
     mut connection: Connection,
     queue: Arc<Queue>,
@@ -162,7 +188,7 @@ pub(super) fn run(
     fastctx_platform::roles::set(fastctx_platform::roles::Role::Blocking);
     WRITER.with(|writer| writer.set(true));
     // Off again as the writer ends, before its connection closes.
-    let _hooked = guard.as_ref().map(|guard| guard::install(&connection, guard.clone()));
+    let _hooked = guard::install(&connection, guard.clone());
     // The writer waits on the disk: one pass the disk keeps longer than a
     // caller waits for its answer is stuck work of this process, told with
     // the rest (`fastctx_platform::doing`).
@@ -172,7 +198,12 @@ pub(super) fn run(
     let mut full = true;
     let mut carried = None;
     loop {
-        let Some(first) = carried.take().or_else(|| queue.pop(Duration::from_secs(1))) else {
+        // What the writer does between batches is its own work too, and a
+        // fault in it ends nothing: it took no operation, and waits again.
+        let waited = catch_unwind(AssertUnwindSafe(|| {
+            if let Some(first) = carried.take().or_else(|| queue.pop(Duration::from_secs(1))) {
+                return Some(Some(first));
+            }
             if dirty {
                 let _disk = fastctx_platform::doing::waiting_outside(disk.clone(), super::ANSWER);
                 // A busy reader may retain a WAL snapshot. Do not wait for it:
@@ -189,35 +220,90 @@ pub(super) fn run(
                 std::fs::metadata(&path).map_or(0, |m| m.len()),
                 std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len()),
             );
-            if queue.finished() {
-                return;
+            if queue.finished() { None } else { Some(None) }
+        }));
+        let first = match waited {
+            Ok(Some(Some(first))) => first,
+            Ok(Some(None)) => continue,
+            Ok(None) => return,
+            Err(_) => {
+                // Not at once: a fault met at every pass would keep a core.
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
             }
-            continue;
         };
         let durable = first.durable();
         let mut batch = vec![first];
-        let waiting = fastctx_platform::doing::waiting_outside(disk.clone(), super::ANSWER);
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let result = synchronous(&connection, &mut full, durable).and_then(|()| {
-            commit(&mut connection, &queue, &metrics, &damage, &mut batch, full, &mut carried, guard.as_ref(), &name)
-        });
-        if let Some(guard) = &guard {
-            guard::lock(guard).committed(result.is_ok());
-        }
-        drop(waiting);
         dirty = true;
-        // A relaxed batch may stand though its commit was not confirmed
-        // (an unknown outcome): one not known to have failed whole leaves
-        // what a settle must make durable.
-        if !full {
+        // What the commit came to once it returned, whether the guard was
+        // told of it, and whether the batch stands in the order to answer.
+        let mut outcome: Option<Result<()>> = None;
+        let (mut told, mut turned) = (false, false);
+        let written = catch_unwind(AssertUnwindSafe(|| {
+            let waiting = fastctx_platform::doing::waiting_outside(disk.clone(), super::ANSWER);
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let result = synchronous(&connection, &mut full, durable).and_then(|()| {
+                commit(
+                    &mut connection,
+                    &queue,
+                    &metrics,
+                    &damage,
+                    &mut batch,
+                    full,
+                    &mut carried,
+                    guard.as_ref(),
+                    &name,
+                )
+            });
+            outcome = Some(result.clone());
+            crate::rows::ended(&metrics.readings, result.is_ok());
+            // What writing the batch read of the database, as its reads count
+            // theirs.
+            metrics.read_pages(crate::pages::read_from_file(&connection));
+            if let Some(guard) = &guard {
+                told = true;
+                guard::lock(guard).committed(result.is_ok());
+            }
+            drop(waiting);
+            // A relaxed batch may stand though its commit was not confirmed
+            // (an unknown outcome): one not known to have failed whole leaves
+            // what a settle must make durable.
+            if !full {
+                unsettled.store(true, Ordering::Release);
+            }
+            if let Err(error) = &result {
+                damage.notice(error);
+            }
+            batch.reverse();
+            turned = true;
+            while let Some(job) = batch.pop() {
+                metrics.queue(-1);
+                job.finish(result.as_ref().err().cloned());
+            }
+        }));
+        if written.is_err() {
+            // The writer's own work faulted, as any code may. That fails the
+            // batch in hand and nothing more: a commit that had not returned
+            // was rolled back as its transaction was dropped, and each
+            // operation left is answered with what the commit came to. Ended
+            // there, this thread left every later write to the database
+            // unanswered until the process started again.
+            let came_to = outcome.unwrap_or_else(|| {
+                Err(Error::new("the database's writer stopped on a fault; the batch was not written"))
+            });
+            crate::rows::ended(&metrics.readings, false);
+            if !told && let Some(guard) = &guard {
+                let _ = catch_unwind(AssertUnwindSafe(|| guard::lock(guard).committed(came_to.is_ok())));
+            }
             unsettled.store(true, Ordering::Release);
-        }
-        if let Err(error) = &result {
-            damage.notice(error);
-        }
-        for job in batch {
-            metrics.queue(-1);
-            job.finish(result.as_ref().err().cloned());
+            if !turned {
+                batch.reverse();
+            }
+            while let Some(job) = batch.pop() {
+                metrics.queue(-1);
+                let error = came_to.as_ref().err().cloned();
+                let _ = catch_unwind(AssertUnwindSafe(move || job.finish(error)));
+            }
         }
     }
 }
@@ -286,6 +372,7 @@ fn commit(
             }
             savepoint.rollback()?;
         }
+        crate::rows::stood(success);
         if let Some(guard) = guard {
             let _business = crate::authorization::transaction_control(false);
             guard::lock(guard).ended(success);

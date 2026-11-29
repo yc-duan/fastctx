@@ -2,9 +2,10 @@
 //! and unrelated conversations never wait for another host's replay or lookup.
 
 use crate::{Node, residents::Residents};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 pub(crate) struct Recovery {
@@ -42,13 +43,13 @@ impl Recovery {
     }
 
     pub(crate) fn is_ready(&self, id: &ResidentId) -> bool {
-        !self.pending.lock().expect("startup recovery").contains_key(id)
+        !self.pending.lock().contains_key(id)
     }
 
     /// Let a conversation someone is opening or speaking to use the
     /// recovery slot reserved for interactive requests.
     pub(crate) fn request_input(&self, id: &ResidentId) {
-        if let Some(requested) = self.pending.lock().expect("startup recovery").get(id) {
+        if let Some(requested) = self.pending.lock().get(id) {
             requested.notify_one();
         }
     }
@@ -71,7 +72,7 @@ impl Recovery {
     }
 
     fn finished(&self, id: &ResidentId) {
-        self.pending.lock().expect("startup recovery").remove(id);
+        self.pending.lock().remove(id);
         self.changed.notify_waiters();
     }
 }
@@ -113,8 +114,8 @@ pub(crate) async fn recover(node: &Arc<Node>) {
     let mut workers = tokio::task::JoinSet::new();
     let slots = Arc::new(Semaphore::new(AT_ONCE));
     let requested_slot = Arc::new(Semaphore::new(1));
-    let initial = node.startup.initial.lock().expect("startup recovery").take().unwrap_or_default();
-    for Conversation { record: mut resident, turns, requested } in initial {
+    let initial = node.startup.initial.lock().take().unwrap_or_default();
+    for Conversation { record: resident, turns, requested } in initial {
         let node = node.clone();
         let slots = slots.clone();
         let requested_slot = requested_slot.clone();
@@ -138,29 +139,34 @@ pub(crate) async fn recover(node: &Arc<Node>) {
                     .line(format_args!("conversation import {id} was rejected: {reason}; startup recovery skipped"));
                 return;
             }
-            crate::codex::adopt(&node, std::slice::from_ref(&resident)).await;
-            if let Some(session) = &resident.about.session {
-                match resident.about.host.agent.as_str() {
-                    "codex" => crate::codex::replay_thread(&node, session).await,
-                    "claude" => crate::claude::replay_session(&node, session).await,
-                    _ => {}
+            // The steps are made again where they stop on a fault, as a node
+            // that stopped amid them makes them again when it next starts.
+            // Left undone, the turn the conversation ran stays open, and
+            // whoever waits for its end waits on.
+            let mut loaded = Some(resident);
+            for attempt in 1..=TRIES {
+                // Made again, with the conversation as it is on record then
+                // and the turns still open: the try before may have settled
+                // some.
+                let Some(resident) = loaded.take().or_else(|| node.residents.on_record(&id)) else { break };
+                let open = if attempt == 1 {
+                    turns.clone()
+                } else {
+                    let open = node.residents.unfinished().into_iter();
+                    open.filter(|(resident, _)| *resident == id).map(|(_, turn)| turn).collect()
+                };
+                let steps = recovered(&node, resident, open);
+                match fastctx_platform::task::guarded(steps).await {
+                    Ok(()) => break,
+                    Err(fault) => node.log.line(format_args!(
+                        "startup recovery for {id} stopped on a fault{}: {fault}",
+                        if attempt < TRIES { ", and is made again" } else { " again, and is left as it is" }
+                    )),
                 }
             }
-            if let Some((about, town)) = node.residents.about(&id) {
-                resident.about = about;
-                resident.town = town;
-            }
-            crate::speech::restore(&node, std::slice::from_ref(&resident)).await;
-            let mut turns: BTreeSet<_> = turns.into_iter().map(|turn| (id.clone(), turn)).collect();
-            if let Some(turn) = node.residents.now(&id).and_then(|now| now.turn) {
-                turns.insert((id.clone(), turn));
-            }
-            crate::turns::recover(&node, turns.into_iter().collect()).await;
-            crate::claude::recover_startups(&node, &resident);
-            crate::control_queue::recover(&node, &id).await;
-            crate::speech::recover(&node, vec![resident]).await;
             drop(finished);
             crate::control_queue::poke(&node, &id);
+            crate::lifecycle::retry::kick_at_start(&node, &id);
             if began.elapsed().as_secs() >= 1 {
                 node.log.line(format_args!("startup recovery for {id} finished in {:?}", began.elapsed()));
             }
@@ -171,6 +177,37 @@ pub(crate) async fn recover(node: &Arc<Node>) {
             node.log.line(format_args!("conversation startup recovery did not finish: {error}"));
         }
     }
+}
+
+/// How many times one conversation's recovery is made before it is left.
+const TRIES: usize = 3;
+
+/// The steps of one conversation's recovery: what its host reported while
+/// the node was away, what was on its way in, the turns it ran, its
+/// controls and what waits for it.
+async fn recovered(node: &Arc<Node>, mut resident: crate::residents::OnRecord, turns: Vec<String>) {
+    let id = resident.id.clone();
+    crate::codex::adopt(node, std::slice::from_ref(&resident)).await;
+    if let Some(session) = &resident.about.session {
+        match resident.about.host.agent.as_str() {
+            "codex" => crate::codex::replay_thread(node, session).await,
+            "claude" => crate::claude::replay_session(node, session).await,
+            _ => {}
+        }
+    }
+    if let Some((about, town)) = node.residents.about(&id) {
+        resident.about = about;
+        resident.town = town;
+    }
+    crate::speech::restore(node, std::slice::from_ref(&resident)).await;
+    let mut turns: BTreeSet<_> = turns.into_iter().map(|turn| (id.clone(), turn)).collect();
+    if let Some(turn) = node.residents.now(&id).and_then(|now| now.turn) {
+        turns.insert((id.clone(), turn));
+    }
+    crate::turns::recover(node, turns.into_iter().collect()).await;
+    crate::claude::recover_startups(node, &resident);
+    crate::control_queue::recover(node, &id).await;
+    crate::speech::recover(node, vec![resident]).await;
 }
 
 #[cfg(test)]

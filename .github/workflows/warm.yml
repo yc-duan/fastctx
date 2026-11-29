@@ -30,6 +30,9 @@ jobs:
       - run: python scripts/check-sync-dependencies.py
       - run: python scripts/check-sync-wire.py
       - run: python scripts/check-sync-entrypoints.py
+      # Every task or thread whose body loops is made again after a fault, or says why it need
+      # not be (`scripts/check-tasks-allow.txt`).
+      - run: python scripts/check-tasks.py
 
   kernel-windows:
     needs: sync-architecture

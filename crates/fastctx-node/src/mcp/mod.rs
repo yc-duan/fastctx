@@ -389,7 +389,7 @@ async fn test(node: &Node, hub: &HubId, account: &AccountName, name: &str) -> Te
         .await
         .map_err(|_| "the MCP did not initialize and list tools within 60 s".to_string())
         .and_then(|r| r);
-    let log = String::from_utf8_lossy(&process.log.lock().expect("never poisoned")).into_owned();
+    let log = String::from_utf8_lossy(&process.log.lock()).into_owned();
     let _ = store::keep_log(node, hub, account, name, log.as_bytes());
     Tested { tools, problem: result.err(), log: (!log.is_empty()).then_some(log) }
 }
@@ -420,7 +420,7 @@ pub(crate) async fn serve(
         }
     };
     let result = tokio::select! { result = stream::serve(&mut process,stream) => result.map_err(failed), result = revoked => result };
-    let log = process.log.lock().expect("never poisoned").clone();
+    let log = process.log.lock().clone();
     if let Err(error) = store::keep_log(node, hub, account, name, &log) {
         node.log.line(format_args!("keeping MCP diagnostics: {error}"));
     }

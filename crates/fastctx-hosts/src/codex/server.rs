@@ -3,11 +3,12 @@
 //! after preceding notifications; unanswered requests fail after the host
 //! has applied the process's exit.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use fastctx_platform::Child;
 use serde_json::{Value, json};
@@ -126,7 +127,7 @@ impl AppServer {
             let why = transport.exited.await.unwrap_or_else(|_| "its transport stopped".into());
             let reason = format!("the Codex app-server stopped ({why})");
             let waiting = {
-                let mut pending = waited.lock().expect("never poisoned");
+                let mut pending = waited.lock();
                 pending.stopped = Some(reason.clone());
                 pending.waiting.drain().map(|(_, waiter)| waiter).collect::<Vec<_>>()
             };
@@ -185,7 +186,7 @@ impl AppServer {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = oneshot::channel();
         {
-            let mut pending = self.pending.lock().expect("never poisoned");
+            let mut pending = self.pending.lock();
             if let Some(reason) = &pending.stopped {
                 return Err(Unanswered::Refused(reason.clone()));
             }
@@ -194,7 +195,7 @@ impl AppServer {
         struct Waiting<'a>(&'a AppServer, u64);
         impl Drop for Waiting<'_> {
             fn drop(&mut self) {
-                let mut pending = self.0.pending.lock().expect("never poisoned");
+                let mut pending = self.0.pending.lock();
                 pending.waiting.remove(&self.1);
                 if pending.waiting.is_empty() {
                     pending.waiting = HashMap::new();
@@ -203,7 +204,7 @@ impl AppServer {
         }
         let _waiting = Waiting(self, id);
         if let Err(error) = self.send(&json!({ "id": id, "method": method, "params": params })) {
-            self.pending.lock().expect("never poisoned").waiting.remove(&id);
+            self.pending.lock().waiting.remove(&id);
             return Err(Unanswered::Refused(error));
         }
         // Past its deadline, whether it acted is not known, as when it stops
@@ -245,7 +246,7 @@ impl AppServer {
     }
 
     fn send(&self, message: &Value) -> Result<(), String> {
-        if let Some(reason) = &self.pending.lock().expect("never poisoned").stopped {
+        if let Some(reason) = &self.pending.lock().stopped {
             return Err(reason.clone());
         }
         let text = serde_json::to_string(message).expect("JSON values serialize");
@@ -282,8 +283,7 @@ fn route(line: &[u8], pending: &Mutex<Pending>, inbound: &mpsc::UnboundedSender<
             });
         }
         (None, Some(id)) => {
-            let Some(waiter) = id.as_u64().and_then(|id| pending.lock().expect("never poisoned").waiting.remove(&id))
-            else {
+            let Some(waiter) = id.as_u64().and_then(|id| pending.lock().waiting.remove(&id)) else {
                 return;
             };
             let answer = match message.get_mut("error").map(Value::take) {

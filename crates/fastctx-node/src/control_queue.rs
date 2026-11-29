@@ -51,7 +51,7 @@ pub(crate) async fn begin_as(
 ) -> Result<PendingControl, Failure> {
     // While what a stop left of its controls is recovered, none starts: a
     // control started now could not be told apart from one left running.
-    if RECOVERING.lock().expect("never poisoned").contains(id) {
+    if RECOVERING.lock().contains(id) {
         return Err(Failure::new(
             "this conversation's controls from before the node started are still being settled; try again in a moment",
         ));
@@ -160,16 +160,19 @@ async fn refused(node: &Arc<Node>, id: &ResidentId, row: PendingControl, error: 
 }
 
 fn settle_later(node: Arc<Node>, id: ResidentId, row: PendingControl, result: Result<Controlled, Failure>, ran: bool) {
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            tokio::time::sleep(again.next()).await;
-            if node.residents.active(&id).is_err() {
-                return;
-            }
-            if settled(&node, &id, &row, &result, ran).await.is_ok() {
-                schedule(&node, &id);
-                return;
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id, row, result) = (node.clone(), id.clone(), row.clone(), result.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                tokio::time::sleep(again.next()).await;
+                if node.residents.active(&id).is_err() {
+                    return;
+                }
+                if settled(&node, &id, &row, &result, ran).await.is_ok() {
+                    schedule(&node, &id);
+                    return;
+                }
             }
         }
     });
@@ -245,6 +248,21 @@ pub(crate) async fn waiting_for_host(node: &Arc<Node>, id: &ResidentId) -> Resul
     .map_err(|error| Failure::new(error.to_string()))?
 }
 
+/// The first control that could begin now, by its id: one waits, none runs,
+/// and the conversation is not at work nor its queue being recovered. None
+/// where there is none or the queue cannot be read. What the conversation's
+/// owner holds against a drain being set (`crate::owners`).
+pub(crate) async fn startable(node: &Arc<Node>, id: &ResidentId) -> Option<String> {
+    if RECOVERING.lock().contains(id) || busy(node, id).await.unwrap_or(true) {
+        return None;
+    }
+    let rows = pending(node, id).await.ok()?;
+    if rows.iter().any(|row| row.state == ControlState::Running) {
+        return None;
+    }
+    rows.into_iter().find(|row| row.state == ControlState::Waiting).map(|row| row.id)
+}
+
 pub(crate) async fn run_pending(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     let actions = gate(node, id);
     let _action = actions.lock().await;
@@ -287,53 +305,56 @@ fn compacts_later(node: &Node, id: &ResidentId, control: &Control, done: &Contro
 
 /// Tells the compaction a control started once its turn has ended: done
 /// where it compacted, failed where it did not.
-fn after_compaction(node: Arc<Node>, id: ResidentId, mut row: PendingControl) {
-    fastctx_platform::task::spawn(async move {
-        let began = std::time::Instant::now();
-        let mut seen = false;
-        loop {
-            let Some(now) = node.residents.now(&id) else { return };
-            let compacted = node.residents.last_compaction(&id).is_some_and(|at| at > row.at);
-            seen |= now.turn.is_some() || compacted;
-            if seen && now.turn.is_none() && now.since > row.at {
-                if compacted {
-                    row.state = ControlState::Completed;
-                    row.result = Some(Box::new(Controlled::Done { said: None }));
-                } else {
-                    // A process exit can synthesize the turn's end before its
-                    // compaction receipt arrives. No boundary is no proof of failure.
-                    row.state = ControlState::Uncertain;
-                    row.error = Some(
-                        now.trouble
-                            .map(|trouble| trouble.text)
-                            .unwrap_or_else(|| "the compaction's turn ended without confirming its outcome".into()),
-                    );
+fn after_compaction(node: Arc<Node>, id: ResidentId, row: PendingControl) {
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id, mut row) = (node.clone(), id.clone(), row.clone());
+        async move {
+            let began = std::time::Instant::now();
+            let mut seen = false;
+            loop {
+                let Some(now) = node.residents.now(&id) else { return };
+                let compacted = node.residents.last_compaction(&id).is_some_and(|at| at > row.at);
+                seen |= now.turn.is_some() || compacted;
+                if seen && now.turn.is_none() && now.since > row.at {
+                    if compacted {
+                        row.state = ControlState::Completed;
+                        row.result = Some(Box::new(Controlled::Done { said: None }));
+                    } else {
+                        // A process exit can synthesize the turn's end before its
+                        // compaction receipt arrives. No boundary is no proof of failure.
+                        row.state = ControlState::Uncertain;
+                        row.error =
+                            Some(now.trouble.map(|trouble| trouble.text).unwrap_or_else(|| {
+                                "the compaction's turn ended without confirming its outcome".into()
+                            }));
+                    }
+                    break;
                 }
-                break;
+                let waited = began.elapsed();
+                if waited > COMPACTING || (!seen && waited > COMPACTION_BEGINS) {
+                    row.state = ControlState::Uncertain;
+                    row.error = Some("no end of the compaction was heard from its host".into());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            let waited = began.elapsed();
-            if waited > COMPACTING || (!seen && waited > COMPACTION_BEGINS) {
-                row.state = ControlState::Uncertain;
-                row.error = Some("no end of the compaction was heard from its host".into());
-                break;
+            // Its place goes now: compacted, the words after it go on; not
+            // compacted, or not known to be, they wait for the user, as after a
+            // failed turn. They are held before the control is let go.
+            // One the World began of itself holds no words, whatever came of it.
+            let why = (row.state != ControlState::Completed && !row.automatic)
+                .then(|| row.error.clone().unwrap_or_else(|| "the compaction did not finish".into()));
+            // The control is let go only once its words are held or released:
+            // were it let go first, a restart would find nothing to hold them by.
+            // A restart before it is done settles it then (`recover`).
+            let held = until_written(&node, &id, "holding its queue after its compaction", || {
+                crate::composer::forget_command(&node, &id, &row.id, why.as_deref())
+            })
+            .await;
+            if held && until_written(&node, &id, "telling how its compaction ended", || finish(&node, &id, &row)).await
+            {
+                schedule(&node, &id);
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        // Its place goes now: compacted, the words after it go on; not
-        // compacted, or not known to be, they wait for the user, as after a
-        // failed turn. They are held before the control is let go.
-        // One the World began of itself holds no words, whatever came of it.
-        let why = (row.state != ControlState::Completed && !row.automatic)
-            .then(|| row.error.clone().unwrap_or_else(|| "the compaction did not finish".into()));
-        // The control is let go only once its words are held or released:
-        // were it let go first, a restart would find nothing to hold them by.
-        // A restart before it is done settles it then (`recover`).
-        let held = until_written(&node, &id, "holding its queue after its compaction", || {
-            crate::composer::forget_command(&node, &id, &row.id, why.as_deref())
-        })
-        .await;
-        if held && until_written(&node, &id, "telling how its compaction ended", || finish(&node, &id, &row)).await {
-            schedule(&node, &id);
         }
     });
 }
@@ -477,9 +498,12 @@ fn drain_now<'a>(
     id: &'a ResidentId,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send + 'a>> {
     Box::pin(crate::gate_waits::internal(Box::pin(async move {
+        // What waits in the queue asks its host holding the conversation's
+        // actions, by design, as a control given directly does.
+        let _through = fastctx_platform::doing::held_through("control");
         loop {
             node.residents.active(id)?;
-            if RECOVERING.lock().expect("never poisoned").contains(id) || busy(node, id).await? {
+            if RECOVERING.lock().contains(id) || busy(node, id).await? {
                 return Ok(());
             }
             let rows = pending(node, id).await?;
@@ -569,7 +593,7 @@ fn drain_now<'a>(
 }
 
 /// The kind of job that drains a conversation's waiting controls.
-const DRAINING: &str = "controls/drain";
+pub(crate) const DRAINING: &str = "controls/drain";
 /// Conversations drained at once. A drain mostly waits, for the
 /// conversation's gate or its host, so many may.
 const DRAINED_AT_ONCE: usize = 64;
@@ -582,20 +606,34 @@ const DRAIN_TRIES: u32 = 5;
 /// Conversations whose controls from before this start are not recovered
 /// yet: their queue starts nothing, so recovery never mistakes a control
 /// this process started for one a stop left running.
-static RECOVERING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<ResidentId>>> =
+static RECOVERING: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashSet<ResidentId>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// The drains in a row that failed, and what the last said, by conversation:
 /// what paces the next and keeps the log from repeating itself.
-static FAILING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<ResidentId, (u32, String)>>> =
-    std::sync::LazyLock::new(Default::default);
+static FAILING: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashMap<ResidentId, (u32, String)>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// Asks for the conversation's waiting controls to be drained, as a job
 /// (`fastctx_jobs`): one for the conversation however often it is asked.
 /// Asked while a drain waits to be tried again, that one is due now; asked
 /// while one runs, another follows it.
 pub(crate) fn schedule(node: &Arc<Node>, id: &ResidentId) {
+    crate::owners::tell(node, id);
+    // A drill loses askings, to see the work found and asked for again.
+    if !fastctx_platform::lab::drop_at("ask") {
+        ask(node, id);
+    }
+}
+
+/// Asks for the drain without telling the conversation's owner: what
+/// `schedule` asks with, and the owner itself.
+pub(crate) fn ask(node: &Arc<Node>, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: DRAINING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
+        return;
+    }
     let (database, jobs) = (node.database.clone(), node.durable_jobs.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;
@@ -610,6 +648,7 @@ pub(crate) fn register(node: &Arc<Node>) {
     use fastctx_jobs::{Kind, Outcome, Taken};
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -627,11 +666,11 @@ pub(crate) fn register(node: &Arc<Node>) {
             // A pass that failed, as to keep how a control ended, is made
             // again later rather than left until something else asks.
             let Some(error) = failed else {
-                FAILING.lock().expect("never poisoned").remove(&id);
+                FAILING.lock().remove(&id);
                 return Outcome::Done;
             };
             let failures = {
-                let mut failing = FAILING.lock().expect("never poisoned");
+                let mut failing = FAILING.lock();
                 let (failures, said) = failing.entry(id.clone()).or_default();
                 if *said != error.message {
                     node.log.line(format_args!("executing {id}'s queued controls; trying again: {error}"));
@@ -643,10 +682,11 @@ pub(crate) fn register(node: &Arc<Node>) {
             Outcome::Again { after: fastctx_net::again::backoff(failures) }
         })
     };
-    jobs.register(
-        Kind { name: DRAINING, at_once: DRAINED_AT_ONCE, within: DRAINS_WITHIN, tries: DRAIN_TRIES, ready: None },
-        Arc::new(run),
-    );
+    let kind =
+        Kind { name: DRAINING, at_once: DRAINED_AT_ONCE, within: DRAINS_WITHIN, tries: DRAIN_TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Whether words handed to the host (before `before`, where given) have not
@@ -693,18 +733,21 @@ pub(crate) async fn recover(node: &Arc<Node>, id: &ResidentId) {
         // process runs: recovering is tried again, apart from the start, in
         // turn with the conversation's other actions.
         node.log.line(format_args!("recovering {id}'s controls, trying again: {error}"));
-        RECOVERING.lock().expect("never poisoned").insert(id.clone());
+        RECOVERING.lock().insert(id.clone());
         let (node, id) = (node.clone(), id.clone());
-        fastctx_platform::task::spawn(async move {
-            let recovering = || async {
-                let actions = gate(&node, &id);
-                let _action = actions.lock().await;
-                recovered(&node, &id).await
-            };
-            let recovered = until_written(&node, &id, "recovering", recovering).await;
-            RECOVERING.lock().expect("never poisoned").remove(&id);
-            if recovered {
-                schedule(&node, &id);
+        fastctx_platform::lasting::spawn(move || {
+            let (node, id) = (node.clone(), id.clone());
+            async move {
+                let recovering = || async {
+                    let actions = gate(&node, &id);
+                    let _action = actions.lock().await;
+                    recovered(&node, &id).await
+                };
+                let recovered = until_written(&node, &id, "recovering", recovering).await;
+                RECOVERING.lock().remove(&id);
+                if recovered {
+                    schedule(&node, &id);
+                }
             }
         });
         return;

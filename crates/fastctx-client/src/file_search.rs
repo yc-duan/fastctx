@@ -50,14 +50,14 @@ impl World {
     ) -> Result<FileSearchReply, Error> {
         if let FileSearchRequest::Start { scope } | FileSearchRequest::Open { scope } = request {
             let (generation, mut closed) = {
-                let searches = self.searches.lock().expect("file searches");
+                let searches = self.searches.lock();
                 (searches.generation, searches.closed.subscribe())
             };
             let (reply, opened) = tokio::select! {
                 result = self.open_search(machine, scope.clone()) => result?,
                 _ = closed.changed() => return Err(Error::Unexpected("the page owning this file search closed".into())),
             };
-            let mut searches = self.searches.lock().expect("file searches");
+            let mut searches = self.searches.lock();
             if searches.generation != generation {
                 return Err(Error::Unexpected("the page owning this file search closed".into()));
             }
@@ -76,7 +76,7 @@ impl World {
             _ => unreachable!("open returned above"),
         };
         let owned = {
-            let mut searches = self.searches.lock().expect("file searches");
+            let mut searches = self.searches.lock();
             let key = searches
                 .held
                 .keys()
@@ -185,7 +185,7 @@ impl World {
 
     /// Ends searches owned by an interface that is closing or replacing its page.
     pub fn close_file_searches(&self) {
-        let mut searches = self.searches.lock().expect("file searches");
+        let mut searches = self.searches.lock();
         searches.generation += 1;
         searches.closed.send_replace(());
         for (_, search) in searches.held.drain() {

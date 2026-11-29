@@ -11,9 +11,10 @@
 //! hub held when it stopped. Taken over, it still serves nobody until the
 //! old hub confirms it recorded the switch, so the two never both serve.
 
+use fastctx_platform::sync::Mutex;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::moving::{HandoverRole, Identity};
 use fastctx_net::sign::Domain;
@@ -136,11 +137,11 @@ impl Standby {
     }
 
     fn arriving(&self) -> Arriving {
-        self.arriving.lock().expect("never poisoned").clone()
+        self.arriving.lock().clone()
     }
 
     fn finish(&self, done: Done) {
-        if let Some(sender) = self.done.lock().expect("never poisoned").take() {
+        if let Some(sender) = self.done.lock().take() {
             let _ = sender.send(done);
         }
     }
@@ -650,7 +651,7 @@ fn commit(
         publish(&dir.join(ARRIVING), &json(&arriving)?, Permissions::Private)
     })();
     written.map_err(|error| format!("taking the records over: {error}"))?;
-    *standby.arriving.lock().expect("never poisoned") = arriving;
+    *standby.arriving.lock() = arriving;
     Ok(())
 }
 

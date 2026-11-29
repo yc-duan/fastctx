@@ -30,7 +30,7 @@ pub(crate) use transport::home_call_for;
 #[derive(Default)]
 pub(crate) struct Services {
     pub records: OnceLock<Arc<dyn Records>>,
-    pub native_watches: std::sync::Mutex<std::collections::HashSet<fastctx_types::ResidentId>>,
+    pub native_watches: fastctx_platform::sync::Mutex<std::collections::HashSet<fastctx_types::ResidentId>>,
     pub credentials: OnceLock<Arc<dyn Credentials>>,
     pub timers: OnceLock<Arc<dyn fastctx_sentinel::ports::Timers>>,
     /// Serializes changes to the keys this machine holds with the settings read that allows them.
@@ -39,10 +39,11 @@ pub(crate) struct Services {
     worker: worker::Worker,
     /// What each home last said of each sentinel, with the number its
     /// sentinels stood at then (`transport::Transport::inspect`).
-    pub(crate) inspected: std::sync::Mutex<std::collections::HashMap<transport::Asked, transport::Inspected>>,
+    pub(crate) inspected:
+        fastctx_platform::sync::Mutex<std::collections::HashMap<transport::Asked, transport::Inspected>>,
     /// The homes that said they keep sentinels, each with when it connected
     /// then: asked again once it connected anew (`transport::Transport::send_to`).
-    pub(crate) able: std::sync::Mutex<
+    pub(crate) able: fastctx_platform::sync::Mutex<
         std::collections::HashMap<(fastctx_types::access::HubId, fastctx_types::MachineName), jiff::Timestamp>,
     >,
 }

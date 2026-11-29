@@ -1,7 +1,8 @@
+use fastctx_platform::sync::Mutex;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -50,7 +51,7 @@ impl Lease {
         let renewed = path.clone();
         let worker = thread::Builder::new().name("claude-state-lock".into()).spawn(move || {
             while let Err(mpsc::RecvTimeoutError::Timeout) = receiver.recv_timeout(RENEW) {
-                let Ok(mut state) = shared.lock() else { return };
+                let mut state = shared.lock();
                 let result = (|| {
                     check(&renewed, &state)?;
                     let now = now_ms()?;
@@ -75,7 +76,12 @@ impl Lease {
     }
 
     pub(super) fn check(&self) -> io::Result<()> {
-        let state = self.state.lock().map_err(|_| io::Error::other("Claude state lock thread panicked"))?;
+        let state = self.state.lock();
+        // The thread ends by itself only on a failure it kept: ended without
+        // one, it panicked, and nothing renews the lock any more.
+        if state.failure.is_none() && self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            return Err(io::Error::other("Claude state lock thread panicked"));
+        }
         check(&self.path, &state)
     }
 

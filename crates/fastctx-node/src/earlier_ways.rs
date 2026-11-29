@@ -1,0 +1,197 @@
+//! The earlier way of doing a piece of work, kept for the machine whose
+//! operator asks for it.
+//!
+//! Where a release changes how the node does something that worked, the way
+//! before stays beside the new one for a release, and a file in the World's
+//! directory, `earlier-ways.json`, says which pieces go the earlier way on
+//! this machine. It is read once as the node starts; without it everything
+//! goes the new way, and a change to it takes effect when the node starts
+//! again (`fastctx service node restart`).
+//!
+//! ```json
+//! { "jobs_in_table": ["timeline-assets", "controls/drain"], "fable_in_logins": false }
+//! ```
+//!
+//! - `jobs_in_table` names the kinds of jobs kept in the table of jobs again
+//!   rather than in memory (`fastctx_jobs::Jobs::register_unkept`), or is
+//!   `"all"` for every one of them.
+//! - `fable_in_logins: false` leaves the week a Claude Code login's ledger
+//!   reckons out of the login's record (`crate::usage::told`): the pages
+//!   fetch the login's usage and reckon it themselves, as before.
+//! - `owners: "off"` starts no owner of conversations (`crate::owners`):
+//!   nothing looks for work that waits with no one to do it.
+//! - `shadow: "off"` has the owners hold no conversation's state against its
+//!   records (`crate::owners::shadow`).
+//! - `wait_for_disk` names the records whose commits wait for the disk
+//!   again, `"job_facts"` (the facts of jobs whose owner lives here) and
+//!   `"own_calls"` (what a conversation's own adapter tells of its calls),
+//!   or is `"all"`.
+//! - `remake_tasks: false` has a task that serves as long as the process
+//!   runs end on a fault rather than be made again
+//!   (`fastctx_platform::lasting`).
+//! - `vital_start: "earlier"` keeps the process up where the task that
+//!   starts its work stopped on a fault, rather than end it for its service
+//!   to start it anew (`crate::start_faults`).
+//! - `passes_in_table: true` makes the passes over everything of a sort
+//!   jobs in the table of jobs again, each asking a row (`crate::passes`).
+//! - `delivery: "earlier"` keeps the user's words as before: after a build of
+//!   their conversation's timeline that is under way.
+//! - `waits: "earlier"` waits as before where this release set a limit: an
+//!   uploader's next piece, bash's check of a script, PowerShell's list of a
+//!   package and the end of a turn an archive stopped wait as long as they
+//!   take.
+
+use fastctx_jobs::{Jobs, Kind, Run};
+use fastctx_types::layout::WorldDir;
+
+const FILE: &str = "earlier-ways.json";
+
+/// What this machine's file asks to go the earlier way, as read when the
+/// node started.
+pub(crate) struct Ways {
+    asked: Asked,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Asked {
+    jobs_in_table: Kinds,
+    fable_in_logins: Option<bool>,
+    owners: Option<String>,
+    shadow: Option<String>,
+    wait_for_disk: Kinds,
+    remake_tasks: Option<bool>,
+    vital_start: Option<String>,
+    passes_in_table: Option<bool>,
+    delivery: Option<String>,
+    waits: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Kinds {
+    Named(Vec<String>),
+    /// `"all"`; any other word names nothing.
+    Word(String),
+}
+
+impl Default for Kinds {
+    fn default() -> Self {
+        Self::Named(Vec::new())
+    }
+}
+
+impl Kinds {
+    /// Whether it names `one`, or is `"all"`.
+    fn names(&self, one: &str) -> bool {
+        match self {
+            Kinds::Named(names) => names.iter().any(|name| name == one),
+            Kinds::Word(word) => word == "all",
+        }
+    }
+}
+
+impl Ways {
+    /// What the file asks for; nothing where there is none. One that cannot
+    /// be read asks for nothing either, and the log says so.
+    pub(crate) fn read(world: &WorldDir, log: &crate::log::Log) -> Self {
+        let path = world.path().join(FILE);
+        let asked = match fastctx_platform::disk::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                log.line(format_args!("{} is not read, and everything goes the new way: {error}", path.display()));
+                Asked::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Asked::default(),
+            Err(error) => {
+                log.line(format_args!("{} is not read, and everything goes the new way: {error}", path.display()));
+                Asked::default()
+            }
+        };
+        let ways = Self { asked };
+        for (earlier, said) in [
+            (!ways.ledger_in_logins(), "Claude Code logins' records leave out their ledger's week"),
+            (!ways.owners(), "no owner of conversations starts"),
+            (ways.owners() && !ways.shadows(), "the owners hold no conversation's state against its records"),
+            (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
+            (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
+            (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
+            (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
+            (ways.passes_in_table(), "passes are jobs in the table of jobs"),
+            (ways.delivery_earlier(), "words are kept as before this release"),
+            (ways.waits_earlier(), "what this release set a limit to wait for waits as long as it takes"),
+        ] {
+            if earlier {
+                log.line(format_args!("{said}, as {FILE} asks"));
+            }
+        }
+        ways
+    }
+
+    /// Whether jobs of `kind` are kept in the table of jobs.
+    fn job_in_table(&self, kind: &str) -> bool {
+        self.asked.jobs_in_table.names(kind)
+    }
+
+    /// Whether the owners of conversations start.
+    pub(crate) fn owners(&self) -> bool {
+        self.asked.owners.as_deref() != Some("off")
+    }
+
+    /// Whether the owners hold their conversations' state against its
+    /// records.
+    pub(crate) fn shadows(&self) -> bool {
+        self.asked.shadow.as_deref() != Some("off")
+    }
+
+    /// Whether commits of `records` (`"job_facts"`, `"own_calls"`) wait for
+    /// the disk.
+    pub(crate) fn waits_for_disk(&self, records: &str) -> bool {
+        self.asked.wait_for_disk.names(records)
+    }
+
+    /// Whether a task that serves as long as the process runs is made again
+    /// after a fault.
+    pub(crate) fn remakes_tasks(&self) -> bool {
+        self.asked.remake_tasks != Some(false)
+    }
+
+    /// Whether the process stays up where the task that starts its work
+    /// stopped on a fault.
+    pub(crate) fn vital_start_earlier(&self) -> bool {
+        self.asked.vital_start.as_deref() == Some("earlier")
+    }
+
+    /// Whether passes are jobs in the table of jobs, each asking a row.
+    pub(crate) fn passes_in_table(&self) -> bool {
+        self.asked.passes_in_table == Some(true)
+    }
+
+    /// Whether words are kept as before this release.
+    pub(crate) fn delivery_earlier(&self) -> bool {
+        self.asked.delivery.as_deref() == Some("earlier")
+    }
+
+    /// Whether what this release set a limit to wait for waits as long as it
+    /// takes, as before.
+    pub(crate) fn waits_earlier(&self) -> bool {
+        self.asked.waits.as_deref() == Some("earlier")
+    }
+
+    /// Whether a Claude Code login's record tells the week its ledger
+    /// reckons.
+    pub(crate) fn ledger_in_logins(&self) -> bool {
+        self.asked.fable_in_logins != Some(false)
+    }
+}
+
+/// Names what runs a kind of jobs that needs no record of having been asked
+/// for: kept in memory, or in the table as before where this machine's file
+/// asks for that.
+pub(crate) fn register_job(node: &crate::Node, jobs: &Jobs, kind: Kind, run: Run) {
+    if node.earlier.job_in_table(kind.name) {
+        node.log.line(format_args!("{} jobs are kept in the table of jobs, as {FILE} asks", kind.name));
+        jobs.register(kind, run);
+    } else {
+        jobs.register_unkept(kind, run);
+    }
+}

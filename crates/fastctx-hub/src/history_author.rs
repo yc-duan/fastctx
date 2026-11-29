@@ -30,7 +30,7 @@ pub(crate) fn check(
         Writer::User | Writer::Page { .. } => Ok(()),
         Writer::Session { .. } => legacy(author, submitted, now),
         Writer::Resident { address } => {
-            let owners = hub.account_records.owners.lock().expect("never poisoned");
+            let owners = hub.account_records.owners.lock();
             if !owners.registered_at(&directory, address) {
                 return legacy(author, submitted, now);
             }

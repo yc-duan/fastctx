@@ -50,7 +50,6 @@ export interface AgentsPageOptions {
   change(machine: string, agent: string, dir: string, into: boolean, raise: boolean, takeBack: boolean, expected?: string, workbench?: boolean): Promise<LoginChange>;
   limits(machine: string, agent: string, dir: string): Promise<MachineLogins>;
   setTitle(machine: string, agent: string, dir: string, on: boolean): Promise<MachineLogins>;
-  setResetInPlace(machine: string, agent: string, dir: string, on: boolean): Promise<MachineLogins>;
   setWeek(machine: string, agent: string, dir: string, week: number | null, swing?: number): Promise<MachineLogins>;
   /** Resets the week's usage to tenths of a percent of the week's figure,
    *  or with none takes the reset `id` back. */

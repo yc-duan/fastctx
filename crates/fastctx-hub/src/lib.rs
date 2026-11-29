@@ -304,7 +304,7 @@ pub(crate) struct Hub {
     directory_changed: Arc<tokio::sync::Notify>,
     /// What the directory changes since `telling` last told touched
     /// (`telling::Scope`); set before `directory_changed` is told.
-    directory_scope: std::sync::Mutex<Option<telling::Scope>>,
+    directory_scope: fastctx_platform::sync::Mutex<Option<telling::Scope>>,
     /// Set with `directory_changed` when what members may do changed: every
     /// session is told at once, none spaced out (`telling`).
     directory_authority: Arc<std::sync::atomic::AtomicBool>,
@@ -428,7 +428,7 @@ impl Hub {
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<MachineName, Session>> {
-        self.sessions.lock().expect("never poisoned")
+        self.sessions.lock()
     }
 
     fn next(&self) -> u64 {
@@ -611,7 +611,6 @@ impl Hub {
         let rev = self.presence.fetch_add(1, Ordering::SeqCst) + 1;
         self.pending_presence
             .lock()
-            .expect("presence changes")
             .entry(name.clone())
             .and_modify(|pending| *pending = (pending.0.max(rev), pending.1 || more_than_numbers))
             .or_insert((rev, more_than_numbers));
@@ -659,7 +658,7 @@ impl Hub {
     /// one of them are made again (`telling::Scope`).
     fn configuration_changed_for(&self, accounts: Vec<AccountName>, machines: Vec<MachineName>) {
         {
-            let mut scope = self.directory_scope.lock().expect("never poisoned");
+            let mut scope = self.directory_scope.lock();
             let scope = scope.get_or_insert_with(Default::default);
             scope.accounts.extend(accounts);
             scope.machines.extend(machines);
@@ -673,13 +672,13 @@ impl Hub {
 
     /// A change that may touch every member's view is to be told.
     pub(crate) fn directory_moved_all(&self) {
-        self.directory_scope.lock().expect("never poisoned").get_or_insert_with(Default::default).all = true;
+        self.directory_scope.lock().get_or_insert_with(Default::default).all = true;
     }
 
     /// What the directory changes since the last call touched; none when
     /// none was recorded.
     pub(crate) fn take_directory_scope(&self) -> Option<telling::Scope> {
-        self.directory_scope.lock().expect("never poisoned").take()
+        self.directory_scope.lock().take()
     }
 
     /// A relation changed (`manage_edit::relation`): every member is told to
@@ -759,6 +758,7 @@ pub fn run(dir: &Path, leave: Leave, mut threads: tokio::runtime::Builder) -> an
         .on_thread_unpark(|| fastctx_platform::roles::set(fastctx_platform::roles::Role::Work))
         .enable_all()
         .build()?;
+    fastctx_platform::task::home(runtime.handle().clone());
     // This thread runs the hub's tasks as the runtime's own threads do.
     fastctx_platform::roles::set(fastctx_platform::roles::Role::Work);
     runtime.block_on(serve(dir, leave))
@@ -857,7 +857,7 @@ fn open(dir: &Path, log: Arc<log::Log>) -> anyhow::Result<Opened> {
     // A body's conversations keep their records with their opener's account
     // removed: those incarnations are loaded too (§29, 2.6).
     assets.bodies.load_conversations()?;
-    account_records.owners.lock().expect("never poisoned").attach(assets.bodies.clone());
+    account_records.owners.lock().attach(assets.bodies.clone());
     for (opener, opened) in assets.bodies.conversation_openers() {
         if store.book.directory.account(&opener).is_none_or(|account| account.opened != opened) {
             account_records.load(&opener, opened)?;
@@ -985,7 +985,7 @@ async fn serving(
         updates: Mutex::new("hub updates", Rank::HUB_UPDATES, updates),
         dissolution: tokio::sync::Notify::new(),
         directory_changed: Arc::new(tokio::sync::Notify::new()),
-        directory_scope: std::sync::Mutex::new(None),
+        directory_scope: fastctx_platform::sync::Mutex::new(None),
         directory_authority: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         presence_changed: Arc::new(tokio::sync::Notify::new()),
         presence: AtomicU64::new(0),
@@ -1021,20 +1021,43 @@ async fn serving(
         hub.log.line(format_args!("revoking shares of the hub machine: {error}"));
     }
     fastctx_platform::task::spawn(health::keep(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(assets::checkpoints(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(assets::standing::every_minute(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(data::expire(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(purges::again(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(expiry::settle(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(updates::look_every(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(updates::watch_rollouts(Arc::downgrade(&hub)));
-    fastctx_platform::task::spawn(presence::run(Arc::downgrade(&hub), hub.presence_pending.clone()));
-    fastctx_platform::task::spawn(telling::run(
-        Arc::downgrade(&hub),
-        hub.directory_changed.clone(),
-        hub.presence_changed.clone(),
-        hub.directory_authority.clone(),
-    ));
+    // What serves the whole network for as long as the hub runs is made
+    // again where it stops on a fault.
+    let weak = Arc::downgrade(&hub);
+    assets::checkpoints(weak.clone());
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || assets::standing::every_minute(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || data::expire(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || purges::again(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || expiry::settle(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || updates::look_every(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let weak = weak.clone();
+        move || updates::watch_rollouts(weak.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let (weak, pending) = (weak.clone(), hub.presence_pending.clone());
+        move || presence::run(weak.clone(), pending.clone())
+    });
+    fastctx_platform::lasting::spawn({
+        let (directory, presence, authority) =
+            (hub.directory_changed.clone(), hub.presence_changed.clone(), hub.directory_authority.clone());
+        move || telling::run(weak.clone(), directory.clone(), presence.clone(), authority.clone())
+    });
     updates::start(&hub);
     afoot::start(&hub);
     if driven {
@@ -1054,13 +1077,18 @@ async fn serving(
     if let Err(error) = hub.durable_jobs.start().await {
         hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}"));
         let starting = Arc::downgrade(&hub);
-        fastctx_platform::task::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                let Some(hub) = starting.upgrade() else { return };
-                match hub.durable_jobs.start().await {
-                    Ok(()) => return,
-                    Err(error) => hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}")),
+        fastctx_platform::lasting::spawn(move || {
+            let starting = starting.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    let Some(hub) = starting.upgrade() else { return };
+                    match hub.durable_jobs.start().await {
+                        Ok(()) => return,
+                        Err(error) => {
+                            hub.log.line(format_args!("starting the hub's durable jobs; trying again: {error}"))
+                        }
+                    }
                 }
             }
         });

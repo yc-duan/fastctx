@@ -3,11 +3,9 @@
 
 use super::dependencies::hash;
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{MachineName, TownName, access::Acting, project::Record};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (String, TownName);
 #[derive(Clone)]
@@ -34,7 +32,7 @@ fn authority(node: &Node, acting: &Acting, town: &TownName, entry: &Entry) -> u6
 impl Projects {
     /// Network callbacks compare metadata only; project content may need disk IO.
     pub(super) fn observed(&self, node: &Node, acting: &Acting, town: &TownName) -> u64 {
-        let kept = self.0.lock().expect("never poisoned").get(&key(acting, town)).cloned();
+        let kept = self.0.lock().get(&key(acting, town)).cloned();
         let here = node.works_here(acting).is_ok();
         let links: Vec<_> = node
             .links()
@@ -71,7 +69,7 @@ impl Projects {
     }
 
     pub(super) fn signature(&self, node: &Node, acting: &Acting, town: &TownName) -> u64 {
-        let kept = self.0.lock().expect("never poisoned").get(&key(acting, town)).cloned();
+        let kept = self.0.lock().get(&key(acting, town)).cloned();
         if let Some(kept) = kept
             && authority(node, acting, town, &kept) == kept.authority
         {
@@ -94,12 +92,12 @@ impl Projects {
         if generation != (*node.views.borrow(), *node.ways.borrow(), *node.memory_changes.borrow()) {
             return;
         }
-        self.0.lock().expect("never poisoned").insert(key(acting, town), entry);
+        self.0.lock().insert(key(acting, town), entry);
     }
     pub(super) fn invalidate(&self, town: &TownName) {
-        self.0.lock().expect("never poisoned").retain(|(_, name), _| name != town);
+        self.0.lock().retain(|(_, name), _| name != town);
     }
     pub(super) fn retain(&self, live: &BTreeSet<Key>) {
-        self.0.lock().expect("never poisoned").retain(|key, _| live.contains(key));
+        self.0.lock().retain(|key, _| live.contains(key));
     }
 }

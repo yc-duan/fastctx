@@ -27,10 +27,10 @@ pub(crate) use removal::Takes;
 pub use removal::removal;
 pub use tombstones::Tombstone;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use fastctx_types::focus::Focus;
 use fastctx_types::ipc::Failure;
@@ -54,7 +54,7 @@ pub struct Residents {
     everyone: std::sync::atomic::AtomicU64,
     /// This machine's name now, which every resident living here is told as
     /// living on, whatever the machine was called when it was born.
-    here: std::sync::RwLock<Option<fastctx_types::MachineName>>,
+    here: fastctx_platform::sync::RwLock<Option<fastctx_types::MachineName>>,
     speaking: crate::leases::Registry<ResidentId, speaking::Speaking>,
     /// Remote requesters' departures and returns, kept outside the cache.
     departed: departures::Departures,
@@ -426,7 +426,7 @@ impl Residents {
     /// Changes only project membership, including that of an archived conversation.
     pub(crate) fn relocate_kept(&self, world: &WorldDir, id: &ResidentId, town: Option<&TownName>) -> io::Result<bool> {
         let writing = self.writing(id);
-        let _written = writing.lock().expect("never poisoned");
+        let _written = writing.lock();
         let mut places = {
             let mut state = self.lock();
             let Some(live) = state.live.get(id) else {
@@ -522,7 +522,7 @@ impl Residents {
     }
 
     fn lock(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock().expect("never poisoned"), &self.changed)
+        StateGuard(self.state.lock(), &self.changed)
     }
 
     /// The residents' lock, with `id` in memory: one put aside on disk is
@@ -547,7 +547,7 @@ impl Residents {
     /// and where it stands now: what one who follows `changes` asks, so
     /// that it looks again only at those. `seen` 0 asks of all there are.
     pub(crate) fn changed_since(&self, seen: u64) -> Changed {
-        let state = self.state.lock().expect("never poisoned");
+        let state = self.state.lock();
         let at = *self.changed.borrow();
         let everyone = seen == 0 || self.everyone.load(std::sync::atomic::Ordering::SeqCst) > seen;
         let stamped = if everyone { None } else { state.live.stamped_since(seen) };
@@ -780,7 +780,7 @@ impl Residents {
         change: impl FnOnce(&mut Changing) -> bool,
     ) -> io::Result<bool> {
         let writing = self.writing(id);
-        let _written = writing.lock().expect("never poisoned");
+        let _written = writing.lock();
         let mut changing = {
             let mut state = self.lock();
             let Some(live) = state.live.get(id) else { return Err(io::Error::other("unknown conversation")) };
@@ -907,14 +907,14 @@ impl Residents {
 
     /// This machine is called `name` now (`world-network.md`, 机器的名字).
     pub fn set_here(&self, name: fastctx_types::MachineName) {
-        *self.here.write().expect("never poisoned") = Some(name);
+        *self.here.write() = Some(name);
         self.moved_for_everyone();
     }
 
     /// `about` of a resident living here, on this machine as it is called
     /// now.
     fn placed(&self, mut about: About) -> About {
-        if let Some(here) = &*self.here.read().expect("never poisoned") {
+        if let Some(here) = &*self.here.read() {
             about.machine = here.clone();
         }
         about
@@ -1203,7 +1203,7 @@ impl Residents {
         proven: bool,
     ) -> io::Result<()> {
         let writing = self.writing(id);
-        let _written = writing.lock().expect("never poisoned");
+        let _written = writing.lock();
         let (now, previous_owed) = {
             let mut state = self.lock();
             let decided = decide(&mut state);
@@ -1353,7 +1353,7 @@ mod lifetime_tests {
             residents.set_inbox(id, format!("new-{index}"));
             assert!(residents.resident_of_inbox(&format!("old-{index}")).is_none());
             residents.left(std::slice::from_ref(id));
-            assert_eq!(residents.state.lock().unwrap().live.cached(), 0);
+            assert_eq!(residents.state.lock().live.cached(), 0);
             let held = residents.speaking(id).unwrap();
             let again = residents.speaking(id).unwrap();
             assert!(std::ptr::eq(&*held, &*again));
@@ -1362,7 +1362,7 @@ mod lifetime_tests {
             residents.left(std::slice::from_ref(id));
         }
         assert_eq!(residents.everyone().count(), 512);
-        assert_eq!(residents.state.lock().unwrap().live.cached(), 0);
+        assert_eq!(residents.state.lock().live.cached(), 0);
         let removed = residents.resident_of_thread("thread-0").unwrap();
         residents.remove(&world, &removed).unwrap();
         assert!(residents.arrive(&world, &machine, host.clone(), hints(0)).is_err());

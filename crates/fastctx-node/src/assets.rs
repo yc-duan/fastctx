@@ -39,14 +39,15 @@ pub(crate) fn fetch_soon(node: &Arc<crate::Node>, hub: &HubId) {
 use fastctx_content::v2::{HubVerifier, Library, Signer};
 use fastctx_net::sign::{Domain, PublicKey, SecretKey, heard_word};
 use fastctx_platform::Permissions;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::HubId;
 use fastctx_types::assets::{Bytes, Seen};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// What this machine keeps of one hub's asset sync.
@@ -213,12 +214,12 @@ const SPILL: &str = "spill";
 impl Assets {
     /// The turn of `scope`, held by whoever goes through it.
     pub(crate) fn turn_of(&self, scope: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.turns.lock().expect("turns").entry(scope.to_string()).or_default().clone()
+        self.turns.lock().entry(scope.to_string()).or_default().clone()
     }
 
     /// `scope` moved on the hub, or was committed to here, now.
     pub(crate) fn lively(&self, scope: &str) {
-        let mut lively = self.lively.lock().expect("lively");
+        let mut lively = self.lively.lock();
         let now = std::time::Instant::now();
         // Those long quiet are forgotten once there are many.
         if lively.len() >= 4096 {
@@ -229,17 +230,17 @@ impl Assets {
 
     /// When each scope was last lively.
     pub(crate) fn lively_at(&self) -> HashMap<String, std::time::Instant> {
-        self.lively.lock().expect("lively").clone()
+        self.lively.lock().clone()
     }
 
     /// Forgets how far `hub`'s scopes were listed: the next pass lists all,
     /// and a listing under way when it was forgotten is not kept (CC07).
     pub(crate) fn forget_listing(&self, hub: &HubId) {
-        let mut listed = self.listed.lock().expect("listed");
+        let mut listed = self.listed.lock();
         // What was taken of a scope held no more counts against what is left
         // of the others no longer: the hub reckons more left, never less (H08).
         // The era moves under the same lock a taking checks it under (LL01).
-        let mut taken = self.taken.lock().expect("taken");
+        let mut taken = self.taken.lock();
         self.forgotten.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         taken.retain(|(of, _), _| of != hub.as_str());
         drop(taken);
@@ -393,7 +394,7 @@ impl Assets {
         rotations: &[fastctx_types::assets::Rotation],
     ) -> Result<PublicKey, String> {
         let offered: [u8; 32] = offered.array().ok_or("a service key is 32 bytes")?;
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         match hubs.get(hub.as_str()) {
             Some(pinned) if pinned.key.array() == Some(offered) => {
                 let mut next = hubs.clone();
@@ -423,14 +424,14 @@ impl Assets {
 
     /// The rotations that lead to the key pinned for `hub`, as it gave them.
     pub(crate) fn lineage(&self, hub: &HubId) -> Vec<fastctx_types::assets::Rotation> {
-        let hubs = self.hubs.lock().expect("hubs");
+        let hubs = self.hubs.lock();
         let Some(pinned) = hubs.get(hub.as_str()) else { return Vec::new() };
         pinned.lineage[pinned.lineage.len().saturating_sub(LINEAGE_SENT)..].to_vec()
     }
 
     /// The service key pinned for `hub`, if one is.
     pub(crate) fn pinned(&self, hub: &HubId) -> Option<Bytes> {
-        self.hubs.lock().expect("hubs").get(hub.as_str()).map(|pinned| pinned.key.clone())
+        self.hubs.lock().get(hub.as_str()).map(|pinned| pinned.key.clone())
     }
 
     /// The hub's service key as pinned, pinning `offered` the first time, or
@@ -443,7 +444,7 @@ impl Assets {
         rotations: &[fastctx_types::assets::Rotation],
     ) -> Result<PublicKey, String> {
         let offered_key: [u8; 32] = offered.array().ok_or("a service key is 32 bytes")?;
-        let pinned = self.hubs.lock().expect("hubs").get(hub.as_str()).and_then(|pinned| pinned.key.array());
+        let pinned = self.hubs.lock().get(hub.as_str()).and_then(|pinned| pinned.key.array());
         let Some(mut at) = pinned else { return self.pin(hub, offered, rotations) };
         if at == offered_key {
             return self.pin(hub, offered, rotations);
@@ -457,7 +458,7 @@ impl Assets {
             };
             at = next;
             if at == offered_key {
-                let mut hubs = self.hubs.lock().expect("hubs");
+                let mut hubs = self.hubs.lock();
                 let mut next_hubs = hubs.clone();
                 if let Some(pinned) = next_hubs.get_mut(hub.as_str()) {
                     pinned.key = offered_key.into();
@@ -476,7 +477,7 @@ impl Assets {
     /// The hub put the history this machine saw aside when it recovered
     /// (design §17): the head it saw is forgotten.
     pub(crate) fn forget_seen(&self, hub: &HubId) -> io::Result<()> {
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         let mut next = hubs.clone();
         if let Some(pinned) = next.get_mut(hub.as_str()) {
             pinned.seen = None;
@@ -488,7 +489,7 @@ impl Assets {
 
     /// The latest chain head the hub's word carried here.
     pub(crate) fn seen(&self, hub: &HubId) -> Option<Seen> {
-        self.hubs.lock().expect("hubs").get(hub.as_str()).and_then(|pinned| pinned.seen.clone())
+        self.hubs.lock().get(hub.as_str()).and_then(|pinned| pinned.seen.clone())
     }
 
     /// The hub's word on `statement`, if it is the pinned key's: the chain
@@ -497,7 +498,7 @@ impl Assets {
     /// nothing: what it says may let go of evidence the head stands for.
     pub(crate) fn heard(&self, hub: &HubId, key: &PublicKey, statement: &[u8], word: &[u8]) -> bool {
         let Some((seq, head)) = heard_word(key, statement, word) else { return false };
-        let mut hubs = self.hubs.lock().expect("hubs");
+        let mut hubs = self.hubs.lock();
         let Some(pinned) = hubs.get(hub.as_str()) else { return false };
         if pinned.seen.as_ref().is_some_and(|seen| seen.seq >= seq) {
             return true;

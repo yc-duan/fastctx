@@ -25,12 +25,13 @@ use fastctx_net::directory_index::Indexed;
 use fastctx_net::pulse::Pulse;
 use fastctx_net::sign::{PublicKey, Signature};
 use fastctx_net::wire::{Down, HEARTBEAT, Refusal, SILENCE};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::MachineName;
 use fastctx_types::assets::{ChunkHead, ManifestHead, ObjectRef as WireObject, Reply, Wanted};
 use futures_util::StreamExt as _;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
@@ -142,7 +143,7 @@ pub(crate) struct Objects {
 impl Objects {
     fn ticket(&self, ticket: Ticket) -> Result<u64, String> {
         let number = u64::from_le_bytes(fastctx_net::sign::random::<8>().map_err(|error| error.to_string())?);
-        let mut tickets = self.tickets.lock().expect("tickets");
+        let mut tickets = self.tickets.lock();
         tickets.retain(|_, kept| kept.at().elapsed() < TICKET_FOR);
         tickets.insert(number, ticket);
         Ok(number)
@@ -151,7 +152,7 @@ impl Objects {
     /// The proofs of `hashes` the device whose key is `key` gave go: a frame
     /// of them is applied, and they are read through it now (AF04).
     pub(crate) fn forget_proofs(&self, key: &[u8; 32], hashes: &[[u8; 32]]) {
-        let mut proofs = self.proofs.lock().expect("proofs");
+        let mut proofs = self.proofs.lock();
         if let Some(proven) = proofs.get_mut(key) {
             for hash in hashes {
                 proven.remove(hash);
@@ -165,7 +166,7 @@ impl Objects {
     /// Whether the device whose key is `key` proved lately it holds the
     /// object of `hash`.
     pub(crate) fn proven(&self, key: &[u8; 32], hash: &[u8; 32]) -> bool {
-        let proofs = self.proofs.lock().expect("proofs");
+        let proofs = self.proofs.lock();
         proofs.get(key).and_then(|proven| proven.get(hash)).is_some_and(|until| Instant::now() < *until)
     }
 
@@ -176,7 +177,7 @@ impl Objects {
     pub(crate) fn keep_alive(&self, key: &[u8; 32]) {
         let now = Instant::now();
         let until = now + proof_for(0);
-        if let Some(proven) = self.proofs.lock().expect("proofs").get_mut(key) {
+        if let Some(proven) = self.proofs.lock().get_mut(key) {
             for kept in proven.values_mut().filter(|kept| **kept > now && **kept < until) {
                 *kept = until;
             }
@@ -188,7 +189,7 @@ impl Objects {
     /// sent every byte of it, or answered a challenge for it (§28.45).
     pub(crate) fn proved(&self, key: &[u8; 32], object: &ObjectRef) {
         let now = Instant::now();
-        let mut proofs = self.proofs.lock().expect("proofs");
+        let mut proofs = self.proofs.lock();
         if proofs.values().map(HashMap::len).sum::<usize>() >= PROOFS_KEPT {
             thin(&mut proofs, now);
         }
@@ -356,7 +357,7 @@ pub(crate) fn stage(
         at: Instant::now(),
     })?;
     if let Err(why) = super::apart::stage(&assets.objects.apart, ticket, key.as_bytes(), size) {
-        assets.objects.tickets.lock().expect("tickets").remove(&ticket);
+        assets.objects.tickets.lock().remove(&ticket);
         return Err(why);
     }
     Ok(Reply::Staged { ticket })
@@ -379,7 +380,7 @@ pub(crate) fn send_apart(
         at: Instant::now(),
     })?;
     if let Err(why) = super::apart::send_later(&assets.objects.apart, ticket, key.as_bytes(), bodies) {
-        assets.objects.tickets.lock().expect("tickets").remove(&ticket);
+        assets.objects.tickets.lock().remove(&ticket);
         return Err(why);
     }
     Ok(ticket)
@@ -593,7 +594,7 @@ pub(crate) async fn serve(
         }
     };
     let number = ticket;
-    let taken = hub.assets.objects.tickets.lock().expect("tickets").remove(&ticket);
+    let taken = hub.assets.objects.tickets.lock().remove(&ticket);
     let ticket = taken.filter(|kept| kept.holder() == (&me, key.as_bytes()) && kept.at().elapsed() < TICKET_FOR);
     let Some(ticket) = ticket else {
         refuse(&mut socket, Refusal::Broken { reason: format!("the hub gave {me} no such object ticket") }).await;

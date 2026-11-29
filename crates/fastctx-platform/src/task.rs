@@ -6,7 +6,7 @@ use std::future::Future;
 use std::panic::Location;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,35 @@ const HELD_UP: Duration = Duration::from_secs(1);
 const QUEUED: usize = 64;
 
 static POLLS: LazyLock<&'static Timing> = LazyLock::new(|| readings::timing("tasks.poll"));
+/// Tasks that stopped on a fault, and of them those that had run long.
+static FAULTS: LazyLock<&'static readings::Counter> = LazyLock::new(|| readings::counter("tasks.faults"));
+static LOST: LazyLock<&'static readings::Counter> = LazyLock::new(|| readings::counter("tasks.lasting_lost"));
+/// How long a task has run when it counts as one that serves something for
+/// as long as the process runs, not one piece of work.
+const LASTING: Duration = Duration::from_secs(60);
+
+/// The runtime a task starts on from a thread that is in none.
+static HOME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+/// Names the runtime that work started from a thread outside any runtime
+/// runs on: the process's main one, said once as it starts. A thread the
+/// process starts for work that blocks may reach code that starts a task;
+/// with no runtime to start it on, that thread panicked there.
+pub fn home(runtime: tokio::runtime::Handle) {
+    let _ = HOME.set(runtime);
+}
+
+/// The runtime this thread is in, or else the process's main one.
+#[track_caller]
+fn runtime() -> tokio::runtime::Handle {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => runtime,
+        Err(outside) => match HOME.get() {
+            Some(home) => home.clone(),
+            None => panic!("{outside}"),
+        },
+    }
+}
 
 /// A task's future with its type let go. The runtime's machinery for a task
 /// is generic in what it runs: spawned as itself, each of the node's
@@ -47,7 +76,7 @@ where
     F::Output: Send + 'static,
 {
     let future: Erased<F::Output> = Box::pin(future);
-    tokio::spawn(Timed { future, started_at: Location::caller(), account: crate::cost::passed_on() })
+    runtime().spawn(Timed::new(future, Location::caller()))
 }
 
 /// Starts `future` on the runtime `handle` names, timed as `spawn` times it.
@@ -58,14 +87,77 @@ where
     F::Output: Send + 'static,
 {
     let future: Erased<F::Output> = Box::pin(future);
-    handle.spawn(Timed { future, started_at: Location::caller(), account: crate::cost::passed_on() })
+    handle.spawn(Timed::new(future, Location::caller()))
 }
 
 /// `future`, timed as `spawn` times a task, for a set of tasks to start
 /// (`tokio::task::JoinSet::spawn`).
 #[track_caller]
 pub fn timed<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    Timed { future: Box::pin(future), started_at: Location::caller(), account: crate::cost::passed_on() }
+    Timed::new(Box::pin(future), Location::caller())
+}
+
+/// Starts `future` as a task the process cannot go on without, as the one
+/// that builds a service while it starts. Where it stops on a fault the
+/// process ends, as it would had the fault fallen on its main thread, and
+/// whatever keeps the process starts it anew. Left running, the process
+/// would serve with part of itself never built, and take in work that
+/// nothing in it then does. Unless `stays`, told the fault, says the
+/// process goes on: as where starting anew has not helped.
+#[track_caller]
+pub fn spawn_vital<F, S>(what: &'static str, future: F, stays: S) -> JoinHandle<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+    S: FnOnce(&str) -> bool + Send + 'static,
+{
+    spawn(async move {
+        if let Err(fault) = guarded(future).await {
+            if stays(&fault) {
+                crate::process_log::line(&format!(
+                    "{what} stopped on a fault, and the process goes on without what it left undone: {fault}"
+                ));
+                return;
+            }
+            let said =
+                format!("{what} stopped on a fault, and the process ends for its keeper to start it anew: {fault}");
+            crate::process_log::line(&said);
+            crate::process_log::flush(Duration::from_millis(500));
+            eprintln!("{said}");
+            std::process::exit(101);
+        }
+    })
+}
+
+/// What `work` comes to, or the words of its panic. A loop that serves many
+/// units does each one's piece of work so: a fault in one is told and the
+/// loop goes on, where it ended the loop, and with it the serving of them
+/// all until the process started again.
+pub fn guarded<F: Future>(work: F) -> impl Future<Output = Result<F::Output, String>> {
+    Guarded(Box::pin(work))
+}
+
+struct Guarded<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for Guarded<F> {
+    type Output = Result<F::Output, String>;
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        let work = &mut self.0;
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.as_mut().poll(context))) {
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(panic) => Poll::Ready(Err(said(panic.as_ref()))),
+        }
+    }
+}
+
+/// A panic's own words.
+pub fn said(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|said| (*said).to_string()))
+        .unwrap_or_else(|| "a panic".to_string())
 }
 
 /// Runs `work` on the runtime's blocking pool, as doing what the current
@@ -80,7 +172,7 @@ where
         let _role = roles::scoped(Role::Blocking);
         charged_blocking(account, work)
     }));
-    tokio::task::spawn_blocking(work)
+    runtime().spawn_blocking(work)
 }
 
 /// Runs `work`, charging how long it takes to `account`.
@@ -88,8 +180,15 @@ fn charged_blocking<R>(account: Option<&'static crate::cost::Account>, work: imp
     let _entered = crate::cost::enter(account);
     let began = Instant::now();
     let done = work();
-    crate::cost::blocked(began.elapsed());
+    // The work is done: a fault in the charging of it does not lose it.
+    let _ = unmeasured(|| crate::cost::blocked(began.elapsed()));
     done
+}
+
+/// What `measure` comes to, or nothing where it stops on a fault: measuring
+/// work must not be able to end the work it measures.
+fn unmeasured<T>(measure: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(measure)).ok()
 }
 
 /// What `work` returns, done on the blocking pool as `spawn_blocking` does
@@ -157,34 +256,80 @@ struct Timed<P> {
     /// What its slices are charged to: what started it was charged to, or,
     /// from its first slice, where it was started.
     account: Option<&'static crate::cost::Account>,
+    /// When its first slice began.
+    began: Option<Instant>,
+}
+
+impl<P> Timed<P> {
+    fn new(future: P, started_at: &'static Location<'static>) -> Self {
+        Self { future, started_at, account: crate::cost::passed_on(), began: None }
+    }
+}
+
+/// A task that stops on a fault is told of once, with where it was started
+/// and how long it had run: one that had run long was serving something,
+/// which nothing serves until the process starts again.
+fn stopped(started_at: &Location<'_>, ran: Duration) {
+    FAULTS.add(1);
+    crate::conduct::stir();
+    if ran >= LASTING {
+        LOST.add(1);
+        crate::conduct::lost(&format!("a task started at {}:{}", started_at.file(), started_at.line()), ran);
+    }
+    crate::process_log::line(&format!(
+        "a task started at {}:{} stopped on a fault after {} s{}",
+        started_at.file(),
+        started_at.line(),
+        ran.as_secs(),
+        if ran >= LASTING { "; what it served is not served until the process starts again" } else { "" }
+    ));
 }
 
 impl<P: Future + Unpin> Future for Timed<P> {
     type Output = P::Output;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<P::Output> {
-        roles::running_tasks();
-        let account = match self.account {
-            Some(account) => account,
-            None => {
-                let at = self.started_at;
-                *self.account.insert(crate::cost::started_at(at))
-            }
-        };
-        let _entered = crate::cost::enter(Some(account));
-        let started = Instant::now();
-        let (blocked, elsewhere) = (roles::in_place_so_far(), crate::cost::elsewhere_so_far());
-        let polled = Pin::new(&mut self.future).poll(cx);
-        // What blocked in place held no other task up.
-        let took = started.elapsed().saturating_sub(roles::in_place_so_far().saturating_sub(blocked));
-        crate::cost::slice(account, took.saturating_sub(crate::cost::elsewhere_so_far().saturating_sub(elsewhere)));
-        POLLS.record(took);
-        if took >= SLOW_POLL {
-            let task = match crate::doing::said_label() {
-                Some(label) => label.to_string(),
-                None => format!("a task started at {}:{}", self.started_at.file(), self.started_at.line()),
+        let began = *self.began.get_or_insert_with(Instant::now);
+        // What is measured before the slice, and kept through it. A fault in
+        // the measuring leaves this slice unmeasured and the task as it was.
+        let measured = unmeasured(|| {
+            roles::running_tasks();
+            let account = match self.account {
+                Some(account) => account,
+                None => {
+                    let at = self.started_at;
+                    *self.account.insert(crate::cost::started_at(at))
+                }
             };
-            crate::conduct::slow_poll(&task, took);
+            let entered = crate::cost::enter(Some(account));
+            (account, entered, Instant::now(), roles::in_place_so_far(), crate::cost::elsewhere_so_far())
+        });
+        let polled =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Pin::new(&mut self.future).poll(cx))) {
+                Ok(polled) => polled,
+                Err(fault) => {
+                    let _ = unmeasured(|| stopped(self.started_at, began.elapsed()));
+                    std::panic::resume_unwind(fault)
+                }
+            };
+        if let Some((account, _entered, started, blocked, elsewhere)) = measured {
+            let started_at = self.started_at;
+            let _ = unmeasured(|| {
+                // What blocked in place held no other task up.
+                let took = started.elapsed().saturating_sub(roles::in_place_so_far().saturating_sub(blocked));
+                crate::cost::slice(
+                    account,
+                    took.saturating_sub(crate::cost::elsewhere_so_far().saturating_sub(elsewhere)),
+                );
+                POLLS.record(took);
+                if took >= SLOW_POLL {
+                    let task = match crate::doing::said_label() {
+                        Some(label) => label.to_string(),
+                        None => format!("a task started at {}:{}", started_at.file(), started_at.line()),
+                    };
+                    crate::conduct::slow_poll(&task, took);
+                }
+            });
         }
         polled
     }
@@ -218,7 +363,9 @@ pub fn watch(runtime: &'static str) -> Watched {
     let watched = Watched(run.clone());
     tokio::spawn(async move {
         while let Some(handed) = arriving.recv().await {
-            waited.record(handed.elapsed());
+            // A tick is counted however its measuring went: one left
+            // uncounted would stand for a runtime that fell behind.
+            let _ = unmeasured(|| waited.record(handed.elapsed()));
             counted.fetch_add(1, Ordering::Relaxed);
         }
     });
@@ -235,29 +382,35 @@ pub fn watch(runtime: &'static str) -> Watched {
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
             }
-            let unrun = handed.saturating_sub(run.load(Ordering::Relaxed));
-            if unrun > 1 {
-                let (since, written) = behind.get_or_insert_with(|| {
-                    let since = Instant::now() - TICK;
-                    if let Some(lag) = lag {
-                        lag.fell_behind(since);
+            // A fault in telling of it loses that telling alone.
+            let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let unrun = handed.saturating_sub(run.load(Ordering::Relaxed));
+                if unrun > 1 {
+                    let (since, written) = behind.get_or_insert_with(|| {
+                        let since = Instant::now() - TICK;
+                        if let Some(lag) = lag {
+                            lag.fell_behind(since);
+                        }
+                        (since, false)
+                    });
+                    if !*written && since.elapsed() >= HELD_UP {
+                        *written = true;
+                        crate::scene::capture(format!(
+                            "the {runtime} runtime's tasks have waited {} ms for a thread",
+                            since.elapsed().as_millis()
+                        ));
                     }
-                    (since, false)
-                });
-                if !*written && since.elapsed() >= HELD_UP {
-                    *written = true;
-                    crate::scene::capture(format!(
-                        "the {runtime} runtime's tasks have waited {} ms for a thread",
-                        since.elapsed().as_millis()
-                    ));
+                } else if let Some((since, _)) = behind.take() {
+                    if let Some(lag) = lag {
+                        lag.caught_up(since.elapsed());
+                    }
+                    if since.elapsed() >= HELD_UP {
+                        crate::conduct::held_up(runtime, since.elapsed());
+                    }
                 }
-            } else if let Some((since, _)) = behind.take() {
-                if let Some(lag) = lag {
-                    lag.caught_up(since.elapsed());
-                }
-                if since.elapsed() >= HELD_UP {
-                    crate::conduct::held_up(runtime, since.elapsed());
-                }
+            }));
+            if told.is_err() {
+                behind = None;
             }
         }
     });

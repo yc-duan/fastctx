@@ -2,11 +2,12 @@
 //! node under test in a slice of its own, the patrol machine, and the
 //! accounts' devices.
 
+use fastctx_platform::sync::Mutex;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -231,7 +232,7 @@ pub(crate) struct Ended {
 /// to be found ended: `systemd-run --scope` registers the scope, then
 /// becomes the node, so the child is the node itself.
 fn start(config: &Config, systemd_run: &Path, child: &Mutex<Option<Child>>, pid: &AtomicU32) -> Result<()> {
-    let mut slot = child.lock().expect("never poisoned");
+    let mut slot = child.lock();
     if slot.is_some() {
         return Ok(());
     }
@@ -272,7 +273,7 @@ impl Soak {
 
     /// Ends the node at once, as a power cut or `kill -9` does.
     pub fn kill(&self) {
-        let child = self.child.lock().expect("never poisoned").take();
+        let child = self.child.lock().take();
         self.pid.store(0, Ordering::Release);
         if let Some(mut child) = child {
             let _ = child.kill();
@@ -282,7 +283,7 @@ impl Soak {
 
     /// The times the node ended on its own.
     pub fn ended(&self) -> Vec<Ended> {
-        self.ended.lock().expect("never poisoned").clone()
+        self.ended.lock().clone()
     }
 
     /// Starts the node again at once whenever it ends on its own, as its
@@ -297,7 +298,7 @@ impl Soak {
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let gone = {
-                    let mut slot = child.lock().expect("never poisoned");
+                    let mut slot = child.lock();
                     match slot.as_mut().map(Child::try_wait) {
                         Some(Ok(Some(_))) => slot.take(),
                         _ => None,
@@ -326,7 +327,7 @@ impl Soak {
                 let back_after_seconds = back.then(|| began.elapsed().as_secs_f64());
                 faults.end(index);
                 let count = {
-                    let mut ended = ended.lock().expect("never poisoned");
+                    let mut ended = ended.lock();
                     ended.push(Ended { at, said, memory_events, back_after_seconds });
                     ended.len()
                 };

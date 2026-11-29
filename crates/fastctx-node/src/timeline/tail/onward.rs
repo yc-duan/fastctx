@@ -94,7 +94,7 @@ pub(super) struct Window {
 static WINDOWS: LazyLock<Mutex<HashMap<ResidentId, Window>>> = LazyLock::new(Mutex::default);
 
 fn windows() -> std::sync::MutexGuard<'static, HashMap<ResidentId, Window>> {
-    WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    WINDOWS.lock()
 }
 
 fn keep(resident: &ResidentId, window: Window) {

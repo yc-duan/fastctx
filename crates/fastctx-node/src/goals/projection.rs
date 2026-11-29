@@ -49,48 +49,51 @@ fn project_live(node: &Node, id: &ResidentId, exchange: Option<&Path>) -> io::Re
 }
 pub(super) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let notified = node.goals.projection_changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let mut after = String::new();
-            let mut failed = false;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
             loop {
-                let (reading, cursor) = (node.clone(), after.clone());
-                let rows=fastctx_platform::task::spawn_blocking(move||reading.database.read_now(|db|{
-                    let mut query=db.prepare_cached("SELECT conversation FROM goal_projection_dirty WHERE conversation>?1 ORDER BY conversation LIMIT 16")?;
-                    Ok(query.query_map([cursor],|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
-                })).await;
-                let rows = match rows {
-                    Ok(Ok(rows)) => rows,
-                    other => {
-                        failed = true;
-                        node.log.line(format_args!("reading goal projections: {other:?}"));
-                        break;
-                    }
-                };
-                let Some(last) = rows.last() else { break };
-                after = last.clone();
-                for key in rows {
-                    let id = match key.parse::<ResidentId>() {
-                        Ok(id) => id,
-                        Err(error) => {
+                let notified = node.goals.projection_changed.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let mut after = String::new();
+                let mut failed = false;
+                loop {
+                    let (reading, cursor) = (node.clone(), after.clone());
+                    let rows=fastctx_platform::task::spawn_blocking(move||reading.database.read_now(|db|{
+                        let mut query=db.prepare_cached("SELECT conversation FROM goal_projection_dirty WHERE conversation>?1 ORDER BY conversation LIMIT 16")?;
+                        Ok(query.query_map([cursor],|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
+                    })).await;
+                    let rows = match rows {
+                        Ok(Ok(rows)) => rows,
+                        other => {
                             failed = true;
-                            node.log.line(format_args!("goal projection scope {key}: {error}"));
-                            continue;
+                            node.log.line(format_args!("reading goal projections: {other:?}"));
+                            break;
                         }
                     };
-                    if let Err(error) = repair(&node, &id, exchange(&node, &id)).await {
-                        failed = true;
-                        node.log.line(format_args!("projecting goal for {id}: {error}"));
+                    let Some(last) = rows.last() else { break };
+                    after = last.clone();
+                    for key in rows {
+                        let id = match key.parse::<ResidentId>() {
+                            Ok(id) => id,
+                            Err(error) => {
+                                failed = true;
+                                node.log.line(format_args!("goal projection scope {key}: {error}"));
+                                continue;
+                            }
+                        };
+                        if let Err(error) = repair(&node, &id, exchange(&node, &id)).await {
+                            failed = true;
+                            node.log.line(format_args!("projecting goal for {id}: {error}"));
+                        }
                     }
                 }
-            }
-            if failed {
-                tokio::select! {()=&mut notified=>{},()=tokio::time::sleep(std::time::Duration::from_secs(5))=>{}}
-            } else {
-                notified.await;
+                if failed {
+                    tokio::select! {()=&mut notified=>{},()=tokio::time::sleep(std::time::Duration::from_secs(5))=>{}}
+                } else {
+                    notified.await;
+                }
             }
         }
     });

@@ -1,10 +1,11 @@
 //! `fastctx w` on this machine: each resident living here, here now or not,
 //! its latest action; and every job still running here, whoever started it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::layout::WorldDir;
@@ -36,13 +37,13 @@ fn last_action_known(
     let Some(versions) = versions else { return last_action(world, resident) };
     let version = versions.get(resident.as_str()).copied().unwrap_or(0);
     let key = (world.path().to_path_buf(), resident.as_str().to_string());
-    if let Some((kept, action)) = LAST.lock().expect("never poisoned").get(&key)
+    if let Some((kept, action)) = LAST.lock().get(&key)
         && *kept == version
     {
         return Ok(action.clone());
     }
     let action = last_action(world, resident)?;
-    LAST.lock().expect("never poisoned").insert(key, (version, action.clone()));
+    LAST.lock().insert(key, (version, action.clone()));
     Ok(action)
 }
 
@@ -98,7 +99,7 @@ pub fn who(
     }
     // What is kept of conversations gone from here goes with them.
     if all && town.is_none() {
-        LAST.lock().expect("never poisoned").retain(|(at, id), _| at != world.path() || seen.contains(id));
+        LAST.lock().retain(|(at, id), _| at != world.path() || seen.contains(id));
     }
     // Those who moved away are listed in the town they left, with all: once,
     // as they last left it, with what they last did there.

@@ -30,6 +30,7 @@ mod attachments;
 mod authorization;
 mod blocking;
 mod books;
+mod checks;
 mod claude;
 pub mod claude_control_claim;
 pub mod claude_native_goal;
@@ -64,6 +65,7 @@ pub use ending::flush_log;
 mod asset_preservation;
 mod content_upkeep;
 mod conversation_store;
+mod earlier_ways;
 mod elsewhere;
 mod facts;
 mod features;
@@ -130,6 +132,7 @@ mod on_steps;
 mod on_stop;
 mod outbox;
 mod own_collab;
+mod owners;
 mod passes;
 mod placement;
 mod plan;
@@ -183,6 +186,7 @@ mod stats;
 mod step_command;
 mod stop;
 mod stops;
+mod start_faults;
 mod stuck;
 mod submission_fallback;
 mod submitted;
@@ -221,8 +225,9 @@ mod world_program;
 mod write;
 mod write_command;
 
+use fastctx_platform::sync::RwLock;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use anyhow::{Context as _, anyhow};
 use fastctx_hosts::codex::launch;
@@ -242,6 +247,12 @@ pub(crate) struct Node {
     database: fastctx_storage::Database,
     /// Durable service work submitted with its triggering state change.
     durable_jobs: Arc<fastctx_jobs::Jobs>,
+    /// What this machine asks to go the earlier way (`earlier-ways.json`).
+    earlier: earlier_ways::Ways,
+    /// The sorts of passes the node makes over what it keeps.
+    passes: passes::Passes,
+    /// The owners of the conversations at work.
+    owners: owners::Owners,
     submission_kinds: submission_fallback::Started,
     workers: workers::Pools,
     /// The content database: what this machine holds of conversations and
@@ -264,7 +275,7 @@ pub(crate) struct Node {
     goals: goals::Services,
     sentinel_waits: Arc<dyn turn_evidence::waiting::SentinelWaits>,
     sentinels: sentinels::Services,
-    mcp_keeping: std::sync::Mutex<()>,
+    mcp_keeping: fastctx_platform::sync::Mutex<()>,
     job_watches: job_watch::Watches,
     plan_files: plan_file::PlanFiles,
     copies: placement::copies::Copies,
@@ -376,13 +387,14 @@ pub(crate) struct Node {
     ledger_updates: ledger::syncing::Updates,
     /// What went out with an answer of a World tool and is not yet known to
     /// have been taken: no other answer hands it over meanwhile.
-    taking: std::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
+    taking:
+        fastctx_platform::sync::Mutex<std::collections::HashSet<(fastctx_types::ResidentId, fastctx_types::NoticeId)>>,
     /// Stops asked for while words were on their way, kept until the turn
     /// those words start is known (`stops`).
     stops: stops::Stops,
     /// The `on` jobs here whose sender is following them now: their end
     /// goes to it, not in a letter, unless it leaves first (`on`).
-    following: std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
+    following: fastctx_platform::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
     /// Each job's end is claimed and told by one at a time.
     job_ends: gates::Gates,
     /// Each destination of a copy is written by one copy at a time (`copy`).
@@ -405,9 +417,9 @@ pub(crate) struct Node {
     control_letters: control_letters::Receiving,
     outbox: outbox::Outbox,
     delivery_work: delivery::work::Work,
-    on_stopping: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
-    on_delivering: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
-    notifying_jobs: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    on_stopping: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    on_delivering: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    notifying_jobs: fastctx_platform::sync::Mutex<std::collections::HashSet<PathBuf>>,
     startup: startup::Recovery,
     effects_ready: std::sync::atomic::AtomicBool,
     effects_changed: tokio::sync::Notify,
@@ -474,32 +486,32 @@ impl Node {
     }
 
     pub(crate) fn machine(&self) -> MachineName {
-        self.machine.read().expect("never poisoned").name.clone()
+        self.machine.read().name.clone()
     }
 
     /// Whether `machine` names this computer: its name now, or one it had.
     /// What was written under a name it had, a conversation's records, a
     /// job's, a letter, is this computer's all the same.
     pub(crate) fn is_me(&self, machine: &MachineName) -> bool {
-        self.machine.read().expect("never poisoned").is(machine)
+        self.machine.read().is(machine)
     }
 
     /// Takes the name and the names it had that `machine.json` keeps now.
     pub(crate) fn set_names(&self, names: machine::MachineFile) {
         self.residents.set_here(names.name.clone());
-        *self.machine.write().expect("never poisoned") = names;
+        *self.machine.write() = names;
     }
 
     /// This computer's name and the names it had.
     pub(crate) fn machine_names(&self) -> machine::MachineFile {
-        self.machine.read().expect("never poisoned").clone()
+        self.machine.read().clone()
     }
 
     /// The names machines answer to, as this computer knows them: its own,
     /// and the names the machines on its hubs had (`world-network.md`, 机器的
     /// 名字).
     pub(crate) fn names(&self) -> fastctx_types::layout::Names {
-        let own = self.machine.read().expect("never poisoned").clone();
+        let own = self.machine.read().clone();
         let mut renamed: Vec<Vec<MachineName>> = Vec::new();
         for link in self.links() {
             for member in link.view().members.iter().filter(|member| !member.was.is_empty()) {
@@ -674,9 +686,9 @@ pub async fn run_prepared(
         // node before it to let the World go. One the guardian keeps asks a
         // holder nobody keeps to let it go (`world_holder`); a successor's
         // renewal hands the World on itself.
-        true if supervision.is_some() => world_holder::take(fastctx_root, &world, None)
-            .await?
-            .expect("a wait without a deadline ends with the lock"),
+        true if supervision.is_some() => {
+            world_holder::take(fastctx_root, &world, None).await?.expect("a wait without a deadline ends with the lock")
+        }
         true => {
             let lock = world.node_lock();
             fastctx_platform::task::spawn_blocking(move || FileLock::acquire(&lock)).await??
@@ -758,6 +770,15 @@ pub async fn run_prepared(
                 panics.line(format_args!("panicked: {info}"));
                 panics.flush(std::time::Duration::from_millis(500));
             }));
+            // And so is what the machinery under its tasks has to tell, as
+            // one stopped on a fault and made again.
+            let (told, flushed) = (log.clone(), log.clone());
+            fastctx_platform::process_log::to(fastctx_platform::process_log::Sink {
+                line: Box::new(move |text| told.line(text)),
+                flush: Box::new(move |within| {
+                    flushed.flush(within);
+                }),
+            });
             // What went wrong, written down while it lasts, and how long tasks wait
             // for a thread (`specs/world-engine.md`, 量与告警).
             fastctx_platform::scene::set_place(world.path().join("scenes"));
@@ -881,10 +902,16 @@ pub async fn run_prepared(
             }
             // Built cyclically so the goal services can hold a weak handle back to the
             // node they reach account records and context through.
+            let earlier = earlier_ways::Ways::read(&world, &log);
+            fastctx_platform::lasting::remaking(earlier.remakes_tasks());
+            fastctx_platform::waits::as_before(earlier.waits_earlier());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
                 durable_jobs: fastctx_jobs::Jobs::new(database.clone()),
+                earlier,
+                passes: Default::default(),
+                owners: Default::default(),
                 submission_kinds: submission_fallback::Started::default(),
                 workers: Default::default(),
                 database,
@@ -900,7 +927,7 @@ pub async fn run_prepared(
                 goals: goals::connected(weak.clone()),
                 sentinel_waits: Arc::new(sentinels::goal_seams::Waits(weak.clone())),
                 sentinels: sentinels::connected(weak.clone()),
-                mcp_keeping: std::sync::Mutex::new(()),
+                mcp_keeping: fastctx_platform::sync::Mutex::new(()),
                 job_watches: Default::default(),
                 plan_files: Default::default(),
                 copies: Default::default(),
@@ -1057,8 +1084,15 @@ pub async fn run_prepared(
     })
     .await??;
     let recovering = node.clone();
-    fastctx_platform::task::spawn(async move {
+    let stays = start_faults::stays(node.world.clone(), node.earlier.vital_start_earlier());
+    // What follows names the node's kinds of work, recovers each
+    // conversation and starts what serves them: a node whose start stopped
+    // part way would take in words and never hand them over.
+    fastctx_platform::task::spawn_vital("starting the node's work", async move {
         let node = recovering;
+        // A drill has the start stop on a fault here, to see the process end
+        // and be started anew.
+        fastctx_platform::lab::panic_at("node-start", String::new);
         // The queue starts whatever becomes of recovery: controls, answers
         // and waking a host wait on it, and what runs them waits for its
         // conversation to be ready itself. What is started with recovered
@@ -1084,16 +1118,22 @@ pub async fn run_prepared(
         composer::compaction::register(&node);
         lifecycle::retry::register(&node);
         claude::register(&node);
+        if node.earlier.owners() {
+            owners::start(&node);
+        }
         let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
-        fastctx_platform::task::spawn(async move {
-            let (mut again, mut said) = (crate::again::Again::default(), String::new());
-            while let Err(error) = durable_jobs.start().await {
-                let error = error.to_string();
-                if error != said {
-                    log.line(format_args!("starting durable jobs; trying again: {error}"));
-                    said = error;
+        fastctx_platform::lasting::spawn(move || {
+            let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
+            async move {
+                let (mut again, mut said) = (crate::again::Again::default(), String::new());
+                while let Err(error) = durable_jobs.start().await {
+                    let error = error.to_string();
+                    if error != said {
+                        log.line(format_args!("starting durable jobs; trying again: {error}"));
+                        said = error;
+                    }
+                    tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
                 }
-                tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
             }
         });
         if let Err(error) = node.record_migration.wait_started().await {
@@ -1143,40 +1183,50 @@ pub async fn run_prepared(
         .await
         {
             log.line(format_args!("starting recovered work: {error}"));
+            // Stopped on a fault, it left what comes after it unstarted.
+            if let Ok(fault) = error.try_into_panic() {
+                std::panic::resume_unwind(fault);
+            }
         }
-    });
+    }, stays);
     // The job runners sleep until the earliest job falls due by the clock
     // they slept by: a machine that wakes from sleep, or whose ways changed
     // as it does, has them look again at once (codex-8cc17361).
-    let mut ways = node.ways.subscribe();
-    fastctx_platform::task::spawn(async move {
-        while ways.changed().await.is_ok() {
-            fastctx_jobs::stir_all();
+    let ways = node.ways.subscribe();
+    fastctx_platform::lasting::spawn(move || {
+        let mut ways = ways.clone();
+        async move {
+            while ways.changed().await.is_ok() {
+                fastctx_jobs::stir_all();
+            }
         }
     });
     let jobs_node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        if jobs_node.record_migration.wait_started().await.is_err() {
-            return;
-        }
-        if jobs_node.database.fault().is_some() {
-            return;
-        }
-        let mut again = again::Again::default();
-        loop {
-            match inbox::settle_jobs(&jobs_node).await {
-                Ok(problems) if problems.is_empty() => break,
-                Ok(problems) => {
-                    // Records still moving in are not yet, not a problem.
-                    for (path, error) in
-                        problems.iter().filter(|(_, error)| error.kind() != std::io::ErrorKind::WouldBlock)
-                    {
-                        jobs_node.log.line(format_args!("could not tell what {} owes: {error}", path.display()));
-                    }
-                }
-                Err(error) => jobs_node.log.line(format_args!("recovering job notifications: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let jobs_node = jobs_node.clone();
+        async move {
+            if jobs_node.record_migration.wait_started().await.is_err() {
+                return;
             }
-            tokio::time::sleep(again.next()).await;
+            if jobs_node.database.fault().is_some() {
+                return;
+            }
+            let mut again = again::Again::default();
+            loop {
+                match inbox::settle_jobs(&jobs_node).await {
+                    Ok(problems) if problems.is_empty() => break,
+                    Ok(problems) => {
+                        // Records still moving in are not yet, not a problem.
+                        for (path, error) in
+                            problems.iter().filter(|(_, error)| error.kind() != std::io::ErrorKind::WouldBlock)
+                        {
+                            jobs_node.log.line(format_args!("could not tell what {} owes: {error}", path.display()));
+                        }
+                    }
+                    Err(error) => jobs_node.log.line(format_args!("recovering job notifications: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
+            }
         }
     });
 
@@ -1202,7 +1252,10 @@ pub async fn run_prepared(
         if let Err(error) = settled {
             integrating.log.line(format_args!("settling the World's tools in the logins: {error}"));
         }
-        logins::refresh::all(&integrating).await;
+        // The logins are watched however bringing them up to date went.
+        if let Err(fault) = fastctx_platform::task::guarded(logins::refresh::all(&integrating)).await {
+            integrating.log.line(format_args!("bringing the World's tools in the logins up to date: {fault}"));
+        }
         logins::watch::start(&integrating);
     });
 
@@ -1214,6 +1267,7 @@ pub async fn run_prepared(
 
     ending::start(node.log.clone()).context("starting node stop diagnostics")?;
     stuck::start(&node);
+    checks::start(&node);
     reopen::start(&node);
     memory_room::start(&node);
     limits::start(&node);

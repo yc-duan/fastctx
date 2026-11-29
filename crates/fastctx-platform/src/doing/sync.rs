@@ -16,6 +16,9 @@
 //! waits for it (`specs/world-foundation.md`, 宪法一): its holds are timed
 //! together, and one held too long is a violation (`crate::conduct`).
 
+// The ranked locks are made of the standard library's.
+#![allow(clippy::disallowed_types)]
+
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, PoisonError, TryLockError};
 
@@ -63,6 +66,7 @@ impl<T: ?Sized> Ranked<T> {
             subject: &self.subject,
             held: self.held,
             shared: self.shared,
+            at: None,
         };
         let wait = Wait::begin_blocking(lock);
         let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -84,6 +88,7 @@ impl<T: ?Sized> Ranked<T> {
             subject: &self.subject,
             held: self.held,
             shared: self.shared,
+            at: None,
         };
         Some(RankedGuard { guard, _hold: Wait::begin_blocking(lock).held() })
     }

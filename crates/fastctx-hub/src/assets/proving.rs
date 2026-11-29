@@ -16,8 +16,9 @@
 //! whole sending keeps it: under the device's key, by the hash, for any
 //! frame that refers to the object (§28.45).
 
+use fastctx_platform::sync::{Condvar, Mutex};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_content::v2::Library;
@@ -153,12 +154,12 @@ impl State {
 impl Proving {
     /// The device `device` opened its session in asset sync `version`.
     pub(crate) fn opened(&self, device: &[u8; 32], version: u32) {
-        self.inner.state.lock().expect("proving").versions.insert(*device, version);
+        self.inner.state.lock().versions.insert(*device, version);
     }
 
     /// The asset sync version the device `device` opened its session in.
     pub(crate) fn version(&self, device: &[u8; 32]) -> Option<u32> {
-        self.inner.state.lock().expect("proving").versions.get(device).copied()
+        self.inner.state.lock().versions.get(device).copied()
     }
 
     /// The hub asked the device `device` to prove it holds `objects` (each
@@ -166,7 +167,7 @@ impl Proving {
     /// device's bound and the hub's, one past them proved by sending it.
     pub(crate) fn asked(&self, device: &[u8; 32], scope: &str, objects: &[([u8; 32], u64)]) {
         let now = Instant::now();
-        let mut state = self.inner.state.lock().expect("proving");
+        let mut state = self.inner.state.lock();
         state.tidy(now);
         let mut room = ASKED_ALL.saturating_sub(state.asked_all());
         let asked = state.asked.entry(*device).or_default();
@@ -186,7 +187,7 @@ impl Proving {
     /// object `hash` of `size` for, if it may be challenged for it now.
     pub(crate) fn asked_scope(&self, device: &[u8; 32], hash: &[u8; 32], size: u64) -> Result<String, String> {
         let now = Instant::now();
-        let mut state = self.inner.state.lock().expect("proving");
+        let mut state = self.inner.state.lock();
         state.tidy(now);
         if state.versions.get(device).is_none_or(|version| *version < CHALLENGES) {
             return Err(format!("challenges come with asset sync {CHALLENGES}: prove it by sending it"));
@@ -213,7 +214,7 @@ impl Proving {
     ) -> Result<([u8; 32], Instant), String> {
         let nonce = fastctx_net::sign::random::<32>().map_err(|error| error.to_string())?;
         let now = Instant::now();
-        let mut state = self.inner.state.lock().expect("proving");
+        let mut state = self.inner.state.lock();
         state.tidy(now);
         challengeable(&state, device, hash, now)?;
         if state.nonces.len() >= NONCES_ALL {
@@ -254,7 +255,7 @@ impl Proving {
     /// not given: asked by a device that only keeps what it proved and
     /// staged while it reads.
     pub(crate) fn standing(&self, device: &[u8; 32], nonce: &[u8; 32]) -> Result<ProofState, String> {
-        let state = self.inner.state.lock().expect("proving");
+        let state = self.inner.state.lock();
         match state.nonces.get(nonce) {
             Some(kept) if kept.device == *device => Ok(kept.state),
             Some(_) => Err("that challenge is another machine's".into()),
@@ -277,7 +278,7 @@ impl Proving {
         // tidying meanwhile lets it go.
         let came = Instant::now();
         let (scope, hash, size) = {
-            let mut state = self.inner.state.lock().expect("proving");
+            let mut state = self.inner.state.lock();
             let Some(kept) = state.nonces.get_mut(nonce) else {
                 return Err("the hub knows no such challenge (it may have restarted): send the frame again".into());
             };
@@ -312,7 +313,7 @@ impl Proving {
     }
 
     fn queue(&self, job: Job) {
-        let mut queue = self.inner.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut queue = self.inner.queue.lock();
         if queue.workers < WORKERS {
             let inner = self.inner.clone();
             match std::thread::Builder::new().name("proofs".into()).spawn(move || work(&inner)) {
@@ -351,7 +352,7 @@ fn challengeable(state: &State, device: &[u8; 32], hash: &[u8; 32], now: Instant
 /// to its device, and the third in an hour the device itself, for an hour.
 fn settle(inner: &Inner, nonce: &[u8; 32], proof: ProofState) {
     let now = Instant::now();
-    let mut state = inner.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = inner.state.lock();
     let Some(kept) = state.nonces.get_mut(nonce) else { return };
     kept.state = proof;
     kept.settled = Some(now);
@@ -372,12 +373,12 @@ fn settle(inner: &Inner, nonce: &[u8; 32], proof: ProofState) {
 fn work(inner: &Inner) {
     loop {
         let job = {
-            let mut queue = inner.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut queue = inner.queue.lock();
             loop {
                 if let Some(job) = queue.jobs.pop_front() {
                     break job;
                 }
-                queue = inner.woken.wait(queue).unwrap_or_else(std::sync::PoisonError::into_inner);
+                queue = inner.woken.wait(queue);
             }
         };
         let proof =

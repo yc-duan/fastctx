@@ -173,7 +173,7 @@ async fn forward(
     let feed: Feed = Box::new(move |stream| {
         Box::pin(async move {
             if let Err(why) = input.transfer(stream, size).await {
-                *stream_error.lock().expect("never poisoned") = Some(why);
+                *stream_error.lock() = Some(why);
             }
             Ok(())
         })
@@ -198,7 +198,7 @@ async fn forward(
         Ok(Ok(_)) => return Err(failure("the destination returned an invalid file receipt")),
         Ok(Err(error)) => return Err(error),
         Err(why) => {
-            return Err(broke(format!("{why}; {}", error.lock().expect("never poisoned").as_deref().unwrap_or(""))));
+            return Err(broke(format!("{why}; {}", error.lock().as_deref().unwrap_or(""))));
         }
     };
     destinations::validate_original(node, &acting, &original)?;

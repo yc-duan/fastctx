@@ -55,7 +55,7 @@ pub(crate) fn seed(hub: &Hub) -> Vec<Standing> {
         .cloned()
         .collect();
     for (i, standing) in selected.iter().enumerate() {
-        hub.calls.lock().expect("calls").insert(
+        hub.calls.lock().insert(
             i as u64,
             Pending {
                 caller: standing.from.clone(),
@@ -80,7 +80,7 @@ pub(crate) fn seed(hub: &Hub) -> Vec<Standing> {
 }
 
 pub(crate) fn snapshot(hub: &Hub) -> Vec<u64> {
-    let mut keys: Vec<_> = hub.calls.lock().expect("calls").iter().map(|(key, _)| *key).collect();
+    let mut keys: Vec<_> = hub.calls.lock().iter().map(|(key, _)| *key).collect();
     keys.sort_unstable();
     keys
 }

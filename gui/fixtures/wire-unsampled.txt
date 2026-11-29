@@ -1,0 +1,87 @@
+# Fields the interface's types declare that no Rust sample carries, each with why
+# (`scripts/check-wire.mjs`). One line each: <Type.field> <why>. Checked one by one
+# against the Rust types on 2026-11-28; "sent:" names the Rust field that carries it.
+About.forked_from sent: residents::About.forked_from, on a conversation forked from another
+About.mcp_off sent: residents::About.mcp_off, the MCP servers a conversation was opened without
+About.native_resumed sent: residents::About.native_resumed, on a Codex thread of the user's own brought in
+About.side sent: residents::About.side, on a fork beside the conversation it came from
+AccountChange[assist].share sent by the interface: accounts::AccountChange::Assist.share, the part of a login an assistance takes
+AccountChange[plan].ultra sent by the interface: accounts::AccountChange::Plan.ultra, with plan max
+AccountChange[update_due].batch taken by Rust: accounts::AccountChange::UpdateDue.batch; the interface schedules batches another way
+AccountsReply.history sent: accounts::AccountsReply.history, where no network is joined and history is on
+Arrival.code sent: accounts::Arrival.code, for a managed machine's token
+AssistSeen.share sent: accounts::AssistSeen.share, the directory's part of an assistance
+ChangeCard.commands sent: logins::ChangeCard.commands, the plugin commands a change runs
+CommandOffer.argument_forms sent: session::control::CommandOffer.argument_forms, as Claude's mod tells a command's arguments
+DiffRef.content sent: run_facts::DiffRef.content, the fingerprint of a write's diff
+DocumentFailure.denial sent: ipc::Failure.denial, where a document's update is refused for a reason of its own
+FailureReason[sources].sources.unconnected sent: update::status::SourceFailure.unconnected, where the hub's lines were down
+GoalReport.shown.resume_at sent: goals::ReportShown.resume_at, on a goal paused until a quota comes back
+HubAccounts.history sent: accounts::HubAccounts.history, the accounts with history on here
+HubAccounts.history_switch sent: accounts::HubAccounts.history_switch, a hub that tells it
+HubAccounts.package_progress sent: accounts::HubAccounts.package_progress, a hub that tells it
+Identity.organization sent: logins::Identity.organization, a Claude login's organization
+IdleChoice.min_tokens sent: logins::idle::IdleChoice.min_tokens, as the interface set it
+ItemChange.before sent: logins::ItemChange.before, a setting a change replaces
+JobFacts.notes sent: run_facts::JobFacts.notes, once a job's output ended
+LineOpenError.not_run sent: ipc::Failure.not_run, a line source not started in time
+LinePart.utf16_length sent: lines::Part.utf16_length, a part asked for without its text
+Login.reset_in_place older nodes sent it true; this one always leaves it out (user 2026-11-19: no detection of resets), and nothing reads it now
+Looked.beta sent: update::Looked.beta, a test release newer than the stable one
+Looked.github sent: update::Looked.github, whether GitHub was reached
+Looked.newer sent: update::Looked.newer, the releases newer than the one running
+Looked.releases sent: update::Looked.releases, GitHub's list of releases
+Looked.stable sent: update::Looked.stable, the latest stable release read
+Looked.why sent: update::Looked.why, why the last look failed
+MachineFacts.form sent: world::MachineFacts.form, the kind of device
+MachineFacts.timeline_reads sent: world::MachineFacts.timeline_reads, a node that reads timelines a page at a time
+MachineLogAction[machine_updates].relays sent: machine_log::Action::MachineUpdates.relays, where the relaying of packages changed
+MachineLogAction[open_account].visitor sent: machine_log::Action::OpenAccount.visitor, an account opened as a visitor
+MachineLogAction[rename_group].to sent: machine_log::Action::RenameGroup.to, a group renamed rather than dissolved
+MachineUpdate.repair sent: update::view::MachineUpdate.repair, a machine's last repair as it told it
+MachineUpdate.repair_due sent: update::view::MachineUpdate.repair_due, a repair the hub set for a machine
+Manifest.fastctx sent: update::Manifest.fastctx, a release's command-line packages in a full manifest
+NodeSeen.health sent: stats::NodeSeen.health, the ledger's warnings on a machine
+NodeSeen.stuck sent: stats::NodeSeen.stuck, work held up on a machine
+Notice[words].told sent: residents::Notice::Words.told, words a colleague told the conversation that asked it
+Now.last_turn sent: residents::Now.last_turn, once a turn is settled
+Offers.automatic_model sent: session::control::Offers.automatic_model, the model Claude routed to by itself
+Offers.checkpoints sent: session::control::Offers.checkpoints, the turns a conversation can be forked or rewound to
+Offers.history_limits sent: session::control::Offers.history_limits, what a rewind keeps of the history
+OutputRef.content sent: run_facts::OutputRef.content, the fingerprint of a job's output once it ended
+OutputRef.policy sent: run_facts::OutputRef.policy, how a job's output is decoded
+PendingControl.error sent: session::control::PendingControl.error, a control that failed, in its event
+PendingControl.result sent: session::control::PendingControl.result, a control that ended, in its event
+PlanSeen.ultra sent: accounts::PlanSeen.ultra, a Max plan marked Ultra
+Policy.intake sent: update::Policy.intake, the bytes a second the hub takes packages in at
+Policy.minimum sent: update::Policy.minimum, the release the administrators ask for at least
+Profile.prompts.codex sent: profile::Prompts.codex, a prompt set for Codex alone
+ProjectSeen.frozen sent: accounts::ProjectSeen.frozen, the accounts a machine's leaving froze in a project
+ProjectSeen.shared_on sent: accounts::ProjectSeen.shared_on, the machine a project is shared on
+ResidentNow.benched sent: town::ResidentNow.benched, a conversation whose login's workbench is closed
+ResidentNow.openedBy sent: town::ResidentNow.opened_by (serde openedBy), opened by another account
+ResidentNow.source sent: town::ResidentNow.source, a conversation another machine told of
+RunFacts.folded_steps sent: run_facts::RunFacts.folded_steps, the steps folded into one
+RunningJob.source sent: town::RunningJob.source, a job another machine told of
+RunningJob.stderr sent: town::RunningJob.stderr, a job whose errors are kept apart
+ShareSeen.pending sent: accounts::ShareSeen.pending, a share asked for and not yet taken
+SharedComposer.operations sent: composer::sync::State.operations, what was sent from a shared input
+TurnFacts.tokens[codex].cache_write_input_tokens sent: session::turn_facts::TurnTokens::Codex.cache_write_input_tokens, where Codex reports it
+UpdateActions.repair sent: update::view::Actions.repair, whether a machine may be repaired
+UpdateNetwork.beta sent: update::Network.beta, the test release a network offers
+UpdateNetwork.hub sent: update::Network.hub, the release the network's hub runs
+UpdateNetwork.machines sent: update::Network.machines, what each machine of a network runs
+UpdateNetwork.stable sent: update::Network.stable, the stable release a network offers
+UpdateSettings.beta 1.0.1 beta 1 and 2 kept it; Rust takes it in and never writes it
+UpdateState.app sent: update::State.app, the application's own release
+UpdateState.chosen sent: update::State.chosen, a release the owner chose
+UpdateState.fetching sent: update::State.fetching, a package being fetched
+UpdateState.hub_major sent: update::State.hub_major, the oldest hub's major release
+UpdateState.kept sent: update::State.kept, the packages kept here
+UpdateState.offer sent: update::State.offer, the release offered
+UpdateState.open sent: update::State.open, whether an interface is open
+UpdateState.renewing sent: update::State.renewing, a renewal under way
+UpdateState.repair sent: update::State.repair, this machine's last repair
+UpdateState.retry_at sent: update::State.retry_at, when a failed fetch is tried again
+UpdateState.take sent: update::State.take, a release another machine hands this one
+UsageCallsQuery.size sent by the interface: usage_calls::UsageCallsQuery.size, a page's size to a node that takes it

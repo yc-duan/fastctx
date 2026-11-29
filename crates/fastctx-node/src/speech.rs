@@ -332,6 +332,12 @@ async fn receive_here_locked(
     if !matches!(pending.delivery.notice, Notice::JobEnded { .. }) {
         node.words.raise(&fastctx_types::Address { machine: node.machine(), resident: to.clone() });
     }
+    // A drill leaves what would go in at once to the handing over that is
+    // asked for, to see it found where that asking is lost as well.
+    if fastctx_platform::lab::drop_at("direct") {
+        crate::lifecycle::retry::kick(node, to);
+        return Ok(Landed::Waiting { why: None, answered: answered(node, to, &about) });
+    }
     hand_over_locked(node, to, &about, &directory, pending).await
 }
 
@@ -711,6 +717,9 @@ async fn submit_thread(
     single: bool,
     idle_only: bool,
 ) -> Result<Option<Landed>, Failure> {
+    // A Codex turn is started holding its conversation's gates, by design:
+    // one start at a time, in order with its controls.
+    let _through = fastctx_platform::doing::held_through("codex-turn");
     // Its home's app-server holds its thread.
     let (about, _) = node.residents.about(id).ok_or_else(|| Failure::new(format!("{id} has no record here")))?;
     let finding = {
@@ -1331,7 +1340,7 @@ fn next_batch(
         kept.state == PendingState::Waiting
             && !behind
             && !accepted.contains(&kept.delivery.id)
-            && !node.taking.lock().expect("never poisoned").contains(&(id.clone(), kept.delivery.id.clone()))
+            && !node.taking.lock().contains(&(id.clone(), kept.delivery.id.clone()))
     };
     crate::inbox::pages(directory, |page| {
         let accepted = accepted_inputs(directory, &page, true)?;

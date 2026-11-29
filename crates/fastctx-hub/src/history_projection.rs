@@ -9,9 +9,7 @@ pub(crate) fn revision(
     revision: &mut HistoryRevision,
 ) {
     let own_conversation = match &revision.author.stamp.by {
-        Writer::Resident { address } => {
-            hub.account_records.owners.lock().expect("never poisoned").resolve(directory, actor, address).is_ok()
-        }
+        Writer::Resident { address } => hub.account_records.owners.lock().resolve(directory, actor, address).is_ok(),
         _ => false,
     };
     let writer = revision.author.stamp.by.clone();

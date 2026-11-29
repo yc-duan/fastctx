@@ -2,7 +2,7 @@
 //! (`conversation.files`), read for the conversations this window watches.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use fastctx_platform::sync::Mutex;
 use std::time::Duration;
 
 use fastctx_client::World;
@@ -23,19 +23,19 @@ pub(crate) struct Watched(Mutex<HashMap<u64, Whom>>);
 
 impl Watched {
     pub(crate) fn open(&self, id: u64, world: World, resident: ResidentId, machine: Option<Written>) {
-        self.0.lock().expect("watched conversations").insert(id, (world, resident, machine));
+        self.0.lock().insert(id, (world, resident, machine));
     }
 
     pub(crate) fn close(&self, id: u64) {
-        self.0.lock().expect("watched conversations").remove(&id);
+        self.0.lock().remove(&id);
     }
 
     pub(crate) fn clear(&self) {
-        self.0.lock().expect("watched conversations").clear();
+        self.0.lock().clear();
     }
 
     fn of(&self, id: u64) -> Option<Whom> {
-        self.0.lock().expect("watched conversations").get(&id).cloned()
+        self.0.lock().get(&id).cloned()
     }
 }
 

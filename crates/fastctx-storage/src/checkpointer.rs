@@ -14,7 +14,8 @@
 //! truncation when idle is as it was.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::{Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ struct Shared {
 
 impl Shared {
     fn want(self: &Arc<Self>) {
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.closed {
             return;
         }
@@ -68,9 +69,9 @@ impl Shared {
             connection.busy_timeout(Duration::ZERO).is_ok() && connection.pragma_update(None, "synchronous", "FULL").is_ok()
         });
         loop {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             if !state.wanted && !state.closed {
-                state = self.woken.wait_timeout(state, LINGER).expect("never poisoned").0;
+                state = self.woken.wait_timeout(state, LINGER).0;
             }
             if state.closed || !state.wanted {
                 break;
@@ -86,7 +87,7 @@ impl Shared {
         // Closed before the thread is known to be gone: whoever waits for it
         // waits for the connection too.
         drop(connection);
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.wanted && !state.closed {
             // Asked again while it was leaving.
             self.start(&mut state);
@@ -101,7 +102,7 @@ struct Closing(Arc<Shared>);
 
 impl Drop for Closing {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         state.closed = true;
         self.0.woken.notify_one();
     }
@@ -119,7 +120,7 @@ impl<K> Drop for Ending<K> {
     fn drop(&mut self) {
         loop {
             let worker = {
-                let mut state = self.shared.state.lock().expect("never poisoned");
+                let mut state = self.shared.state.lock();
                 state.closed = true;
                 self.shared.woken.notify_one();
                 state.worker.take()
@@ -144,11 +145,23 @@ pub(crate) fn inside<K>(path: &Path, held: K) -> Ending<K> {
 /// until it ends, `held` let go after the folding thread is gone. An error
 /// leaves the connection not to be used: SQLite may keep a hook whose state
 /// was freed (`wal_hook` sets the hook before it hands over its closure).
-pub(crate) fn install<K>(connection: &mut rusqlite::Connection, path: &Path, threshold: u32, held: K) -> rusqlite::Result<Ending<K>> {
+/// Each commit tells the hook how many pages the log holds: what it grew by
+/// is counted in `logged`, the whole of it after the log began anew.
+pub(crate) fn install<K>(
+    connection: &mut rusqlite::Connection,
+    path: &Path,
+    threshold: u32,
+    logged: &'static fastctx_platform::readings::Counter,
+    held: K,
+) -> rusqlite::Result<Ending<K>> {
     let shared = Arc::new(Shared { path: path.to_path_buf(), state: Mutex::new(State::default()), woken: Condvar::new() });
     let (closing, threshold) = (Closing(shared.clone()), i32::try_from(threshold.max(1)).unwrap_or(i32::MAX));
     let hard = threshold.saturating_mul(4);
+    let mut held_before: std::ffi::c_int = 0;
     connection.wal_hook(Some(move |wal: &mut rusqlite::hooks::Wal, pages: std::ffi::c_int| {
+        let grew = if pages >= held_before { pages - held_before } else { pages };
+        logged.add(u64::try_from(grew).unwrap_or(0));
+        held_before = pages;
         if pages >= hard {
             // An error here would report a commit that took place as failed:
             // a fold that does not happen now happens at the next one.

@@ -40,14 +40,17 @@ pub(crate) fn available() -> Option<u64> {
 pub(crate) fn start(node: &Arc<Node>) {
     keeper::start(node);
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        node.ready().await;
-        let mut timer = tokio::time::interval(EVERY);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            timer.tick().await;
-            if available().is_some_and(|available| available < LOW) {
-                crate::lifecycle::relieve(&node, HIGH, None, crate::lifecycle::Asking::Pressed).await;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            node.ready().await;
+            let mut timer = tokio::time::interval(EVERY);
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                if available().is_some_and(|available| available < LOW) {
+                    crate::lifecycle::relieve(&node, HIGH, None, crate::lifecycle::Asking::Pressed).await;
+                }
             }
         }
     });

@@ -9,7 +9,7 @@ pub(crate) async fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, question: 
     if let Question::HistorySubmitted { town, account, name, submission } = &question {
         let store = hub.store();
         super::requests::authorize(&store.book.directory, from, account, town, false)?;
-        let ledgers = hub.ledgers.lock().expect("never poisoned");
+        let ledgers = hub.ledgers.lock();
         let mut revision =
             ledgers.towns.get(town).and_then(|ledger| ledger.history.submitted(name, submission)).cloned();
         if let Some(revision) = &mut revision {
@@ -28,7 +28,7 @@ pub(crate) async fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, question: 
     let (path, versions, identity) = {
         let store = hub.store();
         super::requests::authorize(&store.book.directory, from, &account, &town, document.is_some())?;
-        let ledgers = hub.ledgers.lock().expect("never poisoned");
+        let ledgers = hub.ledgers.lock();
         let ledger = ledgers.towns.get(&town).ok_or("the project has no ledger")?;
         let Some((name, version, include_versions)) = &document else {
             let mut catalog = ledger.history.catalog();

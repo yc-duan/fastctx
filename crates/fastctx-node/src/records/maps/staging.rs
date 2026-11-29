@@ -56,7 +56,7 @@ pub(super) fn stage_now<T: Send + 'static, R: Send + 'static>(
     getrandom::fill(&mut random).map_err(|error| Error::new(error.to_string()))?;
     let token = format!("{:x}", u128::from_be_bytes(random));
     let pin = Arc::new(Pin(token.clone()));
-    LIVE.lock().expect("map pins").insert(token.clone(), Arc::downgrade(&pin));
+    LIVE.lock().insert(token.clone(), Arc::downgrade(&pin));
     let bytes = changes.iter().map(change_bytes).sum::<usize>();
     if changes.len() <= INLINE_ROWS && bytes <= INLINE_BYTES {
         return commit(database, priority, bytes + 1024, order, pin.clone(), move |db| {

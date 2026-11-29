@@ -4,8 +4,9 @@
 //! machine, or of one reached through an older hub, go on reading on their
 //! timers.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use fastctx_types::MachineName;
@@ -59,7 +60,7 @@ pub(crate) async fn wait(
             // Not carried — a hub of a release before topics passes on no
             // asking it cannot read — the page reads on its timer a while.
             Err(_) => {
-                TELLS.lock().expect("never poisoned").insert((hub, machine.name.clone()), (Instant::now(), false));
+                TELLS.lock().insert((hub, machine.name.clone()), (Instant::now(), false));
                 return Ok(None);
             }
         };
@@ -82,7 +83,7 @@ async fn tells(
     account: &fastctx_types::AccountName,
 ) -> Result<bool, Failure> {
     let key = (hub.clone(), machine.clone());
-    if let Some((at, tells)) = TELLS.lock().expect("never poisoned").get(&key)
+    if let Some((at, tells)) = TELLS.lock().get(&key)
         && at.elapsed() < TOLD_FOR
     {
         return Ok(*tells);
@@ -94,6 +95,6 @@ async fn tells(
         Ok(Err(error)) => return Err(error),
         Err(error) => return Err(Failure::new(error.to_string())),
     };
-    TELLS.lock().expect("never poisoned").insert(key, (Instant::now(), tells));
+    TELLS.lock().insert(key, (Instant::now(), tells));
     Ok(tells)
 }

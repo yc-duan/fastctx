@@ -238,18 +238,13 @@ pub(super) async fn report(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> 
         unsent_bytes: 0,
         rate: 0,
     };
-    let due = replica
-        .reported
-        .lock()
-        .expect("reported")
-        .get(hub)
-        .is_none_or(|(last, at)| *last != report || at.elapsed() >= EVERY);
+    let due = replica.reported.lock().get(hub).is_none_or(|(last, at)| *last != report || at.elapsed() >= EVERY);
     if !due {
         return Ok(());
     }
     let Reply::Reported = ask(replica, link, Request::Report { report: report.clone() }).await? else {
         return Err("the hub did not keep the report".into());
     };
-    replica.reported.lock().expect("reported").insert(hub.clone(), (report, Instant::now()));
+    replica.reported.lock().insert(hub.clone(), (report, Instant::now()));
     Ok(())
 }

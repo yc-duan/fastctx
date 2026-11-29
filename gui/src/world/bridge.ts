@@ -321,14 +321,9 @@ export interface Choices {
   account?: HubAccount;
   /** The machines and folders the user points it at. */
   focus?: Focus;
-  /** Where its colleagues live; without it, it asks for none. */
-  colleagues?: string;
   /** The agent's home, as the machine it lives on writes it, when not the
    *  default one there. */
   home?: string;
-  /** The Codex home its colleagues use where they live, when not the
-   *  default one there. */
-  colleagues_home?: string;
   /** Where the files attached to its first words go, other than images,
    *  for an agent assisting the user. */
   files_on?: string;
@@ -495,12 +490,6 @@ export function readAgentLimits(machine: MachineName, agent: string, dir: string
 /** Turns naming new Codex conversations in a login on or off. */
 export function setAgentTitle(machine: MachineName, agent: string, dir: string, on: boolean): Promise<MachineLogins> {
   return invoke("set_agent_title", { machineName: machine, agentName: agent, dir, on });
-}
-
-/** Turns on or off whether a week cleared before its reset counts anew in
- *  a login. */
-export function setAgentResetInPlace(machine: MachineName, agent: string, dir: string, on: boolean): Promise<MachineLogins> {
-  return invoke("set_agent_reset_in_place", { machineName: machine, agentName: agent, dir, on });
 }
 
 /** Sets what a login's week is expected to hold, in millionths of a quota

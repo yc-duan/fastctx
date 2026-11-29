@@ -4,10 +4,11 @@
 
 mod legacy;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use fastctx_types::ResidentId;
@@ -57,11 +58,11 @@ fn stamp(path: &std::path::Path) -> Option<(SystemTime, u64)> {
 fn watch_legacy(node: &Arc<Node>) {
     let links = node.links();
     if !links.is_empty() && links.iter().all(|link| link.view().shared_records) {
-        let old = node.plan_files.2.lock().expect("never poisoned").take();
+        let old = node.plan_files.2.lock().take();
         drop(old);
         return;
     }
-    if node.plan_files.2.lock().expect("never poisoned").is_some() {
+    if node.plan_files.2.lock().is_some() {
         return;
     }
     let weak = Arc::downgrade(node);
@@ -88,66 +89,67 @@ fn watch_legacy(node: &Arc<Node>) {
     if let Err(error) = watcher.watch_within(&node.world.conversations(), |path| path.components().count() <= 1) {
         node.log.line(format_args!("watching legacy plan directories: {error}"));
     }
-    *node.plan_files.2.lock().expect("never poisoned") = Some(watcher);
+    *node.plan_files.2.lock() = Some(watcher);
 }
 
 pub(crate) fn start(node: &Arc<Node>) {
     watch_legacy(node);
     let weak = Arc::downgrade(node);
-    let mut views = node.views.subscribe();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let working = node.clone();
-            if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
-                watch_legacy(&working);
-                for resident in
-                    working.residents.everyone().filter(|resident| resident.here && resident.removed.is_none())
+    let views = node.views.subscribe();
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, mut views) = (weak.clone(), views.clone());
+        async move {
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let working = node.clone();
+                if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
+                    watch_legacy(&working);
+                    for resident in
+                        working.residents.everyone().filter(|resident| resident.here && resident.removed.is_none())
+                    {
+                        request(&working, &resident.id);
+                    }
+                })
+                .await
                 {
-                    request(&working, &resident.id);
+                    node.log.line(format_args!("watching legacy plans: {error}"));
                 }
-            })
-            .await
-            {
-                node.log.line(format_args!("watching legacy plans: {error}"));
-            }
-            drop(node);
-            if views.changed().await.is_err() {
-                return;
+                drop(node);
+                if views.changed().await.is_err() {
+                    return;
+                }
             }
         }
     });
 }
 
 pub(crate) fn request(node: &Arc<Node>, id: &ResidentId) {
-    if node.plan_files.1.lock().expect("never poisoned").insert(id.clone(), true).is_some() {
+    if node.plan_files.1.lock().insert(id.clone(), true).is_some() {
         return;
     }
     let (weak, id) = (Arc::downgrade(node), id.clone());
-    fastctx_platform::task::spawn(async move {
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            node.plan_files.1.lock().expect("never poisoned").insert(id.clone(), false);
-            look(&node, &id).await;
-            let retry = node.plan_files.0.lock().expect("never poisoned").get(&id).and_then(|state| state.retry);
-            if let Some(at) = retry {
-                drop(node);
-                tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
-                continue;
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, id) = (weak.clone(), id.clone());
+        async move {
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                node.plan_files.1.lock().insert(id.clone(), false);
+                look(&node, &id).await;
+                let retry = node.plan_files.0.lock().get(&id).and_then(|state| state.retry);
+                if let Some(at) = retry {
+                    drop(node);
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+                    continue;
+                }
+                let changed =
+                    node.plan_files.0.lock().get(&id).is_some_and(|state| state.stamp != stamp(&path(&node, &id)));
+                let mut workers = node.plan_files.1.lock();
+                if changed || workers.get(&id) == Some(&true) {
+                    continue;
+                }
+                workers.remove(&id);
+                return;
             }
-            let changed = node
-                .plan_files
-                .0
-                .lock()
-                .expect("never poisoned")
-                .get(&id)
-                .is_some_and(|state| state.stamp != stamp(&path(&node, &id)));
-            let mut workers = node.plan_files.1.lock().expect("never poisoned");
-            if changed || workers.get(&id) == Some(&true) {
-                continue;
-            }
-            workers.remove(&id);
-            return;
         }
     });
 }
@@ -168,7 +170,7 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
             && let Ok(Some(account)) = crate::plan::file_account(node, &id, &about.acting)
             && node.link_of(&account.hub).is_some_and(|link| link.view().shared_records)
         {
-            node.plan_files.0.lock().expect("never poisoned").remove(&id);
+            node.plan_files.0.lock().remove(&id);
             continue;
         }
         if allowed(node, &id) == Ok(true)
@@ -176,12 +178,12 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
             && let Ok(Some(account)) = crate::plan::file_account(node, &id, &about.acting)
             && node.link_of(&account.hub).is_some_and(|link| link.view().plan_copies)
         {
-            node.plan_files.0.lock().expect("never poisoned").remove(&id);
+            node.plan_files.0.lock().remove(&id);
             continue;
         }
         let path = path(node, &id);
         let now = stamp(&path);
-        let before = node.plan_files.0.lock().expect("never poisoned").get(&id).copied();
+        let before = node.plan_files.0.lock().get(&id).copied();
         match allowed(node, &id) {
             Ok(true) => {}
             result => {
@@ -199,11 +201,7 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
                 {
                     node.log.line(format_args!("retiring the legacy plan of {id}: {}", failure.message));
                 }
-                node.plan_files
-                    .0
-                    .lock()
-                    .expect("never poisoned")
-                    .insert(id.clone(), Synced { stamp: now, text: None, retry });
+                node.plan_files.0.lock().insert(id.clone(), Synced { stamp: now, text: None, retry });
                 continue;
             }
         }
@@ -216,11 +214,7 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
                 let _ = crate::plan::context(node, &id, &about.acting).await;
             }
             let text = now.is_none().then(|| hash(""));
-            node.plan_files.0.lock().expect("never poisoned").entry(id.clone()).or_insert(Synced {
-                stamp: None,
-                text,
-                retry: None,
-            });
+            node.plan_files.0.lock().entry(id.clone()).or_insert(Synced { stamp: None, text, retry: None });
             continue;
         };
         let due = before.retry.is_some_and(|at| Instant::now() >= at);
@@ -235,7 +229,7 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
                 Err(_) => {
                     let waiting =
                         Synced { stamp: before.stamp, text: before.text, retry: Some(Instant::now() + RETRY) };
-                    node.plan_files.0.lock().expect("never poisoned").insert(id.clone(), waiting);
+                    node.plan_files.0.lock().insert(id.clone(), waiting);
                     continue;
                 }
             },
@@ -244,19 +238,19 @@ async fn look(node: &Arc<Node>, wanted: &ResidentId) {
         let seen = hash(&text);
         if Some(seen) == before.text {
             let taken = Synced { stamp: now, text: before.text, retry: None };
-            node.plan_files.0.lock().expect("never poisoned").insert(id.clone(), taken);
+            node.plan_files.0.lock().insert(id.clone(), taken);
             continue;
         }
         match crate::plan::save(node, &id, text).await {
             Ok(_) => {
                 let taken = Synced { stamp: now, text: Some(seen), retry: None };
-                node.plan_files.0.lock().expect("never poisoned").insert(id.clone(), taken);
+                node.plan_files.0.lock().insert(id.clone(), taken);
             }
             Err(failure) => {
                 // Still the hub's to take: offered again in a while, whether
                 // or not the file changes meanwhile.
                 let waiting = Synced { stamp: now, text: before.text, retry: Some(Instant::now() + RETRY) };
-                node.plan_files.0.lock().expect("never poisoned").insert(id.clone(), waiting);
+                node.plan_files.0.lock().insert(id.clone(), waiting);
                 if before.retry.is_none() {
                     node.log.line(format_args!("taking the plan of {id} from its file: {}", failure.message));
                 }
@@ -280,7 +274,7 @@ pub(crate) fn pulled(node: &Node, id: &ResidentId, page: &Page) {
     }
     let path = path(node, id);
     let markdown = page.body.as_ref().map(|body| body.markdown.as_str()).unwrap_or_default();
-    let mut files = node.plan_files.0.lock().expect("never poisoned");
+    let mut files = node.plan_files.0.lock();
     let on_disk = fastctx_platform::disk::read(&path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let pending = match (files.get(id), &on_disk) {
         // Changed since last taken, or never taken: the file wins and is

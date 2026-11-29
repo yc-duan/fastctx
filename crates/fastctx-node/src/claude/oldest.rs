@@ -3,8 +3,8 @@
 //! older version since. Each program file is asked its version once; a file
 //! that changed is asked again.
 
+use fastctx_platform::sync::Mutex;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use fastctx_types::agents::Fact;
 use fastctx_types::ipc::Failure;
@@ -21,7 +21,7 @@ pub(super) async fn check(node: &Node, command: &super::Command) -> Result<(), F
     let known = |checked: &Option<(PathBuf, FileStamp)>| {
         checked.as_ref().is_some_and(|(path, kept)| *path == command.program && Some(kept) == stamp.as_ref())
     };
-    if known(&node.claude.checked.0.lock().expect("never poisoned")) {
+    if known(&node.claude.checked.0.lock()) {
         return Ok(());
     }
     let super::Command { program, cwd, env } = command.clone();
@@ -33,7 +33,7 @@ pub(super) async fn check(node: &Node, command: &super::Command) -> Result<(), F
     let Fact::Known { value } = said else { return Ok(()) };
     fastctx_hosts::claude::supported(&value).map_err(Failure::new)?;
     if let Some(stamp) = stamp {
-        *node.claude.checked.0.lock().expect("never poisoned") = Some((command.program.clone(), stamp));
+        *node.claude.checked.0.lock() = Some((command.program.clone(), stamp));
     }
     Ok(())
 }

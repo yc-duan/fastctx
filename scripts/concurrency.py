@@ -8,15 +8,40 @@ is ended at random moments and started again. Then the node is left to settle, a
 - sampled plain calls answered within a few seconds outside restarts;
 - after each restart, the node takes requests again within five seconds (`specs/world-foundation.md`);
 - commands left running end, and their ends go into their conversations as notices;
-- its log has no lock taken out of order, nothing stuck, no tasks waiting on each other in a circle;
+- its log has no lock taken out of order, nothing stuck, no tasks waiting on each other in a circle,
+  no task waiting on something outside the node while it holds a conversation's gate;
 - every conversation settles: none is left working, no words are left on their way in;
 - each confirmed deletion leaves no directory, data listing or Codex rollout file;
 - no deletion intent remains after the node has had time to recover.
 
-    python scripts/concurrency.py PROGRAM [--codex CODEX] [--minutes N] [--restarts] [--faults [--clock]] [--seed N]
+    python scripts/concurrency.py PROGRAM [--codex CODEX] [--minutes N] [--restarts] [--panics] [--drops EVERY]
+                                  [--swap OTHER] [--faults [--clock]] [--seed N]
 
 PROGRAM is a fastctx build; CODEX the `codex` program to run (found on PATH without it). Nothing
 outside a fresh directory is used, and no `claude` is on the PATH the World sees.
+
+With --panics, each node started has one holder of a lock panic while it holds it, at a moment of
+the seed's (`FASTCTX_LAB_PANIC_AT`, `fastctx-platform/src/lab.rs`): a fault in one piece of work.
+Everything above must hold all the same, and the log may tell of no panic but those. With
+--restarts every node started in the run has its own. One node of the run has its fault where it
+builds itself as it starts: it must end, and is started again as its service would start it.
+
+With --drops, every EVERY-th thing told to a conversation is not handed over at once but left to
+the handing over that is asked for, and every EVERY-th asking for a conversation's waiting work is
+lost (`FASTCTX_LAB_DROP_AT`): 1 is all of them. Everything above must hold all the same, the work
+found and asked for again by its conversation's owner (`fastctx-node/src/owners.rs`); words left
+waiting so go with a conversation deleted meanwhile. With 1 and no restarts the owners must have
+found work, as nothing else hands it over. Without --drops and without --panics, they must have
+found none.
+
+With --swap, each restart puts the other of the two programs in the lab's place, OTHER first:
+another release takes the World as it was left at that moment, and this one takes it back, as a
+machine is brought to a newer release and returned to the one before. Everything above must hold
+across both.
+
+Every word spoken carries a mark of its own, and the model mock counts them: words a command said
+were taken stand once in what their conversation asks its model, never twice, and words whose
+command failed stand once or not at all.
 
 With --faults, on Linux and as root, the node's World is on a small disk of its own, which is
 slowed down and filled up for a while now and then; with --clock the system's clock is also moved
@@ -24,6 +49,8 @@ ten minutes forward and back, so only on a machine of its own. Afterwards nothin
 be found damaged or set aside.
 """
 import argparse
+import calendar
+import datetime
 import json
 import os
 import random
@@ -50,8 +77,50 @@ ANSWERS_WITHIN = 5.0
 RESTARTED_WITHIN = 5.0
 # Background deletion recovery retries every 300 s (fastctx-node/src/recovery.rs); allow its next attempt to finish.
 RECOVERY_OBSERVATION = 300 + 180
+# How long words said to be taken may still reach the model once every conversation is idle. Words
+# waiting are kept in the node's records, which no file of a conversation shows; one whose asking was
+# lost goes in at its owner's next look, ten seconds on and then at doubling waits
+# (fastctx-node/src/owners/laws.rs).
+WORDS_ARRIVE = 180
 # What the node's log must never say.
-BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|panicked at", re.I)
+BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|held outside:|panicked at", re.I)
+# Where the panic the drill asked for is raised: the only one the log may tell of.
+LAB_PANIC = re.compile(r"panicked at .*lab\.rs")
+# When a line of the node's log was written.
+STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z ")
+# How long a node may take to write down a fault it counted (`fastctx-node/src/checks.rs`), with room.
+CHECKS_GATHERED = 12
+
+
+def faults_told(log):
+    """The faults of tasks the node's log tells, by kind (`fastctx-platform/src/task.rs`, `lasting.rs`):
+    those its process surely wrote down in its checks, and all of them. The process that serves now tells
+    its own as they stand; one before it surely wrote a fault down where it wrote to the log long enough
+    after it, which says it was still running then."""
+    def stamp(line):
+        found = STAMP.match(line)
+        if not found:
+            return None
+        return calendar.timegm(time.strptime(found[1], "%Y-%m-%dT%H:%M:%S")) + float(found[2] or 0)
+    processes = []
+    for line in log.splitlines():
+        at = stamp(line)
+        if at is None:
+            continue
+        if " starting as " in line or not processes:
+            processes.append([])
+        processes[-1].append((at, line))
+    sure, every = {"tasks": 0, "restarted": 0}, {"tasks": 0, "restarted": 0}
+    for index, lines in enumerate(processes):
+        serving, last = index == len(processes) - 1, lines[-1][0]
+        for at, line in lines:
+            if " stopped on a fault after " not in line:
+                continue
+            kind = "restarted" if ", and is made again" in line else "tasks"
+            every[kind] += 1
+            if serving or last - at >= CHECKS_GATHERED:
+                sure[kind] += 1
+    return sure, every
 
 
 def say(line):
@@ -96,6 +165,20 @@ class Lab:
         self.restarter = None
         self.generation = 0
         self.lock = threading.Lock()
+        # With --panics, what chooses the moment of each node's fault, and the moments chosen.
+        self.panics = None
+        self.armed = []
+        # Whether a node's start has stopped on the drill's fault yet: once in a run.
+        self.start_faulted = False
+        # With --drops, every how many askings for waiting work one is lost, once the lab is set up.
+        self.drops = None
+        # With --swap, the two programs, the one in the lab's place first.
+        self.programs = [Path(program)]
+        self.swaps = 0
+        # Nodes that ended by themselves and were started again, and those of them no fault of the
+        # drill's explains.
+        self.fell = 0
+        self.unasked = []
 
     def env(self):
         values = {key: value for key, value in os.environ.items() if not key.upper().startswith("CLAUDE")}
@@ -144,24 +227,95 @@ class Lab:
         return done.returncode, done.stdout.decode("utf-8", "replace") + done.stderr.decode("utf-8", "replace")
 
     def start_node(self):
-        """Starts this lab's node; whether it is the one that took the World. No command asks it
-        anything before some node listens, as a command that found none would start one of its own,
-        with the user's environment and not this lab's."""
+        """Starts this lab's node; whether it is the one that took the World. One that ends on the
+        drill's own fault before it answers is started again, as the service that keeps a node
+        starts it again."""
+        for _ in range(6):
+            started = self.start_once()
+            if started is not None:
+                return started
+            self.fell += 1
+        return False
+
+    def faulted_since(self, began):
+        """Whether the node told of the drill's own fault since the moment `began`, or just before:
+        a command whose work the fault fell on fails with it, and so may one cut off as the node
+        ended on it. A command that fails later than that fails for another reason."""
+        if not self.panics:
+            return False
+        for stamp in re.findall(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* panicked: panicked at .*lab\.rs",
+                                self.node_log(), re.M):
+            told = datetime.datetime.fromisoformat(stamp + "+00:00").timestamp()
+            # The log's moment is cut to its second.
+            if told + 1 >= began - 2:
+                return True
+        return False
+
+    def fell_to_drill(self):
+        """Whether the node last started ended on the fault the drill asked for."""
+        if not self.panics:
+            return False
+        log = self.node_log()
+        return "a lab panic at " in log[max(log.rfind(" starting as "), 0):]
+
+    def revive(self):
+        """Starts the node again after it ended by itself, as the service that keeps it does;
+        whether it had ended on the drill's own fault."""
+        with self.lock:
+            if self.node is None or self.node.poll() is None or self.ending.is_set():
+                return True
+            self.restarter = threading.current_thread()
+            self.restarting.set()
+            self.generation += 1
+            try:
+                asked = self.fell_to_drill()
+                self.fell += 1
+                self.start_node()
+                return asked
+            finally:
+                time.sleep(2)
+                self.restarting.clear()
+
+    def start_once(self):
+        """One start of this lab's node: whether it took the World, or None when it ended on the
+        drill's own fault first. No command asks it anything before some node listens, as a command
+        that found none would start one of its own, with the user's environment and not this lab's."""
         if self.ending.is_set():
             raise RuntimeError("the drill is ending; no new node can start")
         listened = self.listened()
         command = [str(self.program), "node"]
         if self.faults:
             command = self.faults.command(command)
+        env = self.env()
+        if self.panics:
+            # From its first locks to those of a minute or two of work: a moment the node does not
+            # live to is no fault, and the next node has its own.
+            nth = int(10 ** self.panics.uniform(1.5, 6.5))
+            point = f"held:{nth}"
+            self.start_faulted = self.start_faulted or "a lab panic at node-start/" in self.node_log()
+            if not self.start_faulted:
+                # Once in a run the fault falls where the node builds itself as it starts: that
+                # node ends rather than serve half built, and is started again as any that ended.
+                # A node that lost the World to one a command started never got there, and the
+                # next node has it again.
+                point = "node-start"
+            self.armed.append(point)
+            env.update(FASTCTX_LAB_PANIC_AT=point, FASTCTX_LAB_PANIC_IN="node")
+        if self.drops:
+            # What would be handed over at once waits for the handing over asked for, and that
+            # asking is lost: only the conversation's owner finds it.
+            env.update(FASTCTX_LAB_DROP_AT=f"direct:{self.drops},ask:{self.drops}")
         with open(self.root / "node.out", "ab") as log:
-            self.node = subprocess.Popen(command, env=self.env(), stdout=log,
+            self.node = subprocess.Popen(command, env=env, stdout=log,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         until("a node listens", lambda: self.listened() > listened or self.answering() or self.node.poll() is not None,
               limit=60)
         if self.node.poll() is not None:
-            return False
-        until("the node answers", lambda: self.run("w", timeout=20)[0] == 0, limit=60)
-        return self.node.poll() is None
+            return None if self.fell_to_drill() else False
+        until("the node answers", lambda: self.node.poll() is not None or self.run("w", timeout=20)[0] == 0, limit=60)
+        if self.node.poll() is not None:
+            return None if self.fell_to_drill() else False
+        return True
 
     def answering(self):
         """Whether a node of this lab takes connections now: a node that began to listen while its
@@ -264,6 +418,19 @@ class Lab:
             except ProcessLookupError:
                 pass
 
+    def swap(self):
+        """Puts the other program in the lab's place. The one there is moved aside first: a
+        command of it still running keeps its file."""
+        if len(self.programs) < 2:
+            return
+        self.swaps += 1
+        self.programs.reverse()
+        incoming = self.root / f"fastctx.incoming{self.program.suffix}"
+        shutil.copy2(self.programs[0], incoming)
+        incoming.chmod(0o755)
+        os.replace(self.program, self.root / f"fastctx.aside-{self.swaps}{self.program.suffix}")
+        os.replace(incoming, self.program)
+
     def end_node(self):
         """Ends the node at once, as a power cut or a crash would."""
         for pid in self.node_pids():
@@ -282,8 +449,12 @@ class Lab:
             self.generation += 1
             try:
                 deadline = time.monotonic() + 120
+                swapped = False
                 while True:
                     self.end_node()
+                    if not swapped:
+                        self.swap()
+                        swapped = True
                     began = time.monotonic()
                     started = self.start_node()
                     took = time.monotonic() - began
@@ -419,6 +590,9 @@ def until(label, probe, limit=90, every=0.5):
 
 class Drill:
     def __init__(self, lab, rng):
+        # Each word spoken by its mark: whether its command said it was taken, and its conversation.
+        self.marks = 0
+        self.spoken = {}
         self.lab = lab
         self.rng = rng
         self.talks = []
@@ -448,19 +622,20 @@ class Drill:
                 self.background_failures.append((label, f"{type(error).__name__}: {error}"))
             self.stop.set()
 
-    def injected(self, generation, restarting, fills):
-        """Whether a restart or a full disk came while a call went on."""
+    def injected(self, generation, restarting, fills, began):
+        """Whether a restart, a full disk or the drill's own fault came while a call that began at
+        `began` went on."""
         return (restarting or generation != self.lab.generation or self.lab.restarting.is_set()
-                or fills != self.lab.fills or self.lab.filling.is_set())
+                or fills != self.lab.fills or self.lab.filling.is_set() or self.lab.faulted_since(began))
 
     def open(self):
-        generation, fills = self.lab.generation, self.lab.fills
+        generation, fills, began = self.lab.generation, self.lab.fills, time.time()
         restarting = self.lab.restarting.is_set() or self.lab.filling.is_set()
         code, out = self.lab.run("talk", "--open", "codex", "hello", timeout=240)
         found = re.search(r"=== opened (\S+) on ", out)
         if code != 0 or not found:
             self.note(("open failed", code, out[-400:]))
-            if not self.injected(generation, restarting, fills):
+            if not self.injected(generation, restarting, fills, began):
                 raise RuntimeError(f"open failed without an injected restart or full disk ({code}): {out[-1000:]}")
             return None
         talk = found.group(1)
@@ -475,12 +650,18 @@ class Drill:
 
     def speak(self, talk, words, timeout=240, deleting=False):
         started = time.monotonic()
-        generation, fills = self.lab.generation, self.lab.fills
+        generation, fills, began = self.lab.generation, self.lab.fills, time.time()
         restarting = self.lab.restarting.is_set() or self.lab.filling.is_set()
-        code, out = self.lab.run("talk", talk, words, timeout=timeout)
+        with self.lock:
+            self.marks += 1
+            mark = f"#w{self.marks}"
+        code, out = self.lab.run("talk", talk, f"{words} {mark}", timeout=timeout)
+        with self.lock:
+            # Words said to a conversation as it is deleted may go with it, taken or not.
+            self.spoken[mark] = (code == 0 and not deleting, talk)
         took = time.monotonic() - started
         self.note(("said", talk, words[:30], code, round(took, 1), out.strip()[-160:] if code else ""))
-        if code != 0 and not deleting and not self.injected(generation, restarting, fills):
+        if code != 0 and not deleting and not self.injected(generation, restarting, fills, began):
             raise RuntimeError(f"speak failed without an injected restart, full disk or deletion ({code}): {out[-1000:]}")
         return code, out
 
@@ -585,16 +766,28 @@ class Drill:
             if self.lab.restarting.is_set():
                 time.sleep(0.5)
                 continue
-            generation = self.lab.generation
+            generation, began = self.lab.generation, time.time()
             started = time.monotonic()
             code, out = self.lab.run("w", timeout=60)
             took = time.monotonic() - started
-            if not self.lab.restarting.is_set() and self.lab.generation == generation:
+            if (not self.lab.restarting.is_set() and self.lab.generation == generation
+                    and not self.lab.faulted_since(began)):
                 with self.lock:
                     self.plain_calls += 1
                     if code != 0 or took > ANSWERS_WITHIN:
                         self.slow_calls.append((round(took, 1), code, out[-400:]))
             time.sleep(2)
+
+    def keeper(self):
+        """Starts the node again when it ends by itself, as its service would. A node may end on a
+        fault rather than go on half alive; ended by anything but the drill's own fault, it failed."""
+        while not self.stop.wait(0.5):
+            if self.lab.restarting.is_set() or self.lab.node is None or self.lab.node.poll() is None:
+                continue
+            tail = self.lab.node_log().splitlines()[-6:]
+            if not self.lab.revive():
+                self.lab.unasked.append(tail)
+            self.note(("started again after it ended by itself",))
 
     def chaos(self):
         while not self.stop.wait(self.rng.uniform(40, 80)):
@@ -651,7 +844,8 @@ def entries(directory, missing_ok=False):
 
 
 def settled(lab, talks):
-    """Whether every conversation kept here is idle with no words on their way in."""
+    """Whether every conversation kept here is idle. Words still waiting to be handed over are kept in the
+    node's records, not in a conversation's files: they are seen only as they reach the model."""
     # An open command can fail after creating its conversation.
     found = {directory.name for directory in entries(lab.conversations())}
     for talk in sorted(set(talks) | found):
@@ -666,9 +860,30 @@ def settled(lab, talks):
             raise ValueError(f"{talk}: invalid activity record: {state!r}")
         if state["activity"] == "busy" or state.get("turn"):
             return False
-        if any(path.suffix == ".json" for path in entries(directory / "inbox", missing_ok=True)):
-            return False
     return True
+
+
+def history_marks(lab, thread):
+    """The marks of the words Codex's own record of the thread holds as the user's. Words taken into a
+    turn whose request to the model failed go into the record as the turn ends, and no request carries
+    them until the conversation's next turn."""
+    try:
+        paths = thread_files(lab, thread)
+    except (OSError, ValueError):
+        return set()
+    held = set()
+    for path in paths:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "#w" not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+            if row.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "user":
+                held.update(re.findall(r"#w\d+", json.dumps(payload, ensure_ascii=False)))
+    return held
 
 
 def thread_of(lab, talk):
@@ -750,8 +965,14 @@ def main():
     parser.add_argument("--minutes", type=float, default=4)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--restarts", action="store_true")
+    parser.add_argument("--panics", action="store_true", help="a holder of a lock panics once in each node started")
+    parser.add_argument("--drops", type=int, metavar="EVERY",
+                        help="every EVERY-th asking for a conversation's waiting work is lost")
+    parser.add_argument("--swap", metavar="OTHER", help="another release's program, put in place at every other restart")
     parser.add_argument("--faults", action="store_true", help="on Linux as root, a slow and a full disk now and then")
     parser.add_argument("--clock", action="store_true", help="with --faults, the system's clock moved both ways too")
+    parser.add_argument("--earlier-ways", metavar="JSON",
+                        help="the lab's earlier-ways.json: the pieces its node does the earlier way")
     parser.add_argument("--seed", type=int, default=int(time.time()))
     parser.add_argument("--root", help="where the lab's directory goes; the system's temporary directory without it")
     args = parser.parse_args()
@@ -759,6 +980,11 @@ def main():
         sys.exit("no codex program: give --codex")
     if args.faults and (os.name == "nt" or os.geteuid() != 0):
         sys.exit("--faults needs Linux and root")
+    # Another program takes the World only as a node is started again.
+    args.restarts = args.restarts or bool(args.swap)
+    if args.panics and not args.restarts:
+        # The panics are armed in the nodes the run starts again, once the lab is set up.
+        sys.exit("--panics needs --restarts: each node started again has its own")
     say(f"seed {args.seed}")
     rng = random.Random(args.seed)
     root = Path(tempfile.mkdtemp(prefix="fastctx-concurrency-", dir=args.root))
@@ -767,6 +993,14 @@ def main():
     try:
         mock = Mock()
         lab = Lab(args.program, args.codex, root, mock)
+        if args.earlier_ways:
+            # Read by the node as it starts: the pieces it does the earlier way.
+            (lab.home / "world").mkdir(parents=True, exist_ok=True)
+            (lab.home / "world" / "earlier-ways.json").write_text(
+                json.dumps(json.loads(args.earlier_ways)), encoding="utf-8")
+            say(f"  earlier ways: {args.earlier_ways}")
+        if args.swap:
+            lab.programs.append(Path(args.swap))
         if args.faults:
             faults = Faults(lab, args.clock)
             faults.prepare()
@@ -776,12 +1010,21 @@ def main():
         code, out = lab.run("apply", "--target", "codex", "--home", str(lab.codex_home), "--workbench", timeout=180)
         if not check("the Codex login gets the World's tools", code == 0, out):
             return 1
+        if args.panics:
+            # From the next node started: nothing keeps this one while the lab is set up.
+            lab.panics = random.Random(args.seed + 1)
+        if args.drops:
+            # The node that set the lab up loses nothing; the one started now does.
+            lab.drops = args.drops
+            lab.restart()
         drill = Drill(lab, rng)
         threads = [threading.Thread(target=drill.guarded, args=(f"worker {index}", drill.worker, index), daemon=True)
                    for index in range(args.workers)]
         threads.append(threading.Thread(target=drill.guarded, args=("plain-call probe", drill.probe), daemon=True))
         if args.restarts:
             threads.append(threading.Thread(target=drill.guarded, args=("node restarter", drill.chaos), daemon=True))
+        if args.panics:
+            threads.append(threading.Thread(target=drill.guarded, args=("node keeper", drill.keeper), daemon=True))
         if faults:
             threads.append(threading.Thread(target=drill.guarded, args=("fault injector", drill.faulted, faults),
                                             daemon=True))
@@ -830,11 +1073,38 @@ def main():
             say(f"    {outcome}")
         check("sampled plain calls answered within a few seconds outside restarts",
               drill.plain_calls > 0 and not drill.slow_calls, drill.slow_calls[:20] or "no plain call observed")
+        def unarrived():
+            """Words said to be taken that no request to the model has carried yet."""
+            carried = dict(mock.marked)
+            lost = sorted((mark, talk) for mark, (taken, talk) in drill.spoken.items() if taken and carried.get(mark, 0) == 0)
+            if args.drops:
+                # Words left waiting for their conversation's owner go with a conversation deleted meanwhile.
+                lost = [(mark, talk) for mark, talk in lost if talk not in drill.deleted]
+            return lost
+
+        def unaccounted():
+            """Of those, the words their conversation's own record does not hold either."""
+            held = {}
+            for _, talk in unarrived():
+                if talk in drill.threads and talk not in held:
+                    held[talk] = history_marks(lab, drill.threads[talk])
+            return [(mark, talk) for mark, talk in unarrived() if mark not in held.get(talk, set())]
         try:
             until("every conversation settles", lambda: settled(lab, list(drill.talks)), limit=180, every=2)
-            check("every conversation settled: none working, no words on their way in", True)
+            late = unaccounted()
+            if late:
+                idle = time.monotonic()
+                try:
+                    until("every word said to be taken reaches the model", lambda: not unaccounted(), limit=WORDS_ARRIVE, every=1)
+                except RuntimeError:
+                    pass
+                still = unaccounted()
+                say(f"  {len(late)} words said to be taken were still to reach the model once every conversation was "
+                    f"idle; {len(late) - len(still)} did within {time.monotonic() - idle:.0f} s: {late[:8]}")
+                until("every conversation settles once their turns end", lambda: settled(lab, list(drill.talks)), limit=180, every=2)
+            check("every conversation settled: none working", True)
         except RuntimeError as error:
-            check("every conversation settled: none working, no words on their way in", False, error)
+            check("every conversation settled: none working", False, error)
         try:
             until("no deletion is left halfway", lambda: not halfway(lab), limit=RECOVERY_OBSERVATION, every=2)
             check("deletions a stopped node began were finished: no deletion is left halfway", True)
@@ -843,8 +1113,87 @@ def main():
         for talk in list(drill.deleted):
             check_empty(f"{talk}, deleted, left no directory, listing or Codex rollout",
                         lambda: left_of(lab, talk, drill.threads[talk]))
-        check_empty("the node's log has no lock out of order, nothing stuck, no circle",
-                    lambda: [line for line in lab.node_log().splitlines() if BAD_LINES.search(line)])
+        carried = dict(mock.marked)
+        twice = sorted(mark for mark, times in carried.items() if times > 1)
+        lost = unaccounted()
+        unanswered = [item for item in unarrived() if item not in lost]
+        if unanswered:
+            # Taken into a turn whose request to the model failed: in the conversation's history, read by
+            # the model at the conversation's next turn (history note `session-delivery`).
+            say(f"  {len(unanswered)} words taken into a turn that failed are in their conversation's history, "
+                f"not yet answered: {unanswered[:8]}")
+        check(f"words said to be taken reached their conversation's model, and none twice ({len(drill.spoken)} spoken, "
+              f"{sum(taken for taken, _ in drill.spoken.values())} taken)", not twice and not lost,
+              f"twice: {twice[:20]}; taken and never asked of the model: {lost[:20]}")
+        if args.swap:
+            say(f"  the other program was put in place {lab.swaps} times")
+        # What the conversations' owners counted: their looks, and the work they found waiting with
+        # nothing set to do it. A release before owners keeps no such count.
+        try:
+            counted = record(lab.home / "world" / "owner-checks.json")
+        except FileNotFoundError:
+            counted = {}
+        found = counted.get("found", {})
+        say(f"  owners looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
+            + (f"; the latest: {counted.get('latest', [])[-5:]}" if found else ""))
+        owners = not args.earlier_ways or json.loads(args.earlier_ways).get("owners") != "off"
+        if not owners:
+            say("  the lab asked for no owners: nothing they would count is held to")
+        elif args.drops == 1 and not args.restarts:
+            # With every asking lost and no node started anew, which asks for everything once more,
+            # nothing but the owners hands over what waits.
+            check("work whose asking was lost was found and asked for again", bool(found), counted)
+        elif not args.drops and not args.panics:
+            check("the owners found no work left with nothing set to do it", not found, counted)
+        check_empty("the node's log has no lock out of order, nothing stuck, no circle, no panic but the drill's",
+                    lambda: [line for line in lab.node_log().splitlines()
+                             if BAD_LINES.search(line) and not (args.panics and LAB_PANIC.search(line))])
+        if args.panics:
+            check("the node ended by itself only on the drill's own fault", not lab.unasked, lab.unasked)
+            say(f"  nodes that ended by themselves and were started again: {lab.fell}")
+            # What a node writes to its log, and one before it to its standard error.
+            out = lab.root / "node.out"
+            log = lab.node_log() + (out.read_text(encoding="utf-8", errors="replace") if out.exists() else "")
+            # The panic's own line, without the lines that tell of the task it stopped.
+            met = re.findall(r"^a lab panic at (?:held/)?(\S+)$", lab.node_log(), re.M)
+            # Told by the node as it ends, and followed by a node starting: whichever way the drill
+            # came to start it, as one a command started took the World meanwhile.
+            ended = log.find("the process ends for its keeper to start it anew: a lab panic at node-start/")
+            check("a node whose start stopped on a fault ended, and was started again",
+                  ended >= 0 and " starting as " in log[ended:], (met, lab.fell))
+            say(f"  holders that panicked: {len(met)} of {len(lab.armed)} nodes started ({', '.join(met) or 'none'}); "
+                f"moments chosen: {lab.armed}")
+            # A task that had served a while and stopped for good, and one made again after its fault
+            # (`fastctx-platform/src/task.rs`, `lasting.rs`): where each was started.
+            lost = re.findall(r"a task started at (\S+) stopped on a fault after \d+ s; what it served", log)
+            again = re.findall(r"a task started at (\S+) stopped on a fault after \d+ s, and is made again", log)
+            say(f"  tasks lost to a fault after serving a while: {len(lost)} ({', '.join(sorted(set(lost))) or 'none'})")
+            say(f"  tasks made again after a fault: {len(again)} ({', '.join(sorted(set(again))) or 'none'})")
+        # What the node counted of its faults across every process the lab started (`fastctx doctor
+        # checks`), against what its log tells of each. A release before keeps no such count.
+        if not args.swap:
+            code, out = lab.run("doctor", "checks", "--json", timeout=60)
+            told = None
+            if code == 0 and out.strip():
+                try:
+                    told = json.loads(out.strip().splitlines()[-1])
+                except ValueError:
+                    told = None
+            check("the node tells its checks", told is not None, out[-400:])
+            if told:
+                sure, every = faults_told(lab.node_log())
+                if args.clock:
+                    # With the clock moved, the log's times cannot tell what came just before an end.
+                    sure = {kind: 0 for kind in sure}
+                counted_faults = told.get("faults", {})
+                for kind in ("tasks", "restarted"):
+                    check(f"the checks count the {kind} faults the log tells: {counted_faults.get(kind, 0)} "
+                          f"(between {sure[kind]} and {every[kind]})",
+                          sure[kind] <= counted_faults.get(kind, 0) <= every[kind], (sure, every, counted_faults))
+                check("the checks tell no gate held over a wait outside", not told.get("held_outside"),
+                      told.get("held_outside"))
+                say(f"  checks: faults {counted_faults}; held through by design {told.get('held_through', {})}; "
+                    f"owners {told.get('owners', {}).get('looks', 0)} looks, found {told.get('owners', {}).get('found', {})}")
     except Exception as error:  # noqa: BLE001 - keep the lab and a failed verdict on setup or inspection errors
         check("the drill completed", False, f"{type(error).__name__}: {error}")
     finally:

@@ -3,9 +3,9 @@
 //! give up on: it is let go when the page says so (`cancel_read`), or when
 //! the page closes. How each goes is told down the page's channel.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -88,7 +88,7 @@ impl HeldReads {
         let Some(id) = id else { return Some(work.await) };
         let (holding, let_go) = oneshot::channel();
         let token = self.next.fetch_add(1, Ordering::Relaxed);
-        self.held.lock().expect("held reads").insert(id.clone(), (token, holding));
+        self.held.lock().insert(id.clone(), (token, holding));
         let _held = Held { reads: self, id, token };
         tokio::select! {
             done = work => Some(done),
@@ -98,12 +98,12 @@ impl HeldReads {
 
     /// Lets go of the read `id`, if it is still held.
     pub(crate) fn release(&self, id: &str) {
-        self.held.lock().expect("held reads").remove(id);
+        self.held.lock().remove(id);
     }
 
     /// Lets go of every read the page holds: it closed.
     pub(crate) fn release_all(&self) {
-        self.held.lock().expect("held reads").clear();
+        self.held.lock().clear();
     }
 }
 
@@ -116,7 +116,7 @@ struct Held<'a> {
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        let mut held = self.reads.held.lock().expect("held reads");
+        let mut held = self.reads.held.lock();
         if held.get(&self.id).is_some_and(|(token, _)| *token == self.token) {
             held.remove(&self.id);
         }

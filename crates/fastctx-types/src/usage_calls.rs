@@ -136,6 +136,11 @@ pub struct UsageCall {
     /// Both identities are absent for another person's conversation, including to administrators.
     pub conversation: Option<ResidentId>,
     pub turn: Option<String>,
+    /// What the host made the request for, as it names it (Claude Code's
+    /// `query_source`); absent where it named none and from a node of
+    /// before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

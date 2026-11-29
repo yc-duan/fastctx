@@ -61,7 +61,7 @@ fn row(id: u64, entry: &Entry, waiting: &HashMap<tokio::task::Id, String>, now: 
 
 fn try_snapshot() -> Option<Vec<CallWork>> {
     let waiting = fastctx_platform::doing::try_task_waits()?;
-    let state = STATE.try_lock().ok()?;
+    let state = STATE.try_lock()?;
     let mut calls = rows(&state, &waiting);
     drop(state);
     calls.extend(crate::local_subscriptions::try_snapshot()?);

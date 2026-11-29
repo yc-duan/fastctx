@@ -91,7 +91,7 @@ pub(super) async fn finish(
             }
         }
     };
-    node.claude.state.lock().expect("never poisoned").stored.insert(session.clone(), tail.clone());
+    node.claude.state.lock().stored.insert(session.clone(), tail.clone());
     super::control::invoke(
         node,
         resident,

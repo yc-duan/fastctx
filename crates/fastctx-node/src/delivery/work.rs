@@ -38,111 +38,117 @@ fn schedule(runtime: &tokio::runtime::Handle, node: &Arc<Node>, id: &ResidentId)
         running.insert(id.clone(), false);
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn_on(runtime, async move {
-        node.ready_for(&id).await;
-        let mut problem = None;
-        let mut failed_turns = HashMap::<String, String>::new();
-        let mut again = crate::again::Again::default();
-        loop {
-            let Some(speaking) = node.residents.speaking(&id) else {
-                node.delivery_work.running.lock().remove(&id);
-                return;
-            };
-            let mut failed = false;
-            let result = async {
-                let directory = node.world.conversation(&id);
-                let mut after: Option<String> = None;
-                loop {
-                    let (reading, cursor) = (directory.clone(), after.clone());
-                    let turns = fastctx_platform::task::spawn_blocking(move || {
-                        super::terminals::pending_turns(&reading, cursor.as_deref())
-                    })
-                    .await
-                    .map_err(io::Error::other)??;
-                    let Some(last) = turns.last() else { break };
-                    after = Some(last.clone());
-                    for turn in turns {
-                        let _speaking = speaking.lock().await;
-                        match crate::turns::settle_terminal_locked(&node, &id, &turn, false).await {
-                            Ok(()) => {
-                                failed_turns.remove(&turn);
-                            }
-                            Err(error) => {
-                                failed = true;
-                                let error = error.to_string();
-                                if failed_turns.get(&turn) != Some(&error) {
-                                    node.log.line(format_args!("settling {id}'s turn {turn}: {error}"));
-                                    // Only diagnostics are evicted; the durable work remains pending.
-                                    if failed_turns.len() == 64 {
-                                        failed_turns.clear();
+    fastctx_platform::lasting::spawn_on(runtime, move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            node.ready_for(&id).await;
+            let mut problem = None;
+            let mut failed_turns = HashMap::<String, String>::new();
+            let mut again = crate::again::Again::default();
+            loop {
+                let Some(speaking) = node.residents.speaking(&id) else {
+                    node.delivery_work.running.lock().remove(&id);
+                    return;
+                };
+                let mut failed = false;
+                let result = async {
+                    let directory = node.world.conversation(&id);
+                    let mut after: Option<String> = None;
+                    loop {
+                        let (reading, cursor) = (directory.clone(), after.clone());
+                        let turns = fastctx_platform::task::spawn_blocking(move || {
+                            super::terminals::pending_turns(&reading, cursor.as_deref())
+                        })
+                        .await
+                        .map_err(io::Error::other)??;
+                        let Some(last) = turns.last() else { break };
+                        after = Some(last.clone());
+                        for turn in turns {
+                            let _speaking = speaking.lock().await;
+                            match crate::turns::settle_terminal_locked(&node, &id, &turn, false).await {
+                                Ok(()) => {
+                                    failed_turns.remove(&turn);
+                                }
+                                Err(error) => {
+                                    failed = true;
+                                    let error = error.to_string();
+                                    if failed_turns.get(&turn) != Some(&error) {
+                                        node.log.line(format_args!("settling {id}'s turn {turn}: {error}"));
+                                        // Only diagnostics are evicted; the durable work remains pending.
+                                        if failed_turns.len() == 64 {
+                                            failed_turns.clear();
+                                        }
+                                        failed_turns.insert(turn, error);
                                     }
-                                    failed_turns.insert(turn, error);
                                 }
                             }
                         }
                     }
+                    Ok::<(), io::Error>(())
                 }
-                Ok::<(), io::Error>(())
-            }
-            .await;
-            if let Err(error) = result {
-                let error = error.to_string();
-                if problem.as_ref() != Some(&error) {
-                    node.log.line(format_args!("settling {id}'s terminal records: {error}"));
-                    problem = Some(error);
+                .await;
+                if let Err(error) = result {
+                    let error = error.to_string();
+                    if problem.as_ref() != Some(&error) {
+                        node.log.line(format_args!("settling {id}'s terminal records: {error}"));
+                        problem = Some(error);
+                    }
+                    RETRIED.add(1);
+                    tokio::time::sleep(again.next()).await;
+                    continue;
                 }
-                RETRIED.add(1);
-                tokio::time::sleep(again.next()).await;
-                continue;
+                if failed {
+                    RETRIED.add(1);
+                    tokio::time::sleep(again.next()).await;
+                    continue;
+                }
+                again.reset();
+                let mut running = node.delivery_work.running.lock();
+                if running.get_mut(&id).is_some_and(std::mem::take) {
+                    continue;
+                }
+                running.remove(&id);
+                return;
             }
-            if failed {
-                RETRIED.add(1);
-                tokio::time::sleep(again.next()).await;
-                continue;
-            }
-            again.reset();
-            let mut running = node.delivery_work.running.lock();
-            if running.get_mut(&id).is_some_and(std::mem::take) {
-                continue;
-            }
-            running.remove(&id);
-            return;
         }
     });
 }
 
 pub(crate) fn recover(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut after = (String::new(), String::new());
-        let mut last = String::new();
-        let (mut again, mut problem) = (crate::again::Again::default(), String::new());
-        loop {
-            let (database, cursor) = (node.database.clone(), after.clone());
-            let page =
-                match fastctx_platform::task::spawn_blocking(move || super::terminals::pending(&database, &cursor))
-                    .await
-                {
-                    Ok(Ok(page)) => page,
-                    result => {
-                        let error = format!("{result:?}");
-                        if error != problem {
-                            node.log.line(format_args!("listing pending terminal records: {error}"));
-                            problem = error;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut after = (String::new(), String::new());
+            let mut last = String::new();
+            let (mut again, mut problem) = (crate::again::Again::default(), String::new());
+            loop {
+                let (database, cursor) = (node.database.clone(), after.clone());
+                let page =
+                    match fastctx_platform::task::spawn_blocking(move || super::terminals::pending(&database, &cursor))
+                        .await
+                    {
+                        Ok(Ok(page)) => page,
+                        result => {
+                            let error = format!("{result:?}");
+                            if error != problem {
+                                node.log.line(format_args!("listing pending terminal records: {error}"));
+                                problem = error;
+                            }
+                            tokio::time::sleep(again.next()).await;
+                            continue;
                         }
-                        tokio::time::sleep(again.next()).await;
-                        continue;
+                    };
+                let Some(next) = page.last() else { return };
+                after = next.clone();
+                for (scope, _) in page {
+                    if scope != last
+                        && let Ok(id) = scope.parse()
+                    {
+                        schedule(&tokio::runtime::Handle::current(), &node, &id);
                     }
-                };
-            let Some(next) = page.last() else { return };
-            after = next.clone();
-            for (scope, _) in page {
-                if scope != last
-                    && let Ok(id) = scope.parse()
-                {
-                    schedule(&tokio::runtime::Handle::current(), &node, &id);
+                    last = scope;
                 }
-                last = scope;
             }
         }
     });

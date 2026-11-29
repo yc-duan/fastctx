@@ -194,6 +194,9 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
     let _place = node.places.deleting(name).await.ok_or_else(|| {
         Stop::Refused("a command is starting for it, its output is being read or a file is arriving for it; try again in a moment".into())
     })?;
+    // Held alone until its host is cleared, by design: it takes nothing in
+    // meanwhile, and what asks of it is told it is being deleted.
+    let _through = fastctx_platform::doing::held_through("deletion");
     // From here it takes no new words, turns or commands.
     let _deleting = match &kind {
         Kind::Home(id) => Some(node.residents.deleting(id)),
@@ -449,6 +452,8 @@ async fn records(
     // Its forks keep the small pictures of what they hold of it.
     crate::attachments::hand_previews(node, id);
     crate::conversation_store::begin(&directory).map_err(|error| Stop::Failed(error.to_string()))?;
+    // That dropped its jobs in the table; those kept in memory go with them.
+    node.durable_jobs.forget_unkept(id.as_str());
     crate::content_upkeep::forgetting(node);
     crate::conversation_store::purge(&node.database, id.as_str()).map_err(|error| Stop::Failed(error.to_string()))?;
     node.residents

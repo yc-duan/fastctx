@@ -11,7 +11,8 @@ use fastctx_net::link::Status;
 use fastctx_types::access::Written;
 use fastctx_types::session::SessionEvent;
 use fastctx_types::{Address, ResidentId};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 use tokio::sync::watch;
 use crate::watch_delivery::Sender;
 
@@ -22,7 +23,6 @@ use crate::{NotWatched, Piece};
 fn given(transcript: &Mutex<Transcript>, history: &[SessionEvent]) -> Option<Piece> {
     transcript
         .lock()
-        .expect("transcript")
         .history(history)
         .unwrap_or_else(|error| Some(Piece::Ended { error: Some(error) }))
 }
@@ -31,7 +31,6 @@ fn given(transcript: &Mutex<Transcript>, history: &[SessionEvent]) -> Option<Pie
 fn handed(transcript: &Mutex<Transcript>, update: Update) -> Option<Piece> {
     transcript
         .lock()
-        .expect("transcript")
         .take(update)
         .unwrap_or_else(|error| Some(Piece::Ended { error: Some(error) }))
 }

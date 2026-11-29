@@ -28,9 +28,10 @@
 //! too near it, is let be: compacting reads the whole conversation again,
 //! and would cost more than it saves.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use fastctx_types::ResidentId;
@@ -80,7 +81,7 @@ static UNDER_WAY_NOW: LazyLock<Mutex<HashMap<ResidentId, Place>>> = LazyLock::ne
 pub(crate) fn heard(id: &ResidentId, happened: &Happened, at: Timestamp) {
     match happened {
         Happened::Context { used, .. } => {
-            HEARD.lock().expect("never poisoned").entry(id.clone()).or_default().context = Some(*used);
+            HEARD.lock().entry(id.clone()).or_default().context = Some(*used);
         }
         // Claude Code's request as its transcript keeps it: what it wrote
         // to the cache says for how long, one hour or five minutes; one that
@@ -95,7 +96,7 @@ pub(crate) fn heard(id: &ResidentId, happened: &Happened, at: Timestamp) {
                 None
             };
             let read = usage["cache_read_input_tokens"].as_u64().unwrap_or(0) > 0;
-            let mut all = HEARD.lock().expect("never poisoned");
+            let mut all = HEARD.lock();
             let heard = all.entry(id.clone()).or_default();
             match (lasts, heard.cache) {
                 (Some(lasts), _) => heard.cache = Some((lasts, at)),
@@ -109,12 +110,15 @@ pub(crate) fn heard(id: &ResidentId, happened: &Happened, at: Timestamp) {
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut timer = tokio::time::interval(SWEEP);
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            timer.tick().await;
-            sweep(&node).await;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut timer = tokio::time::interval(SWEEP);
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                timer.tick().await;
+                sweep(&node).await;
+            }
         }
     });
 }
@@ -133,31 +137,26 @@ async fn sweep(node: &Arc<Node>) {
     let candidates: Vec<Candidate> =
         node.residents.everyone().filter_map(|record| candidate(node, record, now, any)).collect();
     // What was heard of conversations gone goes with them.
-    let heard: Vec<ResidentId> = HEARD.lock().expect("never poisoned").keys().cloned().collect();
+    let heard: Vec<ResidentId> = HEARD.lock().keys().cloned().collect();
     let gone: Vec<ResidentId> = heard.into_iter().filter(|id| node.residents.about(id).is_none()).collect();
     if !gone.is_empty() {
-        HEARD.lock().expect("never poisoned").retain(|id, _| !gone.contains(id));
+        HEARD.lock().retain(|id, _| !gone.contains(id));
     }
     // Those begun and through make room again: nothing of theirs under way
     // or waiting any more, or taken long enough ago not to be waited for.
-    let begun: Vec<ResidentId> = UNDER_WAY_NOW
-        .lock()
-        .expect("never poisoned")
-        .iter()
-        .filter(|(_, place)| place.begun)
-        .map(|(id, _)| id.clone())
-        .collect();
+    let begun: Vec<ResidentId> =
+        UNDER_WAY_NOW.lock().iter().filter(|(_, place)| place.begun).map(|(id, _)| id.clone()).collect();
     for id in begun {
         let through = !crate::lifecycle::held(node, &id).await.unwrap_or(false);
-        let mut under_way = UNDER_WAY_NOW.lock().expect("never poisoned");
+        let mut under_way = UNDER_WAY_NOW.lock();
         if through {
             under_way.remove(&id);
         }
     }
-    UNDER_WAY_NOW.lock().expect("never poisoned").retain(|_, place| place.taken.elapsed() < UNDER_WAY);
+    UNDER_WAY_NOW.lock().retain(|_, place| place.taken.elapsed() < UNDER_WAY);
     for found in candidates {
         {
-            let under_way = UNDER_WAY_NOW.lock().expect("never poisoned");
+            let under_way = UNDER_WAY_NOW.lock();
             if under_way.len() >= AT_ONCE {
                 return;
             }
@@ -175,45 +174,47 @@ async fn sweep(node: &Arc<Node>) {
         }
         UNDER_WAY_NOW
             .lock()
-            .expect("never poisoned")
             .insert(found.id.clone(), Place { login: found.login.clone(), taken: Instant::now(), begun: false });
         let (node, id, after) = (node.clone(), found.id, found.after);
-        fastctx_platform::task::spawn(async move {
-            // Looked at again under the conversation's action gate: what was
-            // true a moment ago in the sweep may not be now. Its record is
-            // read there, once, and last: a compaction the user asked for
-            // just before is in it by then.
-            let (looking, again, before) = (node.clone(), id.clone(), after.clone());
-            let still = move || {
-                let now = looking
-                    .residents
-                    .on_record(&again)
-                    .and_then(|record| idle(&looking, record, Timestamp::now(), any));
-                if now.is_none_or(|now| now.after != before) {
-                    return Err("it is no longer idle as it was".to_string());
+        fastctx_platform::lasting::spawn(move || {
+            let (node, id, after) = (node.clone(), id.clone(), after.clone());
+            async move {
+                // Looked at again under the conversation's action gate: what was
+                // true a moment ago in the sweep may not be now. Its record is
+                // read there, once, and last: a compaction the user asked for
+                // just before is in it by then.
+                let (looking, again, before) = (node.clone(), id.clone(), after.clone());
+                let still = move || {
+                    let now = looking
+                        .residents
+                        .on_record(&again)
+                        .and_then(|record| idle(&looking, record, Timestamp::now(), any));
+                    if now.is_none_or(|now| now.after != before) {
+                        return Err("it is no longer idle as it was".to_string());
+                    }
+                    compacted::since_answer(&looking, &again)
+                };
+                node.log.line(format_args!("compacting {id}, idle since its turn {after}"));
+                let begun = match crate::control::compact_idle(&node, &id, still).await {
+                    Ok(Controlled::Refused { said, .. }) => {
+                        node.log.line(format_args!("idle compaction of {id} not made: {said}"));
+                        false
+                    }
+                    Ok(_) => true,
+                    Err(error) => {
+                        node.log.line(format_args!("idle compaction of {id} failed: {}", error.message));
+                        false
+                    }
+                };
+                // One begun holds its place until nothing of it is under way.
+                let mut under_way = UNDER_WAY_NOW.lock();
+                if begun {
+                    if let Some(place) = under_way.get_mut(&id) {
+                        place.begun = true;
+                    }
+                } else {
+                    under_way.remove(&id);
                 }
-                compacted::since_answer(&looking, &again)
-            };
-            node.log.line(format_args!("compacting {id}, idle since its turn {after}"));
-            let begun = match crate::control::compact_idle(&node, &id, still).await {
-                Ok(Controlled::Refused { said, .. }) => {
-                    node.log.line(format_args!("idle compaction of {id} not made: {said}"));
-                    false
-                }
-                Ok(_) => true,
-                Err(error) => {
-                    node.log.line(format_args!("idle compaction of {id} failed: {}", error.message));
-                    false
-                }
-            };
-            // One begun holds its place until nothing of it is under way.
-            let mut under_way = UNDER_WAY_NOW.lock().expect("never poisoned");
-            if begun {
-                if let Some(place) = under_way.get_mut(&id) {
-                    place.begun = true;
-                }
-            } else {
-                under_way.remove(&id);
             }
         });
     }
@@ -253,14 +254,7 @@ fn idle(node: &Node, record: crate::residents::OnRecord, now: Timestamp, any: bo
         return None;
     }
     let after = live.last_turn.clone()?;
-    if node
-        .goals
-        .views
-        .lock()
-        .expect("never poisoned")
-        .get(&id)
-        .is_some_and(|view| view.goal.as_ref().is_some_and(|goal| goal.active()))
-    {
+    if node.goals.views.lock().get(&id).is_some_and(|view| view.goal.as_ref().is_some_and(|goal| goal.active())) {
         return None;
     }
     let login = crate::usage::login_of(node, &id, &about)?;
@@ -275,7 +269,7 @@ fn idle(node: &Node, record: crate::residents::OnRecord, now: Timestamp, any: bo
         return None;
     }
     {
-        let all = HEARD.lock().expect("never poisoned");
+        let all = HEARD.lock();
         let heard = all.get(&id)?;
         if heard.context? < setting.min_tokens {
             return None;

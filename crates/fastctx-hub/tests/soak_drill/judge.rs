@@ -3,9 +3,9 @@
 //! what its owner was told, what the hub logged of its line, and what its
 //! users saw.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -72,11 +72,11 @@ pub(crate) struct Marks {
 
 impl Marks {
     pub fn taken(&self) -> Vec<Mark> {
-        self.taken.lock().expect("never poisoned").clone()
+        self.taken.lock().clone()
     }
 
     pub fn missed(&self) -> Vec<String> {
-        self.missed.lock().expect("never poisoned").clone()
+        self.missed.lock().clone()
     }
 }
 
@@ -88,11 +88,11 @@ pub(crate) async fn mark(root: &Path, pid: &AtomicU32, marks: &Marks, name: &str
     match readings(root).await {
         Some((readings, _, _)) if before != 0 && pid.load(Ordering::Acquire) == before => {
             let mark = Mark { name: name.to_string(), readings, pid: before, at: Instant::now() };
-            marks.taken.lock().expect("never poisoned").push(mark);
+            marks.taken.lock().push(mark);
         }
         _ => {
             say(&format!("soak: the node's readings could not be taken at {name}"));
-            marks.missed.lock().expect("never poisoned").push(name.to_string());
+            marks.missed.lock().push(name.to_string());
         }
     }
 }
@@ -174,7 +174,7 @@ impl Alerts {
     pub async fn follow(&self, owner: World, mut stop: tokio::sync::watch::Receiver<bool>) {
         while !*stop.borrow() {
             if let Ok(Ok(accounts)) = tokio::time::timeout(Duration::from_secs(10), owner.accounts()).await {
-                let mut seen = self.0.lock().expect("never poisoned");
+                let mut seen = self.0.lock();
                 for trouble in accounts.hubs.into_iter().flat_map(|hub| hub.troubles) {
                     seen.entry(trouble.id).or_insert_with(|| {
                         say(&format!("alert: {:?} of {:?}", trouble.kind, trouble.machine));
@@ -193,7 +193,6 @@ impl Alerts {
     fn first(&self, kind: TroubleKind, machine: &str, since: Instant) -> Option<Instant> {
         self.0
             .lock()
-            .expect("never poisoned")
             .values()
             .filter(|(seen_kind, about, at, _)| *seen_kind == kind && about.as_deref() == Some(machine) && *at >= since)
             .map(|(_, _, at, _)| *at)
@@ -205,7 +204,6 @@ impl Alerts {
     fn quieting(&self, kind: TroubleKind, machine: &str, at: Instant) -> Option<f64> {
         self.0
             .lock()
-            .expect("never poisoned")
             .values()
             .filter(|(seen_kind, about, seen, _)| *seen_kind == kind && about.as_deref() == Some(machine) && *seen < at)
             .map(|(_, _, seen, _)| at.duration_since(*seen))
@@ -218,7 +216,6 @@ impl Alerts {
         json!(self
             .0
             .lock()
-            .expect("never poisoned")
             .iter()
             .map(|(id, (kind, machine, _, at))| json!({"id": id, "kind": format!("{kind:?}"), "machine": machine, "at": at.to_string()}))
             .collect::<Vec<_>>())
@@ -232,12 +229,12 @@ pub(crate) struct Process(Mutex<Vec<(Instant, u64)>>);
 impl Process {
     pub fn note(&self, pid: Option<u32>) {
         if let Some(rss) = pid.and_then(resident) {
-            self.0.lock().expect("never poisoned").push((Instant::now(), rss));
+            self.0.lock().push((Instant::now(), rss));
         }
     }
 
     fn samples(&self) -> Vec<(Instant, u64)> {
-        self.0.lock().expect("never poisoned").clone()
+        self.0.lock().clone()
     }
 }
 

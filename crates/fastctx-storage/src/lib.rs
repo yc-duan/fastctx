@@ -14,11 +14,14 @@ mod integrity;
 mod keeper;
 mod metrics;
 pub mod migration;
+mod pages;
 mod queue;
 mod readings;
+mod rows;
 pub mod receipts;
 mod recovery;
 mod settled;
+mod unwaited;
 pub mod versions;
 mod writer;
 
@@ -28,13 +31,15 @@ pub use guard::Guard;
 pub use metrics::Statistics;
 pub use queue::Priority;
 pub use rusqlite;
+pub use unwaited::unwaited;
 pub type Result<T> = std::result::Result<T, Error>;
 
 use std::cell::Cell;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -182,7 +187,7 @@ impl Drop for Holding {
 impl Drop for Reader<'_> {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-            self.inner.readers.lock().expect("reader pool").push(connection);
+            self.inner.readers.lock().push(connection);
         }
     }
 }
@@ -314,6 +319,8 @@ impl Database {
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "wal_autocheckpoint", shape.checkpoint_pages.unwrap_or(1000))?;
+        let page_bytes: i64 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
+        readings.page_bytes.set(page_bytes);
         if let Some(cache) = shape.cache_bytes {
             connection.pragma_update(None, "cache_size", -i64::from(cache / 1024))?;
         }
@@ -349,11 +356,12 @@ impl Database {
         let ending = if shape.fold_inside {
             checkpointer::inside(path, kept.keeper.clone())
         } else {
-            checkpointer::install(&mut connection, path, shape.checkpoint_pages.unwrap_or(1000), kept.keeper.clone())?
+            let logged = metrics.readings.log_pages;
+            checkpointer::install(&mut connection, path, shape.checkpoint_pages.unwrap_or(1000), logged, kept.keeper.clone())?
         };
         let (queue, measurements, noticed, file, relaxed) =
             (writes.clone(), metrics.clone(), damage.clone(), path.to_path_buf(), unsettled.clone());
-        std::thread::Builder::new().name("sqlite-writer".into()).spawn(move || {
+        std::thread::Builder::new().name(writer::thread_name(path)).spawn(move || {
             // Dropped as the writer ends, unwinding too, after its connection
             // and with it the last checkpoint: the thread that folded the log
             // beside it is gone, then the file's keeper is let go.
@@ -562,7 +570,7 @@ impl Database {
         fastctx_platform::cost::database_read();
         // A permit holds a place for a connection: one kept, or one opened
         // now, never more than `READERS` in all.
-        let kept = self.0.readers.lock().expect("reader pool").pop();
+        let kept = self.0.readers.lock().pop();
         let connection = match kept {
             Some(connection) => connection,
             None => self.0.opening.as_ref().ok_or_else(unavailable)?.open()?,
@@ -570,8 +578,10 @@ impl Database {
         let reader = Reader { inner: &self.0, connection: Some(connection), _permit: permit };
         let _holding = Holding::begin();
         let start = Instant::now();
-        let result = read(reader.connection.as_ref().expect("leased connection"));
+        let connection = reader.connection.as_ref().expect("leased connection");
+        let result = read(connection);
         self.0.metrics.read(start.elapsed());
+        self.0.metrics.read_pages(pages::read_from_file(connection));
         if let Err(error) = &result {
             self.0.damage.notice(error);
         }
@@ -643,6 +653,7 @@ impl Database {
             .await
             .map_err(|_| busy("write admission"))??;
         self.admitted(priority);
+        fastctx_platform::cost::database_write(durable);
         let (send, receive) = oneshot::channel();
         self.submit(
             priority,
@@ -747,6 +758,7 @@ impl Database {
             // commit failed: the writer answers a transaction's writes before
             // it begins the next.
             let failed = Arc::new(AtomicBool::new(false));
+            let durable = !unwaited::asked();
             let admitted_by = Instant::now() + QUEUE_WAIT;
             for (index, (bytes, write)) in writes.into_iter().enumerate() {
                 let left = admitted_by.saturating_duration_since(Instant::now());
@@ -772,7 +784,8 @@ impl Database {
                     write(connection)
                 };
                 let stood = move || kept.store(false, Ordering::Release);
-                let job = writer::job_in_run(permit, true, index + 1 < total, stood, write, |_: &T| {}, move |result: Result<T>| {
+                fastctx_platform::cost::database_write(durable);
+                let job = writer::job_in_run(permit, durable, index + 1 < total, stood, write, |_: &T| {}, move |result: Result<T>| {
                     if result.is_err() {
                         answered.store(true, Ordering::Release);
                     }
@@ -849,6 +862,8 @@ impl Database {
             let permit = blocking::wait(self.0.writes.admit(priority, bytes), QUEUE_WAIT)
                 .ok_or_else(|| busy("write admission"))??;
             self.admitted(priority);
+            let durable = durable && !unwaited::asked();
+            fastctx_platform::cost::database_write(durable);
             let (send, receive) = oneshot::channel();
             self.submit(
                 priority,

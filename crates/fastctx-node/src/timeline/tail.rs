@@ -16,6 +16,7 @@ use crate::Node;
 use fastctx_hosts::claude::transcript::follow::Seam;
 use fastctx_hosts::codex::follow::Seam as CodexSeam;
 use fastctx_jobs::{Job, Kind, Outcome, Taken};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::ipc::Failure;
 use fastctx_types::session::SessionEvent;
@@ -23,7 +24,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 mod codex_onward;
@@ -101,9 +102,8 @@ fn check_ready(payload: &[u8]) -> Option<Duration> {
     let waited = asked
         .and_then(|asked| Timestamp::from_nanosecond(asked).ok())
         .map(|asked| Timestamp::now().duration_since(asked).unsigned_abs());
-    let left = |rest: &Mutex<Option<Instant>>| {
-        rest.lock().expect("checks' rest").and_then(|until| until.checked_duration_since(Instant::now()))
-    };
+    let left =
+        |rest: &Mutex<Option<Instant>>| rest.lock().and_then(|until| until.checked_duration_since(Instant::now()));
     if waited.is_some_and(|waited| waited >= CHECK_LATE) {
         return left(&LATE_REST_UNTIL);
     }
@@ -129,7 +129,7 @@ const REST_UNVIEWED: (u32, Duration) = (9, Duration::from_secs(60));
 /// How long `resident`'s timeline still rests before its job brings it
 /// again: `APART` at least after it was brought.
 fn resting(node: &Node, resident: &ResidentId) -> Option<Duration> {
-    let (at, took) = *BROUGHT.lock().expect("brought timelines").get(resident)?;
+    let (at, took) = *BROUGHT.lock().get(resident)?;
     let (times, most) = if node.watchers.viewed(resident) { REST_VIEWED } else { REST_UNVIEWED };
     let apart = took.saturating_mul(times).min(most).max(APART);
     let since = at.elapsed();
@@ -186,7 +186,7 @@ static UNREAD: LazyLock<Mutex<HashMap<ResidentId, (u32, Instant)>>> = LazyLock::
 /// `resident`'s history was read and came out short of a source: how long
 /// until it is read again.
 fn unread_again(resident: &ResidentId) -> Duration {
-    let mut unread = UNREAD.lock().expect("unread timelines");
+    let mut unread = UNREAD.lock();
     let (tries, again) = unread.entry(resident.clone()).or_insert((0, Instant::now()));
     let after = UNREAD_AGAIN.saturating_mul(1 << (*tries).min(16)).min(UNREAD_AGAIN_MOST);
     *tries = tries.saturating_add(1);
@@ -197,7 +197,7 @@ fn unread_again(resident: &ResidentId) -> Duration {
 /// How long `resident`'s history, read short of a source, still waits to be
 /// read again; none where it was not, or it is time.
 fn unread_waits(resident: &ResidentId) -> Option<Duration> {
-    let again = UNREAD.lock().expect("unread timelines").get(resident)?.1;
+    let again = UNREAD.lock().get(resident)?.1;
     again.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())
 }
 
@@ -265,7 +265,7 @@ struct Following {
 /// description of its timeline: for `SCOPE_WAIT` from the first time it was
 /// looked for, in this run of the node.
 fn waited_for_scope(resident: &ResidentId) -> bool {
-    let mut first = SCOPE_LOOKED.lock().expect("scopes looked for");
+    let mut first = SCOPE_LOOKED.lock();
     first.entry(resident.clone()).or_insert_with(Instant::now).elapsed() < SCOPE_WAIT
 }
 
@@ -924,6 +924,11 @@ async fn produce_step(
 ) -> Result<onward::Step, Failure> {
     use onward::Step::Done;
     let producing = PRODUCING.hold(resident).await;
+    // A drill has a build take long while it holds the conversation's
+    // producers, as reading a long history from its start does.
+    if let Some(took) = fastctx_platform::lab::slow_at("timeline-build") {
+        tokio::time::sleep(took).await;
+    }
     let Some(kept) = node.assets.as_ref() else { return Ok(Done(Produced::default())) };
     let Some((about, _)) = node.residents.about(resident) else { return Ok(Done(Produced::default())) };
     let Some(placed) = assets::placed(node, &about)? else { return Ok(Done(Produced::default())) };
@@ -1148,7 +1153,7 @@ async fn produce_step(
                 world = read_world(0, Vec::new()).await.map_err(Failure::new)?;
             }
         }
-        let mut world = Arc::new(std::sync::Mutex::new(world));
+        let mut world = Arc::new(fastctx_platform::sync::Mutex::new(world));
         let followed = loop {
             let followed = if agent == "claude" {
                 // A check reads the record from its start.
@@ -1197,7 +1202,7 @@ async fn produce_step(
                 let (sent, names, turns) = {
                     let world = world.clone();
                     fastctx_platform::task::blocking(move || -> Result<_, String> {
-                        let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut world = world.lock();
                         world.view(None)?;
                         let (names, sent) = world.name()?;
                         Ok((sent, names, world.turn_spans()))
@@ -1236,7 +1241,9 @@ async fn produce_step(
                     // What was read let go before all is read again.
                     drop(followed);
                     drop(world);
-                    world = Arc::new(std::sync::Mutex::new(read_world(0, Vec::new()).await.map_err(Failure::new)?));
+                    world = Arc::new(fastctx_platform::sync::Mutex::new(
+                        read_world(0, Vec::new()).await.map_err(Failure::new)?,
+                    ));
                     open.clear();
                     from_start = true;
                     whole = true;
@@ -1269,7 +1276,7 @@ async fn produce_step(
             let (world_from, world_open, latest, running, later) = {
                 let (world, settled, from) = (world.clone(), window.settled, state.world_from);
                 fastctx_platform::task::blocking(move || -> Result<_, String> {
-                    let world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let world = world.lock();
                     let (through, open) = world.world_after(open, settled, from)?;
                     let later = match read_after {
                         Some(after) => world.later_than(after, onward::WORLD_MOST)?,
@@ -1320,7 +1327,7 @@ async fn produce_step(
                                 (!codex || told_again(event))
                                     && serde_json::to_value(event).is_ok_and(|value| host_told.contains(&value))
                             };
-                            let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut world = world.lock();
                             match &kept {
                                 Kept::Codex { taken, .. } => {
                                     world.view_beside(merged, &|turn| taken.turns.contains(turn))
@@ -1361,7 +1368,7 @@ async fn produce_step(
                     let recorded = {
                         let world = world.clone();
                         fastctx_platform::task::blocking(move || {
-                            let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut world = world.lock();
                             world.view(merged)?;
                             world.events()
                         })
@@ -1542,7 +1549,7 @@ async fn produce_step(
                 let wrote = fastctx_platform::task::blocking(move || {
                     let _held = held;
                     // All the World's record, as it was named (`hosted_kept`).
-                    let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut world = world.lock();
                     world.view(None).map_err(Failure::new)?;
                     let mut finals = finals(
                         Some(&folder),
@@ -1887,6 +1894,7 @@ pub(super) fn world_after(
 pub(super) fn register(node: &Arc<Node>) {
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -1897,7 +1905,10 @@ pub(super) fn register(node: &Arc<Node>) {
             }
         })
     };
-    jobs.register(Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None }, Arc::new(run));
+    let kind = Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Names the check of whole histories, before the node's jobs start: one at
@@ -1926,8 +1937,7 @@ pub(super) fn register_check(node: &Arc<Node>) {
             // would be late, so it is done within the hour it was asked for
             // whatever rest another left (EE07).
             let resting = if late { &LATE_REST_UNTIL } else { &REST_UNTIL };
-            let resting =
-                resting.lock().expect("checks' rest").and_then(|until| until.checked_duration_since(Instant::now()));
+            let resting = resting.lock().and_then(|until| until.checked_duration_since(Instant::now()));
             if let Some(rest) = resting {
                 let until_late = waited.map_or(CHECK_LATE, |waited| CHECK_LATE.saturating_sub(waited));
                 let after = if late { rest } else { rest.min(until_late) };
@@ -1936,7 +1946,7 @@ pub(super) fn register_check(node: &Arc<Node>) {
             // Begun: a change from now on asks for another (R4) — not
             // before, so one asked while it rested keeps when it was asked
             // (EE08).
-            CHECK_ASKED.lock().expect("checks asked").remove(&resident);
+            CHECK_ASKED.lock().remove(&resident);
             let began = Instant::now();
             // Ended here before the job's own time is up, so a check that
             // runs too long is tried again as one that fails is (below), not
@@ -1955,7 +1965,7 @@ pub(super) fn register_check(node: &Arc<Node>) {
             {
                 let now = Instant::now();
                 for (resting, rest) in [(&REST_UNTIL, took * (VERIFY_SHARE - 1)), (&LATE_REST_UNTIL, took)] {
-                    let mut resting = resting.lock().expect("checks' rest");
+                    let mut resting = resting.lock();
                     let until = now.checked_add(rest);
                     *resting = (*resting).max(until);
                 }
@@ -2100,7 +2110,7 @@ async fn followed_record(
 /// asked again, each start of the node asking (codex-e024d399 #4).
 pub(super) fn check_wanted(node: &Arc<Node>, resident: &ResidentId) {
     {
-        let mut asked = CHECK_ASKED.lock().expect("checks asked");
+        let mut asked = CHECK_ASKED.lock();
         if asked.get(resident).is_some_and(|at| at.elapsed() < LONG_WITHIN) {
             return;
         }
@@ -2116,23 +2126,28 @@ pub(super) fn check_wanted(node: &Arc<Node>, resident: &ResidentId) {
     let asked = Timestamp::now().as_nanosecond().to_le_bytes().to_vec();
     let job = Job { kind: VERIFY, key: resident.to_string(), unit: resident.to_string(), payload: asked };
     let (database, jobs, log) = (node.database.clone(), node.durable_jobs.clone(), node.log.clone());
-    fastctx_platform::task::spawn(async move {
-        let bytes = job.key.len() * 2 + 64;
-        let key = job.key.clone();
-        // Refused, it is asked again each minute until it is taken (N5).
-        loop {
-            let asked = job.clone();
-            match database.write_relaxed(bytes, move |db| fastctx_jobs::submit_unless_waiting(db, &asked, pause)).await
-            {
-                Ok(()) => {
-                    jobs.stir(VERIFY);
-                    return;
-                }
-                Err(error) => {
-                    log.line(format_args!(
-                        "asking for {key}'s history to be checked: {error}; asked again in a minute"
-                    ));
-                    tokio::time::sleep(SUBMIT_LATER).await;
+    fastctx_platform::lasting::spawn(move || {
+        let (job, database, jobs, log) = (job.clone(), database.clone(), jobs.clone(), log.clone());
+        async move {
+            let bytes = job.key.len() * 2 + 64;
+            let key = job.key.clone();
+            // Refused, it is asked again each minute until it is taken (N5).
+            loop {
+                let asked = job.clone();
+                match database
+                    .write_relaxed(bytes, move |db| fastctx_jobs::submit_unless_waiting(db, &asked, pause))
+                    .await
+                {
+                    Ok(()) => {
+                        jobs.stir(VERIFY);
+                        return;
+                    }
+                    Err(error) => {
+                        log.line(format_args!(
+                            "asking for {key}'s history to be checked: {error}; asked again in a minute"
+                        ));
+                        tokio::time::sleep(SUBMIT_LATER).await;
+                    }
                 }
             }
         }
@@ -2171,17 +2186,13 @@ async fn run(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
     }
     let begun = Instant::now();
     // Asked for before the look: what is asked during it is the next one's.
-    let asked = BESIDE.lock().expect("beside timelines").remove(resident);
-    let drafted = DRAFTED.lock().expect("drafted timelines").remove(resident);
+    let asked = BESIDE.lock().remove(resident);
+    let drafted = DRAFTED.lock().remove(resident);
     let produced = produce(node, resident, false).await;
     // What is kept beside the timeline is made when it was asked for, when
     // its history was read (a reading may begin its scope, or hand it
     // over), and every `BESIDE_EVERY` at least.
-    let due = BESIDE_MADE
-        .lock()
-        .expect("beside timelines made")
-        .get(resident)
-        .is_none_or(|made| made.elapsed() >= BESIDE_EVERY);
+    let due = BESIDE_MADE.lock().get(resident).is_none_or(|made| made.elapsed() >= BESIDE_EVERY);
     if !(asked || due || produced.as_ref().map_or(true, |produced| produced.read)) {
         // Its file changes are made of the timeline itself: made again
         // whenever the timeline was written.
@@ -2192,7 +2203,7 @@ async fn run(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
                 Ok(written) => node.log.line(format_args!("{resident}'s file changes: {written} written")),
                 Err(error) => {
                     beside_failed = true;
-                    BESIDE.lock().expect("beside timelines").insert(resident.clone());
+                    BESIDE.lock().insert(resident.clone());
                     node.log.line(format_args!("{resident}'s file changes: {error}"));
                 }
             }
@@ -2204,12 +2215,12 @@ async fn run(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
                 Ok(written) => node.log.line(format_args!("{resident}'s draft: {written} written")),
                 Err(error) => {
                     beside_failed = true;
-                    DRAFTED.lock().expect("drafted timelines").insert(resident.clone());
+                    DRAFTED.lock().insert(resident.clone());
                     node.log.line(format_args!("{resident}'s draft: {error}"));
                 }
             }
         }
-        BROUGHT.lock().expect("brought timelines").insert(resident.clone(), (Instant::now(), begun.elapsed()));
+        BROUGHT.lock().insert(resident.clone(), (Instant::now(), begun.elapsed()));
         return match brought(node, resident, begun, produced, beside_failed) {
             Outcome::Again { after } => {
                 Outcome::Again { after: resting(node, resident).map_or(after, |rest| rest.max(after)) }
@@ -2283,17 +2294,17 @@ async fn run(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
     // Made: asked for again only by what changes them; failed, they are
     // made again at the next look.
     if beside_failed {
-        BESIDE.lock().expect("beside timelines").insert(resident.clone());
+        BESIDE.lock().insert(resident.clone());
     } else {
-        BESIDE_MADE.lock().expect("beside timelines made").insert(resident.clone(), Instant::now());
+        BESIDE_MADE.lock().insert(resident.clone(), Instant::now());
     }
     // A look that failed rests no longer than its job's failures say: resting
     // as one that brought it would put the job back before it counted as
     // failed, each time (codex-15695bc9).
     if produced.is_ok() {
-        BROUGHT.lock().expect("brought timelines").insert(resident.clone(), (Instant::now(), begun.elapsed()));
+        BROUGHT.lock().insert(resident.clone(), (Instant::now(), begun.elapsed()));
     } else {
-        BROUGHT.lock().expect("brought timelines").remove(resident);
+        BROUGHT.lock().remove(resident);
     }
     // Looked at again no sooner than it rests.
     match brought(node, resident, begun, produced, beside_failed) {
@@ -2337,7 +2348,7 @@ fn brought(
                 };
                 return Outcome::Again { after };
             }
-            UNREAD.lock().expect("unread timelines").remove(resident);
+            UNREAD.lock().remove(resident);
             // A long prefix changed: checked whole within the hour. Any
             // history not checked for a week, or not since this node began
             // keeping it: checked, at some moment of the next hour.
@@ -2349,7 +2360,7 @@ fn brought(
             if active(node, resident) {
                 return Outcome::Again { after: active_again(resident, begun, produced.written + produced.gone > 0) };
             }
-            GREW.lock().expect("grown timelines").remove(resident);
+            GREW.lock().remove(resident);
             if beside_failed {
                 return Outcome::Again { after: UNREAD_AGAIN };
             }
@@ -2388,7 +2399,7 @@ fn quiet_again(node: &Node, resident: &ResidentId) -> Option<Duration> {
 /// since, every `ACTIVE_AGAIN` otherwise. `read` says the look begun at
 /// `begun` read something; growth told after it began is still looked for.
 fn active_again(resident: &ResidentId, begun: Instant, read: bool) -> Duration {
-    let mut grew = GREW.lock().expect("grown timelines");
+    let mut grew = GREW.lock();
     let Some(at) = grew.get(resident).copied() else { return ACTIVE_AGAIN };
     if read && at <= begun {
         grew.remove(resident);
@@ -2410,7 +2421,7 @@ pub(super) fn grew(node: &Node, resident: &ResidentId) {
     if node.assets.is_none() {
         return;
     }
-    GREW.lock().expect("grown timelines").insert(resident.clone(), Instant::now());
+    GREW.lock().insert(resident.clone(), Instant::now());
     wanted_history(node, resident);
 }
 
@@ -2432,7 +2443,7 @@ pub(super) fn wanted(node: &Node, resident: &ResidentId) {
         return;
     }
     // Whatever asks so may have changed what is kept beside the timeline.
-    BESIDE.lock().expect("beside timelines").insert(resident.clone());
+    BESIDE.lock().insert(resident.clone());
     wanted_history(node, resident);
 }
 
@@ -2442,7 +2453,7 @@ pub(super) fn wanted_draft(node: &Node, resident: &ResidentId) {
     if node.assets.is_none() {
         return;
     }
-    DRAFTED.lock().expect("drafted timelines").insert(resident.clone());
+    DRAFTED.lock().insert(resident.clone());
     wanted_history(node, resident);
 }
 
@@ -2455,6 +2466,9 @@ pub(super) fn wanted_history(node: &Node, resident: &ResidentId) {
     }
     let job = Job { kind: KIND, key: resident.to_string(), unit: resident.to_string(), payload: Vec::new() };
     let pause = resting(node, resident).unwrap_or(Duration::ZERO);
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Within(pause)) {
+        return;
+    }
     let (database, jobs, log) = (node.database.clone(), node.durable_jobs.clone(), node.log.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;
@@ -2468,7 +2482,7 @@ pub(super) fn wanted_history(node: &Node, resident: &ResidentId) {
                 Err(error) if tries == SUBMIT_TRIES => {
                     log.line(format_args!("asking for {}'s asset timeline: {error}; asked again each minute", job.key));
                     let Ok(resident) = job.unit.parse::<ResidentId>() else { return };
-                    if !SUBMITTING_LATER.lock().expect("submitting later").insert(resident.clone()) {
+                    if !SUBMITTING_LATER.lock().insert(resident.clone()) {
                         return;
                     }
                     loop {
@@ -2483,7 +2497,7 @@ pub(super) fn wanted_history(node: &Node, resident: &ResidentId) {
                             break;
                         }
                     }
-                    SUBMITTING_LATER.lock().expect("submitting later").remove(&resident);
+                    SUBMITTING_LATER.lock().remove(&resident);
                 }
                 Err(_) => tokio::time::sleep(SUBMIT_AGAIN).await,
             }
@@ -2557,10 +2571,7 @@ pub mod bench {
                 "codex",
                 &fastctx_types::session::attachments::NoReceipts,
             );
-            assets::PHASES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(("final events", began.elapsed().as_secs_f64()));
+            assets::PHASES.lock().push(("final events", began.elapsed().as_secs_f64()));
             let name = assets::checkpoint(&self.resident);
             // What `produce` reads first: where the timeline stands, the
             // scope's holding period, and who orders its stream.
@@ -3238,10 +3249,7 @@ pub mod bench {
                 false,
             )
             .map_err(|failure| failure.message)?;
-            assets::PHASES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(("final events", began.elapsed().as_secs_f64()));
+            assets::PHASES.lock().push(("final events", began.elapsed().as_secs_f64()));
             let state = serde_json::to_vec(&Following { form: FORM, ..Following::default() })
                 .map_err(|error| error.to_string())?;
             self.library.keep_checkpoint(&name, state).map_err(failed)?;
@@ -3280,13 +3288,13 @@ pub mod bench {
 
         /// How long each part of the last `read_kept` took, in seconds.
         pub fn phases(&self) -> Vec<(&'static str, f64)> {
-            assets::PHASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+            assets::PHASES.lock().clone()
         }
 
         /// The most resident memory the sampler saw in each part of the
         /// last reading (`note_resident`), in bytes.
         pub fn phase_peaks(&self) -> Vec<(&'static str, u64)> {
-            assets::PEAKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+            assets::PEAKS.lock().clone()
         }
 
         /// Every live item of the timeline, in order: identity, order key,

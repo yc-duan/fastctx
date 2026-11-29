@@ -184,16 +184,16 @@ command!(settings, "settings", destination);
 
 /// The conversation the page shows, `resident@machine`; empty on another
 /// page (`observer::in_view`).
-static VIEWING: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static VIEWING: fastctx_platform::sync::Mutex<String> = fastctx_platform::sync::Mutex::new(String::new());
 
 #[fastctx_gui_command::command]
 async fn viewing(conversation: String) -> Result<(), String> {
-    *VIEWING.lock().expect("never poisoned") = conversation;
+    *VIEWING.lock() = conversation;
     Ok(())
 }
 
 pub(super) fn viewing_now() -> String {
-    VIEWING.lock().expect("never poisoned").clone()
+    VIEWING.lock().clone()
 }
 
 pub fn plugin() -> TauriPlugin<tauri::Wry> {

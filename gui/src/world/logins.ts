@@ -7,6 +7,7 @@
 import type { AgentLimits, AgentModel, Fact, Integration } from "./agents";
 import type { DiffLine } from "./run-facts";
 import type { AgentName, MachineName, Timestamp } from "./wire";
+import type { HubAccount } from "./accounts";
 
 /** Every machine asked: this one, or each the user may look at. */
 export interface WorldLogins {
@@ -98,6 +99,13 @@ export interface Login {
   idle_compaction?: IdleCompaction;
   /** The change running in it now, or the last since the node started. */
   change?: LoginChange;
+  /** Claude Code: the login's week as its ledger reckons it, for one who
+   *  sees the login whole; absent from a node of before, and where its node
+   *  leaves it out. */
+  ledger?: LedgerWeek;
+  /** Claude Code: what the reader used of the login's week, where an
+   *  assistance holds them to a part of it. */
+  mine?: MyWeek;
   /** What bringing the World's tools in it up to date waits for: none
    *  when they are as this fastctx writes them. */
   drift?: Drift;
@@ -355,4 +363,31 @@ export interface ItemChange {
   after?: string;
   /** The values exist but are not shown: they might be the user's. */
   withheld?: boolean;
+}
+
+/** A Claude Code login's week as its ledger reckons it, rounded to what the
+ *  pages show (`fastctx_types::logins::LedgerWeek`): Fable of a hundred of
+ *  the whole login's line; what each account it assists used, each of a
+ *  thousand of the week's figure; when the week ends, where a reading told. */
+export interface LedgerWeek {
+  fable: number;
+  fable_held?: boolean;
+  shares?: WeekShare[];
+  ends?: Timestamp;
+}
+
+/** What one account a login assists used of its week, each of a thousand of
+ *  the week's figure. */
+export interface WeekShare {
+  account: HubAccount;
+  week: number;
+  fable: number;
+}
+
+/** What the reader used of a login's week, each of a thousand of the week's
+ *  figure, and when the week ends. */
+export interface MyWeek {
+  week: number;
+  fable: number;
+  ends?: Timestamp;
 }

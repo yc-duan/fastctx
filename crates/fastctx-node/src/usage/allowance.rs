@@ -1,5 +1,6 @@
 //! Assistance limits use the committed eight-day spending index, without rereading files.
-use super::reckoning::quota;
+use super::ledger::Book;
+use super::reckoning::{Reckoned, quota};
 use crate::Node;
 use fastctx_net::directory::Assist;
 use fastctx_types::access::{Acting, HubAccount};
@@ -18,7 +19,7 @@ pub(crate) const DEFAULT_WEEK: Usd = Usd(3_000_000_000);
 /// The part of a login's week Fable may use, all who use it together, the
 /// owner too, in percent (用户 2026-11-15: 线，我们定50%): Fable's own
 /// allowance in the vendor's accounting, which no reading tells.
-const FABLE_LINE: u64 = 50;
+pub(super) const FABLE_LINE: u64 = 50;
 
 #[derive(Clone)]
 pub(crate) enum UsedUp {
@@ -167,28 +168,64 @@ pub(crate) fn fable_line(node: &Node, about: &About) -> Option<UsedUp> {
     let now = Timestamp::now();
     super::with_book(node, &path, |book| {
         let reckoned = super::reckoning::of(&path, book, "claude", now);
-        let (week, allowance) = (reckoned.week, Usd(reckoned.figure.0 / 100 * FABLE_LINE));
-        let fable: Vec<_> = book
-            .recent
-            .iter()
-            .filter(|charge| charge.fable && charge.at <= now)
-            .map(|charge| (charge.at, quota(charge)))
-            .collect();
-        let until = if week.window {
-            let spent = fable
-                .iter()
-                .filter(|(at, _)| *at >= week.start)
-                .fold(Usd::ZERO, |sum, (at, usd)| sum.saturating_add(reckoned.counted(*at, *usd)));
-            (spent >= allowance).then_some(week.end)
-        } else {
-            rolling(&fable, allowance, WEEK, now)
-        };
-        Ok(until.map(|until| UsedUp::FableLine { allowance, until }))
+        let line = whole_fable(book, &reckoned, now);
+        Ok(line.until.map(|until| UsedUp::FableLine { allowance: line.allowance, until }))
     })
     .unwrap_or_else(|error| {
         node.log.line(format_args!("reading the Fable a Claude login used: {error}"));
         None
     })
+}
+
+/// What the whole of a Claude Code login used with Fable this week, as its
+/// line counts it.
+pub(super) struct FableSpent {
+    /// What was spent, in quota dollars, as it counts after the resets made
+    /// by hand.
+    pub spent: Usd,
+    /// The line.
+    pub allowance: Usd,
+    /// Until when the line holds Fable back, where it does now.
+    pub until: Option<Timestamp>,
+}
+
+/// What the whole login used with Fable this week against its line: its
+/// booked charges, of this week where a reading of the vendor's told it,
+/// else of the last seven days.
+pub(super) fn whole_fable(book: &Book, reckoned: &Reckoned, now: Timestamp) -> FableSpent {
+    let (week, allowance) = (reckoned.week, Usd(reckoned.figure.0 / 100 * FABLE_LINE));
+    let fable: Vec<_> = book
+        .recent
+        .iter()
+        .filter(|charge| charge.fable && charge.at <= now)
+        .map(|charge| (charge.at, quota(charge)))
+        .collect();
+    if week.window {
+        let spent = fable
+            .iter()
+            .filter(|(at, _)| *at >= week.start)
+            .fold(Usd::ZERO, |sum, (at, usd)| sum.saturating_add(reckoned.counted(*at, *usd)));
+        FableSpent { spent, allowance, until: (spent >= allowance).then_some(week.end) }
+    } else {
+        let spent =
+            fable.iter().filter(|(at, _)| *at > now - WEEK).fold(Usd::ZERO, |sum, (_, usd)| sum.saturating_add(*usd));
+        FableSpent { spent, allowance, until: rolling(&fable, allowance, WEEK, now) }
+    }
+}
+
+/// The charges a login's ledger holds by the charge, with what its meters
+/// hold not yet booked told as charges are (`ledger.rs`): Fable's counts two
+/// and a half times over against a share as well.
+pub(super) fn charges(book: &Book) -> Vec<super::recent::Charge> {
+    let balances = book.balances().into_iter().flat_map(|row| {
+        let at = row.at();
+        row.uses().into_iter().filter_map(move |(who, usage)| {
+            let fable = fastctx_hosts::claude::pricing::is_fable(&usage.model)
+                && usage.call.as_ref().is_none_or(|call| call.observed);
+            Some(super::recent::Charge { at, who, fable, usd: usage.usd? })
+        })
+    });
+    book.recent.iter().cloned().chain(balances).collect()
 }
 
 /// What the account's assistance in the login holds it to.
@@ -240,26 +277,9 @@ fn assisted(node: &Node, about: &About, account: &HubAccount, model: Option<&str
         let reckoned = super::reckoning::of(&path, book, agent, now);
         let week = reckoned.week;
         let share = assist.share.map(|share| Usd(reckoned.figure.0 / 100 * u64::from(share)));
-        let balances: Vec<_> = book
-            .balances()
-            .into_iter()
-            .flat_map(|row| {
-                let at = row.at();
-                // Told as a charge of the ledger is (`ledger.rs`): Fable's
-                // counts two and a half times over against a share as well.
-                row.uses().into_iter().filter_map(move |(who, usage)| {
-                    let fable = fastctx_hosts::claude::pricing::is_fable(&usage.model)
-                        && usage.call.as_ref().is_none_or(|call| call.observed);
-                    Some(super::recent::Charge { at, who, fable, usd: usage.usd? })
-                })
-            })
-            .collect();
-        let mut costs: Vec<_> = book
-            .recent
-            .iter()
-            .chain(&balances)
-            .filter(|charge| charge.who.as_ref() == Some(account) && charge.at <= now)
-            .collect();
+        let all = charges(book);
+        let mut costs: Vec<_> =
+            all.iter().filter(|charge| charge.who.as_ref() == Some(account) && charge.at <= now).collect();
         costs.sort_by_key(|charge| charge.at);
         let all: Vec<_> = costs.iter().map(|charge| (charge.at, charge.usd)).collect();
         let weekly = |costs: &[(Timestamp, Usd)], cap| {

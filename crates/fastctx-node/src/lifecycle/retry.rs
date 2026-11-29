@@ -1,6 +1,7 @@
 //! Durable progress before a host accepts work. Waiting never owns a gate.
 
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     NoticeId, ResidentId,
     ipc::Failure,
@@ -9,12 +10,7 @@ use fastctx_types::{
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, io, sync::Arc, time::Duration};
 
 /// The conversations whose handing over waits to be tried again, each with
 /// the trouble last told of it, so the log does not repeat itself.
@@ -22,7 +18,7 @@ use std::{
 pub(crate) struct Retrying(Mutex<HashMap<ResidentId, Option<String>>>);
 
 /// The kind of job that hands a conversation's waiting work to its host.
-const HANDING: &str = "host/hand-over";
+pub(crate) const HANDING: &str = "host/hand-over";
 /// Conversations handed to at once: a handing over may start a host session.
 const HANDED_AT_ONCE: usize = 32;
 /// The longest one step may take.
@@ -397,7 +393,20 @@ pub(crate) fn clear_now(node: &Node, id: &ResidentId, input: &NoticeId) -> io::R
 /// Asks for the conversation's waiting work to be handed to its host, as a
 /// job (`fastctx_jobs`): one for the conversation however often it is asked.
 pub(crate) fn kick(node: &Node, id: &ResidentId) {
+    crate::owners::tell(node, id);
+    // A drill loses askings, to see the work found and asked for again.
+    if !fastctx_platform::lab::drop_at("ask") {
+        ask(node, id);
+    }
+}
+
+/// Asks for the handing over without telling the conversation's owner: what
+/// `kick` asks with, and the owner itself.
+pub(crate) fn ask(node: &Node, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: HANDING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
+        return;
+    }
     let (database, jobs) = (node.database.clone(), node.durable_jobs.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;
@@ -407,11 +416,19 @@ pub(crate) fn kick(node: &Node, id: &ResidentId) {
     });
 }
 
+/// Looks once at the conversation's waiting work as the node starts, where
+/// handing over is kept in memory: no job tells which conversations had work
+/// waiting as the node stopped. Kept in the table, the jobs left there tell.
+pub(crate) fn kick_at_start(node: &Node, id: &ResidentId) {
+    let job = fastctx_jobs::Job { kind: HANDING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
+    node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now);
+}
+
 /// Host readiness and consuming-turn receipts release waiting arrivals
 /// immediately: a handing over that waits to be tried again is due now.
 /// Where none waits there is nothing to hurry.
 pub(crate) fn changed(node: &Node, id: &ResidentId) {
-    if node.retrying.0.lock().expect("never poisoned").contains_key(id) {
+    if node.retrying.0.lock().contains_key(id) {
         kick(node, id);
     }
 }
@@ -421,6 +438,7 @@ pub(crate) fn register(node: &Arc<Node>) {
     use fastctx_jobs::{Kind, Outcome, Taken};
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn std::future::Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -429,22 +447,22 @@ pub(crate) fn register(node: &Arc<Node>) {
             match step(&node, &id).await {
                 Some(after) => Outcome::Again { after },
                 None => {
-                    node.retrying.0.lock().expect("never poisoned").remove(&id);
+                    node.retrying.0.lock().remove(&id);
                     Outcome::Done
                 }
             }
         })
     };
-    jobs.register(
-        Kind { name: HANDING, at_once: HANDED_AT_ONCE, within: HANDS_WITHIN, tries: HAND_TRIES, ready: None },
-        Arc::new(run),
-    );
+    let kind = Kind { name: HANDING, at_once: HANDED_AT_ONCE, within: HANDS_WITHIN, tries: HAND_TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Tells trouble with a conversation's waiting work once for as long as it
 /// stays the same.
 fn troubled(node: &Node, id: &ResidentId, error: String) {
-    let mut retrying = node.retrying.0.lock().expect("never poisoned");
+    let mut retrying = node.retrying.0.lock();
     let said = retrying.entry(id.clone()).or_default();
     if said.as_ref() != Some(&error) {
         node.log.line(format_args!("lifecycle {id}: reading pending work; retrying: {error}"));
@@ -468,7 +486,7 @@ async fn step(node: &Arc<Node>, id: &ResidentId) -> Option<Duration> {
     let directory = node.world.conversation(id);
     // Marked as waiting before anything is read: a host that becomes ready
     // meanwhile then hurries the step after this one.
-    node.retrying.0.lock().expect("never poisoned").entry(id.clone()).or_default();
+    node.retrying.0.lock().entry(id.clone()).or_default();
     let input = match first_ready(node, &about, &directory).await {
         Ok(Some(input)) => input,
         Ok(None) => match crate::control_queue::waiting_for_host(node, id).await {
@@ -531,6 +549,15 @@ async fn first_ready(node: &Arc<Node>, about: &About, directory: &ConversationDi
         })
     })
     .await
+}
+
+/// The first of the conversation's waiting words that may go in now, by its
+/// id; none where there is none or what waits cannot be read. What the
+/// conversation's owner holds against a handing over being set
+/// (`crate::owners`).
+pub(crate) async fn ready(node: &Arc<Node>, about: &About) -> Option<String> {
+    let directory = node.world.conversation(&about.id);
+    first_ready(node, about, &directory).await.ok().flatten().map(|input| input.delivery.id.to_string())
 }
 
 /// Whether `input` still waits to go in: only that proves it was not handed

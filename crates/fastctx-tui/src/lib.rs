@@ -3,6 +3,10 @@
 //! the World's design language and read through `fastctx_client`, the one
 //! layer every interface reads the World through.
 
+// This crate does not depend on fastctx-platform: its locks are the standard
+// library's.
+#![allow(clippy::disallowed_types)]
+
 pub mod app;
 pub mod design;
 pub mod editor;

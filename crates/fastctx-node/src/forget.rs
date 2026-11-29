@@ -44,8 +44,12 @@ pub(crate) struct Asks {
 
 /// Sending the kept asks to their hubs is a pass (`crate::passes`), made
 /// when an ask is kept and when a hub's view changes.
-const ASKING: crate::passes::Pass =
-    crate::passes::Pass { name: "forget/asks", within: std::time::Duration::from_secs(10 * 60), rests: None };
+const ASKING: crate::passes::Pass = crate::passes::Pass {
+    name: "forget/asks",
+    within: std::time::Duration::from_secs(10 * 60),
+    rests: None,
+    apart: std::time::Duration::ZERO,
+};
 /// How long a hub's view is quiet before the asks are sent again.
 const VIEWS_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 

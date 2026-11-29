@@ -5,9 +5,10 @@
 //! as a machine last listed them, listed again only when a hub says they
 //! changed or the device connects again.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use fastctx_net::directory::Member;
 use fastctx_net::ids::HubId;
@@ -101,7 +102,7 @@ impl Device {
     /// The projects as last listed, listed again in the background when a
     /// hub said they changed.
     fn towns_listed(self: &Arc<Self>) -> Vec<TownSummary> {
-        let mut towns = self.shown.towns.lock().expect("never poisoned");
+        let mut towns = self.shown.towns.lock();
         let connected = self.sessions().iter().any(|session| matches!(session.link.status(), Status::Online { .. }));
         if !towns.listing && connected && self.shown.stale.swap(false, Ordering::AcqRel) {
             towns.listing = true;
@@ -115,7 +116,7 @@ impl Device {
                     Err(_) => None,
                 };
                 {
-                    let mut towns = device.shown.towns.lock().expect("never poisoned");
+                    let mut towns = device.shown.towns.lock();
                     towns.listing = false;
                     if let Some(listed) = listed {
                         towns.listed = listed;
@@ -282,7 +283,7 @@ impl Device {
         if member.online
             && !current
             && let Some(account) = account
-            && self.shown.asking.lock().expect("never poisoned").insert((hub.clone(), member.name.clone()))
+            && self.shown.asking.lock().insert((hub.clone(), member.name.clone()))
         {
             let before = kept.as_ref().map(|kept| kept.facts.clone());
             let (device, link, name, since) = (self.clone(), link.clone(), member.name.clone(), member.since);
@@ -301,14 +302,14 @@ impl Device {
                 };
                 let fresh = Kept { since, facts };
                 let changed = {
-                    let mut kept = device.shown.facts.lock().expect("never poisoned");
+                    let mut kept = device.shown.facts.lock();
                     let machines = kept.entry(hub.clone()).or_default();
                     machines.insert(name.clone(), fresh.clone()).is_none_or(|before| before != fresh)
                 };
                 if changed {
                     device.write_fact(&hub, &name, fresh);
                 }
-                device.shown.asking.lock().expect("never poisoned").remove(&(hub, name));
+                device.shown.asking.lock().remove(&(hub, name));
                 super::changed(&device.shown_changes);
             });
         }
@@ -322,7 +323,7 @@ impl Device {
     }
 
     fn kept(&self, hub: &HubId, name: &MachineName) -> Option<Kept> {
-        let mut facts = self.shown.facts.lock().expect("never poisoned");
+        let mut facts = self.shown.facts.lock();
         let machines = facts.entry(hub.clone()).or_insert_with(|| self.read_facts(hub));
         machines.get(name).cloned()
     }

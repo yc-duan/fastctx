@@ -52,6 +52,19 @@ pub enum Doctor {
         #[arg(long)]
         json: bool,
     },
+    /// What a node holds its own work to and how it came out: the faults it
+    /// outlived, the rules its work broke, and each comparison of one fact
+    /// kept in two places. This machine's in full, or another's.
+    Checks {
+        /// The machine whose checks are told in full.
+        machine: Option<String>,
+        /// One line for every machine this computer knows.
+        #[arg(long, conflicts_with = "machine")]
+        all: bool,
+        /// Print structured checks.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub fn run(command: Doctor) -> anyhow::Result<()> {
@@ -95,6 +108,7 @@ pub fn run(command: Doctor) -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Doctor::Checks { machine, all, json } => return crate::checks::run(machine, all, json),
         Doctor::Calls { json, after } => (fastctx_types::Call::DoctorCalls { after }, json),
         Doctor::Readings { json } => (fastctx_types::Call::DoctorReadings, json),
     };
@@ -174,11 +188,12 @@ fn calls_summary(summary: fastctx_types::call_diagnostics::Summary) {
 }
 
 /// What work cost since the node started, the costliest first: the time its
-/// tasks held a thread, the time it blocked, the bytes it read from files and
-/// its reads of the database.
+/// tasks held a thread, the time it blocked, the bytes it read from files,
+/// its reads of the database, and its writes of it with how many of them
+/// waited for the disk.
 fn costs_out(readings: &fastctx_types::readings::Readings) {
     const SHOWN: usize = 20;
-    let mut costs: std::collections::BTreeMap<&str, [u64; 4]> = std::collections::BTreeMap::new();
+    let mut costs: std::collections::BTreeMap<&str, [u64; 6]> = std::collections::BTreeMap::new();
     for count in &readings.counts {
         let Some(named) = count.name.strip_prefix("cost.") else { continue };
         let Some((what, measure)) = named.rsplit_once('.') else { continue };
@@ -187,6 +202,8 @@ fn costs_out(readings: &fastctx_types::readings::Readings) {
             "blocking_us" => 1,
             "read_bytes" => 2,
             "database_reads" => 3,
+            "database_writes" => 4,
+            "disk_waits" => 5,
             _ => continue,
         };
         costs.entry(what).or_default()[slot] = count.value;
@@ -195,11 +212,14 @@ fn costs_out(readings: &fastctx_types::readings::Readings) {
         return;
     }
     let mut costs: Vec<_> = costs.into_iter().collect();
-    costs.sort_by_key(|(_, [task, blocking, _, _])| std::cmp::Reverse(task + blocking));
-    println!("What work cost, the costliest first (on task threads, blocking, read from files, database reads):");
-    for (what, [task, blocking, read, reads]) in costs.iter().take(SHOWN) {
+    costs.sort_by_key(|(_, [task, blocking, ..])| std::cmp::Reverse(task + blocking));
+    println!(
+        "What work cost, the costliest first (on task threads, blocking, read from files, database reads, \
+         database writes and those of them that waited for the disk):"
+    );
+    for (what, [task, blocking, read, reads, writes, waits]) in costs.iter().take(SHOWN) {
         println!(
-            "  {what}: {:.1} s, {:.1} s, {:.1} MiB, {reads}",
+            "  {what}: {:.1} s, {:.1} s, {:.1} MiB, {reads}, {writes} ({waits})",
             *task as f64 / 1e6,
             *blocking as f64 / 1e6,
             *read as f64 / (1024.0 * 1024.0)

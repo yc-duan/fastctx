@@ -215,7 +215,7 @@ pub(crate) struct HostedKept {
 pub(crate) async fn hosted_kept(
     node: &Arc<Node>,
     resident: &ResidentId,
-    world: Arc<std::sync::Mutex<crate::timeline::world::World>>,
+    world: Arc<fastctx_platform::sync::Mutex<crate::timeline::world::World>>,
     directory: fastctx_types::layout::ConversationDir,
     spill: crate::timeline::spill::Spill,
     early: Option<crate::timeline::Early>,
@@ -228,9 +228,9 @@ pub(crate) async fn hosted_kept(
     let mut unread = !problems.is_empty();
     let mut refused = false;
     let reading = fastctx_platform::task::blocking(move || kept::Reading::new(spill)).await?;
-    let reading = Arc::new(std::sync::Mutex::new(reading));
+    let reading = Arc::new(fastctx_platform::sync::Mutex::new(reading));
     {
-        let mut held = reading.lock().expect("never poisoned");
+        let mut held = reading.lock();
         for problem in problems {
             held.note(Timestamp::now(), problem);
         }
@@ -245,28 +245,21 @@ pub(crate) async fn hosted_kept(
                 // Read before it held all its mod saw kept: read again next
                 // time, not kept.
                 unread |= !whole;
-                fastctx_platform::task::blocking(move || {
-                    holding.lock().expect("never poisoned").accept(&id, began, &read)
-                })
-                .await?;
+                fastctx_platform::task::blocking(move || holding.lock().accept(&id, began, &read)).await?;
             }
             Err(why) => {
                 unread = true;
                 let text = format!("Claude Code's record of session {id}: {why}");
-                fastctx_platform::task::blocking(move || holding.lock().expect("never poisoned").failed(began, text))
-                    .await?;
+                fastctx_platform::task::blocking(move || holding.lock().failed(began, text)).await?;
             }
         }
     }
-    let reading = Arc::try_unwrap(reading)
-        .map_err(|_| "the reading is held still".to_string())?
-        .into_inner()
-        .expect("never poisoned");
+    let reading = Arc::try_unwrap(reading).map_err(|_| "the reading is held still".to_string())?.into_inner();
     let (placed, early) = fastctx_platform::task::blocking(move || {
         // Placed in the turns of all the World's record (kept on disk,
         // design §28.51 ⑥-1), merged with all of it, its names and keys
         // kept beside it.
-        let mut world = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut world = world.lock();
         let named = world.view(None).and_then(|()| world.name());
         let failed = std::cell::RefCell::new(None);
         let heard = |turn: &str, text: &str| {
@@ -303,7 +296,7 @@ async fn read_whole_kept(
     directory: PathBuf,
     kept: Option<String>,
     process: Option<ProcessIdentity>,
-    reading: &Arc<std::sync::Mutex<kept::Reading>>,
+    reading: &Arc<fastctx_platform::sync::Mutex<kept::Reading>>,
 ) -> Result<(transcript::Transcript, bool), String> {
     let (read, whole) = read_kept_into(node, resident, session, directory, kept, process, reading).await?;
     // Stopped before a line larger than World reads (§28.49), as `read_whole`.
@@ -313,13 +306,13 @@ async fn read_whole_kept(
 
 /// Whether `read`, the record read last into `reading`, holds any of `uuids`.
 async fn holds_any(
-    reading: &Arc<std::sync::Mutex<kept::Reading>>,
+    reading: &Arc<fastctx_platform::sync::Mutex<kept::Reading>>,
     read: transcript::Transcript,
     uuids: Vec<String>,
 ) -> Result<(transcript::Transcript, bool), String> {
     let holding = reading.clone();
     fastctx_platform::task::blocking(move || {
-        let held = holding.lock().expect("never poisoned");
+        let held = holding.lock();
         let mut found = false;
         for uuid in &uuids {
             if held.holds(&read, uuid)? {
@@ -340,7 +333,7 @@ async fn read_kept_into(
     directory: PathBuf,
     kept: Option<String>,
     process: Option<ProcessIdentity>,
-    reading: &Arc<std::sync::Mutex<kept::Reading>>,
+    reading: &Arc<fastctx_platform::sync::Mutex<kept::Reading>>,
 ) -> Result<(transcript::Transcript, bool), String> {
     let (cuts, path) = {
         let directory = directory.clone();
@@ -379,7 +372,7 @@ async fn read_kept_into(
     };
     loop {
         let read = read_now_kept(node, resident, path.clone(), cuts.clone(), reading).await?;
-        let latest = node.claude.state.lock().expect("never poisoned").stored.get::<String>(session);
+        let latest = node.claude.state.lock().stored.get::<String>(session);
         let (read, found) = holds_any(reading, read, std::iter::once(kept.clone()).chain(latest).collect()).await?;
         if found {
             return Ok((read, true));
@@ -389,7 +382,7 @@ async fn read_kept_into(
             () = tokio::time::sleep(Duration::from_secs(2)), if !watched => {}
             () = &mut gave_up => {
                 {
-                    let state = node.claude.state.lock().expect("never poisoned");
+                    let state = node.claude.state.lock();
                     if state.stored.get::<String>(session).as_deref() == Some(kept.as_str()) {
                         state.stored.remove(&session);
                     }
@@ -420,17 +413,14 @@ async fn read_now_kept(
     resident: &ResidentId,
     path: PathBuf,
     cuts: Arc<Vec<transcript::HistoryCut>>,
-    reading: &Arc<std::sync::Mutex<kept::Reading>>,
+    reading: &Arc<fastctx_platform::sync::Mutex<kept::Reading>>,
 ) -> Result<transcript::Transcript, String> {
     let mut overtaken = 0;
     loop {
         let (reading_path, cuts, holding, node, whose) =
             (path.clone(), cuts.clone(), reading.clone(), node.clone(), resident.clone());
         let read = fastctx_platform::task::spawn_blocking(move || {
-            holding
-                .lock()
-                .expect("never poisoned")
-                .read(&reading_path, &cuts, &mut |event| crate::user_images::claude(&node, &whose, event))
+            holding.lock().read(&reading_path, &cuts, &mut |event| crate::user_images::claude(&node, &whose, event))
         })
         .await
         .map_err(|error| format!("reading it: {error}"))?;
@@ -499,7 +489,7 @@ pub(crate) fn agent_record(node: &Node, resident: &ResidentId, agent: &str) -> O
 /// already observed by the mod before asking the CLI to copy that file.
 pub(super) async fn wait_stored(node: &Arc<Node>, session: &str) -> Result<(), String> {
     let (kept, process) = {
-        let state = node.claude.state.lock().expect("never poisoned");
+        let state = node.claude.state.lock();
         (
             state.stored.get::<String>(session),
             exchange::registration(&exchange::sessions(node.world.path()).join(session))
@@ -549,7 +539,7 @@ fn sessions(node: &Node, resident: &ResidentId) -> (Vec<Session>, Vec<String>) {
             Err(error) => problems.push(format!("reading {}: {error}", directory.display())),
         }
     }
-    let state = node.claude.state.lock().expect("never poisoned");
+    let state = node.claude.state.lock();
     for session in &mut sessions {
         session.kept = state.stored.get(&session.id);
     }
@@ -626,7 +616,7 @@ async fn read_kept(
     };
     loop {
         let read = read_now(path.clone(), cuts.clone(), earlier.clone()).await?;
-        let latest = node.claude.state.lock().expect("never poisoned").stored.get::<String>(session);
+        let latest = node.claude.state.lock().stored.get::<String>(session);
         if read.uuids.contains(&kept) || latest.is_some_and(|latest| read.uuids.contains(&latest)) {
             return Ok((read, true));
         }
@@ -637,7 +627,7 @@ async fn read_kept(
                 // Waited for in vain: the readings after this take the file as
                 // it is, until the mod sees another record kept.
                 {
-                    let state = node.claude.state.lock().expect("never poisoned");
+                    let state = node.claude.state.lock();
                     if state.stored.get::<String>(session).as_deref() == Some(kept.as_str()) {
                         state.stored.remove(&session);
                     }

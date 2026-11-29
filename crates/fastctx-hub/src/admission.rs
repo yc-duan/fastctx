@@ -3,9 +3,10 @@
 //! connection is closed at once and the refusals are logged now and then,
 //! rather than every connection taking memory without end.
 
+use fastctx_platform::sync::Mutex;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -34,7 +35,7 @@ impl Admission {
             return Some(Arc::new(place));
         }
         let refused = self.refused.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut told = self.told.lock().expect("never poisoned");
+        let mut told = self.told.lock();
         if told.is_none_or(|at| at.elapsed() >= TELL_EVERY) {
             *told = Some(Instant::now());
             drop(told);

@@ -266,7 +266,7 @@ fn wait_coming(node: &Arc<Node>, id: &ResidentId, since: std::time::Instant) {
         // Looked at and let go under one hold: a stop asked meanwhile, of
         // the turn those words began, stands (codex-580b4d87).
         let over = {
-            let mut stopping = node.composers.stopping.lock().expect("composer stops");
+            let mut stopping = node.composers.stopping.lock();
             let over = matches!(stopping.get(&id), Some(Stop::Coming(at)) if *at == since);
             if over {
                 stopping.remove(&id);
@@ -283,7 +283,7 @@ fn wait_coming(node: &Arc<Node>, id: &ResidentId, since: std::time::Instant) {
 /// A stop asked while words were on their way found the turn they started
 /// ended already: words sent since need not wait for it.
 pub fn stop_resolved(node: &Arc<Node>, id: &ResidentId) {
-    let coming = matches!(node.composers.stopping.lock().expect("composer stops").get(id), Some(Stop::Coming(_)));
+    let coming = matches!(node.composers.stopping.lock().get(id), Some(Stop::Coming(_)));
     if coming {
         mark(node, id, None);
         schedule(node, id);
@@ -292,7 +292,7 @@ pub fn stop_resolved(node: &Arc<Node>, id: &ResidentId) {
 
 /// The turn the user asked to stop in this conversation, until it ends.
 pub fn stopped_turn(node: &Node, id: &ResidentId) -> Option<String> {
-    match node.composers.stopping.lock().expect("composer stops").get(id) {
+    match node.composers.stopping.lock().get(id) {
         Some(Stop::Turn(turn)) => Some(turn.clone()),
         _ => None,
     }
@@ -302,7 +302,7 @@ pub fn stopped_turn(node: &Node, id: &ResidentId) -> Option<String> {
 /// is when the composer's state is next written. Viewers hear of it now.
 fn mark(node: &Arc<Node>, id: &ResidentId, stop: Option<Stop>) {
     {
-        let mut stopping = node.composers.stopping.lock().expect("composer stops");
+        let mut stopping = node.composers.stopping.lock();
         match stop {
             Some(stop) => stopping.insert(id.clone(), stop),
             None => stopping.remove(id),
@@ -316,9 +316,12 @@ fn mark(node: &Arc<Node>, id: &ResidentId, stop: Option<Stop>) {
 fn told(node: &Arc<Node>, id: &ResidentId) {
     node.residents.touch();
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        if let Err(error) = keep_stop(&node, &id).await {
-            node.log.line(format_args!("keeping {id}'s stop with its input: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            if let Err(error) = keep_stop(&node, &id).await {
+                node.log.line(format_args!("keeping {id}'s stop with its input: {error}"));
+            }
         }
     });
 }
@@ -327,7 +330,7 @@ async fn keep_stop(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     let Some(cell) = storage::existing(node, id).await? else { return Ok(()) };
     let mut cell = cell.lock().await;
     load(node, id, &mut cell).await?;
-    let current = node.composers.stopping.lock().expect("composer stops").get(id).map(Stop::mark);
+    let current = node.composers.stopping.lock().get(id).map(Stop::mark);
     if cell.as_ref().expect("loaded").stopped == current {
         return Ok(());
     }
@@ -346,7 +349,7 @@ pub(super) fn restore_stop(node: &Arc<Node>, id: &ResidentId, state: &Stored) {
     // is written from it: a composer read again later is not taken again,
     // which would wait anew for a wait already over, and again each time it
     // is read (codex-955b2bcb).
-    if !node.composers.restored.lock().expect("composer stops").insert(id.clone()) {
+    if !node.composers.restored.lock().insert(id.clone()) {
         return;
     }
     let stop = match &state.stopped {
@@ -371,7 +374,7 @@ pub(super) fn restore_stop(node: &Arc<Node>, id: &ResidentId, state: &Stored) {
     };
     // One asked in memory before the state was read stands, with its own
     // wait.
-    let taken = match node.composers.stopping.lock().expect("composer stops").entry(id.clone()) {
+    let taken = match node.composers.stopping.lock().entry(id.clone()) {
         std::collections::hash_map::Entry::Occupied(_) => false,
         std::collections::hash_map::Entry::Vacant(vacant) => {
             vacant.insert(stop);
@@ -386,7 +389,7 @@ pub(super) fn restore_stop(node: &Arc<Node>, id: &ResidentId, state: &Stored) {
 /// Whether the turn running now is one the user asked to stop, or one words
 /// on their way at a stop are about to start.
 pub(super) fn stopping(node: &Node, id: &ResidentId, now: &fastctx_types::residents::Now) -> bool {
-    match node.composers.stopping.lock().expect("composer stops").get(id) {
+    match node.composers.stopping.lock().get(id) {
         Some(Stop::Turn(turn)) => now.turn.as_deref() == Some(turn.as_str()),
         Some(Stop::Coming(since)) => since.elapsed() < COMING_WAITS,
         None => false,
@@ -402,7 +405,7 @@ pub async fn turn_ended(
     order: u64,
 ) -> Result<(), Failure> {
     {
-        let mut stopping = node.composers.stopping.lock().expect("composer stops");
+        let mut stopping = node.composers.stopping.lock();
         if matches!(stopping.get(id), Some(Stop::Turn(stopped)) if stopped == turn) {
             stopping.remove(id);
         }
@@ -417,7 +420,7 @@ pub async fn turn_ended(
         return Ok(());
     }
     next.ended.insert(turn.into());
-    next.stopped = node.composers.stopping.lock().expect("composer stops").get(id).map(Stop::mark);
+    next.stopped = node.composers.stopping.lock().get(id).map(Stop::mark);
     let awaited = next.awaiting_turn.as_deref() == Some(turn);
     if awaited {
         next.awaiting_turn = None;
@@ -454,7 +457,7 @@ pub(super) fn schedule(node: &Arc<Node>, id: &ResidentId) {
     // are held.
     crate::control_queue::poke(node, id);
     {
-        let mut releases = node.composers.releases.lock().expect("composer releases");
+        let mut releases = node.composers.releases.lock();
         if let Some(again) = releases.get_mut(id) {
             *again = true;
             return;
@@ -462,17 +465,20 @@ pub(super) fn schedule(node: &Arc<Node>, id: &ResidentId) {
         releases.insert(id.clone(), false);
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        loop {
-            if let Err(error) = release(&node, &id).await {
-                node.log.line(format_args!("{id}'s deferred queue: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            loop {
+                if let Err(error) = release(&node, &id).await {
+                    node.log.line(format_args!("{id}'s deferred queue: {error}"));
+                }
+                let mut releases = node.composers.releases.lock();
+                if releases.get_mut(&id).is_some_and(std::mem::take) {
+                    continue;
+                }
+                releases.remove(&id);
+                break;
             }
-            let mut releases = node.composers.releases.lock().expect("composer releases");
-            if releases.get_mut(&id).is_some_and(std::mem::take) {
-                continue;
-            }
-            releases.remove(&id);
-            break;
         }
     });
 }

@@ -11,9 +11,10 @@
 //! they came, taking nothing while they wait; one whose asker is gone by
 //! then is not answered at all (`control`).
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::MachineName;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -49,7 +50,7 @@ pub(crate) struct Turn {
 
 impl Work {
     fn of(&self, member: &MachineName) -> Arc<Semaphore> {
-        let mut each = self.each.lock().expect("asset work");
+        let mut each = self.each.lock();
         if each.len() >= KEPT {
             each.retain(|_, one| Arc::strong_count(one) > 1);
         }

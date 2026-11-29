@@ -7,66 +7,72 @@ use std::sync::Arc;
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let reading = node.clone();
-            let loaded = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<_> {
-                let mut owners = Vec::new();
-                for kept in reading.world.kept()? {
-                    for intent in intents::pending(&kept.directory)? {
-                        owners.push(intent.resident);
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let reading = node.clone();
+                let loaded = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<_> {
+                    let mut owners = Vec::new();
+                    for kept in reading.world.kept()? {
+                        for intent in intents::pending(&kept.directory)? {
+                            owners.push(intent.resident);
+                        }
                     }
-                }
-                Ok(owners)
-            })
-            .await
-            .map_err(std::io::Error::other)
-            .and_then(|result| result);
-            match loaded {
-                Ok(owners) => {
-                    for owner in owners {
-                        schedule(&node, owner);
+                    Ok(owners)
+                })
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(|result| result);
+                match loaded {
+                    Ok(owners) => {
+                        for owner in owners {
+                            schedule(&node, owner);
+                        }
+                        return;
                     }
-                    return;
+                    Err(error) => node.log.line(format_args!("recovering goal operations: {error}")),
                 }
-                Err(error) => node.log.line(format_args!("recovering goal operations: {error}")),
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }
 
 pub(crate) fn schedule(node: &Arc<Node>, resident: Address) {
-    if node.goals.recovering.lock().expect("goal recovery").insert(resident.clone(), true).is_some() {
+    if node.goals.recovering.lock().insert(resident.clone(), true).is_some() {
         return;
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut previous = None;
-        loop {
-            if let Some(dirty) = node.goals.recovering.lock().expect("goal recovery").get_mut(&resident) {
-                *dirty = false;
-            }
-            let result = settle(&node, &resident).await;
-            match result {
-                Ok(()) => {
-                    let mut working = node.goals.recovering.lock().expect("goal recovery");
-                    if working.get(&resident).copied().unwrap_or(false) {
-                        continue;
-                    }
-                    working.remove(&resident);
-                    break;
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident) = (node.clone(), resident.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut previous = None;
+            loop {
+                if let Some(dirty) = node.goals.recovering.lock().get_mut(&resident) {
+                    *dirty = false;
                 }
-                Err(error) => {
-                    if previous.as_ref() != Some(&error.message) {
-                        node.log.line(format_args!("recovering {}'s goal: {}", resident.resident, error.message));
-                        previous = Some(error.message);
+                let result = settle(&node, &resident).await;
+                match result {
+                    Ok(()) => {
+                        let mut working = node.goals.recovering.lock();
+                        if working.get(&resident).copied().unwrap_or(false) {
+                            continue;
+                        }
+                        working.remove(&resident);
+                        break;
+                    }
+                    Err(error) => {
+                        if previous.as_ref() != Some(&error.message) {
+                            node.log.line(format_args!("recovering {}'s goal: {}", resident.resident, error.message));
+                            previous = Some(error.message);
+                        }
                     }
                 }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }
@@ -83,7 +89,7 @@ async fn settle(node: &Arc<Node>, resident: &Address) -> Result<(), fastctx_type
             .map_err(|error| fastctx_types::ipc::Failure::new(error.to_string()))?
             .is_some()
     {
-        let cached = node.goals.views.lock().expect("goal views").get(&resident.resident).cloned();
+        let cached = node.goals.views.lock().get(&resident.resident).cloned();
         if let Some(view) = cached {
             super::operations::apply(node, &resident.resident, &view).await?;
         } else {

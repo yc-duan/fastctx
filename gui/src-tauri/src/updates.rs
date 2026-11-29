@@ -372,7 +372,7 @@ mod desktop {
             "platforms": { target: { "url": format!("http://127.0.0.1:{port}/package"), "signature": package.signature } },
         });
         // What the local source met on its side, told with a failed read.
-        let served = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let served = std::sync::Arc::new(fastctx_platform::sync::Mutex::new(Vec::<String>::new()));
         let serving = tokio::spawn(serve(listener, manifest.to_string(), path.to_path_buf(), served.clone()));
         let installed = async {
             let endpoint =
@@ -395,7 +395,7 @@ mod desktop {
                 .ok_or("the updater does not take this version as newer")?;
             // The updater checks the signature again as it reads the package.
             let bytes = update.download(|_, _| {}, || {}).await.map_err(|error| {
-                let met = served.lock().map(|met| met.join("; ")).unwrap_or_default();
+                let met = served.lock().join("; ");
                 let met = if met.is_empty() { String::new() } else { format!(" (the local source: {met})") };
                 format!("reading and verifying installer {} for {version}: {error}{met}", path.display())
             })?;
@@ -432,12 +432,10 @@ mod desktop {
         listener: tokio::net::TcpListener,
         manifest: String,
         package: PathBuf,
-        served: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        served: std::sync::Arc<fastctx_platform::sync::Mutex<Vec<String>>>,
     ) {
         let note = move |said: String| {
-            if let Ok(mut met) = served.lock() {
-                met.push(said);
-            }
+            served.lock().push(said);
         };
         while let Ok((mut stream, _)) = listener.accept().await {
             let (manifest, package, note) = (manifest.clone(), package.clone(), note.clone());
@@ -498,14 +496,14 @@ mod desktop {
     /// program it carries in place; the renewal waits for the turns under
     /// way to end.
     /// What the update left, once taken at the start.
-    static LEFT: std::sync::Mutex<Option<Updated>> = std::sync::Mutex::new(None);
+    static LEFT: fastctx_platform::sync::Mutex<Option<Updated>> = fastctx_platform::sync::Mutex::new(None);
 
     /// The note in the application's data folder, as Tauri names it:
     /// the platform's data directory and the application's identifier.
     pub(super) fn take_left(identifier: &str) {
         let Some(marker) = dirs::data_dir().map(|dir| dir.join(identifier).join("updated.json")) else { return };
         if let Some(updated) = take(&marker) {
-            *LEFT.lock().unwrap_or_else(|error| error.into_inner()) = Some(updated);
+            *LEFT.lock() = Some(updated);
         }
     }
 
@@ -516,7 +514,7 @@ mod desktop {
     }
 
     pub(super) fn after_update(app: &tauri::AppHandle) {
-        let left = LEFT.lock().unwrap_or_else(|error| error.into_inner()).take();
+        let left = LEFT.lock().take();
         let Some(updated) = left.or_else(|| marker(app).ok().and_then(|marker| take(&marker))) else { return };
         if updated.to != env!("CARGO_PKG_VERSION") {
             return;

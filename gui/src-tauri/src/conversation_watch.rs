@@ -3,8 +3,9 @@
 
 use crate::{NotWatched, Piece, transcript::Transcript, watch_delivery::Sender};
 use fastctx_client::{Conversation, World};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{ResidentId, access::Written};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub(crate) async fn stream(
     initial: Option<Conversation>,
@@ -23,7 +24,6 @@ pub(crate) async fn stream(
                     Ok((conversation, history)) => {
                         let piece = transcript
                             .lock()
-                            .expect("transcript")
                             .recovered(&history)
                             .unwrap_or_else(|error| Piece::Ended { error: Some(error) });
                         let ended = piece.last();
@@ -60,7 +60,7 @@ pub(crate) async fn stream(
                     return;
                 }
             };
-            let piece = match transcript.lock().expect("transcript").take(update) {
+            let piece = match transcript.lock().take(update) {
                 Ok(Some(piece)) => piece,
                 Ok(None) => continue,
                 Err(error) => Piece::Ended { error: Some(error) },

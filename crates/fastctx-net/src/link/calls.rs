@@ -10,7 +10,7 @@
 //! the hub, which keeps them for machines that are away.
 
 use std::io;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use fastctx_types::access::Purpose;
 use fastctx_types::remote::{Letter, RemoteCall, RemoteResult};
@@ -332,7 +332,7 @@ impl Inner {
     ) -> Result<Envelope, CallFailure> {
         let id = self.next_id();
         let (events, mut received) = mpsc::unbounded_channel();
-        self.calls.lock().expect("never poisoned").insert(id, Waiter { events, on: via.on() });
+        self.calls.lock().insert(id, Waiter { events, on: via.on() });
         let (sending, mut opening) = match side {
             Side::None => (None, None),
             Side::Sending(task) => (Some(task), None),
@@ -512,7 +512,7 @@ impl Inner {
     /// meant to block, one write of the letters' state at a time, the state
     /// in memory changed only once it is kept. Whether it changed.
     pub(super) fn change_letters(&self, change: impl FnOnce(&mut super::Letters) -> bool) -> io::Result<bool> {
-        let _writing = self.letters_writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _writing = self.letters_writing.lock();
         let mut letters = *self.letters();
         if !change(&mut letters) {
             return Ok(false);
@@ -545,7 +545,7 @@ impl Inner {
         // Letters are written one at a time, in the order they are
         // numbered, without holding the letters' state meanwhile.
         let posted = {
-            let _writing = self.letters_writing.lock().unwrap_or_else(PoisonError::into_inner);
+            let _writing = self.letters_writing.lock();
             let (epoch, seq) = {
                 let letters = self.letters();
                 (letters.file.epoch, letters.next)
@@ -610,7 +610,7 @@ impl Drop for Waiting {
         for task in [&self.sending, &self.feeding].into_iter().flatten() {
             task.abort();
         }
-        self.inner.calls.lock().expect("never poisoned").remove(&self.id);
+        self.inner.calls.lock().remove(&self.id);
         if !self.answered {
             self.via.cancel(self.id, self.soon);
         }

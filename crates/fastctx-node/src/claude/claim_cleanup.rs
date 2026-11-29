@@ -16,47 +16,50 @@ const SETTLED: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) fn start(node: &Arc<Node>) {
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        let mut previous = String::new();
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let started = Instant::now();
-            let collecting = node.clone();
-            let mut pause = Duration::from_secs(60);
-            match fastctx_platform::task::spawn_blocking(move || collect(&collecting.world)).await {
-                Ok(Ok((count, busy))) => {
-                    previous.clear();
-                    pause = if count > 0 {
-                        PAUSE
-                    } else if busy > 0 {
-                        Duration::from_secs(60)
-                    } else {
-                        EVERY
-                    };
-                    if count > 0 {
-                        node.log.line(format_args!(
-                            "collected {count} settled Claude control claims in {:.1} s; deferred {busy} locked claims",
-                            started.elapsed().as_secs_f64()
-                        ));
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            let mut previous = String::new();
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let started = Instant::now();
+                let collecting = node.clone();
+                let mut pause = Duration::from_secs(60);
+                match fastctx_platform::task::spawn_blocking(move || collect(&collecting.world)).await {
+                    Ok(Ok((count, busy))) => {
+                        previous.clear();
+                        pause = if count > 0 {
+                            PAUSE
+                        } else if busy > 0 {
+                            Duration::from_secs(60)
+                        } else {
+                            EVERY
+                        };
+                        if count > 0 {
+                            node.log.line(format_args!(
+                                "collected {count} settled Claude control claims in {:.1} s; deferred {busy} locked claims",
+                                started.elapsed().as_secs_f64()
+                            ));
+                        }
+                    }
+                    result => {
+                        let reason = match result {
+                            Ok(Err(error)) => error.to_string(),
+                            Err(error) => error.to_string(),
+                            _ => unreachable!(),
+                        };
+                        if reason != previous {
+                            node.log.line(format_args!("collecting Claude control claims: {reason}; will retry"));
+                            previous = reason;
+                        }
                     }
                 }
-                result => {
-                    let reason = match result {
-                        Ok(Err(error)) => error.to_string(),
-                        Err(error) => error.to_string(),
-                        _ => unreachable!(),
-                    };
-                    if reason != previous {
-                        node.log.line(format_args!("collecting Claude control claims: {reason}; will retry"));
-                        previous = reason;
-                    }
-                }
+                drop(node);
+                // A nonblocking lock can defer a record, and a directory being
+                // changed need not enumerate every entry in one pass.
+                // Revisit after progress instead of postponing upgrade leftovers.
+                tokio::time::sleep(pause).await;
             }
-            drop(node);
-            // A nonblocking lock can defer a record, and a directory being
-            // changed need not enumerate every entry in one pass.
-            // Revisit after progress instead of postponing upgrade leftovers.
-            tokio::time::sleep(pause).await;
         }
     });
 }

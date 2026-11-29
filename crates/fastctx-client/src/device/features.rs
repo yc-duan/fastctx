@@ -14,7 +14,7 @@ use crate::Error;
 #[derive(Default)]
 pub(super) struct Switches {
     changed: tokio::sync::watch::Sender<u64>,
-    writing: std::sync::Mutex<()>,
+    writing: fastctx_platform::sync::Mutex<()>,
 }
 
 fn path(directory: &Path) -> std::path::PathBuf {
@@ -48,7 +48,7 @@ impl Device {
     }
 
     fn change(&self, edit: impl FnOnce(&mut Features)) -> Result<Features, Error> {
-        let _writing = self.features.writing.lock().expect("never poisoned");
+        let _writing = self.features.writing.lock();
         let current = self.features()?;
         let mut next = current.clone();
         edit(&mut next);

@@ -248,6 +248,56 @@ pub struct Login {
     /// limits and asks its models. Only a listed Codex or Claude Code login.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workbench: bool,
+    /// For Claude Code: the login's week as its ledger reckons it, for those
+    /// who see the login whole; none from a node that does not tell it, and
+    /// where its ledger could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<LedgerWeek>,
+    /// For Claude Code: what the asking account used of the login's week,
+    /// told to one the login assists with a part of it, who sees no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mine: Option<MyWeek>,
+}
+
+/// A Claude Code login's week as its ledger reckons it, rounded to what the
+/// pages show of it: the login's record changes only where they would.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerWeek {
+    /// How far Fable came toward the whole login's line, of a hundred of the
+    /// line; past a hundred once it is crossed.
+    pub fable: u16,
+    /// Whether the line holds Fable back for the whole login now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fable_held: bool,
+    /// What each account the login assists used of its week.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<WeekShare>,
+    /// When the week the ledger reckons by ends; none where no reading of
+    /// the vendor's told it, and the week is the last seven days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Timestamp>,
+}
+
+/// What one account a login assists used of its week, in quota dollars,
+/// each of a thousand of the week's figure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeekShare {
+    pub account: crate::access::HubAccount,
+    /// All it used.
+    pub week: u16,
+    /// What of that it used with Fable.
+    pub fable: u16,
+}
+
+/// What the asking account used of a login's week, in quota dollars, each
+/// of a thousand of the week's figure, and when that week ends, as
+/// `LedgerWeek` tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyWeek {
+    pub week: u16,
+    pub fable: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Timestamp>,
 }
 
 /// Why the World's tools in a login were not brought up to date by

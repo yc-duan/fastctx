@@ -98,6 +98,7 @@ pub(super) fn measured(
                     outcome: counted.request.as_ref().map_or(CallOutcome::Completed, |r| r.outcome),
                     phase: counted.request.as_ref().map_or(CallPhase::Finished, |r| r.phase),
                     observed: counted.tokens.is_some(),
+                    purpose: None,
                 }),
             },
         )?;

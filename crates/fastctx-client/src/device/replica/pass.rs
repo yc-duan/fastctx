@@ -63,7 +63,7 @@ pub(super) async fn open(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> Re
         // the next pass looks at every scope whole, where each stream is
         // checked against the hub's (codex-058517ed #8).
         replica.pins.forget_seen(hub).map_err(|error| error.to_string())?;
-        replica.called.lock().expect("called").entry(hub.clone()).or_default().whole = true;
+        replica.called.lock().entry(hub.clone()).or_default().whole = true;
     }
     Ok(key)
 }

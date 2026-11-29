@@ -60,7 +60,8 @@ pub use user_picture::UserPicture;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
+use fastctx_platform::sync::Mutex;
 use std::time::Duration;
 
 use fastctx_types::session::{
@@ -297,6 +298,10 @@ pub enum Desk {
 const COMPUTER_USE: &str = "node_repl";
 /// What the app's helper answers while another request is in flight.
 const HELPER_BUSY: &str = "Computer Use helper already has an active request";
+
+/// How long the end of a replaced app-server, or the node applying a
+/// thread's events, takes before it is told of as stuck.
+const REPLACED_ENDS: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub struct CodexHost {
     codex_home: PathBuf,
@@ -656,9 +661,11 @@ impl CodexHost {
     /// message Codex makes of them, in its live items and its history alike.
     pub async fn send(self: &Arc<Self>, thread: &str, input: Input, client: Option<String>) -> Result<Sent, SendError> {
         let (host, thread) = (self.clone(), thread.to_string());
-        tokio::spawn(async move { host.send_inner(&thread, input, client).await })
-            .await
-            .map_err(|error| SendError::Unknown(format!("the turn submission task stopped: {error}")))?
+        tokio::spawn(fastctx_platform::doing::for_this_task(
+            async move { host.send_inner(&thread, input, client).await },
+        ))
+        .await
+        .map_err(|error| SendError::Unknown(format!("the turn submission task stopped: {error}")))?
     }
 
     async fn send_inner(
@@ -941,6 +948,9 @@ impl CodexHost {
         self.events
             .send(HostEvent::Synchronized { thread: thread.into(), done: Arc::new(Mutex::new(Some(done))) })
             .map_err(|_| "the Codex event consumer stopped".to_string())?;
+        // Told of as stuck past a minute: the node's consumer applies a
+        // thread's events in far less.
+        let _waiting = fastctx_platform::doing::waiting_outside("the node to apply Codex's events", REPLACED_ENDS);
         applied.await.map_err(|_| "the Codex event consumer stopped before applying its queue".to_string())?
     }
 
@@ -997,7 +1007,7 @@ impl CodexHost {
     }
 
     fn lock(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock().expect("never poisoned"))
+        StateGuard(self.state.lock())
     }
 
     async fn ensure_loaded(&self, server: &Arc<AppServer>, thread: &str) -> Result<(), String> {
@@ -1121,7 +1131,7 @@ impl CodexHost {
             assisted.configure(authority, &mut launch).await?;
         }
         let replaced = {
-            let _generation = self.generation.lock().expect("never poisoned");
+            let _generation = self.generation.lock();
             let mut state = self.lock();
             let busy = state.server_users != 0
                 || state.threads.values().any(|thread| thread.turn.is_some() || thread.submitted);
@@ -1148,13 +1158,17 @@ impl CodexHost {
             }
         };
         if let Some(replaced) = replaced {
+            // Its end and its last events reach the node first; told of as
+            // stuck past a minute, which ending it takes far less than.
+            let _waiting =
+                fastctx_platform::doing::waiting_outside("the replaced Codex app-server to end", REPLACED_ENDS);
             replaced.wait().await;
         }
         let (server, inbound) =
             AppServer::spawn(&launch.binary, &launch.args, &self.workdir, &self.env, self.log.clone())
                 .map_err(|error| format!("starting {}: {error}", launch.binary.display()))?;
         {
-            let _generation = self.generation.lock().expect("never poisoned");
+            let _generation = self.generation.lock();
             let mut state = self.lock();
             for (id, thread) in &mut state.threads {
                 if thread.loaded {
@@ -1715,7 +1729,7 @@ impl CodexHost {
     /// The app-server stopped: if it is the current one, the turns it ran
     /// end with it, and every thread is resumed with its next words.
     fn exited(&self, server: &Arc<AppServer>, how: String) {
-        let _generation = self.generation.lock().expect("never poisoned");
+        let _generation = self.generation.lock();
         let (turns, unloaded, facts) = {
             let mut state = self.lock();
             if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, server)) {
@@ -1769,7 +1783,7 @@ async fn pump(server: Arc<AppServer>, mut inbound: mpsc::UnboundedReceiver<Inbou
                 let _ = waiter.send(answer);
             }
             Inbound::Notification { method, params, emitted_at_ms } => {
-                let _generation = host.generation.lock().expect("never poisoned");
+                let _generation = host.generation.lock();
                 let current = matches!(&host.lock().server, Some((current, _)) if Arc::ptr_eq(current, &server));
                 if current {
                     host.notified(
@@ -1819,7 +1833,7 @@ async fn pump(server: Arc<AppServer>, mut inbound: mpsc::UnboundedReceiver<Inbou
                         let key = server.request_key(&id);
                         let at = Timestamp::now();
                         {
-                            let _generation = host.generation.lock().expect("never poisoned");
+                            let _generation = host.generation.lock();
                             let mut state = host.lock();
                             if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, &server)) {
                                 continue;

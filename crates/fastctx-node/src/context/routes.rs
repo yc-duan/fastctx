@@ -2,11 +2,12 @@
 
 use super::{dependencies::hash, parts::Part};
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     MachineName, ResidentId, TownName, access::HubAccount, owned_records::Conversation, placement::Resource,
     residents::About,
 };
-use std::{collections::BTreeMap, sync::Mutex};
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(crate) struct Route {
@@ -32,7 +33,7 @@ impl Routes {
             Resource::History { .. } => 2,
             _ => return,
         };
-        self.copies.lock().expect("never poisoned").entry(id.clone()).or_default().insert(key, route);
+        self.copies.lock().entry(id.clone()).or_default().insert(key, route);
     }
 
     pub(super) fn signature(
@@ -46,7 +47,6 @@ impl Routes {
         let routes: Vec<_> = self
             .copies
             .lock()
-            .expect("never poisoned")
             .get(&about.id)?
             .iter()
             .filter(|(key, _)| match part {
@@ -81,19 +81,19 @@ impl Routes {
     }
 
     pub(crate) fn remember_authors(&self, id: &ResidentId, authors: Vec<MachineName>) {
-        self.authors.lock().expect("never poisoned").insert(id.clone(), authors);
+        self.authors.lock().insert(id.clone(), authors);
     }
 
     pub(super) fn authors(&self, node: &Node, id: &ResidentId, acting: &fastctx_types::access::Acting) -> Option<u64> {
-        let names = self.authors.lock().expect("never poisoned").get(id)?.clone();
+        let names = self.authors.lock().get(id)?.clone();
         Some(hash(
             &names.iter().map(|name| (name, node.authorize_machine(acting, &name.into()).is_ok())).collect::<Vec<_>>(),
         ))
     }
 
     pub(super) fn retain(&self, live: &std::collections::BTreeSet<ResidentId>) {
-        self.copies.lock().expect("never poisoned").retain(|id, _| live.contains(id));
-        self.authors.lock().expect("never poisoned").retain(|id, _| live.contains(id));
+        self.copies.lock().retain(|id, _| live.contains(id));
+        self.authors.lock().retain(|id, _| live.contains(id));
     }
 }
 

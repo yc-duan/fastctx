@@ -20587,10 +20587,9 @@
                     "on_path": false
                   }
                 ],
-                "listed": [],
-                "candidates": [
+                "listed": [
                   {
-                    "dir": "/home/me/.claude-work",
+                    "dir": "/home/owner/.claude",
                     "default": false,
                     "found": "home",
                     "identity": {
@@ -20610,6 +20609,8 @@
                     "programs": [],
                     "integration": "out",
                     "unattended": false,
+                    "week": 3000000000,
+                    "swing": 10,
                     "launcher": {
                       "path": "/home/me/.local/bin/claude",
                       "desktop_app": false
@@ -20636,6 +20637,79 @@
                           }
                         }
                       ]
+                    },
+                    "mine": {
+                      "week": 120,
+                      "fable": 40,
+                      "ends": "2026-10-11T12:00:00Z"
+                    }
+                  }
+                ],
+                "candidates": [
+                  {
+                    "dir": "/home/me/.claude-work",
+                    "default": false,
+                    "found": "home",
+                    "identity": {
+                      "at": "2026-10-11T12:00:00Z",
+                      "who": {
+                        "kind": "known",
+                        "value": {
+                          "logged_in": true,
+                          "method": "oauth_token"
+                        }
+                      }
+                    },
+                    "limits": {
+                      "kind": "unavailable",
+                      "reason": "no session in this login has reported its limits yet"
+                    },
+                    "programs": [],
+                    "integration": "out",
+                    "unattended": false,
+                    "week": 3000000000,
+                    "swing": 10,
+                    "launcher": {
+                      "path": "/home/me/.local/bin/claude",
+                      "desktop_app": false
+                    },
+                    "model_edits": {
+                      "removed": [
+                        "claude-haiku-4-5-20251001"
+                      ],
+                      "added": [
+                        "deepseek-flash"
+                      ]
+                    },
+                    "change": {
+                      "into": true,
+                      "started_at": "2026-10-11T12:00:00Z",
+                      "steps": [
+                        {
+                          "step": {
+                            "step": "command",
+                            "command": "claude plugin install fastctx-world@fastctx --scope user"
+                          },
+                          "state": {
+                            "state": "running"
+                          }
+                        }
+                      ]
+                    },
+                    "ledger": {
+                      "fable": 101,
+                      "fable_held": true,
+                      "shares": [
+                        {
+                          "account": {
+                            "hub": "w-0123456789abcdef",
+                            "account": "friend"
+                          },
+                          "week": 120,
+                          "fable": 40
+                        }
+                      ],
+                      "ends": "2026-10-11T12:00:00Z"
                     }
                   }
                 ],
@@ -20973,10 +21047,9 @@
               "on_path": false
             }
           ],
-          "listed": [],
-          "candidates": [
+          "listed": [
             {
-              "dir": "/home/me/.claude-work",
+              "dir": "/home/owner/.claude",
               "default": false,
               "found": "home",
               "identity": {
@@ -20996,6 +21069,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21022,6 +21097,79 @@
                     }
                   }
                 ]
+              },
+              "mine": {
+                "week": 120,
+                "fable": 40,
+                "ends": "2026-10-11T12:00:00Z"
+              }
+            }
+          ],
+          "candidates": [
+            {
+              "dir": "/home/me/.claude-work",
+              "default": false,
+              "found": "home",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "oauth_token"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "no session in this login has reported its limits yet"
+              },
+              "programs": [],
+              "integration": "out",
+              "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
+              "launcher": {
+                "path": "/home/me/.local/bin/claude",
+                "desktop_app": false
+              },
+              "model_edits": {
+                "removed": [
+                  "claude-haiku-4-5-20251001"
+                ],
+                "added": [
+                  "deepseek-flash"
+                ]
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "command",
+                      "command": "claude plugin install fastctx-world@fastctx --scope user"
+                    },
+                    "state": {
+                      "state": "running"
+                    }
+                  }
+                ]
+              },
+              "ledger": {
+                "fable": 101,
+                "fable_held": true,
+                "shares": [
+                  {
+                    "account": {
+                      "hub": "w-0123456789abcdef",
+                      "account": "friend"
+                    },
+                    "week": 120,
+                    "fable": 40
+                  }
+                ],
+                "ends": "2026-10-11T12:00:00Z"
               }
             }
           ],
@@ -21503,10 +21651,9 @@
               "on_path": false
             }
           ],
-          "listed": [],
-          "candidates": [
+          "listed": [
             {
-              "dir": "/home/me/.claude-work",
+              "dir": "/home/owner/.claude",
               "default": false,
               "found": "home",
               "identity": {
@@ -21526,6 +21673,8 @@
               "programs": [],
               "integration": "out",
               "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
               "launcher": {
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
@@ -21552,6 +21701,79 @@
                     }
                   }
                 ]
+              },
+              "mine": {
+                "week": 120,
+                "fable": 40,
+                "ends": "2026-10-11T12:00:00Z"
+              }
+            }
+          ],
+          "candidates": [
+            {
+              "dir": "/home/me/.claude-work",
+              "default": false,
+              "found": "home",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "oauth_token"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "no session in this login has reported its limits yet"
+              },
+              "programs": [],
+              "integration": "out",
+              "unattended": false,
+              "week": 3000000000,
+              "swing": 10,
+              "launcher": {
+                "path": "/home/me/.local/bin/claude",
+                "desktop_app": false
+              },
+              "model_edits": {
+                "removed": [
+                  "claude-haiku-4-5-20251001"
+                ],
+                "added": [
+                  "deepseek-flash"
+                ]
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "command",
+                      "command": "claude plugin install fastctx-world@fastctx --scope user"
+                    },
+                    "state": {
+                      "state": "running"
+                    }
+                  }
+                ]
+              },
+              "ledger": {
+                "fable": 101,
+                "fable_held": true,
+                "shares": [
+                  {
+                    "account": {
+                      "hub": "w-0123456789abcdef",
+                      "account": "friend"
+                    },
+                    "week": 120,
+                    "fable": 40
+                  }
+                ],
+                "ends": "2026-10-11T12:00:00Z"
               }
             }
           ],
@@ -25783,7 +26005,8 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": "claude-abcd",
-            "turn": "turn-one"
+            "turn": "turn-one",
+            "purpose": "agent:worker"
           },
           {
             "cursor": {
@@ -25809,7 +26032,35 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": null,
-            "turn": null
+            "turn": null,
+            "purpose": "agent:worker"
+          },
+          {
+            "cursor": {
+              "at": "2026-10-20T12:00:00Z",
+              "key": "example-compaction"
+            },
+            "who": null,
+            "model": "claude-sonnet-5-5",
+            "effort": "medium",
+            "tokens": {
+              "input": 100,
+              "output": 50
+            },
+            "usd": 35,
+            "source": "background",
+            "agent": null,
+            "timing": {
+              "started_at": "2026-10-20T12:00:00Z",
+              "first_at": "2026-10-20T12:00:00Z",
+              "ended_at": "2026-10-20T12:00:00Z",
+              "approximate": false
+            },
+            "outcome": "completed",
+            "phase": "finished",
+            "conversation": "claude-abcd",
+            "turn": "turn-one",
+            "purpose": "compact"
           }
         ],
         "next": {
@@ -25869,7 +26120,8 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": "claude-abcd",
-            "turn": "turn-one"
+            "turn": "turn-one",
+            "purpose": "agent:worker"
           },
           {
             "cursor": {
@@ -25895,7 +26147,35 @@
             "outcome": "completed",
             "phase": "finished",
             "conversation": null,
-            "turn": null
+            "turn": null,
+            "purpose": "agent:worker"
+          },
+          {
+            "cursor": {
+              "at": "2026-10-20T12:00:00Z",
+              "key": "example-compaction"
+            },
+            "who": null,
+            "model": "claude-sonnet-5-5",
+            "effort": "medium",
+            "tokens": {
+              "input": 100,
+              "output": 50
+            },
+            "usd": 35,
+            "source": "background",
+            "agent": null,
+            "timing": {
+              "started_at": "2026-10-20T12:00:00Z",
+              "first_at": "2026-10-20T12:00:00Z",
+              "ended_at": "2026-10-20T12:00:00Z",
+              "approximate": false
+            },
+            "outcome": "completed",
+            "phase": "finished",
+            "conversation": "claude-abcd",
+            "turn": "turn-one",
+            "purpose": "compact"
           }
         ],
         "next": {

@@ -9,8 +9,9 @@
 //! node deletes the directory it made. One called off later is the new
 //! hub's to give up, which the old hub tells it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::link::Link;
 use fastctx_net::moving::ArrivalReport;
@@ -42,42 +43,45 @@ pub fn check(node: &Arc<Node>, hub: &HubId) {
 }
 
 fn prepare(node: &Arc<Node>, link: &Arc<Link>, id: &str) {
-    if !PREPARING.lock().expect("never poisoned").insert(id.to_string()) {
+    if !PREPARING.lock().insert(id.to_string()) {
         return;
     }
     let (node, link, id) = (node.clone(), link.clone(), id.to_string());
-    fastctx_platform::task::spawn(async move {
-        let dir = fastctx_hub::default_dir(&node.root);
-        let made = async {
-            let identity = link.hub_identity(&id).await?;
-            let me = link.membership().name.clone();
-            let place = dir.clone();
-            let made_id = id.clone();
-            fastctx_platform::task::spawn_blocking(move || {
-                fastctx_hub::prepare_arrival(&place, &made_id, &me, &identity)
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("making the new hub's directory {}: {error}", dir.display()))
-        };
-        let report = match made.await {
-            Ok(()) => {
-                node.log.line(format_args!(
-                    "the hub {} moves here: its directory is {}; its service is to be installed with `fastctx hub arrive`",
-                    link.hub_name(),
-                    dir.display()
-                ));
-                ArrivalReport::Prepared { dir: crate::world::native(&dir), os: std::env::consts::OS.to_string() }
+    fastctx_platform::lasting::spawn(move || {
+        let (node, link, id) = (node.clone(), link.clone(), id.clone());
+        async move {
+            let dir = fastctx_hub::default_dir(&node.root);
+            let made = async {
+                let identity = link.hub_identity(&id).await?;
+                let me = link.membership().name.clone();
+                let place = dir.clone();
+                let made_id = id.clone();
+                fastctx_platform::task::spawn_blocking(move || {
+                    fastctx_hub::prepare_arrival(&place, &made_id, &me, &identity)
+                })
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| format!("making the new hub's directory {}: {error}", dir.display()))
+            };
+            let report = match made.await {
+                Ok(()) => {
+                    node.log.line(format_args!(
+                        "the hub {} moves here: its directory is {}; its service is to be installed with `fastctx hub arrive`",
+                        link.hub_name(),
+                        dir.display()
+                    ));
+                    ArrivalReport::Prepared { dir: crate::world::native(&dir), os: std::env::consts::OS.to_string() }
+                }
+                Err(reason) => {
+                    node.log.line(format_args!("the hub {} cannot move here: {reason}", link.hub_name()));
+                    ArrivalReport::Failed { reason }
+                }
+            };
+            if let Err(error) = link.hub_arrival(&id, report).await {
+                node.log.line(format_args!("telling the hub how the move {id} stands here: {error}"));
             }
-            Err(reason) => {
-                node.log.line(format_args!("the hub {} cannot move here: {reason}", link.hub_name()));
-                ArrivalReport::Failed { reason }
-            }
-        };
-        if let Err(error) = link.hub_arrival(&id, report).await {
-            node.log.line(format_args!("telling the hub how the move {id} stands here: {error}"));
+            PREPARING.lock().remove(&id);
         }
-        PREPARING.lock().expect("never poisoned").remove(&id);
     });
 }
 
@@ -114,14 +118,17 @@ fn called_off(node: &Arc<Node>, link: &Arc<Link>, id: &str) {
             return;
         }
     }
-    if !GONE.lock().expect("never poisoned").insert(id.to_string()) {
+    if !GONE.lock().insert(id.to_string()) {
         return;
     }
     let (node, link, id) = (node.clone(), link.clone(), id.to_string());
-    fastctx_platform::task::spawn(async move {
-        if let Err(error) = link.hub_arrival(&id, ArrivalReport::Gone).await {
-            node.log.line(format_args!("telling the hub nothing of the move {id} is here: {error}"));
-            GONE.lock().expect("never poisoned").remove(&id);
+    fastctx_platform::lasting::spawn(move || {
+        let (link, id, node) = (link.clone(), id.clone(), node.clone());
+        async move {
+            if let Err(error) = link.hub_arrival(&id, ArrivalReport::Gone).await {
+                node.log.line(format_args!("telling the hub nothing of the move {id} is here: {error}"));
+                GONE.lock().remove(&id);
+            }
         }
     });
 }

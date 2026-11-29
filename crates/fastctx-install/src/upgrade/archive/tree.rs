@@ -79,10 +79,7 @@ impl Entry {
         let object = read()?.ok_or_else(|| conflict("archive entry disappeared"))?;
         // Duplicated lock handles share a seek position. Aliases of a locked
         // file must hash through that handle one at a time.
-        let _access = locks
-            .get(&(object.identity.volume, object.identity.file))
-            .map(|file| file.access.lock().map_err(|_| io::Error::other("archive lock handle poisoned")))
-            .transpose()?;
+        let _access = locks.get(&(object.identity.volume, object.identity.file)).map(|file| file.access.lock());
         let metadata = fs::symlink_metadata(&object.path)?;
         let data = if disk::is_link(&metadata) || !(metadata.is_file() || metadata.is_dir()) {
             Data::Special(metadata::Special::read(&object.path)?)
@@ -263,7 +260,10 @@ pub(super) fn transfer(object: &Object, destination: &Path, locks: &[&File], pre
     let mut indexed = super::LockedFiles::new();
     for file in locks {
         let identity = disk::identity(file)?;
-        indexed.insert((identity.volume, identity.file), super::LockedFile { file, access: std::sync::Mutex::new(()) });
+        indexed.insert(
+            (identity.volume, identity.file),
+            super::LockedFile { file, access: fastctx_platform::sync::Mutex::new(()) },
+        );
     }
     let locks = &indexed;
     let slot = destination.parent().expect("archive slot");

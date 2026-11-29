@@ -12,10 +12,11 @@
 //! record names with no picture before it (Claude Code could not shrink it,
 //! or left it out of the answer) is the only copy, and stays.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use fastctx_hosts::claude::exchange;
@@ -52,29 +53,34 @@ const READ_KEPT: usize = 512;
 /// Starts looking at the sessions here every hour.
 pub(crate) fn start(node: &Arc<Node>) {
     let weak: Weak<Node> = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        // Machines updated together do not all begin at the same moment.
-        let spread = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |since| u64::from(since.subsec_nanos()) % EVERY.as_secs());
-        tokio::time::sleep(Duration::from_secs(spread)).await;
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let (gone, mut failures) = look(&node).await;
-            if gone > 0 {
-                node.log.line(format_args!(
-                    "let go of {gone} picture file(s) Claude Code kept beside its sessions' records, five days old"
-                ));
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            // Machines updated together do not all begin at the same moment.
+            let spread = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| u64::from(since.subsec_nanos()) % EVERY.as_secs());
+            tokio::time::sleep(Duration::from_secs(spread)).await;
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let (gone, mut failures) = look(&node).await;
+                if gone > 0 {
+                    node.log.line(format_args!(
+                        "let go of {gone} picture file(s) Claude Code kept beside its sessions' records, five days old"
+                    ));
+                }
+                if !failures.is_empty() {
+                    let more = failures.len().saturating_sub(FAILURES_TOLD);
+                    failures.truncate(FAILURES_TOLD);
+                    let more = if more > 0 { format!("; and {more} more") } else { String::new() };
+                    node.log.line(format_args!(
+                        "letting go of Claude Code's old picture files: {}{more}",
+                        failures.join("; ")
+                    ));
+                }
+                drop(node);
+                tokio::time::sleep(EVERY).await;
             }
-            if !failures.is_empty() {
-                let more = failures.len().saturating_sub(FAILURES_TOLD);
-                failures.truncate(FAILURES_TOLD);
-                let more = if more > 0 { format!("; and {more} more") } else { String::new() };
-                node.log
-                    .line(format_args!("letting go of Claude Code's old picture files: {}{more}", failures.join("; ")));
-            }
-            drop(node);
-            tokio::time::sleep(EVERY).await;
         }
     });
 }
@@ -200,7 +206,7 @@ fn held_inline(transcript: &Path) -> std::io::Result<HashSet<String>> {
     let metadata = fastctx_platform::disk::metadata(transcript)?;
     let (length, written) = (metadata.len(), metadata.modified()?);
     {
-        let read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let read = READ.lock();
         if let Some(found) = read.as_ref().and_then(|read| read.get(transcript))
             && found.length == length
             && found.written == written
@@ -220,7 +226,7 @@ fn held_inline(transcript: &Path) -> std::io::Result<HashSet<String>> {
             pictures_in(&value, &mut held);
         }
     }
-    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut read = READ.lock();
     let read = read.get_or_insert_with(HashMap::new);
     if read.len() >= READ_KEPT {
         read.clear();

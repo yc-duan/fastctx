@@ -43,7 +43,7 @@ pub(super) fn apply(
         member: Some(asker.name.clone()),
         peer: None,
     };
-    let manifest = version.and_then(|version| hub.updates.lock().expect("never poisoned").manifest(version));
+    let manifest = version.and_then(|version| hub.updates.lock().manifest(version));
     let mut due: Vec<_> = store.hub.due.iter().cloned().map(Some).collect();
     let mut positions = BTreeMap::<_, Vec<usize>>::new();
     for (at, kept) in due.iter().enumerate() {

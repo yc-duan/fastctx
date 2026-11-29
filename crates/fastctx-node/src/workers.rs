@@ -1,12 +1,8 @@
 //! The node's isolated heavy workers, reused by role for its lifetime.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_platform::worker::{Pool, Role, Settings};
-use std::{
-    collections::HashMap,
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, io, sync::Arc, time::Duration};
 
 /// Worker roles linked into the executable before its command runtime starts.
 pub const ROLES: &[Role] = &[];
@@ -30,7 +26,7 @@ impl crate::Node {
         if !ROLES.iter().any(|known| known.name == role) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown node worker role"));
         }
-        let mut pools = self.workers.0.lock().expect("worker pools");
+        let mut pools = self.workers.0.lock();
         Ok(pools
             .entry(role)
             .or_insert_with(|| {

@@ -1023,6 +1023,11 @@ pub struct View {
     /// machine off and leave Fastctx on it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uninstalls: bool,
+    /// Whether this hub carries the question of a machine's checks
+    /// (`RemoteCall::Checks`). Earlier hubs cannot read such a call and
+    /// refuse it, so it is not asked through them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks: bool,
     /// The tokens the accounts logged in on this member made that still
     /// let devices in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1124,6 +1129,7 @@ impl View {
             package_progress: false,
             due: false,
             uninstalls: false,
+            checks: false,
             tokens: Vec::new(),
             hub_addresses: Vec::new(),
             hub_moves: Vec::new(),

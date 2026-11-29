@@ -11,9 +11,10 @@ mod references;
 pub(crate) mod sent;
 pub(crate) use references::{hand_previews, inherit, inherit_texts, preview};
 
+use fastctx_platform::sync::Mutex;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::data::Stream;
 use fastctx_net::link::Feed;
@@ -75,6 +76,30 @@ fn failure(error: impl std::fmt::Display) -> Failure {
 /// the same upload goes again (`world-network.md`, 断开不是结束).
 fn broke(why: impl std::fmt::Display) -> Failure {
     Failure::unanswered(format!("upload: the connection broke: {why}"))
+}
+
+/// The longest an uploader may send nothing before the upload is given up:
+/// as long as a data line waits for bytes it was promised. A place's gate is
+/// shared while a file arrives, and its deletion waits for that.
+const PIECE_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The uploader's next piece of the file, waited for at most `PIECE_WITHIN`:
+/// `None` once it ended the connection.
+async fn next_piece(source: &mut FrameReader) -> Result<Option<Vec<u8>>, Failure> {
+    // Waited for holding the place's gate, by design: a file arriving keeps
+    // the place from being deleted under it.
+    let _through = fastctx_platform::doing::held_through("upload");
+    if fastctx_platform::waits::waits_as_before() {
+        return source.recv_up_to(UPLOAD_CHUNK).await.map_err(broke);
+    }
+    fastctx_platform::doing::outside(
+        "the uploader's next piece of the file",
+        PIECE_WITHIN,
+        source.recv_up_to(UPLOAD_CHUNK),
+    )
+    .await
+    .map_err(|late| broke(format!("{late}; the upload is given up")))?
+    .map_err(broke)
 }
 
 /// Receives from a dedicated user IPC connection. A remote destination is
@@ -208,10 +233,8 @@ pub async fn upload(
         let mut held = Skipping(arriving.received);
         let result = async {
             loop {
-                let piece = source
-                    .recv_up_to(UPLOAD_CHUNK)
-                    .await
-                    .map_err(broke)?
+                let piece = next_piece(&mut source)
+                    .await?
                     .ok_or_else(|| broke("the uploader disconnected before ending the file"))?;
                 if piece.is_empty() {
                     return finish(arriving, guard.as_mut(), None).await;
@@ -259,7 +282,7 @@ async fn relay(
     let feed: Feed = Box::new(move |stream| {
         Box::pin(async move {
             if let Err(reason) = forward(source, stream, size, resumes).await {
-                *feeding_error.lock().expect("never poisoned") = Some(reason);
+                *feeding_error.lock() = Some(reason);
             }
             // Keep the destination's verified receipt or explicit failure authoritative.
             Ok(())
@@ -276,7 +299,7 @@ async fn relay(
         Ok(Err(error)) => Failure { message: format!("on {machine}: {}", error.message), ..error },
         Err(error) => broke(error),
     };
-    match source_error.lock().expect("never poisoned").take() {
+    match source_error.lock().take() {
         Some(reason) => Err(Failure { message: format!("{}; source stream: {reason}", result.message), ..result }),
         None => Err(result),
     }
@@ -431,10 +454,9 @@ async fn forward(mut source: FrameReader, mut stream: Stream, size: u64, resumes
     let mut held = Skipping(if resumes { stream.hear_step::<UploadStart>("upload offset").await?.from } else { 0 });
     let mut received = 0u64;
     loop {
-        let piece = source
-            .recv_up_to(UPLOAD_CHUNK)
+        let piece = next_piece(&mut source)
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|failure| failure.message)?
             .ok_or_else(|| "the uploader disconnected before ending the file".to_string())?;
         if piece.is_empty() {
             if received != size {

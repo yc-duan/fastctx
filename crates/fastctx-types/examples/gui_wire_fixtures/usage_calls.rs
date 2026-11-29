@@ -20,10 +20,19 @@ pub fn fixtures() -> Fixtures {
         phase: CallPhase::Finished,
         conversation: Some("claude-abcd".parse().unwrap()),
         turn: Some("turn-one".into()),
+        purpose: Some("agent:worker".into()),
     };
     let private = UsageCall { conversation: None, turn: None, ..row.clone() };
+    // A compaction the host made in the background, which it names.
+    let compaction = UsageCall {
+        source: CallSource::Background,
+        agent: None,
+        purpose: Some("compact".into()),
+        cursor: CallCursor { at, key: "example-compaction".into() },
+        ..row.clone()
+    };
     let page = UsageCallsPage {
-        rows: vec![row, private],
+        rows: vec![row, private, compaction],
         next: Some(CallCursor { at, key: "next-page".into() }),
         total: Some(240),
         size: None,

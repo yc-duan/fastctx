@@ -12,13 +12,8 @@ use fastctx_types::timeline_pages::{
     TimelineTold,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashSet, VecDeque},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-};
+use std::{collections::{HashSet, VecDeque}, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}}};
+use fastctx_platform::sync::Mutex;
 
 /// A page of the timeline as a search reads it.
 struct Page {
@@ -118,7 +113,7 @@ pub(crate) struct Known {
 
 impl Searches {
     pub fn close(&self) {
-        if let Some(search) = self.current.lock().expect("search table").take() {
+        if let Some(search) = self.current.lock().take() {
             search.cancelled.store(true, Ordering::Release);
             search.cancelling.notify_waiters();
         }
@@ -126,7 +121,6 @@ impl Searches {
     fn get(&self, token: &str) -> Result<Arc<Search>, String> {
         self.current
             .lock()
-            .expect("search table")
             .as_ref()
             .filter(|search| search.token.to_string() == token && !search.cancelled.load(Ordering::Acquire))
             .cloned()
@@ -154,7 +148,7 @@ impl Searches {
                 pending: Vec::new(),
             }),
         });
-        let mut current = self.current.lock().expect("search table");
+        let mut current = self.current.lock();
         if self.next.load(Ordering::Acquire) != token {
             return Err("this search was cancelled".into());
         }
@@ -179,7 +173,7 @@ impl Searches {
                 let search = self.get(&token)?;
                 let ordinal = ordinal.parse().map_err(|_| "invalid search ordinal")?;
                 let index = search.index.clone();
-                let hit = tokio::task::spawn_blocking(move || index.lock().expect("search index").hit(ordinal, cursor))
+                let hit = tokio::task::spawn_blocking(move || index.lock().hit(ordinal, cursor))
                     .await
                     .map_err(|e| e.to_string())??;
                 Ok(Reply::Hit { hit })
@@ -188,7 +182,7 @@ impl Searches {
                 let search = self.get(&token)?;
                 let index = search.index.clone();
                 let rank = tokio::task::spawn_blocking(move || {
-                    index.lock().expect("search index").rank(&item, ordinal, cursor)
+                    index.lock().rank(&item, ordinal, cursor)
                 })
                 .await
                 .map_err(|e| e.to_string())??;
@@ -220,7 +214,7 @@ impl Search {
     }
     async fn apply(&self, events: Vec<Count>) -> Result<(), String> {
         let index = self.index.clone();
-        let result = tokio::task::spawn_blocking(move || index.lock().expect("search index").apply(events))
+        let result = tokio::task::spawn_blocking(move || index.lock().apply(events))
             .await
             .map_err(|e| e.to_string())?;
         if result.is_err() {
@@ -315,7 +309,7 @@ impl Search {
         }
         state.queued.drain(..events.len());
         state.pending = pending;
-        let (total, examined, previews) = self.index.lock().expect("search index").stats();
+        let (total, examined, previews) = self.index.lock().stats();
         Ok(Reply::Batch {
             token: self.token.to_string(),
             events,

@@ -3,9 +3,10 @@
 //! other's calls, and sends a heartbeat; three heartbeats unanswered and it
 //! is taken for dead, as the line to the hub is.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::Purpose;
 use fastctx_types::{AccountName, MachineName};
@@ -143,7 +144,7 @@ impl PeerConn {
 
     /// The round trip as last measured.
     pub fn ms(&self) -> Option<u32> {
-        *self.ms.lock().expect("never poisoned")
+        *self.ms.lock()
     }
 
     /// Ends the link, saying why.
@@ -236,7 +237,7 @@ impl AnsweringGuard {
 impl Drop for AnsweringGuard {
     fn drop(&mut self) {
         if let Some(inner) = self.inner.upgrade() {
-            inner.direct.answering.lock().expect("never poisoned").remove(&self.key);
+            inner.direct.answering.lock().remove(&self.key);
         }
     }
 }
@@ -254,7 +255,7 @@ impl Inner {
         let key = self.next_id();
         let (cut, receiver) = watch::channel(None);
         let answering = Answering { conn: Arc::downgrade(conn), id, account, purpose, cut };
-        self.direct.answering.lock().expect("never poisoned").insert(key, answering);
+        self.direct.answering.lock().insert(key, answering);
         AnsweringGuard { inner: Arc::downgrade(self), key, cut: receiver }
     }
 
@@ -263,7 +264,7 @@ impl Inner {
     /// caller is told, and the call's data connections end.
     pub(crate) fn cut_lapsed(&self, view: &View) {
         let me = &view.me;
-        let mut answering = self.direct.answering.lock().expect("never poisoned");
+        let mut answering = self.direct.answering.lock();
         let lapsed: Vec<(u64, String)> = answering
             .iter()
             .filter_map(|(key, call)| {
@@ -426,7 +427,7 @@ impl Drop for Down<'_> {
 impl Inner {
     fn direct_up(&self, conn: &Arc<PeerConn>) {
         let older = {
-            let mut links = self.direct.links.lock().expect("never poisoned");
+            let mut links = self.direct.links.lock();
             let ends = links.entry(conn.name.clone()).or_default();
             let end = if conn.dialed { &mut ends.dialed } else { &mut ends.taken };
             end.replace(conn.clone())
@@ -440,7 +441,7 @@ impl Inner {
 
     fn direct_down(&self, conn: &Arc<PeerConn>, reason: &str) {
         let still_up = {
-            let mut links = self.direct.links.lock().expect("never poisoned");
+            let mut links = self.direct.links.lock();
             if let Some(ends) = links.get_mut(&conn.name) {
                 for end in [&mut ends.dialed, &mut ends.taken] {
                     if end.as_ref().is_some_and(|live| live.generation == conn.generation) {
@@ -525,7 +526,7 @@ async fn serve(
                 tokio::time::sleep(HEARTBEAT).await;
                 beats.beat();
                 n += 1;
-                pinged.lock().expect("never poisoned").insert(n, Instant::now());
+                pinged.lock().insert(n, Instant::now());
                 if conn.send_first(Frame::Ping { n, took: Some(pulse.taken()) }).is_err() {
                     return;
                 }
@@ -607,11 +608,11 @@ async fn serve(
                 }
                 if n > last_ping {
                     last_ping = n;
-                    if let Some(sent) = pinged.lock().expect("never poisoned").remove(&n) {
+                    if let Some(sent) = pinged.lock().remove(&n) {
                         let ms = super::super::line::millis(sent.elapsed());
-                        *conn.ms.lock().expect("never poisoned") = Some(ms);
+                        *conn.ms.lock() = Some(ms);
                     }
-                    pinged.lock().expect("never poisoned").retain(|sent, _| *sent > n);
+                    pinged.lock().retain(|sent, _| *sent > n);
                 }
             }
             // Answered on the node's runtime, as a call through the hub is.

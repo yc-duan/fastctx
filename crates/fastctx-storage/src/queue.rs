@@ -1,8 +1,9 @@
 //! Reserved admission per priority, with weighted service to prevent starvation.
 
 use crate::writer::Job;
+use fastctx_platform::sync::{Condvar, Mutex};
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -78,7 +79,7 @@ impl Queue {
     }
 
     pub fn push(&self, priority: Priority, job: Job) -> crate::Result<()> {
-        let mut state = self.state.lock().expect("writer queue");
+        let mut state = self.state.lock();
         if state.closed {
             return Err(stopped());
         }
@@ -88,12 +89,11 @@ impl Queue {
     }
 
     pub fn pop(&self, idle: Duration) -> Option<Job> {
-        let mut state = self.state.lock().expect("writer queue");
+        let mut state = self.state.lock();
         if state.rows.iter().all(VecDeque::is_empty) && !state.closed {
             state = self
                 .changed
                 .wait_timeout_while(state, idle, |state| state.rows.iter().all(VecDeque::is_empty) && !state.closed)
-                .expect("writer queue")
                 .0;
         }
         for _ in 0..SCHEDULE.len() {
@@ -107,12 +107,12 @@ impl Queue {
     }
 
     pub fn finished(&self) -> bool {
-        let state = self.state.lock().expect("writer queue");
+        let state = self.state.lock();
         state.closed && state.rows.iter().all(VecDeque::is_empty)
     }
 
     pub fn close(&self) {
-        self.state.lock().expect("writer queue").closed = true;
+        self.state.lock().closed = true;
         for semaphore in self.slots.iter().chain(&self.bytes) {
             semaphore.close();
         }

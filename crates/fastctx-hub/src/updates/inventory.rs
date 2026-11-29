@@ -53,7 +53,7 @@ pub(super) fn for_targets(manifest: &Manifest, targets: &PackageTargets) -> Vec<
 
 fn needs_network(hub: &Hub, name: &MachineName) -> bool {
     let Some(key) = hub.store().book.directory.member(name).map(|m| m.key) else { return false };
-    hub.updates.lock().expect("never poisoned").last.get(&key).is_some_and(|last| last.report.needs_network())
+    hub.updates.lock().last.get(&key).is_some_and(|last| last.report.needs_network())
 }
 
 pub(super) struct Offers {
@@ -65,7 +65,7 @@ pub(super) struct Offers {
 impl Offers {
     pub(super) fn new(hub: &Hub, directory: &fastctx_net::directory_index::Indexed<'_>) -> Self {
         let store = hub.store();
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         let through: BTreeMap<_, _> = updates
             .last
             .iter()
@@ -124,7 +124,7 @@ fn standing(
 /// machines need each.
 fn demand(hub: &Hub, manifest: &Manifest) -> BTreeMap<Held, usize> {
     let store = hub.store();
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     let mut demand = BTreeMap::new();
     for member in &store.book.directory.members {
         if updates.last.get(&member.key).is_none_or(|last| !last.report.needs_network()) {
@@ -141,8 +141,7 @@ fn demand(hub: &Hub, manifest: &Manifest) -> BTreeMap<Held, usize> {
 /// Every verified package the hub can serve, including checked hand-placed files.
 pub(super) fn held(hub: &Hub, cache: &Cache) -> BTreeSet<Held> {
     let mut held: BTreeSet<_> = cache.held().into_iter().collect();
-    let placed: Vec<_> =
-        hub.updates.lock().expect("never poisoned").placed.iter().map(|(held, mark)| (held.clone(), *mark)).collect();
+    let placed: Vec<_> = hub.updates.lock().placed.iter().map(|(held, mark)| (held.clone(), *mark)).collect();
     for (package, mark) in placed {
         let Some(archive) = fastctx_types::kernel::archive_of(&package.target) else { continue };
         if hub
@@ -159,9 +158,9 @@ pub(super) fn held(hub: &Hub, cache: &Cache) -> BTreeSet<Held> {
 
 /// Offers are published only once all packages needed on this network are ready.
 pub(super) fn ready_network(hub: &Hub, mut network: Network) -> Network {
-    let cache = hub.updates.lock().expect("never poisoned").cache.clone();
+    let cache = hub.updates.lock().cache.clone();
     let held = held(hub, &cache);
-    let manifests: Vec<Manifest> = hub.updates.lock().expect("never poisoned").manifests().collect();
+    let manifests: Vec<Manifest> = hub.updates.lock().manifests().collect();
     let targets_of = |name: &MachineName| {
         let store = hub.store();
         store.book.directory.member(name).and_then(|member| store.hub.package_targets.get(&member.key)).cloned()
@@ -198,8 +197,7 @@ pub(super) fn ready_network(hub: &Hub, mut network: Network) -> Network {
         if !needs_network(hub, name) {
             return true;
         }
-        let manifest =
-            due.manifest.clone().or_else(|| hub.updates.lock().expect("never poisoned").manifest(&due.version));
+        let manifest = due.manifest.clone().or_else(|| hub.updates.lock().manifest(&due.version));
         let targets = {
             let store = hub.store();
             store.book.directory.member(name).and_then(|member| store.hub.package_targets.get(&member.key)).cloned()
@@ -214,7 +212,7 @@ pub(super) fn ready_network(hub: &Hub, mut network: Network) -> Network {
 /// Only live demand retains an older version; time is never a reason to delete it.
 pub(crate) fn prune(hub: &Hub) {
     let (cache, manifests, through_network) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         let through: Vec<_> =
             updates.last.iter().filter(|(_, last)| last.report.needs_network()).map(|(key, _)| *key).collect();
         (updates.cache.clone(), updates.manifests().collect::<Vec<_>>(), through)
@@ -243,7 +241,7 @@ pub(crate) fn prune(hub: &Hub) {
     // A queued demand and a new owner cannot enter between the decision and
     // the rename. Deleting the retired directory needs neither shared lock.
     let store = hub.store();
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     keep.extend(
         store
             .hub
@@ -306,7 +304,7 @@ pub(crate) fn prefetch(hub: &Arc<Hub>) {
         )
     };
     let (network, manifests, cache) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.network(policy, Default::default()), updates.manifests().collect::<Vec<_>>(), updates.cache.clone())
     };
     let unknown: BTreeSet<_> =
@@ -314,7 +312,7 @@ pub(crate) fn prefetch(hub: &Arc<Hub>) {
     for version in unknown {
         let key = Held { version: version.clone(), target: fastctx_types::update::MANIFEST.into() };
         let start = {
-            let mut updates = hub.updates.lock().expect("never poisoned");
+            let mut updates = hub.updates.lock();
             let now = Instant::now();
             if updates.prefetched.get(&key).is_some_and(|at| now.duration_since(*at) < Duration::from_secs(60)) {
                 false
@@ -375,7 +373,7 @@ pub(crate) fn prefetch(hub: &Arc<Hub>) {
     }
     let held = held(hub, &cache);
     let wanted = {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         let now = Instant::now();
         updates.prefetched.retain(|_, at| now.duration_since(*at) < Duration::from_secs(60));
         let mut wanted: Vec<_> = wanted
@@ -446,7 +444,7 @@ pub(crate) async fn prepare_update(hub: &Arc<Hub>, name: &MachineName, version: 
         store.hub.package_targets.get(&member.key).cloned().unwrap_or_default()
     };
     let (known, previous, cache) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.manifest(version), updates.looked.clone(), updates.cache.clone())
     };
     let manifest = match known {
@@ -467,7 +465,7 @@ pub(crate) async fn prepare_update(hub: &Arc<Hub>, name: &MachineName, version: 
     let prepared = manifest.clone();
     hub.blocking(move |hub| {
         cache.keep_manifest(&prepared)?;
-        hub.updates.lock().expect("never poisoned").catalog.insert(prepared.version.clone(), prepared.clone());
+        hub.updates.lock().catalog.insert(prepared.version.clone(), prepared.clone());
         keep_prepared_manifest(&hub, &prepared)
     })
     .await?;
@@ -501,7 +499,7 @@ fn keep_prepared_manifest(hub: &Hub, manifest: &Manifest) -> Result<(), String> 
 }
 
 pub(crate) fn done(hub: &Hub, name: &MachineName, generation: u64, id: u64) {
-    hub.updates.lock().expect("never poisoned").requests.remove(&(name.clone(), generation, id));
+    hub.updates.lock().requests.remove(&(name.clone(), generation, id));
     prune(hub);
 }
 
@@ -514,14 +512,14 @@ pub(super) struct Serving<'a> {
 
 impl<'a> Serving<'a> {
     pub(super) fn new(hub: &'a Hub, member: &'a MachineName, package: Held) -> Self {
-        *hub.updates.lock().expect("never poisoned").serving.entry(package.clone()).or_default() += 1;
+        *hub.updates.lock().serving.entry(package.clone()).or_default() += 1;
         Self { hub, member, package }
     }
 }
 
 impl Drop for Serving<'_> {
     fn drop(&mut self) {
-        let mut updates = self.hub.updates.lock().expect("never poisoned");
+        let mut updates = self.hub.updates.lock();
         if let Some(count) = updates.serving.get_mut(&self.package) {
             *count -= 1;
             if *count == 0 {

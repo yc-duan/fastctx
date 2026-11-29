@@ -61,91 +61,97 @@ pub(super) fn observe(node: &Arc<Node>, resident: &ResidentId, id: NoticeId, wak
     if !waking && super::paired(node, resident) {
         return;
     }
-    if !node.claude.state.lock().expect("never poisoned").starting.insert(resident.clone()) {
+    if !node.claude.state.lock().starting.insert(resident.clone()) {
         return;
     }
     let node = node.clone();
     let resident = resident.clone();
-    fastctx_platform::task::spawn(async move {
-        // Tried again after waits that double up to a minute, told once for
-        // each new reason.
-        let (mut again, mut told) = (crate::again::Again::default(), None);
-        let watching = std::time::Instant::now();
-        loop {
-            let result = async {
-                if !pending(&node, &resident, &id, waking)? {
-                    return Ok(Watched::Settled);
-                }
-                let home = node.residents.about(&resident).and_then(|(about, _)| about.home);
-                let command = super::command(&node, home.as_deref()).map_err(std::io::Error::other)?;
-                watch(&node, &resident, &id, &command, waking).await
-            }
-            .await;
-            let error = match result {
-                Ok(watched) => {
-                    let after = watching.elapsed().as_millis();
-                    match watched {
-                        // The words wait on it no more: a turn took them, or
-                        // another path sent them back or the conversation went.
-                        Watched::Settled
-                            if crate::delivery::input_turn(&node.world.conversation(&resident), &id)
-                                .is_ok_and(|turn| turn.is_some()) =>
-                        {
-                            node.log.line(format_args!(
-                                "lifecycle {resident}: its session came up and its words were taken, {after} ms after Claude Code took them"
-                            ))
-                        }
-                        Watched::Settled => node.log.line(format_args!(
-                            "lifecycle {resident}: its words wait on this startup no more, {after} ms after Claude Code took them"
-                        )),
-                        Watched::Again => node.log.line(format_args!(
-                            "lifecycle {resident}: its session ended before taking its words, {after} ms after Claude Code took them; they wake it again"
-                        )),
-                        Watched::Failed | Watched::Gone => {}
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident, id) = (node.clone(), resident.clone(), id.clone());
+        async move {
+            // Tried again after waits that double up to a minute, told once for
+            // each new reason.
+            let (mut again, mut told) = (crate::again::Again::default(), None);
+            let watching = std::time::Instant::now();
+            loop {
+                let result = async {
+                    if !pending(&node, &resident, &id, waking)? {
+                        return Ok(Watched::Settled);
                     }
-                    break;
+                    let home = node.residents.about(&resident).and_then(|(about, _)| about.home);
+                    let command = super::command(&node, home.as_deref()).map_err(std::io::Error::other)?;
+                    watch(&node, &resident, &id, &command, waking).await
                 }
-                Err(error) => error,
-            };
-            let error = error.to_string();
-            if let Err(error) = report(&node, &resident, &id, error.clone()) {
-                node.log.line(format_args!("keeping startup observation: {error}"));
+                .await;
+                let error = match result {
+                    Ok(watched) => {
+                        let after = watching.elapsed().as_millis();
+                        match watched {
+                            // The words wait on it no more: a turn took them, or
+                            // another path sent them back or the conversation went.
+                            Watched::Settled
+                                if crate::delivery::input_turn(&node.world.conversation(&resident), &id)
+                                    .is_ok_and(|turn| turn.is_some()) =>
+                            {
+                                node.log.line(format_args!(
+                                    "lifecycle {resident}: its session came up and its words were taken, {after} ms after Claude Code took them"
+                                ))
+                            }
+                            Watched::Settled => node.log.line(format_args!(
+                                "lifecycle {resident}: its words wait on this startup no more, {after} ms after Claude Code took them"
+                            )),
+                            Watched::Again => node.log.line(format_args!(
+                                "lifecycle {resident}: its session ended before taking its words, {after} ms after Claude Code took them; they wake it again"
+                            )),
+                            Watched::Failed | Watched::Gone => {}
+                        }
+                        break;
+                    }
+                    Err(error) => error,
+                };
+                let error = error.to_string();
+                if let Err(error) = report(&node, &resident, &id, error.clone()) {
+                    node.log.line(format_args!("keeping startup observation: {error}"));
+                }
+                if told.as_ref() != Some(&error) {
+                    node.log.line(format_args!("observing Claude startup {resident}; will retry: {error}"));
+                    told = Some(error);
+                }
+                tokio::time::sleep(again.next().max(fastctx_hosts::claude::MOD_LOOK)).await;
             }
-            if told.as_ref() != Some(&error) {
-                node.log.line(format_args!("observing Claude startup {resident}; will retry: {error}"));
-                told = Some(error);
-            }
-            tokio::time::sleep(again.next().max(fastctx_hosts::claude::MOD_LOOK)).await;
+            node.claude.state.lock().starting.remove(&resident);
         }
-        node.claude.state.lock().expect("never poisoned").starting.remove(&resident);
     });
 }
 
 /// An unanswered launch is reconciled, never offered a second time. Reports
 /// already flushed by the host win over the CLI's missing receipt.
 pub(super) fn unknown(node: &Arc<Node>, resident: &ResidentId, id: &NoticeId, why: String) {
-    if !node.claude.state.lock().expect("never poisoned").starting.insert(resident.clone()) {
+    if !node.claude.state.lock().starting.insert(resident.clone()) {
         return;
     }
     let (node, resident, id) = (node.clone(), resident.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        tokio::time::sleep(fastctx_hosts::claude::MOD_LOOK).await;
-        loop {
-            super::replay(&node).await;
-            if node.residents.about(&resident).is_none() {
-                break;
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident, id, why) = (node.clone(), resident.clone(), id.clone(), why.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            tokio::time::sleep(fastctx_hosts::claude::MOD_LOOK).await;
+            loop {
+                super::replay(&node).await;
+                if node.residents.about(&resident).is_none() {
+                    break;
+                }
+                let directory = node.world.conversation(&resident);
+                match super::failed_wake(&node, &resident, &directory, &id, Failure::new(why.clone())).await {
+                    Ok(_) => break,
+                    Err(error) => node
+                        .log
+                        .line(format_args!("lifecycle {resident}: reconciling launch; retrying observation: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            let directory = node.world.conversation(&resident);
-            match super::failed_wake(&node, &resident, &directory, &id, Failure::new(why.clone())).await {
-                Ok(_) => break,
-                Err(error) => node
-                    .log
-                    .line(format_args!("lifecycle {resident}: reconciling launch; retrying observation: {error}")),
-            }
-            tokio::time::sleep(again.next()).await;
+            node.claude.state.lock().starting.remove(&resident);
         }
-        node.claude.state.lock().expect("never poisoned").starting.remove(&resident);
     });
 }
 
@@ -249,33 +255,38 @@ pub(super) fn recover(node: &Arc<Node>, records: &[crate::residents::OnRecord]) 
             _ => {}
         }
         if about.session.is_none() {
-            let node = node.clone();
-            fastctx_platform::task::spawn(async move {
-                let (mut again, mut told) = (crate::again::Again::default(), None);
-                loop {
-                    let result = async {
-                        let decided = super::births_speaking(&node, &about.id, || {
-                            pending(&node, &about.id, &first.delivery.id, false)
-                        })
-                        .await?;
-                        let Some((births, held)) = decided else { return Ok(()) };
-                        drop(births);
-                        let why = "the node restarted before recording Claude Code's background session ID; its startup outcome is unknown";
-                        super::failed_wake_held(&node, &about.id, &directory, &first.delivery.id, Failure::new(why), held)
-                            .await.map(|_| ()).map_err(std::io::Error::other)
-                    }.await;
-                    match result {
-                        Ok(()) => break,
-                        Err(error) => {
-                            let error = error.to_string();
-                            if told.as_ref() != Some(&error) {
-                                node.log
-                                    .line(format_args!("recording interrupted Claude startup; will retry: {error}"));
-                                told = Some(error);
+            let (node, resident, notice) = (node.clone(), about.id.clone(), first.delivery.id.clone());
+            fastctx_platform::lasting::spawn(move || {
+                let (node, directory, resident, notice) =
+                    (node.clone(), directory.clone(), resident.clone(), notice.clone());
+                async move {
+                    let (mut again, mut told) = (crate::again::Again::default(), None);
+                    loop {
+                        let result = async {
+                            let decided = super::births_speaking(&node, &resident, || {
+                                pending(&node, &resident, &notice, false)
+                            })
+                            .await?;
+                            let Some((births, held)) = decided else { return Ok(()) };
+                            drop(births);
+                            let why = "the node restarted before recording Claude Code's background session ID; its startup outcome is unknown";
+                            super::failed_wake_held(&node, &resident, &directory, &notice, Failure::new(why), held)
+                                .await.map(|_| ()).map_err(std::io::Error::other)
+                        }.await;
+                        match result {
+                            Ok(()) => break,
+                            Err(error) => {
+                                let error = error.to_string();
+                                if told.as_ref() != Some(&error) {
+                                    node.log.line(format_args!(
+                                        "recording interrupted Claude startup; will retry: {error}"
+                                    ));
+                                    told = Some(error);
+                                }
                             }
                         }
+                        tokio::time::sleep(again.next().max(fastctx_hosts::claude::MOD_LOOK)).await;
                     }
-                    tokio::time::sleep(again.next().max(fastctx_hosts::claude::MOD_LOOK)).await;
                 }
             });
             continue;

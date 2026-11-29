@@ -68,17 +68,17 @@ impl CodexHost {
     /// Where this host tells what its app-server says of its login each
     /// time one starts.
     pub fn report_said_to(&self, sink: mpsc::UnboundedSender<SaidReport>) {
-        *self.said.lock().expect("never poisoned") = Some(sink);
+        *self.said.lock() = Some(sink);
     }
 
     /// Asks `server`, just started from `launch` for this host's work, who
     /// is logged in and its models, never its limits, and tells it.
     pub(super) fn tell_said(&self, server: Arc<AppServer>, launch: Launch, version: Option<String>) {
-        let Some(sink) = self.said.lock().expect("never poisoned").clone() else { return };
+        let Some(sink) = self.said.lock().clone() else { return };
         let home = self.codex_home.clone();
         let owner = self.limits_owner.clone();
         let generation = {
-            let mut owner = owner.lock().expect("never poisoned");
+            let mut owner = owner.lock();
             owner.generation += 1;
             owner.identity = None;
             owner.generation
@@ -87,7 +87,7 @@ impl CodexHost {
             let at = Timestamp::now();
             let said = ask(&server, &home, version, false, true).await;
             if let Fact::Known { value } = &said.who {
-                let mut owner = owner.lock().expect("never poisoned");
+                let mut owner = owner.lock();
                 if owner.generation != generation {
                     return;
                 }

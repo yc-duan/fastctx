@@ -1,8 +1,9 @@
 //! Flush copied files concurrently, then publish only after every flush succeeds.
 
+use fastctx_platform::sync::Mutex;
 use std::fs::File;
 use std::io;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 pub(super) fn copied_files(
@@ -21,7 +22,7 @@ pub(super) fn copied_files(
             let receiver = Arc::clone(&receiver);
             handles.push(scope.spawn(move || -> io::Result<()> {
                 loop {
-                    let file = receiver.lock().map_err(|_| io::Error::other("copy flush queue poisoned"))?.recv();
+                    let file = receiver.lock().recv();
                     let Ok(file) = file else { return Ok(()) };
                     file.sync_all()?;
                 }

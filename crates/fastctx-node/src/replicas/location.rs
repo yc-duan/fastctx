@@ -156,7 +156,7 @@ pub(crate) async fn prepare_here(
             let scope =
                 fastctx_types::replicas::Scope::Project { town: project.town.clone(), name: project.name.clone() };
             let path = super::sync::folder(node, &link, &scope).map_err(failure)?;
-            let known = node.replicas.state.folders.lock().expect("never poisoned").contains_key(&path);
+            let known = node.replicas.state.folders.lock().contains_key(&path);
             if !known || !fastctx_platform::disk::is_dir(&path) {
                 let account = view
                     .me()
@@ -200,8 +200,7 @@ pub(crate) async fn prepare_here(
                 return Err(Failure::refused("this computer does not keep that conversation's records"));
             }
             let root = node.world.owner(&node.names(), &conversation.address);
-            let known =
-                node.replicas.state.folders.lock().expect("never poisoned").contains_key(&root.path().join("history"));
+            let known = node.replicas.state.folders.lock().contains_key(&root.path().join("history"));
             if !known
                 || (matches!(resource, Resource::History { .. })
                     && !fastctx_platform::disk::is_dir(root.path().join("history")))

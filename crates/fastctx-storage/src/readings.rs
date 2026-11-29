@@ -5,9 +5,9 @@
 
 use fastctx_platform::health::Bound;
 use fastctx_platform::readings::{Counter, Gauge, Timing};
-use std::collections::BTreeSet;
+use fastctx_platform::sync::Mutex;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::Mutex;
 
 pub(crate) struct Readings {
     /// The name its measures share, `storage.<file>`.
@@ -31,7 +31,19 @@ pub(crate) struct Readings {
     pub damaged: &'static Counter,
     pub queued: &'static Gauge,
     pub size: &'static Gauge,
+    /// The bytes of one of its pages, which its pages read and logged are
+    /// counted in.
+    pub page_bytes: &'static Gauge,
     pub log_size: &'static Gauge,
+    /// Pages its commits added to the log, where a hook counts them
+    /// (`crate::checkpointer`).
+    pub log_pages: &'static Counter,
+    /// Pages its reads and its writer took from its files, the database's
+    /// and its log's, where the connection's cache did not hold them
+    /// (`crate::pages`).
+    pub read_pages: &'static Counter,
+    /// Rows changed, by table (`crate::rows`).
+    rows: Mutex<HashMap<String, &'static Counter>>,
     /// The admission slots of the busiest priority.
     pub writes: &'static Bound,
 }
@@ -42,7 +54,7 @@ static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 /// databases, each under the name of its file, and opens one again at most
 /// a few times.
 fn interned(name: String) -> &'static str {
-    let mut names = NAMES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut names = NAMES.lock();
     if let Some(name) = names.get(name.as_str()) {
         return name;
     }
@@ -70,8 +82,26 @@ impl Readings {
             damaged: counter(name("damaged")),
             queued: gauge(name("queued")),
             size: gauge(name("bytes")),
+            page_bytes: gauge(name("page_bytes")),
             log_size: gauge(name("log_bytes")),
+            log_pages: counter(name("log_pages")),
+            read_pages: counter(name("read_pages")),
+            rows: Mutex::new(HashMap::new()),
             writes: fastctx_platform::health::bound(name("writes")),
         }
+    }
+}
+
+impl Readings {
+    /// The count of rows changed in `table`: a database has the tables of
+    /// its schema, each counted under its name for the life of the process.
+    pub fn rows(&self, table: &str) -> &'static Counter {
+        let mut rows = self.rows.lock();
+        if let Some(counter) = rows.get(table) {
+            return counter;
+        }
+        let counter = fastctx_platform::readings::counter(interned(format!("{}.rows.{table}", self.name)));
+        rows.insert(table.to_string(), counter);
+        counter
     }
 }

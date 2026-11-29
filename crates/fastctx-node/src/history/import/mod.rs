@@ -9,11 +9,12 @@ mod replay;
 pub(crate) mod state;
 mod worker;
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{history::Scope, replicas};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
 };
 pub(crate) use worker::schedule;
 
@@ -28,7 +29,7 @@ pub(crate) struct Imports {
 pub(crate) async fn lock(node: &Node, scope: &Scope) -> tokio::sync::OwnedMutexGuard<()> {
     let path = super::local_copy::folder(node, scope);
     let gate = {
-        let mut gates = node.history_imports.gates.lock().expect("never poisoned");
+        let mut gates = node.history_imports.gates.lock();
         gates.retain(|_, gate| gate.strong_count() > 0);
         match gates.get(&path).and_then(Weak::upgrade) {
             Some(gate) => gate,
@@ -51,7 +52,7 @@ pub(crate) fn pending(node: &Node, scope: &Scope) -> bool {
             Scope::Project { project } => crate::ledger::carry::pending(&node.world, project),
         };
     let path = super::local_copy::folder(node, scope);
-    let mut copies = node.history_imports.copies.lock().expect("never poisoned");
+    let mut copies = node.history_imports.copies.lock();
     if pending {
         copies.insert(path, scope.clone());
     } else {

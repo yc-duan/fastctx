@@ -2,8 +2,8 @@
 //! read again on a timer.
 
 use crate::{Content, Result, StreamKey};
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -18,7 +18,7 @@ pub(crate) struct Wakes {
 impl Wakes {
     /// Tells whoever waits for `stream` that it is at `revision`.
     pub(crate) fn moved(&self, stream: &StreamKey, revision: u64) {
-        let mut streams = self.streams.lock().expect("stream waiters");
+        let mut streams = self.streams.lock();
         let Some(waited) = streams.get(stream) else { return };
         if waited.receiver_count() == 0 {
             streams.remove(stream);
@@ -34,7 +34,7 @@ impl Wakes {
     }
 
     fn watch(&self, stream: &StreamKey) -> watch::Receiver<u64> {
-        let mut streams = self.streams.lock().expect("stream waiters");
+        let mut streams = self.streams.lock();
         if streams.len() >= KEPT {
             streams.retain(|_, waited| waited.receiver_count() > 0);
         }

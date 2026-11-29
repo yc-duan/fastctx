@@ -97,7 +97,7 @@ const GONE: &str = "never to be described: ";
 pub(crate) fn wake(node: &Arc<Node>, hub: &HubId) {
     let Some(assets) = node.assets.as_ref() else { return };
     let started = {
-        let mut drivers = assets.drivers.lock().expect("drivers");
+        let mut drivers = assets.drivers.lock();
         if let Some(wake) = drivers.get(hub) {
             wake.notify_one();
             None
@@ -109,7 +109,7 @@ pub(crate) fn wake(node: &Arc<Node>, hub: &HubId) {
     };
     if let Some(wake) = started {
         let (node, hub) = (Arc::downgrade(node), hub.clone());
-        fastctx_platform::task::spawn(async move { run(node, hub, wake).await });
+        fastctx_platform::lasting::spawn(move || run(node.clone(), hub.clone(), wake.clone()));
     }
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
         }
         wire::Push::Checkpointed { checkpoint } => {
             let Some(assets) = node.assets.as_ref() else { return };
-            let Some((session, key)) = assets.current.lock().expect("sessions").get(hub).copied() else { return };
+            let Some((session, key)) = assets.current.lock().get(hub).copied() else { return };
             let Some(head) = checkpoint.head.array() else { return };
             let statement =
                 checkpoint_statement(&checkpoint.scope, checkpoint.change, checkpoint.parked, checkpoint.seq, &head);
@@ -193,7 +193,7 @@ pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
 fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64) {
     let Some(assets) = node.assets.as_ref() else { return };
     assets.lively(&scope);
-    let session = assets.current.lock().expect("sessions").get(hub).copied();
+    let session = assets.current.lock().get(hub).copied();
     let (Some(link), Some((_, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session) else {
         return wake(node, hub);
     };
@@ -215,10 +215,10 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
             // the driver's next round, a pass that may go on for minutes
             // (codex-d0397b85).
             if taken.as_ref().is_err_and(|why| why == BUSY)
-                && assets.moves_waiting.lock().expect("moves waiting").insert((scope.clone(), stream.clone()))
+                && assets.moves_waiting.lock().insert((scope.clone(), stream.clone()))
             {
                 drop(assets.turn_of(&scope).lock().await);
-                assets.moves_waiting.lock().expect("moves waiting").remove(&(scope.clone(), stream.clone()));
+                assets.moves_waiting.lock().remove(&(scope.clone(), stream.clone()));
                 taken = taken_at_once(assets, &hub, &link, &key, &scope, &stream, next).await;
             }
             let left = match taken {
@@ -230,7 +230,7 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
                 Ok(()) => owes(assets, &scope).await,
             };
             if left {
-                assets.relook.lock().expect("relook").insert(scope.clone());
+                assets.relook.lock().insert(scope.clone());
             }
         }
         wake(&node, &hub);
@@ -310,17 +310,20 @@ const ROUND_AFTER: Duration = Duration::from_secs(3);
 /// that ask meanwhile.
 fn wake_later(node: &Arc<Node>, hub: &HubId) {
     let Some(assets) = node.assets.as_ref() else { return };
-    if !assets.rounds_later.lock().expect("rounds later").insert(hub.clone()) {
+    if !assets.rounds_later.lock().insert(hub.clone()) {
         return;
     }
     let (node, hub) = (Arc::downgrade(node), hub.clone());
-    fastctx_platform::task::spawn(async move {
-        tokio::time::sleep(ROUND_AFTER).await;
-        let Some(node) = node.upgrade() else { return };
-        if let Some(assets) = node.assets.as_ref() {
-            assets.rounds_later.lock().expect("rounds later").remove(&hub);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, hub) = (node.clone(), hub.clone());
+        async move {
+            tokio::time::sleep(ROUND_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            if let Some(assets) = node.assets.as_ref() {
+                assets.rounds_later.lock().remove(&hub);
+            }
+            wake(&node, &hub);
         }
-        wake(&node, &hub);
     });
 }
 
@@ -332,26 +335,29 @@ fn wake_later(node: &Arc<Node>, hub: &HubId) {
 pub(crate) fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
     let Some(assets) = node.assets.as_ref() else { return };
     assets.lively(scope);
-    let session = assets.current.lock().expect("sessions").get(hub).copied();
+    let session = assets.current.lock().get(hub).copied();
     let (Some(link), Some((session, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session)
     else {
         return wake(node, hub);
     };
     let (node, hub, scope) = (node.clone(), hub.clone(), scope.to_string());
-    fastctx_platform::task::spawn(async move {
-        if let Some(assets) = node.assets.as_ref() {
-            let turning = assets.turn_of(&scope);
-            // A few scopes at once: one more than that is left to the pass.
-            if let Ok(_room) = assets.quick.clone().try_acquire_owned()
-                && let Ok(_turn) = turning.try_lock()
-            {
-                // What does not go up now is left to the pass, which says why.
-                if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
-                    return wake_later(&node, &hub);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, scope, hub, link) = (node.clone(), scope.clone(), hub.clone(), link.clone());
+        async move {
+            if let Some(assets) = node.assets.as_ref() {
+                let turning = assets.turn_of(&scope);
+                // A few scopes at once: one more than that is left to the pass.
+                if let Ok(_room) = assets.quick.clone().try_acquire_owned()
+                    && let Ok(_turn) = turning.try_lock()
+                {
+                    // What does not go up now is left to the pass, which says why.
+                    if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
+                        return wake_later(&node, &hub);
+                    }
                 }
             }
+            wake(&node, &hub);
         }
-        wake(&node, &hub);
     });
 }
 
@@ -372,7 +378,7 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
         let failed = match network {
             Ok(None) => {
                 if let Some(assets) = node.assets.as_ref() {
-                    assets.drivers.lock().expect("drivers").remove(&hub);
+                    assets.drivers.lock().remove(&hub);
                 }
                 return;
             }
@@ -387,7 +393,7 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
         };
         // A stream whose turn ended before it was caught up goes on at once,
         // and that is no failure (H05).
-        let more = node.assets.as_ref().is_some_and(|assets| assets.more.lock().expect("more").remove(&hub));
+        let more = node.assets.as_ref().is_some_and(|assets| assets.more.lock().remove(&hub));
         let failed = failed.filter(|error| !(more && error.contains(GOES_ON)));
         let wait = match &failed {
             Some(error) => {
@@ -401,7 +407,7 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
                 again = crate::again::Again::default();
                 previous = None;
                 let told = node.assets.as_ref().is_some_and(|assets| {
-                    assets.listed.lock().expect("listed").get(&hub).is_some_and(|listed| !listed.epoch.is_empty())
+                    assets.listed.lock().get(&hub).is_some_and(|listed| !listed.epoch.is_empty())
                 });
                 if more {
                     Duration::ZERO
@@ -517,7 +523,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     };
     // What wanted a stream taken over as its descriptors came is made again
     // (MM14).
-    let taken: Vec<String> = std::mem::take(&mut *assets.taken_over.lock().expect("taken over"));
+    let taken: Vec<String> = std::mem::take(&mut *assets.taken_over.lock());
     for scope in taken {
         if let Ok(resident) = fastctx_types::ResidentId::try_from(scope.rsplit('/').next().unwrap_or_default()) {
             crate::timeline::described(node, &resident);
@@ -567,11 +573,10 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     // it last was, after the hub was put back, and while a share of this
     // machine waits for it to clear; otherwise only those that call for it
     // are, and what changed on the hub is asked after (design §28.1).
-    let whole =
-        waited.is_some() || assets.looked.lock().expect("looked").get(hub).is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
+    let whole = waited.is_some() || assets.looked.lock().get(hub).is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
     let pending = uploads_of(assets, hub).await?;
     let taken_over: std::collections::BTreeSet<String> =
-        assets.takeovers.lock().expect("takeovers").iter().map(|(scope, _)| scope.clone()).collect();
+        assets.takeovers.lock().iter().map(|(scope, _)| scope.clone()).collect();
     let stood: std::collections::BTreeSet<String> = {
         let theirs = hub.as_str().to_string();
         blocking(library, move |library| library.feed_owners(&theirs)).await?.into_iter().collect()
@@ -594,7 +599,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         // still — access taken away shows so, and nowhere else (§28.1).
         let unlisted =
             listed.as_ref().is_some_and(|listed: &std::collections::BTreeSet<String>| !listed.contains(&scope));
-        let again = assets.relook.lock().expect("relook").contains(&scope);
+        let again = assets.relook.lock().contains(&scope);
         if whole || fresh || unlisted || again || pending.contains(&scope) || taken_over.contains(&scope) {
             scopes.push((scope, holding, fresh));
         }
@@ -657,7 +662,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         }
     }
     if whole && !untold {
-        assets.looked.lock().expect("looked").insert(hub.clone(), std::time::Instant::now());
+        assets.looked.lock().insert(hub.clone(), std::time::Instant::now());
     }
     // Each library every scope of which was gone through whole stands
     // where it stood as the look began (II01).
@@ -718,8 +723,8 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         let _step = phase(hub, "asking the machines that keep conversations where they stand");
         match super::direct::look(assets, hub, link).await {
             Ok(behind) if !behind.is_empty() => {
-                assets.relook.lock().expect("relook").extend(behind);
-                assets.more.lock().expect("more").insert(hub.clone());
+                assets.relook.lock().extend(behind);
+                assets.more.lock().insert(hub.clone());
             }
             Ok(_) => {}
             Err(why) => node.log.line(format_args!("assets with {hub}: asking where kept conversations stand: {why}")),
@@ -800,7 +805,7 @@ async fn turn(
     let uploaded = upload(assets, hub, link, key, session, scope).await;
     drop(step);
     if uploaded.is_ok() {
-        assets.uploads.lock().expect("uploads").remove(scope);
+        assets.uploads.lock().remove(scope);
     }
     let step = phase(hub, &format!("coming down {scope}"));
     let pulled = match &uploaded {
@@ -811,11 +816,11 @@ async fn turn(
     // What the hub lacks of this machine's own streams, found as they were
     // pulled — the hub put back (§17) — goes up again this very pass, from
     // where the hub is.
-    let uploaded = if uploaded.is_ok() && assets.uploads.lock().expect("uploads").contains(scope) {
+    let uploaded = if uploaded.is_ok() && assets.uploads.lock().contains(scope) {
         let _step = phase(hub, &format!("going up again {scope}"));
         let again = upload(assets, hub, link, key, session, scope).await;
         if again.is_ok() {
-            assets.uploads.lock().expect("uploads").remove(scope);
+            assets.uploads.lock().remove(scope);
         }
         again
     } else {
@@ -835,7 +840,7 @@ async fn turn(
             }
         }
         // What the hub still lacks goes back next pass too (II02).
-        let mut relook = assets.relook.lock().expect("relook");
+        let mut relook = assets.relook.lock();
         if whole_here {
             relook.remove(scope);
         } else {
@@ -923,7 +928,7 @@ async fn turn(
     // looked for under the lock a reader asks under, so one asking as this
     // decides keeps it looked at.
     {
-        let mut relook = assets.relook.lock().expect("relook");
+        let mut relook = assets.relook.lock();
         let asked = assets.lazy.of(scope).iter().any(|stream| !assets.lazy.whole(scope, stream, holding));
         if whole_here && !owed && !asked {
             relook.remove(scope);
@@ -934,7 +939,7 @@ async fn turn(
     // Said to stand further while that was decided, it is left for the next
     // pass all the same: what said so may have asked for it just before.
     if !owed && owes(assets, scope).await {
-        assets.relook.lock().expect("relook").insert(scope.clone());
+        assets.relook.lock().insert(scope.clone());
     }
     Turned { scope: scope.clone(), failed, short: !whole_here }
 }
@@ -978,7 +983,7 @@ async fn cleared(
         .map(|share| share.account.to_string())
         .collect();
     let said = (revision, waiting);
-    if assets.cleared.lock().expect("cleared").get(hub) == Some(&said) {
+    if assets.cleared.lock().get(hub) == Some(&said) {
         return Ok(());
     }
     if !crate::replicas::cleanup::started(node) {
@@ -1077,7 +1082,7 @@ async fn cleared(
     let Reply::Cleared { activated } = link.assets(Request::Cleared { revision, proof: proof.into() }).await? else {
         return Err("the hub did not take this machine's word that it cleared".into());
     };
-    assets.cleared.lock().expect("cleared").insert(hub.clone(), said);
+    assets.cleared.lock().insert(hub.clone(), said);
     if activated > 0 {
         node.log.line(format_args!("cleared for {activated} share(s) of this machine; they are in force now"));
     }
@@ -1087,7 +1092,7 @@ async fn cleared(
 /// What of another hub's this machine has, if anything: a driver for it, a
 /// scope it described still held here, or one this machine began for it.
 async fn elsewhere(assets: &Assets, hub: &HubId) -> Result<Option<String>, String> {
-    if assets.drivers.lock().expect("drivers").keys().any(|other| other != hub) {
+    if assets.drivers.lock().keys().any(|other| other != hub) {
         return Ok(Some("this machine is on another network as well".into()));
     }
     let library = &assets.library;
@@ -1128,7 +1133,7 @@ async fn uploads_of(assets: &Assets, hub: &HubId) -> Result<std::collections::BT
     // The first pass since the node started finds on the disk what was
     // committed and not uploaded before it stopped: a pass that fails then
     // leaves it to the next, not to the next whole look (HH03).
-    if assets.seeded.lock().expect("seeded").insert(hub.clone()) {
+    if assets.seeded.lock().insert(hub.clone()) {
         let (theirs, device) = (hub.as_str().to_string(), assets.device());
         let durable = blocking(library, move |library| {
             let mut durable = Vec::new();
@@ -1141,16 +1146,16 @@ async fn uploads_of(assets: &Assets, hub: &HubId) -> Result<std::collections::BT
         })
         .await;
         match durable {
-            Ok(durable) => assets.uploads.lock().expect("uploads").extend(durable),
+            Ok(durable) => assets.uploads.lock().extend(durable),
             Err(why) => {
-                assets.seeded.lock().expect("seeded").remove(hub);
+                assets.seeded.lock().remove(hub);
                 return Err(why);
             }
         }
     }
     let committed = library.committed();
     let pending: Vec<String> = {
-        let mut uploads = assets.uploads.lock().expect("uploads");
+        let mut uploads = assets.uploads.lock();
         uploads.extend(committed);
         uploads.iter().cloned().collect()
     };
@@ -1164,7 +1169,7 @@ async fn uploads_of(assets: &Assets, hub: &HubId) -> Result<std::collections::BT
             Some(_) => {}
             // Held no more: nothing of it goes up.
             None => {
-                assets.uploads.lock().expect("uploads").remove(&scope);
+                assets.uploads.lock().remove(&scope);
             }
         }
     }
@@ -1234,8 +1239,8 @@ async fn feed(
         // at whole at once, where such a stream is kept aside and cut back
         // to the hub's (`pull`), though this machine saw nothing the hub
         // set aside.
-        assets.looked.lock().expect("looked").remove(hub);
-        assets.more.lock().expect("more").insert(hub.clone());
+        assets.looked.lock().remove(hub);
+        assets.more.lock().insert(hub.clone());
     }
     if stood.as_ref().is_some_and(|(was, _)| *was != generation) && after > 0 {
         after = 0;
@@ -1346,7 +1351,7 @@ async fn catch_up(
             // the scope is looked at whole at the next pass, the hub's
             // listing of what it withholds with it.
             if known.is_none() {
-                assets.relook.lock().expect("relook").insert(changed.scope.clone());
+                assets.relook.lock().insert(changed.scope.clone());
             }
             if changed.epoch > 0 && known.is_none_or(|known| known < changed.epoch) {
                 succession(assets, hub, link, key, &changed.scope, &changed.stream).await?;
@@ -1471,10 +1476,10 @@ async fn open(assets: &Assets, hub: &HubId, link: &Arc<Link>, session: u64) -> R
         // its head is forgotten and its receipts wait no more; what the hub
         // lacks is given back as each scope is gone through (`pull`), in a
         // whole look this very pass.
-        assets.looked.lock().expect("looked").remove(hub);
+        assets.looked.lock().remove(hub);
         assets.direct.put_back(hub);
         // What was vouched for there is told again, from each stream's start.
-        assets.vouched.lock().expect("vouched").forget(hub.as_str());
+        assets.vouched.lock().forget(hub.as_str());
         assets.forget_seen(hub).map_err(|error| error.to_string())?;
         let scopes: std::collections::BTreeSet<String> = reported.iter().map(|(scope, _)| scope.clone()).collect();
         for scope in scopes {
@@ -1483,7 +1488,7 @@ async fn open(assets: &Assets, hub: &HubId, link: &Arc<Link>, session: u64) -> R
     } else {
         blocking(library, move |library| library.vouched(session, reported)).await?;
     }
-    assets.current.lock().expect("sessions").insert(hub.clone(), (session, key));
+    assets.current.lock().insert(hub.clone(), (session, key));
     for checkpoint in checkpointed {
         let head = array(&checkpoint.head, "a checkpoint's head")?;
         let statement =
@@ -1802,7 +1807,7 @@ async fn discover(
 ) -> Result<Option<std::collections::BTreeSet<String>>, String> {
     let mut listed_all = std::collections::BTreeSet::new();
     let began = assets.forgotten.load(std::sync::atomic::Ordering::SeqCst);
-    let known = assets.listed.lock().expect("listed").get(hub).cloned();
+    let known = assets.listed.lock().get(hub).cloned();
     // No basis kept — the last listing unsettled, or told none — lists all.
     let (mut after, mut whole, heard) = match known {
         Some(listed)
@@ -1900,7 +1905,7 @@ async fn discover(
             None => break,
         }
     }
-    let mut listed = assets.listed.lock().expect("listed");
+    let mut listed = assets.listed.lock();
     // Forgotten while it went on — access revoked, the session ended — it
     // is not kept: the next pass lists all (CC07).
     if assets.forgotten.load(std::sync::atomic::Ordering::SeqCst) != began {
@@ -2008,7 +2013,7 @@ async fn upload(
                     ));
                 }
                 if gone >= turn {
-                    assets.more.lock().expect("more").insert(hub.clone());
+                    assets.more.lock().insert(hub.clone());
                     return Err(format!("{GOES_ON}{stream} of {scope} going up from {from}"));
                 }
                 gone += frames.len();
@@ -2429,7 +2434,7 @@ async fn pull(
                 blocking(library, move |library| library.rewind_uploads(&scope_text, &stream_text, hub_at)).await?;
                 // Gone up again from where the hub is, this very pass
                 // (`pass`), and until it has.
-                assets.uploads.lock().expect("uploads").insert(scope.to_string());
+                assets.uploads.lock().insert(scope.to_string());
             }
         } else if *at > hub_at.unwrap_or(0) && fastctx_content::v2::hub_orders(stream) {
             // A stream the hub orders, longer here than the hub has it after
@@ -2673,9 +2678,7 @@ async fn succession(
         // and the stream is followed as a replica's (AP03).
         if index == last && EpochFact::decode(&signed.fact).is_ok_and(|fact| fact.device == device) {
             match blocking(library, move |library| library.take_over(&scope_text, signed, &Trusted)).await? {
-                fastctx_content::v2::Taken::Opened => {
-                    assets.taken_over.lock().expect("taken over").push(scope.to_string())
-                }
+                fastctx_content::v2::Taken::Opened => assets.taken_over.lock().push(scope.to_string()),
                 fastctx_content::v2::Taken::History | fastctx_content::v2::Taken::Behind => {}
                 // Written here by another history than the epoch follows:
                 // said, and asked again the next pass.
@@ -2900,7 +2903,7 @@ async fn pull_stream(
         }
         // Its turn is over: the rest comes the next pass, at once.
         if at < next && at.saturating_sub(from) >= turn {
-            assets.more.lock().expect("more").insert(hub.clone());
+            assets.more.lock().insert(hub.clone());
             return Err(format!("{GOES_ON}{stream} of {scope} at {at} of {next}"));
         }
     }

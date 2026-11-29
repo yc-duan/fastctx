@@ -1,10 +1,11 @@
 //! Admitted control mail is durable before network acknowledgement. Work is
 //! serialized per owner, including guest owners with no host on this node.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::records::items;
@@ -104,7 +105,7 @@ pub(crate) fn keep(
 }
 
 fn wake(node: &Arc<Node>, owner: &Address) {
-    let mut workers = node.control_letters.workers.lock().expect("never poisoned");
+    let mut workers = node.control_letters.workers.lock();
     if let Some(worker) = workers.get_mut(owner) {
         worker.dirty = true;
         worker.wake.notify_one();
@@ -113,7 +114,7 @@ fn wake(node: &Arc<Node>, owner: &Address) {
     let wake = Arc::new(Notify::new());
     workers.insert(owner.clone(), Worker { wake: wake.clone(), dirty: false });
     let (node, owner) = (node.clone(), owner.clone());
-    fastctx_platform::task::spawn(async move { drain(node, owner, wake).await });
+    fastctx_platform::lasting::spawn(move || drain(node.clone(), owner.clone(), wake.clone()));
 }
 
 pub(crate) fn resume(node: &Arc<Node>) {
@@ -167,7 +168,7 @@ async fn drain(node: Arc<Node>, owner: Address, wake: Arc<Notify>) {
         tokio::pin!(notified);
         notified.as_mut().enable();
         if after.is_empty()
-            && let Some(worker) = node.control_letters.workers.lock().expect("control workers").get_mut(&owner)
+            && let Some(worker) = node.control_letters.workers.lock().get_mut(&owner)
         {
             worker.dirty = false;
         }
@@ -233,7 +234,7 @@ async fn drain(node: Arc<Node>, owner: Address, wake: Arc<Notify>) {
             .await
             .is_ok_and(|empty| empty);
         let dirty = {
-            let mut workers = node.control_letters.workers.lock().expect("control workers");
+            let mut workers = node.control_letters.workers.lock();
             let dirty = workers.get(&owner).is_some_and(|worker| worker.dirty);
             if empty && !dirty {
                 workers.remove(&owner);
@@ -268,7 +269,7 @@ async fn process(node: &Arc<Node>, path: &Path, mut entry: Entry) -> io::Result<
                 return Ok(());
             }
         };
-        node.control_letters.applying.lock().expect("never poisoned").remove(path);
+        node.control_letters.applying.lock().remove(path);
         match result {
             Ok(()) => entry.result = Some(Ok(())),
             Err(error) if crate::obligations::permanent(&error) => entry.result = Some(Err(error)),
@@ -337,7 +338,7 @@ async fn process(node: &Arc<Node>, path: &Path, mut entry: Entry) -> io::Result<
 /// The application of the control kept at `path`: the one under way, or a
 /// new one in a task of its own.
 fn applying(node: &Arc<Node>, path: &Path, entry: &Entry) -> Applied {
-    let mut applying = node.control_letters.applying.lock().expect("never poisoned");
+    let mut applying = node.control_letters.applying.lock();
     if let Some(applied) = applying.get(path) {
         return applied.clone();
     }

@@ -4,7 +4,7 @@ use fastctx_types::call_diagnostics::{Ages, Summary};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static REVISION: AtomicU64 = AtomicU64::new(0);
-static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static WRITING: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 static VALUES: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
 
 pub fn set(summary: Summary) {
@@ -44,7 +44,7 @@ pub fn set(summary: Summary) {
             crate::readings::gauge("calls.unknown.at_least_1d"),
         ]
     });
-    let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _writing = WRITING.lock();
     REVISION.fetch_add(1, Ordering::SeqCst);
     for (index, (_, ages)) in summary.groups().into_iter().enumerate() {
         let values = [

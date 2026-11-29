@@ -46,7 +46,7 @@ fn stands(assets: &Assets, hub: &HubId, caller: &Caller, permit: &Permit) -> Res
     if permit.until > now.saturating_add(FAR_AHEAD) {
         return Err("the hub's word ends further off than a hub gives it".into());
     }
-    let Some((_, key)) = assets.current.lock().expect("sessions").get(hub).copied() else {
+    let Some((_, key)) = assets.current.lock().get(hub).copied() else {
         return Err("this machine has no session with the hub to check its word by".into());
     };
     let statement = wire::permit_statement(caller.key.as_bytes(), permit.until, &permit.granted);

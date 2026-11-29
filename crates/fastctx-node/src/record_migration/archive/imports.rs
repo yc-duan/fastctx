@@ -2,22 +2,22 @@
 //! also claimed under: a claim never interleaves with a carry's publication.
 
 use fastctx_platform::disk;
+use fastctx_platform::sync::Mutex;
 use serde::Serialize;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
 
 pub(crate) fn with_import_gate<T>(work: impl FnOnce() -> T) -> T {
-    let _gate = GATE.lock().expect("never poisoned");
+    let _gate = GATE.lock();
     work()
 }
 
 pub(crate) fn keep_import(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let _gate = GATE.lock().expect("never poisoned");
+    let _gate = GATE.lock();
     fastctx_net::link::state::write(path, value)
 }
 

@@ -417,6 +417,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         node_lifetime: None,
         hooks_skipped: None,
         stats: false,
+        checks: false,
     };
     let node = |name: &str, online: bool, since: i64, facts: Result<MachineFacts, String>| Node {
         name: machine(name),

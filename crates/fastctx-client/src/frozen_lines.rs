@@ -25,7 +25,7 @@ impl World {
         if frozen.body.is_some() {
             return self.open_frozen_output(cache, frozen, machine, path, decoding).await;
         }
-        let source_generation = self.line_sources.lock().expect("line sources").generation();
+        let source_generation = self.line_sources.lock().generation();
         let locked = cache.clone();
         let key = frozen.key.clone();
         let (request, generation, found) = blocking(move || {
@@ -108,13 +108,7 @@ impl World {
             "kept-{}",
             crate::cache::key(&format!("{:?}", fastctx_net::sign::random::<16>().map_err(Error::Kept)?))
         );
-        self.line_sources.lock().expect("line sources").keep(
-            source_generation,
-            machine.clone(),
-            source.clone(),
-            cache,
-            frozen.key,
-        )?;
+        self.line_sources.lock().keep(source_generation, machine.clone(), source.clone(), cache, frozen.key)?;
         Ok(Reply { machine: machine.name, result: Answer::Opened { source, path, extent: index.extent } })
     }
 

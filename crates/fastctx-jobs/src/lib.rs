@@ -16,19 +16,22 @@ mod operations;
 mod run;
 pub mod submitted;
 mod table;
+mod unkept;
 
 pub use operations::{Operation, RESULT_BYTES, Standing, accept, settle, standing};
 pub use table::{
-    KEY_BYTES, PAYLOAD_BYTES, SCHEMA, forget, rouse, submit, submit_after, submit_unless_waiting, submit_within,
-    withdraw,
+    KEY_BYTES, PAYLOAD_BYTES, SCHEMA, forget, retire, rouse, submit, submit_after, submit_unless_waiting,
+    submit_within, withdraw,
 };
+pub use unkept::When;
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::Database;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 /// Every runner of a kind in this process, by the kind's name: submitting a
@@ -44,12 +47,8 @@ type Runners = HashMap<&'static str, Vec<Weak<Registered>>>;
 /// machine slept or its clock jumped, a job due by the wall clock may be due
 /// though the runner's sleep has not ended.
 pub fn stir_all() {
-    let runners: Vec<Arc<Registered>> = RUNNERS
-        .lock()
-        .expect("job runners")
-        .values()
-        .flat_map(|runners| runners.iter().filter_map(Weak::upgrade))
-        .collect();
+    let runners: Vec<Arc<Registered>> =
+        RUNNERS.lock().values().flat_map(|runners| runners.iter().filter_map(Weak::upgrade)).collect();
     for registered in runners {
         registered.stirred.notify_one();
     }
@@ -59,12 +58,8 @@ pub fn stir_all() {
 /// in the transaction that submits it: a runner's next look goes through the
 /// same database's writer, after that transaction, so it sees the job.
 pub(crate) fn stirred(kind: &str) {
-    let runners: Vec<Arc<Registered>> = RUNNERS
-        .lock()
-        .expect("job runners")
-        .get(kind)
-        .map(|runners| runners.iter().filter_map(Weak::upgrade).collect())
-        .unwrap_or_default();
+    let runners: Vec<Arc<Registered>> =
+        RUNNERS.lock().get(kind).map(|runners| runners.iter().filter_map(Weak::upgrade).collect()).unwrap_or_default();
     for registered in runners {
         registered.stirred.notify_one();
     }
@@ -128,6 +123,8 @@ pub type Run = Arc<dyn Fn(Taken) -> Pin<Box<dyn Future<Output = Outcome> + Send>
 pub struct Jobs {
     database: Database,
     kinds: Mutex<HashMap<&'static str, Arc<Registered>>>,
+    /// The kinds whose jobs are kept in memory alone (`unkept`).
+    unkept: Mutex<HashMap<&'static str, Arc<unkept::Unkept>>>,
     started: AtomicBool,
     /// The runtime the jobs run on, once they are started.
     runtime: std::sync::OnceLock<tokio::runtime::Handle>,
@@ -154,6 +151,7 @@ impl Jobs {
         Arc::new(Self {
             database,
             kinds: Mutex::default(),
+            unkept: Mutex::default(),
             started: AtomicBool::new(false),
             runtime: std::sync::OnceLock::new(),
             waited: Mutex::default(),
@@ -165,6 +163,16 @@ impl Jobs {
     /// the jobs were started on.
     pub fn register(&self, kind: Kind, run: Run) {
         assert!(kind.at_once > 0 && kind.tries > 0, "a kind runs at least one job, at least once");
+        let registered = self.registered(kind, run);
+        let known = self.kinds.lock().insert(kind.name, registered.clone());
+        assert!(known.is_none(), "the job kind {} is registered twice", kind.name);
+        if let Some(runtime) = self.runtime.get() {
+            run::serve_once(runtime, self.database.clone(), registered);
+        }
+    }
+
+    /// A kind and what runs it, among the runners that are stirred.
+    fn registered(&self, kind: Kind, run: Run) -> Arc<Registered> {
         let registered = Arc::new(Registered {
             kind,
             run,
@@ -173,17 +181,11 @@ impl Jobs {
             measures: measures::Measures::of(kind.name),
             served: AtomicBool::new(false),
         });
-        let known = self.kinds.lock().expect("job kinds").insert(kind.name, registered.clone());
-        assert!(known.is_none(), "the job kind {} is registered twice", kind.name);
-        {
-            let mut runners = RUNNERS.lock().expect("job runners");
-            let of_kind = runners.entry(kind.name).or_default();
-            of_kind.retain(|runner| runner.strong_count() > 0);
-            of_kind.push(Arc::downgrade(&registered));
-        }
-        if let Some(runtime) = self.runtime.get() {
-            run::serve_once(runtime, self.database.clone(), registered);
-        }
+        let mut runners = RUNNERS.lock();
+        let of_kind = runners.entry(kind.name).or_default();
+        of_kind.retain(|runner| runner.strong_count() > 0);
+        of_kind.push(Arc::downgrade(&registered));
+        registered
     }
 
     /// The database the jobs are kept in.
@@ -193,7 +195,7 @@ impl Jobs {
 
     /// Tells the kind's runner that a job was submitted and committed.
     pub fn stir(&self, kind: &str) {
-        if let Some(registered) = self.kinds.lock().expect("job kinds").get(kind) {
+        if let Some(registered) = self.kinds.lock().get(kind) {
             registered.stirred.notify_one();
         }
     }

@@ -64,20 +64,18 @@ pub(crate) fn permitted(node: &Node, route: &Route) -> Result<(), String> {
     }
     let allowed = match &route.head.document {
         Document::History { scope, .. } => {
-            node.replicas.state.folders.lock().expect("never poisoned").values().any(|folder| {
+            node.replicas.state.folders.lock().values().any(|folder| {
                 folder.account.hub == route.account.hub && state::scope_key(&folder.scope) == state::scope_key(scope)
             }) && scope_allowed(
                 node,
                 &Folder { account: route.account.clone(), scope: scope.clone(), path: route.path.clone() },
             )
         }
-        Document::Plan { owner } => {
-            node.replicas.state.folders.lock().expect("never poisoned").values().any(|folder| {
-                folder.account.hub == route.account.hub
-                    && matches!(&folder.scope, Scope::Conversation { conversation } if &conversation.address == owner)
-                    && scope_allowed(node, folder)
-            })
-        }
+        Document::Plan { owner } => node.replicas.state.folders.lock().values().any(|folder| {
+            folder.account.hub == route.account.hub
+                && matches!(&folder.scope, Scope::Conversation { conversation } if &conversation.address == owner)
+                && scope_allowed(node, folder)
+        }),
     };
     if allowed { Ok(()) } else { Err("this computer no longer keeps this record".into()) }
 }
@@ -105,18 +103,10 @@ pub(crate) fn save_now(
     publish: bool,
     previous: Option<&Text>,
 ) -> Result<Option<Projected>, String> {
-    let _publication = node.replicas.state.publication.read().expect("never poisoned");
+    let _publication = node.replicas.state.publication.read();
     let route = Route::from(copy);
     permitted(node, &route)?;
-    if node
-        .replicas
-        .state
-        .routes
-        .lock()
-        .expect("never poisoned")
-        .get(&copy.id())
-        .is_none_or(|current| current.epoch != copy.epoch)
-    {
+    if node.replicas.state.routes.lock().get(&copy.id()).is_none_or(|current| current.epoch != copy.epoch) {
         return Err("this document copy was withdrawn while its operation was in progress".into());
     }
     let changed = node
@@ -124,7 +114,6 @@ pub(crate) fn save_now(
         .state
         .routes
         .lock()
-        .expect("never poisoned")
         .get(&copy.id())
         .is_none_or(|before| before.head != route.head || before.path != route.path);
     let mut kept = copy.clone();
@@ -136,7 +125,7 @@ pub(crate) fn save_now(
         node.log.line(warning);
     }
     node.replicas.state.relocated(copy);
-    node.replicas.state.routes.lock().expect("never poisoned").insert(copy.id(), route);
+    node.replicas.state.routes.lock().insert(copy.id(), route);
     drop(_publication);
     if changed {
         crate::context::invalidations::document(node, &copy.account.hub, &copy.head.document);
@@ -195,7 +184,7 @@ pub(crate) fn repair_now(node: &Node, copy: &Copy) -> Result<Option<Option<Proje
     if shown {
         return Ok(None);
     }
-    let _publication = node.replicas.state.publication.read().expect("never poisoned");
+    let _publication = node.replicas.state.publication.read();
     // One no longer kept here is withdrawn, not restored.
     if permitted(node, &Route::from(copy)).is_err() {
         return Ok(None);
@@ -248,7 +237,7 @@ pub(crate) async fn folder(node: &Arc<Node>, folder: Folder) -> Result<(), Strin
 }
 
 pub(crate) fn folder_now(node: &Node, folder: Folder) -> Result<(), String> {
-    let _publication = node.replicas.state.publication.write().expect("never poisoned");
+    let _publication = node.replicas.state.publication.write();
     if !scope_allowed(node, &folder) {
         return Err("this computer no longer keeps this history".into());
     }
@@ -258,13 +247,13 @@ pub(crate) fn folder_now(node: &Node, folder: Folder) -> Result<(), String> {
     {
         fastctx_platform::ensure_private_dir(&folder.path).map_err(|error| error.to_string())?;
     }
-    if node.replicas.state.folders.lock().expect("never poisoned").get(&folder.path) == Some(&folder) {
+    if node.replicas.state.folders.lock().get(&folder.path) == Some(&folder) {
         return Ok(());
     }
     if let Some(warning) = state::save_folder(&node.world, &folder).map_err(|error| error.to_string())? {
         node.log.line(warning);
     }
-    let mut folders = node.replicas.state.folders.lock().expect("never poisoned");
+    let mut folders = node.replicas.state.folders.lock();
     folders.retain(|path, existing| {
         path == &folder.path
             || existing.account.hub != folder.account.hub
@@ -291,19 +280,12 @@ pub(crate) async fn prune(node: &Arc<Node>) -> Result<(), String> {
 /// An absent current view is unknown, not a revocation. A removed membership is final.
 pub(crate) fn prune_now(node: &Node) -> Result<(), String> {
     node.replicas.state.load(&node.world).map_err(|error| error.to_string())?;
-    let routes: Vec<_> = node
-        .replicas
-        .state
-        .routes
-        .lock()
-        .expect("never poisoned")
-        .iter()
-        .map(|(id, route)| (id.clone(), route.clone()))
-        .collect();
+    let routes: Vec<_> =
+        node.replicas.state.routes.lock().iter().map(|(id, route)| (id.clone(), route.clone())).collect();
     let mut errors = Vec::new();
     for (id, route) in routes {
-        let _publication = node.replicas.state.publication.write().expect("never poisoned");
-        let current = node.replicas.state.routes.lock().expect("never poisoned").get(&id).cloned();
+        let _publication = node.replicas.state.publication.write();
+        let current = node.replicas.state.routes.lock().get(&id).cloned();
         let Some(current) = current else { continue };
         if current != route {
             errors.push("a replica changed during withdrawal; its current route will be checked again".into());
@@ -319,9 +301,9 @@ pub(crate) fn prune_now(node: &Node) -> Result<(), String> {
             }
         }
     }
-    let folders: Vec<_> = node.replicas.state.folders.lock().expect("never poisoned").values().cloned().collect();
+    let folders: Vec<_> = node.replicas.state.folders.lock().values().cloned().collect();
     for folder in folders {
-        let _publication = node.replicas.state.publication.write().expect("never poisoned");
+        let _publication = node.replicas.state.publication.write();
         if unknown(node, &folder.account.hub) || !current(node, &folder) {
             continue;
         }
@@ -339,7 +321,7 @@ pub(crate) fn prune_now(node: &Node) -> Result<(), String> {
 
 fn delete_folder(node: &Node, folder: &Folder) -> std::io::Result<()> {
     let scope = state::scope_key(&folder.scope);
-    let has_copies = node.replicas.state.routes.lock().expect("never poisoned").values().any(|route| {
+    let has_copies = node.replicas.state.routes.lock().values().any(|route| {
         route.account.hub == folder.account.hub
             && match &route.head.document {
                 Document::History { scope: kept, .. } => state::scope_key(kept) == scope,
@@ -352,13 +334,13 @@ fn delete_folder(node: &Node, folder: &Folder) -> std::io::Result<()> {
     super::removal::delete(&node.world, &folder.path)?;
     release(node, folder)?;
     state::delete_folder(&node.world, folder)?;
-    node.replicas.state.folders.lock().expect("never poisoned").remove(&folder.path);
+    node.replicas.state.folders.lock().remove(&folder.path);
     Ok(())
 }
 
 /// Whether `folder` is still what is kept at its path.
 fn current(node: &Node, folder: &Folder) -> bool {
-    node.replicas.state.folders.lock().expect("never poisoned").get(&folder.path) == Some(folder)
+    node.replicas.state.folders.lock().get(&folder.path) == Some(folder)
 }
 
 /// Lets go of the directory a conversation of another computer had here
@@ -431,12 +413,11 @@ pub(crate) fn catalog_now(
         if &route.account.hub != hub || contains(&route) {
             continue;
         }
-        let _publication = node.replicas.state.publication.write().expect("never poisoned");
+        let _publication = node.replicas.state.publication.write();
         if stale() {
             return Ok(());
         }
-        if node.replicas.state.routes.lock().expect("never poisoned").get(&id).is_some_and(|current| current == &route)
-        {
+        if node.replicas.state.routes.lock().get(&id).is_some_and(|current| current == &route) {
             state::delete(&node.world, &route).map_err(|error| error.to_string())?;
             node.replicas.state.remove(&id);
         }
@@ -445,7 +426,7 @@ pub(crate) fn catalog_now(
         if &folder.account.hub != hub || scopes.contains(&state::scope_key(&folder.scope)) {
             continue;
         }
-        let _publication = node.replicas.state.publication.write().expect("never poisoned");
+        let _publication = node.replicas.state.publication.write();
         if stale() {
             return Ok(());
         }

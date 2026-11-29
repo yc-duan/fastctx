@@ -5,6 +5,7 @@ mod staging;
 
 use super::Rows;
 use crate::leases;
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
     Database, Error, ErrorKind, Priority, Result,
     rusqlite::{Connection, OptionalExtension},
@@ -13,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Weak},
 };
 
 pub(crate) type Values = BTreeMap<String, Vec<u8>>;
@@ -40,14 +41,14 @@ static COLLECTING: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::defaul
 struct Collecting(Key);
 impl Drop for Collecting {
     fn drop(&mut self) {
-        COLLECTING.lock().expect("map collection").remove(&self.0);
+        COLLECTING.lock().remove(&self.0);
     }
 }
 static LIVE: LazyLock<Mutex<HashMap<String, Weak<Pin>>>> = LazyLock::new(Default::default);
 struct Pin(String);
 impl Drop for Pin {
     fn drop(&mut self) {
-        LIVE.lock().expect("map pins").remove(&self.0);
+        LIVE.lock().remove(&self.0);
     }
 }
 struct Order {
@@ -239,7 +240,7 @@ fn referenced(db: &Connection, scope: &str, name: &str, revision: i64, next: Opt
 /// between batches without invalidating a distant marking pass.
 pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()> {
     let key = (database.path().to_path_buf(), scope.to_string(), name.to_string());
-    if !COLLECTING.lock().expect("map collection").insert(key.clone()) {
+    if !COLLECTING.lock().insert(key.clone()) {
         return Ok(());
     }
     let _collecting = Collecting(key);
@@ -252,7 +253,7 @@ pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()
         let Some(last) = pins.last() else { break };
         after = last.clone();
         let abandoned: Vec<_> = {
-            let live = LIVE.lock().expect("map pins");
+            let live = LIVE.lock();
             pins.into_iter().filter(|token| live.get(token).is_none_or(|pin| pin.strong_count() == 0)).collect()
         };
         let (scope, name) = (scope.to_string(), name.to_string());

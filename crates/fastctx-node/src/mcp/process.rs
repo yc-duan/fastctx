@@ -1,10 +1,11 @@
 //! A command MCP's lifetime and bounded standard streams.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{mcp_message, profile::CommandMcp};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 pub(super) struct Process {
@@ -178,7 +179,7 @@ pub(super) fn start(server: &CommandMcp, fastctx: &Path, root: &Path) -> Result<
 
 fn append(log: &Mutex<Vec<u8>>, bytes: &[u8]) {
     const MOST: usize = 64 * 1024;
-    let mut log = log.lock().expect("never poisoned");
+    let mut log = log.lock();
     let bytes = &bytes[bytes.len().saturating_sub(MOST)..];
     let discard = (log.len() + bytes.len()).saturating_sub(MOST);
     log.drain(..discard);

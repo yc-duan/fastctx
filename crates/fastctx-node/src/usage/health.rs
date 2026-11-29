@@ -7,7 +7,6 @@ pub(crate) fn health(node: &Node) -> Vec<Health> {
         .usage
         .failures
         .lock()
-        .expect("never poisoned")
         .iter()
         .map(|(path, error)| format!("usage ledger {} cannot be read or written: {error}", path.display()))
         .collect();

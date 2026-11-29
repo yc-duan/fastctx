@@ -89,56 +89,59 @@ pub(crate) fn left(node: &Arc<Node>, id: &ResidentId) {
 }
 
 fn observe(node: &Arc<Node>, id: &ResidentId) {
-    if !node.sentinels.native_watches.lock().expect("never poisoned").insert(id.clone()) {
+    if !node.sentinels.native_watches.lock().insert(id.clone()) {
         return;
     }
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            if node.residents.active(&id).is_err() {
-                break;
-            }
-            let wait = async {
-                let controlled = node
-                    .residents
-                    .about(&id)
-                    .map(|(about, _)| node.codex.of(&node, &about))
-                    .transpose()
-                    .map_err(|e| e.message)?
-                    .and_then(|host| host.process());
-                for process in super::native_lifetime::processes(&node.world, &id)? {
-                    if controlled.as_ref() != Some(&process) {
-                        fastctx_platform::host_process::exited(&process).await.map_err(|e| e.to_string())?;
-                    }
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id) = (node.clone(), id.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                if node.residents.active(&id).is_err() {
+                    break;
                 }
-                Ok::<(), String>(())
-            };
-            tokio::pin!(wait);
-            let result = loop {
-                tokio::select! {
-                    result=&mut wait=>break result,
-                    ()=tokio::time::sleep(std::time::Duration::from_secs(60))=>{
-                        if node.residents.active(&id).is_err() {break Ok(());}
-                        let conversation = node.world.conversation(&id);
-                        let waking = crate::delivery::local(&conversation, |directory| {
-                            crate::inbox::any(directory, |p| p.state == PendingState::Waiting && p.delivery.notice.wakes_closed())
-                        });
-                        match waking.await {
-                            Ok(false) => break Ok(()),
-                            Ok(true) => {}
-                            Err(error) => break Err(error.to_string()),
+                let wait = async {
+                    let controlled = node
+                        .residents
+                        .about(&id)
+                        .map(|(about, _)| node.codex.of(&node, &about))
+                        .transpose()
+                        .map_err(|e| e.message)?
+                        .and_then(|host| host.process());
+                    for process in super::native_lifetime::processes(&node.world, &id)? {
+                        if controlled.as_ref() != Some(&process) {
+                            fastctx_platform::host_process::exited(&process).await.map_err(|e| e.to_string())?;
                         }
                     }
+                    Ok::<(), String>(())
+                };
+                tokio::pin!(wait);
+                let result = loop {
+                    tokio::select! {
+                        result=&mut wait=>break result,
+                        ()=tokio::time::sleep(std::time::Duration::from_secs(60))=>{
+                            if node.residents.active(&id).is_err() {break Ok(());}
+                            let conversation = node.world.conversation(&id);
+                            let waking = crate::delivery::local(&conversation, |directory| {
+                                crate::inbox::any(directory, |p| p.state == PendingState::Waiting && p.delivery.notice.wakes_closed())
+                            });
+                            match waking.await {
+                                Ok(false) => break Ok(()),
+                                Ok(true) => {}
+                                Err(error) => break Err(error.to_string()),
+                            }
+                        }
+                    }
+                };
+                match result {
+                    Ok(()) => break,
+                    Err(error) => crate::sentinels::report(&node, &format!("native lifetime {id}"), Some(error)),
                 }
-            };
-            match result {
-                Ok(()) => break,
-                Err(error) => crate::sentinels::report(&node, &format!("native lifetime {id}"), Some(error)),
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
+            node.sentinels.native_watches.lock().remove(&id);
+            left(&node, &id);
         }
-        node.sentinels.native_watches.lock().expect("never poisoned").remove(&id);
-        left(&node, &id);
     });
 }

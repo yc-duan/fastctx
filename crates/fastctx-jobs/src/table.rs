@@ -158,6 +158,13 @@ pub fn withdraw(db: &Connection, kind: &str, unit: &str) -> Result<Vec<String>> 
     Ok(keys)
 }
 
+/// Takes every job of a kind that is run no more out of the table, whatever
+/// it waited for: what an earlier release kept there for work this one does
+/// another way.
+pub fn retire(db: &Connection, kind: &str) -> Result<usize> {
+    Ok(db.prepare_cached("DELETE FROM jobs WHERE kind = ?1")?.execute([kind])?)
+}
+
 /// Drops a unit's jobs, in the transaction that ends the unit. One running
 /// then finishes into nothing. Where a dropped job was to settle an
 /// operation, the operation is settled with it, so that whoever asked is

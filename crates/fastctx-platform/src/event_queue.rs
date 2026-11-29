@@ -2,9 +2,10 @@
 //! ordered events never coalesce. Overflow discards the queue and reports a gap,
 //! so a consumer resumes from its durable cursor instead of accepting a false end.
 
+use crate::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 #[derive(Clone)]
@@ -156,7 +157,7 @@ impl<T> Sender<T> {
     /// subscribers. Its size and replacement key must match the channel policy.
     pub fn send_measured(&self, value: T, size: usize, key: Option<String>) -> Result<(), Lagged> {
         let size = size.saturating_add(256).saturating_add(key.as_ref().map_or(0, String::len));
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if !state.receiver {
             return Err(Lagged);
         }
@@ -201,7 +202,7 @@ impl<T> Sender<T> {
     /// lags the queue, as `send` does.
     pub fn try_send_measured(&self, value: T, size: usize, key: Option<String>) -> Result<(), TrySendError<T>> {
         let size = size.saturating_add(256).saturating_add(key.as_ref().map_or(0, String::len));
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if !state.receiver || state.finished {
             return Err(TrySendError::Closed(value));
         }
@@ -244,7 +245,7 @@ impl<T> Sender<T> {
             tokio::pin!(space);
             space.as_mut().enable();
             {
-                let state = self.0.state.lock().expect("never poisoned");
+                let state = self.0.state.lock();
                 if !state.receiver {
                     return Err(Lagged);
                 }
@@ -285,7 +286,7 @@ impl<T> Sender<T> {
                 tokio::pin!(space);
                 space.as_mut().enable();
                 {
-                    let mut state = self.0.state.lock().expect("never poisoned");
+                    let mut state = self.0.state.lock();
                     if !state.receiver {
                         return Err(Lagged);
                     }
@@ -326,7 +327,7 @@ impl<T> Sender<T> {
 
     /// Propagates an upstream gap without disguising it as a normal end.
     pub fn lag(&self) {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if state.receiver {
             state.receiver = false;
             state.lagged = true;
@@ -340,12 +341,12 @@ impl<T> Sender<T> {
         self.0.closed.notify_waiters();
     }
     pub fn is_closed(&self) -> bool {
-        !self.0.state.lock().expect("never poisoned").receiver
+        !self.0.state.lock().receiver
     }
     /// Ends the queue for every sender of it: the receiver takes what is
     /// queued and then hears it end, as when the last sender goes.
     pub fn finish(&self) {
-        self.0.state.lock().expect("never poisoned").finished = true;
+        self.0.state.lock().finished = true;
         self.0.next.notify_one();
     }
     pub fn same_channel(&self, other: &Self) -> bool {
@@ -366,7 +367,7 @@ impl<T> Sender<T> {
 
 impl<T> Receiver<T> {
     pub fn try_recv(&mut self) -> Result<T, TryRecvError> {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         if std::mem::take(&mut state.lagged) {
             return Err(TryRecvError::Lagged);
         }
@@ -402,7 +403,7 @@ impl<T> Receiver<T> {
 }
 impl<T> Drop for Receiver<T> {
     fn drop(&mut self) {
-        let mut state = self.0.state.lock().expect("never poisoned");
+        let mut state = self.0.state.lock();
         state.receiver = false;
         state.entries.clear();
         state.keys.clear();

@@ -11,9 +11,10 @@
 //! what deleting each came to is kept here, so it is told again as it was
 //! after the node starts again, never guessed from what is left.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_net::wire::{BornUnder, PurgeResult, PurgeStep, Purged, Purging};
@@ -102,7 +103,7 @@ impl Drop for Permit {
         if self.grants.is_empty() {
             return;
         }
-        let mut state = self.inner.state.lock().expect("never poisoned");
+        let mut state = self.inner.state.lock();
         for grant in &self.grants {
             if let Some(count) = state.births.get_mut(grant) {
                 *count = count.saturating_sub(1);
@@ -160,7 +161,7 @@ fn permit_in(gate: &Gate, world: &Path, born_as: &[BornAs]) -> Result<Permit, Fa
     if grants.is_empty() {
         return Ok(Permit { inner, grants });
     }
-    let mut state = inner.state.lock().expect("never poisoned");
+    let mut state = inner.state.lock();
     let kept = state.kept(world)?;
     if kept.closed.iter().any(|closed| closed.grants.iter().any(|grant| grants.contains(grant))) {
         return Err(Failure::refused(
@@ -181,7 +182,7 @@ pub(crate) fn closed(node: &Node, born_as: &[BornAs]) -> bool {
     if grants.is_empty() {
         return false;
     }
-    let mut state = node.purges.inner.state.lock().expect("never poisoned");
+    let mut state = node.purges.inner.state.lock();
     match state.kept(node.world.path()) {
         Ok(kept) => kept.closed.iter().any(|closed| closed.grants.iter().any(|grant| grants.contains(grant))),
         Err(_) => true,
@@ -224,7 +225,7 @@ pub(crate) async fn told(node: &Arc<Node>, hub: &HubId, purging: Purging) -> Pur
 /// Closes the purge's assistances here for good, kept before anything else;
 /// whether it was not closed before.
 fn mark_closed(gate: &Gate, world: &Path, hub: &HubId, purging: &Purging) -> Result<bool, Failure> {
-    let mut state = gate.inner.state.lock().expect("never poisoned");
+    let mut state = gate.inner.state.lock();
     let kept = state.kept(world)?;
     if kept.closed.iter().any(|closed| closed.hub == *hub && closed.id == purging.id) {
         return Ok(false);
@@ -244,7 +245,7 @@ fn mark_closed(gate: &Gate, world: &Path, hub: &HubId, purging: &Purging) -> Res
 
 /// Whether anything is being born here by any of `grants`.
 fn births_under_way(gate: &Gate, grants: &[GrantId]) -> bool {
-    let state = gate.inner.state.lock().expect("never poisoned");
+    let state = gate.inner.state.lock();
     grants.iter().any(|grant| state.births.contains_key(grant))
 }
 
@@ -305,7 +306,7 @@ async fn close(node: &Arc<Node>, hub: &HubId, purging: &Purging) -> Result<Purge
 /// Keeps what deleting `resident` came to.
 fn record(node: &Node, hub: &HubId, id: u64, resident: &ResidentId, state: Deleting) -> Result<(), Failure> {
     let inner = node.purges.inner.clone();
-    let mut held = inner.state.lock().expect("never poisoned");
+    let mut held = inner.state.lock();
     let mut kept = held.kept(node.world.path())?.clone();
     kept.deletions.retain(|deletion| !(deletion.hub == *hub && deletion.id == id && deletion.resident == *resident));
     kept.deletions.push(Deletion { hub: hub.clone(), id, resident: resident.clone(), state });
@@ -313,7 +314,7 @@ fn record(node: &Node, hub: &HubId, id: u64, resident: &ResidentId, state: Delet
 }
 
 fn recorded(node: &Node, hub: &HubId, id: u64, resident: &ResidentId) -> Result<Option<Deleting>, Failure> {
-    let mut state = node.purges.inner.state.lock().expect("never poisoned");
+    let mut state = node.purges.inner.state.lock();
     Ok(state
         .kept(node.world.path())?
         .deletions
@@ -520,7 +521,7 @@ async fn delete(node: &Arc<Node>, hub: &HubId, purging: &Purging, residents: &[R
 
 /// Lets go of a deletion recorded as begun that did not begin.
 fn forget_begun(node: &Node, hub: &HubId, id: u64, resident: &ResidentId) -> Result<(), Failure> {
-    let mut state = node.purges.inner.state.lock().expect("never poisoned");
+    let mut state = node.purges.inner.state.lock();
     let mut kept = state.kept(node.world.path())?.clone();
     kept.deletions.retain(|deletion| !(deletion.hub == *hub && deletion.id == id && deletion.resident == *resident));
     state.keep(node.world.path(), kept)

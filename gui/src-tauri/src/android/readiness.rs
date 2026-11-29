@@ -5,9 +5,9 @@
 
 use fastctx_client::{World, device::Device};
 use fastctx_net::link::Status;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::world::LinkState;
 use fastctx_types::{HubName, access::Written};
-use std::sync::Mutex;
 
 /// Each hub's connection as it stood when a resume began asking whether it
 /// holds: when it came up, and how many checks the hub had answered then.
@@ -15,7 +15,7 @@ static ASKED: Mutex<Vec<(HubName, jiff::Timestamp, u64)>> = Mutex::new(Vec::new(
 
 pub(super) fn reconnecting(device: &Device) {
     let answered = device.checks();
-    *ASKED.lock().expect("Android connection readiness") = device
+    *ASKED.lock() = device
         .state()
         .hubs
         .into_iter()
@@ -36,11 +36,7 @@ pub(crate) async fn wait(world: &World, machine: Option<&Written>) -> Result<(),
     let mut checks = device.machine_checks(machine).map_err(|error| error.to_string())?;
     // The connection a resume found, with no check answered on it since.
     let asking = |since: jiff::Timestamp, answered: u64| {
-        ASKED
-            .lock()
-            .expect("Android connection readiness")
-            .iter()
-            .any(|(asked, at, checks)| *asked == hub && *at == since && *checks == answered)
+        ASKED.lock().iter().any(|(asked, at, checks)| *asked == hub && *at == since && *checks == answered)
     };
     loop {
         let shown = *visible.borrow_and_update();

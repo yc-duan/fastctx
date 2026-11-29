@@ -1,9 +1,10 @@
 //! Shared values whose registry entry lives exactly as long as their users.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 type Entries<K, V> = Mutex<HashMap<K, Weak<Entry<K, V>>>>;
 
@@ -27,7 +28,7 @@ struct Entry<K: Eq + Hash, V> {
 
 impl<K: Eq + Hash + Clone, V> Registry<K, V> {
     pub fn get_or_insert_with(&self, key: &K, make: impl FnOnce() -> V) -> Lease<K, V> {
-        let mut entries = self.entries.lock().expect("lease registry poisoned");
+        let mut entries = self.entries.lock();
         if let Some(entry) = entries.get(key).and_then(Weak::upgrade) {
             return Lease(entry);
         }
@@ -37,7 +38,7 @@ impl<K: Eq + Hash + Clone, V> Registry<K, V> {
     }
 
     pub fn get(&self, key: &K) -> Option<Lease<K, V>> {
-        self.entries.lock().expect("lease registry poisoned").get(key).and_then(Weak::upgrade).map(Lease)
+        self.entries.lock().get(key).and_then(Weak::upgrade).map(Lease)
     }
 }
 
@@ -58,7 +59,7 @@ impl<K: Eq + Hash, V> Deref for Lease<K, V> {
 impl<K: Eq + Hash, V> Drop for Entry<K, V> {
     fn drop(&mut self) {
         if let Some(registry) = self.registry.upgrade() {
-            let mut entries = registry.lock().expect("lease registry poisoned");
+            let mut entries = registry.lock();
             // A new user can replace an expired weak entry before this destructor locks it.
             if entries.get(&self.key).is_some_and(|entry| std::ptr::eq(entry.as_ptr(), self)) {
                 entries.remove(&self.key);

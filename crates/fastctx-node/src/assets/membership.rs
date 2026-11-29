@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// The network of `hub` under its current term, if this machine is on it.
 pub(crate) fn network(node: &Node, hub: &HubId) -> Option<Network> {
-    node.assets.as_ref()?.networks.lock().expect("networks").get(hub).cloned()
+    node.assets.as_ref()?.networks.lock().get(hub).cloned()
 }
 
 /// The file beside a membership that says it is new: its network is joined
@@ -45,7 +45,7 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
         Ok(network) => network,
         Err(why) => {
             // Not joined: no earlier term stands in for it here meanwhile.
-            assets.networks.lock().expect("networks").remove(hub);
+            assets.networks.lock().remove(hub);
             return Err(why);
         }
     };
@@ -59,11 +59,11 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
             _ => {}
         }
     }
-    assets.networks.lock().expect("networks").insert(hub.clone(), network.clone());
+    assets.networks.lock().insert(hub.clone(), network.clone());
     if anew {
         // A new term is looked at whole from the first, and the timelines
         // made here are written into it again.
-        assets.looked.lock().expect("looked").remove(hub);
+        assets.looked.lock().remove(hub);
         assets.forget_listing(hub);
         crate::timeline::joined_anew(node);
     }
@@ -78,9 +78,9 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
 /// for unsent. Call holding `world::memberships`.
 pub(crate) async fn left(node: &Arc<Node>, hub: &HubId, link: Option<&Link>) {
     let Some(assets) = node.assets.as_ref() else { return };
-    assets.networks.lock().expect("networks").remove(hub);
+    assets.networks.lock().remove(hub);
     // Joined again, its scopes are looked at whole from the first.
-    assets.looked.lock().expect("looked").remove(hub);
+    assets.looked.lock().remove(hub);
     assets.forget_listing(hub);
     let (theirs, device) = (hub.as_str().to_string(), assets.device());
     let stays = super::standing::kept_here_of(link);
@@ -131,7 +131,7 @@ pub(crate) fn settle(node: &Node, kept: &[HubId]) -> Result<(), String> {
         if anew && let Err(error) = fastctx_platform::disk::remove_file(&mark) {
             node.log.line(format_args!("joined {hub} anew; its mark stays: {error}"));
         }
-        assets.networks.lock().expect("networks").insert(hub.clone(), network);
+        assets.networks.lock().insert(hub.clone(), network);
     }
     Ok(())
 }

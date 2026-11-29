@@ -1,8 +1,9 @@
 //! Project copies follow the accounts this machine acts for. Work locations
 //! in a record do not determine which ledgers are kept or refreshed.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_types::access::{Acting, HubId};
 use fastctx_types::ipc::Failure;
@@ -32,7 +33,7 @@ static FORGOTTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 /// from every hub, are known whole: one let go of, or taken by a pass the
 /// hub's telling did not start (`super::sync`).
 pub(crate) fn unknown(hub: Option<&HubId>, town: Option<&TownName>) {
-    let mut whole = WHOLE.lock().expect("never poisoned");
+    let mut whole = WHOLE.lock();
     FORGOTTEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     whole.retain(|(from, name), _| !(hub.is_none_or(|hub| hub == from) && town.is_none_or(|town| town == name)));
 }
@@ -50,8 +51,7 @@ fn whole(node: &Node, link: &fastctx_net::link::Link, town: &TownName) -> bool {
         .find(|project| project.name == *town)
         .is_some_and(|project| view.member_keeps_project(&view.me, &project.town));
     kept && super::syncing::idle(node, &hub)
-        && WHOLE.lock().expect("never poisoned").get(&(hub.clone(), town.clone()))
-            == Some(&(since, super::syncing::told(node, &hub)))
+        && WHOLE.lock().get(&(hub.clone(), town.clone())) == Some(&(since, super::syncing::told(node, &hub)))
 }
 
 /// Asks each hub for the projects this computer's accounts may use and
@@ -116,7 +116,7 @@ pub async fn query(node: &Arc<Node>, town: Option<&TownName>) -> Result<Vec<Town
         });
         super::metadata::refresh(node, &link, wanted.as_ref()).await?;
         if let Some(as_of) = as_of {
-            let mut whole = WHOLE.lock().expect("never poisoned");
+            let mut whole = WHOLE.lock();
             // Forgotten meanwhile: what this pass found may be let go of.
             if FORGOTTEN.load(std::sync::atomic::Ordering::Acquire) == forgotten {
                 for name in caught_up {

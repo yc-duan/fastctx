@@ -52,7 +52,19 @@ impl Reader {
 /// `agent`'s login `dir` here, as `reader` may see it.
 pub(crate) fn report(node: &Node, agent: &str, dir: &Path, reader: &Reader) -> io::Result<UsageReport> {
     let ledger = super::ledger(node, agent, dir);
-    super::with_book(node, &ledger, |book| made(agent, &ledger, book, reader, true))
+    super::with_book(node, &ledger, |book| {
+        let report = made(agent, &ledger, book, reader, true)?;
+        // Read whole for one who sees it whole, it is held against what the
+        // login's record tells of the week (`told_checks`).
+        if agent == "claude" && reader.only.is_none() {
+            let now = Timestamp::now();
+            let reckoned = super::reckoning::of(&ledger, book, agent, now);
+            if let Err(error) = super::told_checks::note(&ledger, book, &reckoned, &report, now) {
+                node.log.line(format_args!("counting what {} told of its week: {error}", ledger.display()));
+            }
+        }
+        Ok(report)
+    })
 }
 
 /// `agent`'s ledger at `ledger`, read whole now and kept nowhere: one put

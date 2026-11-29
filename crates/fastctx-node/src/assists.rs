@@ -164,7 +164,7 @@ pub(crate) struct Still {
     agent: fastctx_types::AgentName,
     home: Option<std::path::PathBuf>,
     born: Vec<fastctx_types::residents::BornAs>,
-    refused: std::sync::Arc<std::sync::Mutex<Option<Failure>>>,
+    refused: std::sync::Arc<fastctx_platform::sync::Mutex<Option<Failure>>>,
 }
 
 impl Still {
@@ -181,7 +181,7 @@ impl Still {
         move || {
             still_born_as(&node, &acting, &agent, home.as_deref(), &born).map_err(|failure| {
                 let message = failure.message.clone();
-                *refused.lock().expect("never poisoned") = Some(failure);
+                *refused.lock() = Some(failure);
                 message
             })
         }
@@ -189,7 +189,7 @@ impl Still {
 
     /// What this refused, whole, where that is why the host asked nothing.
     pub(crate) fn refused(&self) -> Option<Failure> {
-        self.refused.lock().expect("never poisoned").take()
+        self.refused.lock().take()
     }
 
     /// The failure the host's `error` stands for: what this refused, where

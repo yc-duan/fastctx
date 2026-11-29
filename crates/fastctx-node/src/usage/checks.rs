@@ -86,3 +86,17 @@ pub(super) fn note(path: &Path, at: Timestamp, reckoned: &Reckoned, read: u32) -
     let bytes = serde_json::to_vec(&counted).map_err(io::Error::other)?;
     fastctx_platform::publish(&file, &bytes, Permissions::Private)
 }
+
+/// What the file beside the ledger at `path` counted, for the node's checks
+/// (`crate::checks`).
+pub(super) fn told(path: &Path) -> Option<fastctx_types::checks::Tally> {
+    let counted: Counted = serde_json::from_slice(&fastctx_platform::disk::read(path.join(FILE)).ok()?).ok()?;
+    let older = counted.apart.len().saturating_sub(fastctx_types::checks::LATEST);
+    Some(fastctx_types::checks::Tally {
+        since: counted.since,
+        compared: counted.compared,
+        near: counted.within_one,
+        within: counted.within_two,
+        apart: counted.apart.into_iter().skip(older).collect(),
+    })
+}

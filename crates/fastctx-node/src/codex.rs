@@ -143,10 +143,10 @@ async fn adopt_one(node: &Arc<Node>, resident: &crate::residents::OnRecord, firs
 /// itself spawned: its reports go, and the World keeps none of its text.
 #[derive(Default)]
 pub struct Unclaimed {
-    state: std::sync::Mutex<reports::State>,
+    state: fastctx_platform::sync::Mutex<reports::State>,
     persisting: crate::leases::Registry<String, tokio::sync::Mutex<()>>,
     workers: crate::leases::Registry<String, fastctx_platform::doing::Mutex<()>>,
-    starting: std::sync::Mutex<usize>,
+    starting: fastctx_platform::sync::Mutex<usize>,
 }
 
 /// Held while what a thread reported is applied (`drain`).
@@ -168,7 +168,7 @@ pub(crate) async fn deleted(
     fastctx_platform::task::spawn_blocking(move || report_store::delete(&directory, &deleting))
         .await
         .map_err(std::io::Error::other)??;
-    node.unclaimed.state.lock().expect("host reports").queues.remove(&thread);
+    node.unclaimed.state.lock().queues.remove(&thread);
     Ok(())
 }
 
@@ -199,20 +199,20 @@ pub struct Starting {
 /// Holds reports of threads nobody claims until the thread started now is
 /// claimed: keep it from before Codex is asked until after `claim`.
 pub fn starting(node: &Arc<Node>) -> Starting {
-    *node.unclaimed.starting.lock().expect("never poisoned") += 1;
+    *node.unclaimed.starting.lock() += 1;
     Starting { node: node.clone() }
 }
 
 impl Drop for Starting {
     fn drop(&mut self) {
         let none = {
-            let mut starting = self.node.unclaimed.starting.lock().expect("never poisoned");
+            let mut starting = self.node.unclaimed.starting.lock();
             *starting -= 1;
             *starting == 0
         };
         if none {
-            let mut state = self.node.unclaimed.state.lock().expect("host reports");
-            if *self.node.unclaimed.starting.lock().expect("host starting") == 0 {
+            let mut state = self.node.unclaimed.state.lock();
+            if *self.node.unclaimed.starting.lock() == 0 {
                 state.queues.retain(|thread, _| self.node.residents.resident_of_thread(thread).is_some());
             }
         }
@@ -243,12 +243,16 @@ fn enqueue(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Resul
 fn plain(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Result<()> {
     let (flush, drain) = reports::push(node, thread.clone(), event);
     if flush {
-        fastctx_platform::task::spawn(reports::persist(node.clone(), thread.clone()));
+        let (node, thread) = (node.clone(), thread.clone());
+        fastctx_platform::lasting::spawn(move || reports::persist(node.clone(), thread.clone()));
     }
     if drain {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            self::drain(&node, &thread).await;
+        fastctx_platform::lasting::spawn(move || {
+            let (node, thread) = (node.clone(), thread.clone());
+            async move {
+                self::drain(&node, &thread).await;
+            }
         });
     }
     Ok(())
@@ -401,8 +405,11 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
         .collect();
     for thread in threads {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move {
-            drain(&node, &thread).await;
+        fastctx_platform::lasting::spawn(move || {
+            let (node, thread) = (node.clone(), thread.clone());
+            async move {
+                drain(&node, &thread).await;
+            }
         });
     }
     let cleaning = node.clone();
@@ -413,53 +420,59 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
     });
     fastctx_platform::task::spawn(async move {
         while let Some(event) = events.recv().await {
-            let reports = match event {
-                HostEvent::Synchronized { thread, done } => {
-                    // In a task of its own: what goes wrong with one thread
-                    // stays with it, and listening goes on.
-                    let (draining, drained) = (node.clone(), thread.clone());
-                    if let Err(error) =
-                        fastctx_platform::task::spawn(async move { drain(&draining, &drained).await }).await
-                    {
-                        node.log.line(format_args!("applying what {thread} reported: {error}"));
-                    }
-                    let applied = match reports::empty(&node, &thread).await {
-                        Ok(true) => Ok(()),
-                        Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
-                        Err(error) => Err(error.to_string()),
-                    };
-                    if let Some(done) = done.lock().expect("never poisoned").take() {
-                        let _ = done.send(applied);
-                    }
-                    continue;
-                }
-                HostEvent::Gone { how, turns, facts } => turns
-                    .into_iter()
-                    .map(|(thread, turn)| {
-                        let observed = facts.iter().filter(|(t, id, _)| t == &thread && id == &turn).cloned().collect();
-                        (
-                            thread.clone(),
-                            HostEvent::Gone { how: how.clone(), turns: vec![(thread, turn)], facts: observed },
-                        )
-                    })
-                    .collect(),
-                event @ (HostEvent::Happened { .. } | HostEvent::Desk { .. } | HostEvent::Unloaded { .. }) => {
-                    let thread = match &event {
-                        HostEvent::Happened { thread, .. }
-                        | HostEvent::Desk { thread, .. }
-                        | HostEvent::Unloaded { thread } => thread.clone(),
-                        _ => unreachable!(),
-                    };
-                    vec![(thread, event)]
-                }
-            };
-            for (thread, event) in reports {
-                if let Err(error) = enqueue(&node, thread, event) {
-                    node.log.line(format_args!("retaining a Codex report: {error}"));
-                }
+            // One report whose hearing faults is told, and listening goes on.
+            // Ended there, this task left everything any Codex conversation
+            // of the node said unheard until the node started again.
+            if let Err(fault) = fastctx_platform::task::guarded(heard(&node, event)).await {
+                node.log.line(format_args!("hearing a Codex report stopped on a fault: {fault}"));
             }
         }
     });
+}
+
+/// Hears one event of a Codex host: a barrier is answered once what came
+/// before it is applied, anything else is kept for its thread to apply.
+async fn heard(node: &Arc<Node>, event: HostEvent) {
+    let reports = match event {
+        HostEvent::Synchronized { thread, done } => {
+            // In a task of its own: what goes wrong with one thread
+            // stays with it, and listening goes on.
+            let (draining, drained) = (node.clone(), thread.clone());
+            if let Err(error) = fastctx_platform::task::spawn(async move { drain(&draining, &drained).await }).await {
+                node.log.line(format_args!("applying what {thread} reported: {error}"));
+            }
+            let applied = match reports::empty(node, &thread).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Some(done) = done.lock().take() {
+                let _ = done.send(applied);
+            }
+            return;
+        }
+        HostEvent::Gone { how, turns, facts } => turns
+            .into_iter()
+            .map(|(thread, turn)| {
+                let observed = facts.iter().filter(|(t, id, _)| t == &thread && id == &turn).cloned().collect();
+                (thread.clone(), HostEvent::Gone { how: how.clone(), turns: vec![(thread, turn)], facts: observed })
+            })
+            .collect(),
+        event @ (HostEvent::Happened { .. } | HostEvent::Desk { .. } | HostEvent::Unloaded { .. }) => {
+            let thread = match &event {
+                HostEvent::Happened { thread, .. }
+                | HostEvent::Desk { thread, .. }
+                | HostEvent::Unloaded { thread } => thread.clone(),
+                _ => unreachable!(),
+            };
+            vec![(thread, event)]
+        }
+    };
+    for (thread, event) in reports {
+        if let Err(error) = enqueue(node, thread, event) {
+            node.log.line(format_args!("retaining a Codex report: {error}"));
+        }
+    }
 }
 
 /// A name given to a conversation's thread, kept at once: Codex tells of it
@@ -506,8 +519,7 @@ pub(crate) async fn replay_thread(node: &Arc<Node>, thread: &str) {
 }
 
 pub async fn replay(node: &Arc<Node>) {
-    let mut threads: std::collections::BTreeSet<String> =
-        node.unclaimed.state.lock().expect("never poisoned").queues.keys().cloned().collect();
+    let mut threads: std::collections::BTreeSet<String> = node.unclaimed.state.lock().queues.keys().cloned().collect();
     // A failed restore has no in-memory queue yet. Its durable reports must
     // still be revisited even if the host never sends another event.
     threads.extend(node.residents.everyone().filter_map(|resident| {

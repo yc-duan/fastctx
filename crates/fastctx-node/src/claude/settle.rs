@@ -66,13 +66,17 @@ pub(super) fn consider(node: &Arc<Node>, resident: &ResidentId, session: &str, d
     let quiet = fastctx_platform::disk::metadata(&record)
         .and_then(|metadata| metadata.modified())
         .is_ok_and(|modified| SystemTime::now().duration_since(modified).is_ok_and(|age| age >= REPORTED_FIRST));
-    if !quiet || !node.claude.settling.lock().expect("never poisoned").insert(session.to_string()) {
+    if !quiet || !node.claude.settling.lock().insert(session.to_string()) {
         return;
     }
     let (node, resident, session) = (node.clone(), resident.clone(), session.to_string());
-    fastctx_platform::task::spawn(async move {
-        settle(&node, &resident, &session, &turn, now.since, record).await;
-        node.claude.settling.lock().expect("never poisoned").remove(&session);
+    fastctx_platform::lasting::spawn(move || {
+        let (node, resident, session, turn, record) =
+            (node.clone(), resident.clone(), session.clone(), turn.clone(), record.clone());
+        async move {
+            settle(&node, &resident, &session, &turn, now.since, record).await;
+            node.claude.settling.lock().remove(&session);
+        }
     });
 }
 

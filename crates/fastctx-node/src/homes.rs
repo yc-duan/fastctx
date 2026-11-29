@@ -38,7 +38,7 @@ pub(crate) fn same_dir_now(a: &Path, b: &Path) -> bool {
     // Resolved here and compared as found, what was found kept for others.
     let found = |path: &Path| {
         let found = fastctx_platform::disk::canonicalize(path).ok();
-        RESOLVED.lock().expect("never poisoned").insert(path.to_path_buf(), (found.clone(), std::time::Instant::now()));
+        RESOLVED.lock().insert(path.to_path_buf(), (found.clone(), std::time::Instant::now()));
         found
     };
     match (found(a), found(b)) {
@@ -54,21 +54,22 @@ pub(crate) fn same_dir_now(a: &Path, b: &Path) -> bool {
 /// A path as last resolved on disk, and when.
 type Resolution = (Option<std::path::PathBuf>, std::time::Instant);
 
-static RESOLVED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Resolution>>> =
-    std::sync::LazyLock::new(Default::default);
+static RESOLVED: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Resolution>>,
+> = std::sync::LazyLock::new(Default::default);
 
 /// How long a path's resolution is taken as it was found.
 const RESOLVED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The path `path` resolves to, as last found on disk.
 fn resolved(path: &Path) -> Option<std::path::PathBuf> {
-    if let Some((found, at)) = RESOLVED.lock().expect("never poisoned").get(path)
+    if let Some((found, at)) = RESOLVED.lock().get(path)
         && at.elapsed() < RESOLVED_FOR
     {
         return found.clone();
     }
     let found = fastctx_platform::disk::canonicalize(path).ok();
-    let mut resolved = RESOLVED.lock().expect("never poisoned");
+    let mut resolved = RESOLVED.lock();
     // A guard against paths that are not homes: those are let go together.
     if resolved.len() >= 4096 {
         resolved.clear();

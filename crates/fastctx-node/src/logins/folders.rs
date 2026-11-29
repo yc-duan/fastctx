@@ -7,10 +7,11 @@
 //! What it finds only looks like a login: no one is asked who is logged in
 //! there until the user takes one up.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use fastctx_hosts::inventory::{traces, walk};
 use fastctx_types::AgentName;
@@ -37,7 +38,7 @@ pub(super) struct Searching {
 
 impl Searches {
     pub(super) fn get(&self, key: &str) -> Option<Arc<Searching>> {
-        self.0.lock().expect("never poisoned").get(key).cloned()
+        self.0.lock().get(key).cloned()
     }
 
     /// Whether `searching` is the search of `key` under way: one stopped
@@ -101,7 +102,7 @@ async fn choose(node: &Arc<Node>, dir: PathBuf) -> Result<MachineLogins, Failure
 
 /// No longer searches `dir`: its search stops, and what it found goes.
 async fn forget(node: &Arc<Node>, dir: PathBuf) -> Result<MachineLogins, Failure> {
-    if let Some(searching) = node.logins.searches.0.lock().expect("never poisoned").remove(&walk::key(&dir)) {
+    if let Some(searching) = node.logins.searches.0.lock().remove(&walk::key(&dir)) {
         searching.stop.store(true, Ordering::Relaxed);
     }
     crate::logins::changed(node);
@@ -130,7 +131,7 @@ pub(super) fn search_all(node: &Arc<Node>) -> Result<(), Failure> {
 
 /// Stops every search under way.
 pub(super) fn stop_all(node: &Node) {
-    for searching in node.logins.searches.0.lock().expect("never poisoned").values() {
+    for searching in node.logins.searches.0.lock().values() {
         searching.stop.store(true, Ordering::Relaxed);
     }
     crate::logins::changed(node);
@@ -158,7 +159,7 @@ fn logins_of(dir: &Path) -> Vec<&'static str> {
 fn search(node: &Arc<Node>, dir: PathBuf) {
     let key = walk::key(&dir);
     let searching = {
-        let mut searches = node.logins.searches.0.lock().expect("never poisoned");
+        let mut searches = node.logins.searches.0.lock();
         if searches.get(&key).is_some_and(|running| !running.stop.load(Ordering::Relaxed)) {
             return;
         }
@@ -170,40 +171,69 @@ fn search(node: &Arc<Node>, dir: PathBuf) {
     let spawned = std::thread::Builder::new().name("agents' logins search".into()).spawn({
         let (node, key, searching) = (node.clone(), key.clone(), searching.clone());
         move || {
-            if let Err(failure) = run(&node, &dir, &key, &searching) {
+            let over = Over { node: node.clone(), key: key.clone(), searching: searching.clone() };
+            // A fault in a search fails that search alone: it is kept as
+            // failed, and its folder can be searched again.
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&node, &dir, &key, &searching)))
+                .unwrap_or_else(|_| {
+                    ended(&node, &dir, &key, &searching, Err("the search stopped on a fault".to_string()))
+                });
+            if let Err(failure) = ran {
                 node.log.line(format_args!("searching {} for agents' logins: {}", dir.display(), failure.message));
             }
-            let mut searches = node.logins.searches.0.lock().expect("never poisoned");
-            if searches.get(&key).is_some_and(|current| Arc::ptr_eq(current, &searching)) {
-                searches.remove(&key);
-            }
-            drop(searches);
+            drop(over);
             super::snapshot::ask(&node);
             crate::logins::changed(&node);
         }
     });
     if let Err(error) = spawned {
-        node.logins.searches.0.lock().expect("never poisoned").remove(&key);
+        node.logins.searches.0.lock().remove(&key);
         crate::logins::changed(node);
         node.log.line(format_args!("starting a search for agents' logins: {error}"));
     }
 }
 
+/// Takes a search out of those under way as its thread ends, however it
+/// ends: left there, no later search of the folder would start.
+struct Over {
+    node: Arc<Node>,
+    key: String,
+    searching: Arc<Searching>,
+}
+
+impl Drop for Over {
+    fn drop(&mut self) {
+        let mut searches = self.node.logins.searches.0.lock();
+        if searches.get(&self.key).is_some_and(|current| Arc::ptr_eq(current, &self.searching)) {
+            searches.remove(&self.key);
+        }
+    }
+}
+
+/// Keeps `search` as the search of `dir`. A search stopped because its
+/// folder was forgotten, or replaced by a newer one, keeps nothing.
+fn keep(
+    node: &Arc<Node>,
+    dir: &Path,
+    key: &str,
+    searching: &Arc<Searching>,
+    search: FolderSearch,
+) -> Result<(), Failure> {
+    kept::change(node, |kept| {
+        if !node.logins.searches.current(key, searching) {
+            return;
+        }
+        kept.folders.retain(|one| !crate::homes::same_dir(&one.dir, dir));
+        kept.folders.push(KeptSearch { dir: dir.to_path_buf(), search });
+    })
+    .map_err(|error| Failure::new(format!("keeping the search: {error}")))
+}
+
 /// One search of `dir`, kept as it starts, so that a node that stops during
-/// it leaves a record saying so, and as it ends. A search stopped because
-/// its folder was forgotten, or replaced by a newer one, keeps nothing.
+/// it leaves a record saying so, and as it ends.
 fn run(node: &Arc<Node>, dir: &Path, key: &str, searching: &Arc<Searching>) -> Result<(), Failure> {
-    let keep = |search: FolderSearch| {
-        kept::change(node, |kept| {
-            if !node.logins.searches.current(key, searching) {
-                return;
-            }
-            kept.folders.retain(|one| !crate::homes::same_dir(&one.dir, dir));
-            kept.folders.push(KeptSearch { dir: dir.to_path_buf(), search });
-        })
-        .map_err(|error| Failure::new(format!("keeping the search: {error}")))
-    };
-    keep(FolderSearch { stage: Stage::Running, directories: 0, unreadable: 0, found: Vec::new() })?;
+    let begun = FolderSearch { stage: Stage::Running, directories: 0, unreadable: 0, found: Vec::new() };
+    keep(node, dir, key, searching, begun)?;
     let walked = (|| {
         fastctx_platform::disks::lower_this_thread()
             .map_err(|error| format!("the search could not be put in the background: {error}"))?;
@@ -233,29 +263,37 @@ fn run(node: &Arc<Node>, dir: &Path, key: &str, searching: &Arc<Searching>) -> R
                 && !path.as_os_str().is_empty()
                 && let Ok(agent) = AgentName::try_from(one.agent.to_string())
             {
-                searching.found.lock().expect("never poisoned").push(FoundIn {
-                    agent,
-                    path: path.to_path_buf(),
-                    traces: one.traces,
-                });
+                searching.found.lock().push(FoundIn { agent, path: path.to_path_buf(), traces: one.traces });
             }
         });
         Ok::<_, String>(())
     })();
+    ended(node, dir, key, searching, walked)
+}
+
+/// Keeps how a search ended, with what it counted and found until then.
+fn ended(
+    node: &Arc<Node>,
+    dir: &Path,
+    key: &str,
+    searching: &Arc<Searching>,
+    walked: Result<(), String>,
+) -> Result<(), Failure> {
     let at = Timestamp::now();
-    let mut found = searching.found.lock().expect("never poisoned").clone();
+    let mut found = searching.found.lock().clone();
     found.sort_by(|a, b| a.path.cmp(&b.path));
     let stage = match walked {
         Ok(()) if searching.stop.load(Ordering::Relaxed) => Stage::Stopped { at },
         Ok(()) => Stage::Done { at },
         Err(reason) => Stage::Failed { at, reason },
     };
-    keep(FolderSearch {
+    let search = FolderSearch {
         stage,
         directories: searching.counters.directories.load(Ordering::Relaxed),
         unreadable: searching.counters.unreadable.load(Ordering::Relaxed),
         found,
-    })
+    };
+    keep(node, dir, key, searching, search)
 }
 
 /// The chosen folders as the page shows them: each with its search, its
@@ -273,7 +311,7 @@ pub(super) fn shown(node: &Node, kept: &kept::Kept, chosen: &[PathBuf], known: &
                 kept.folders.iter().find(|one| crate::homes::same_dir(&one.dir, dir)).map(|one| one.search.clone());
             let mut search = match (node.logins.searches.get(key), last) {
                 (Some(running), _) => {
-                    let mut found = running.found.lock().expect("never poisoned").clone();
+                    let mut found = running.found.lock().clone();
                     found.sort_by(|a, b| a.path.cmp(&b.path));
                     // One told to stop ends with the directory it is
                     // listing: it is as good as stopped.

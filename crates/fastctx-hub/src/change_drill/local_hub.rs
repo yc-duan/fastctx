@@ -51,7 +51,7 @@ pub(super) fn open(dir: &Path) -> anyhow::Result<Arc<Hub>> {
         updates: Mutex::new("hub updates", Rank::HUB_UPDATES, updates),
         dissolution: Default::default(),
         directory_changed: Default::default(),
-        directory_scope: std::sync::Mutex::new(None),
+        directory_scope: fastctx_platform::sync::Mutex::new(None),
         presence_changed: Default::default(),
         presence: AtomicU64::new(0),
         pending_presence: Mutex::new("hub presence", Rank::HUB_PRESENCE, Default::default()),

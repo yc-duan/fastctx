@@ -94,48 +94,51 @@ pub(crate) fn answer(node: &Arc<Node>, request: Request) -> io::Result<Response>
 /// that waited for one.
 pub(crate) fn resume(node: &Arc<Node>) {
     let weak = Arc::downgrade(node);
-    fastctx_platform::task::spawn(async move {
-        let mut first = true;
-        loop {
-            let Some(node) = weak.upgrade() else { return };
-            let root = node.root.clone();
-            let build = node.renewal.build.clone();
-            // Whether no replacement is under way or failed.
-            let result = fastctx_platform::task::spawn_blocking(move || -> anyhow::Result<bool> {
-                let plan = store::read(&root)?;
-                if let Some(plan) = &plan {
-                    // A failed plan is asked after on the first look alone,
-                    // and `request` keeps to its delay before trying again.
-                    let failed = plan.phase == fastctx_types::renewal::Phase::Failed;
-                    if (!failed || first)
-                        && (matches!(
-                            plan.phase,
-                            fastctx_types::renewal::Phase::Staged
-                                    | fastctx_types::renewal::Phase::Preparing
-                                    | fastctx_types::renewal::Phase::WaitingForIdle
-                                    | fastctx_types::renewal::Phase::UpdatingGuardian
-                                    | fastctx_types::renewal::Phase::ReturningToService
-                                    // Left by an earlier release; this one
-                                    // waits for nobody and goes on.
-                                    | fastctx_types::renewal::Phase::AwaitingAdministrator
-                        ) || (first
-                            && (plan.phase != fastctx_types::renewal::Phase::Complete
-                                || plan.candidate.build != build)))
-                    {
-                        store::request(&root, false)?;
+    fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            let mut first = true;
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                let root = node.root.clone();
+                let build = node.renewal.build.clone();
+                // Whether no replacement is under way or failed.
+                let result = fastctx_platform::task::spawn_blocking(move || -> anyhow::Result<bool> {
+                    let plan = store::read(&root)?;
+                    if let Some(plan) = &plan {
+                        // A failed plan is asked after on the first look alone,
+                        // and `request` keeps to its delay before trying again.
+                        let failed = plan.phase == fastctx_types::renewal::Phase::Failed;
+                        if (!failed || first)
+                            && (matches!(
+                                plan.phase,
+                                fastctx_types::renewal::Phase::Staged
+                                        | fastctx_types::renewal::Phase::Preparing
+                                        | fastctx_types::renewal::Phase::WaitingForIdle
+                                        | fastctx_types::renewal::Phase::UpdatingGuardian
+                                        | fastctx_types::renewal::Phase::ReturningToService
+                                        // Left by an earlier release; this one
+                                        // waits for nobody and goes on.
+                                        | fastctx_types::renewal::Phase::AwaitingAdministrator
+                            ) || (first
+                                && (plan.phase != fastctx_types::renewal::Phase::Complete
+                                    || plan.candidate.build != build)))
+                        {
+                            store::request(&root, false)?;
+                        }
                     }
+                    Ok(plan.is_none_or(|plan| plan.phase == fastctx_types::renewal::Phase::Complete))
+                })
+                .await;
+                match result.unwrap_or_else(|error| Err(error.into())) {
+                    Ok(true) => crate::logins::refresh::replaced(&node).await,
+                    Ok(false) => {}
+                    Err(error) => node.log.line(format_args!("could not resume executable renewal: {error:#}")),
                 }
-                Ok(plan.is_none_or(|plan| plan.phase == fastctx_types::renewal::Phase::Complete))
-            })
-            .await;
-            match result.unwrap_or_else(|error| Err(error.into())) {
-                Ok(true) => crate::logins::refresh::replaced(&node).await,
-                Ok(false) => {}
-                Err(error) => node.log.line(format_args!("could not resume executable renewal: {error:#}")),
+                first = false;
+                drop(node);
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             }
-            first = false;
-            drop(node);
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         }
     });
 }

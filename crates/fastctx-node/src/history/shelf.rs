@@ -6,10 +6,11 @@
 //! a copy whose version changed or that was changed on disk: what a call
 //! costs follows the change, not the history (`world-foundation.md`).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use fastctx_net::topic_history::{self, Index};
@@ -40,7 +41,7 @@ impl Shelves {
     /// The shelf of the scope `identity`: its lock is the scope's, held for
     /// the whole of a call, writes included.
     pub(crate) fn of(&self, identity: &str) -> Arc<tokio::sync::Mutex<Shelf>> {
-        let mut kept = self.kept.lock().expect("never poisoned");
+        let mut kept = self.kept.lock();
         kept.used += 1;
         let used = kept.used;
         if let Some((shelf, at)) = kept.shelves.get_mut(identity) {

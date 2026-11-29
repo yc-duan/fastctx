@@ -1,5 +1,6 @@
 //! Writer lifecycle checks inject broken guards and inspect durable outcomes.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
     Database, Error, Guard, Result,
     authorization::{Write, WritePolicy},
@@ -9,7 +10,7 @@ use fastctx_storage::{
 use std::{
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -87,12 +88,12 @@ impl Guard for Tracker {
         if kept {
             self.transaction.append(&mut self.operation);
         } else {
-            self.seen.lock().expect("observer").refused.append(&mut self.operation);
+            self.seen.lock().refused.append(&mut self.operation);
         }
     }
     fn committed(&mut self, stood: bool) {
         if stood {
-            self.seen.lock().expect("observer").committed.append(&mut self.transaction);
+            self.seen.lock().committed.append(&mut self.transaction);
         } else {
             self.transaction.clear();
         }
@@ -210,7 +211,7 @@ pub(super) fn run(root: &Path) -> std::result::Result<(), Box<dyn std::error::Er
         [],
         |row| row.get::<_, bool>(0)
     )?))?);
-    let observed = seen.lock().expect("observer");
+    let observed = seen.lock();
     assert_eq!(observed.committed, [1, 9]);
     for id in [2, 3, 4, 5, 6, 7, 10, 20, 21, 22, 23] {
         assert!(observed.refused.contains(&id), "another component missed the lifecycle of {id}");

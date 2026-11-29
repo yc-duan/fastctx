@@ -11,8 +11,8 @@ pub(crate) use identity::Identity;
 
 pub(crate) use receiving::receive;
 
+use fastctx_platform::sync::Mutex;
 use std::io;
-use std::sync::Mutex;
 
 use fastctx_net::message::LetterId;
 
@@ -100,7 +100,7 @@ pub(crate) fn post(node: &Node, acting: &Acting, to: &Written, id: NoticeId, mut
     let to = &to.name;
     let sending = SENDING.get_or_insert_with(&format!("{}/{to}", link.membership().id), || Mutex::new(()));
     if link.letter_size(to, &account, &letter) <= fastctx_net::wire::MAX_CONTROL_FRAME {
-        let _sending = sending.lock().expect("never poisoned");
+        let _sending = sending.lock();
         let part =
             link.post_letter(to, &account, purpose, LetterId::try_from(id.to_string()).expect("notice id"), letter)?;
         return Ok(Posted { hub: link.membership().id.clone(), parts: vec![part] });
@@ -143,7 +143,7 @@ pub(crate) fn post(node: &Node, acting: &Acting, to: &Written, id: NoticeId, mut
         return Err(io::Error::other(format!("the letter needs more than {} fragments", receiving::MAX_PARTS)));
     }
     let mut posted = Vec::new();
-    let _sending = sending.lock().expect("never poisoned");
+    let _sending = sending.lock();
     for (index, text) in parts.into_iter().enumerate() {
         let part = crate::speech::fixed_id("part", &[id.as_str(), &index.to_string()]);
         posted.push(link.post_letter(

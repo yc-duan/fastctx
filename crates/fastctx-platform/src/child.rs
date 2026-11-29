@@ -131,13 +131,14 @@ mod imp {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod imp {
+    use crate::sync::{Condvar, Mutex};
     use std::ffi::{OsStr, OsString};
     use std::io;
     use std::os::fd::OwnedFd;
     use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
     use std::path::Path;
     use std::process::{Command, ExitStatus, Stdio};
-    use std::sync::{Arc, Condvar, Mutex};
+    use std::sync::Arc;
 
     use crate::unix_fds::close_on_exec_from;
 
@@ -243,7 +244,7 @@ mod imp {
         }
 
         pub fn wait(&self) -> io::Result<ExitStatus> {
-            let mut state = self.shared.state.lock().expect("never poisoned");
+            let mut state = self.shared.state.lock();
             loop {
                 if let Some(status) = state.exited {
                     return Ok(status);
@@ -251,14 +252,14 @@ mod imp {
                 if let Some(failed) = &state.failed {
                     return Err(io::Error::other(failed.clone()));
                 }
-                state = self.shared.changed.wait(state).expect("never poisoned");
+                state = self.shared.changed.wait(state);
             }
         }
 
         pub fn kill(&self) -> io::Result<()> {
             // Held while signalling, so the keeper cannot reap the program
             // and free its PID in between.
-            let _state = self.shared.state.lock().expect("never poisoned");
+            let _state = self.shared.state.lock();
             // SAFETY: a signal to the program's own process group, which
             // exists as long as the program is unreaped.
             if unsafe { libc::killpg(self.pid as libc::pid_t, libc::SIGKILL) } == -1 {
@@ -274,7 +275,7 @@ mod imp {
     impl Drop for Child {
         fn drop(&mut self) {
             let _ = self.kill();
-            self.shared.state.lock().expect("never poisoned").released = true;
+            self.shared.state.lock().released = true;
             self.shared.changed.notify_all();
         }
     }
@@ -298,14 +299,14 @@ mod imp {
                 break Err(error.to_string());
             }
         };
-        let mut state = shared.state.lock().expect("never poisoned");
+        let mut state = shared.state.lock();
         match exited {
             Ok(status) => state.exited = Some(status),
             Err(error) => state.failed = Some(format!("waiting for the program: {error}")),
         }
         shared.changed.notify_all();
         while !state.released {
-            state = shared.changed.wait(state).expect("never poisoned");
+            state = shared.changed.wait(state);
         }
         // SAFETY: the group is the program's own, and the program is not yet
         // reaped, so its PID is still its own.

@@ -28,7 +28,7 @@ use crate::Node;
 /// What keeps writes and carrying one at a time.
 #[derive(Default)]
 pub(crate) struct Keeping {
-    writing: std::sync::Mutex<()>,
+    writing: fastctx_platform::sync::Mutex<()>,
     carrying: crate::ranked::Carrying,
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn write(node: &Node, mut collab: Collab) -> Result<u64, Failure> {
             "{other} is not this computer, {here}: a computer in no network calls and is called only by its own logins"
         )));
     }
-    let _writing = node.own_collab.writing.lock().expect("never poisoned");
+    let _writing = node.own_collab.writing.lock();
     let current = read(&node.world)?;
     collab.keep_unsaid(Some(&current));
     if collab.version != current.version {

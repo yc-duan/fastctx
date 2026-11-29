@@ -28,11 +28,12 @@
 
 use crate::Node;
 use fastctx_content::v2::HeldScope;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::update::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const FILE: &str = "copies.json";
@@ -161,14 +162,14 @@ impl Copies {
     /// Where `scope` stands in being taken in again: what a pull notes as it
     /// begins, and gives back as it ends (`pulled_since`).
     pub(crate) fn release_mark(&self, scope: &str) -> Option<u64> {
-        self.released.lock().expect("released").get(scope).copied()
+        self.released.lock().get(scope).copied()
     }
 
     /// Whether a pull of `scope` begun at `mark` may mark it pulled whole: it
     /// was taken in again no later than that. If so, it is no longer kept as
     /// taken in again.
     pub(crate) fn pulled_since(&self, scope: &str, mark: Option<u64>) -> bool {
-        let mut released = self.released.lock().expect("released");
+        let mut released = self.released.lock();
         if released.get(scope).copied() != mark {
             return false;
         }
@@ -187,7 +188,7 @@ impl Copies {
         holding: i64,
         mark: Option<u64>,
     ) -> Result<bool, String> {
-        let _settling = self.settling.lock().expect("settling");
+        let _settling = self.settling.lock();
         if self.release_mark(scope) != mark {
             return Ok(false);
         }
@@ -198,22 +199,22 @@ impl Copies {
 
     fn mark_released(&self, scope: &str) {
         let mark = self.releases.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        self.released.lock().expect("released").insert(scope.to_string(), mark);
+        self.released.lock().insert(scope.to_string(), mark);
     }
 
     fn is_released(&self, scope: &str) -> bool {
-        self.released.lock().expect("released").contains_key(scope)
+        self.released.lock().contains_key(scope)
     }
 
     /// Every account's word here.
     pub(crate) fn entries(&self) -> Vec<Entry> {
-        self.kept.lock().expect("copies").accounts.clone()
+        self.kept.lock().accounts.clone()
     }
 
     /// What is taken in here no more, as last settled: looked up, nothing
     /// read, on whatever thread.
     pub(crate) fn paused_now(&self) -> Arc<BTreeSet<String>> {
-        self.paused.lock().expect("paused").clone()
+        self.paused.lock().clone()
     }
 
     /// Whether the account `account@opened` of `hub` takes in its copies
@@ -224,7 +225,7 @@ impl Copies {
         if self.broken {
             return State::On;
         }
-        let mut kept = self.kept.lock().expect("copies");
+        let mut kept = self.kept.lock();
         if let Some(entry) =
             kept.accounts.iter().find(|entry| entry.hub == hub && entry.account == account && entry.opened == opened)
         {
@@ -262,7 +263,7 @@ impl Copies {
         if self.broken {
             return Err(std::io::Error::other(format!("{} could not be read", self.path.display())));
         }
-        let mut kept = self.kept.lock().expect("copies");
+        let mut kept = self.kept.lock();
         let found = kept
             .accounts
             .iter()
@@ -296,7 +297,7 @@ impl Copies {
 
     /// Whether the copy of `scope` was let go here at the owner's word.
     pub(crate) fn is_cleared(&self, scope: &str) -> bool {
-        self.kept.lock().expect("copies").cleared.contains_key(scope)
+        self.kept.lock().cleared.contains_key(scope)
     }
 
     /// Keeps that the copy of `scope`, read here by `readers`, is let go,
@@ -305,7 +306,7 @@ impl Copies {
         if self.broken {
             return Err(std::io::Error::other(format!("{} could not be read", self.path.display())));
         }
-        let mut kept = self.kept.lock().expect("copies");
+        let mut kept = self.kept.lock();
         let mut next = kept.clone();
         match readers {
             Some(readers) => {
@@ -324,7 +325,7 @@ impl Copies {
 
     /// What was found living here is found anew at the next look.
     fn forget_hosted(&self) {
-        *self.hosted.lock().expect("hosted") = None;
+        *self.hosted.lock() = None;
     }
 
     fn write(&self, kept: &Kept) -> std::io::Result<()> {
@@ -336,7 +337,7 @@ impl Copies {
     /// not, moved here or not taken over yet — as last found.
     fn hosted(&self, node: &Node) -> Arc<BTreeSet<String>> {
         let at = *node.residents.changes().borrow();
-        let mut found = self.hosted.lock().expect("hosted");
+        let mut found = self.hosted.lock();
         if let Some((was, when, scopes)) = &*found {
             let stale = when.elapsed() >= HOSTED_AT_MOST || (*was != at && when.elapsed() >= HOSTED_AGAIN);
             if !stale {
@@ -450,8 +451,8 @@ fn paused(node: &Node, scope: &HeldScope, only: Option<&fastctx_types::AccountNa
         return false;
     }
     if assets.copies.hosted(node).contains(&scope.key)
-        || assets.adopting.lock().expect("adopting").contains(&scope.key)
-        || assets.takeovers.lock().expect("takeovers").iter().any(|(taken, _)| *taken == scope.key)
+        || assets.adopting.lock().contains(&scope.key)
+        || assets.takeovers.lock().iter().any(|(taken, _)| *taken == scope.key)
     {
         return false;
     }
@@ -470,7 +471,7 @@ fn paused(node: &Node, scope: &HeldScope, only: Option<&fastctx_types::AccountNa
 /// block.
 pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<String>>, String> {
     let Some(assets) = node.assets.as_ref() else { return Ok(Default::default()) };
-    let mut last = assets.copies.settling.lock().expect("settling");
+    let mut last = assets.copies.settling.lock();
     if !now_rather && last.is_some_and(|at| at.elapsed() < SETTLE_AGAIN) {
         return Ok(assets.copies.paused_now());
     }
@@ -479,7 +480,7 @@ pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<
     let held_keys: BTreeSet<&str> = held.iter().map(|scope| scope.key.as_str()).collect();
     let mut now: BTreeSet<String> =
         held.iter().filter(|scope| paused(node, scope, None)).map(|scope| scope.key.clone()).collect();
-    let owed = assets.copies.kept.lock().expect("copies").owed.clone();
+    let owed = assets.copies.kept.lock().owed.clone();
     let mut released = BTreeSet::new();
     // Those that could not be marked stay paused, and are said.
     let mut unmarked: Option<(usize, String)> = None;
@@ -505,7 +506,7 @@ pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<
     let next_owed: BTreeSet<String> =
         still.into_iter().filter(|key| !released.contains(key)).chain(now.iter().cloned()).collect();
     if next_owed != owed && !assets.copies.broken {
-        let mut kept = assets.copies.kept.lock().expect("copies");
+        let mut kept = assets.copies.kept.lock();
         let mut next = kept.clone();
         next.owed = next_owed;
         // Not kept, nothing newly paused is published: a scope passed by
@@ -515,11 +516,11 @@ pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<
     }
     let now = Arc::new(now);
     // Swapped alone under the lock; compared, and the last let go, outside.
-    let was = std::mem::replace(&mut *assets.copies.paused.lock().expect("paused"), now.clone());
+    let was = std::mem::replace(&mut *assets.copies.paused.lock(), now.clone());
     let changed = *was != *now;
     drop(was);
     if !released.is_empty() {
-        let mut relook = assets.relook.lock().expect("relook");
+        let mut relook = assets.relook.lock();
         relook.extend(released.iter().cloned());
     }
     if changed {
@@ -603,7 +604,7 @@ pub(crate) fn hold_listed(
     (holds, said): (&str, &str),
 ) -> Result<bool, String> {
     let assets = node.assets.as_ref().ok_or("the asset library is unavailable")?;
-    let _clearing = assets.copies.clearing.lock().expect("clearing");
+    let _clearing = assets.copies.clearing.lock();
     if stays_cleared(node, hub, scope, readers) {
         return Ok(false);
     }
@@ -673,8 +674,8 @@ fn conversation_of(scope: &str) -> Option<fastctx_types::ResidentId> {
 fn lives_here(node: &Node, scope: &str) -> bool {
     let Some(assets) = node.assets.as_ref() else { return false };
     conversation_of(scope).is_some_and(|id| node.residents.about(&id).is_some())
-        || assets.adopting.lock().expect("adopting").contains(scope)
-        || assets.takeovers.lock().expect("takeovers").iter().any(|(taken, _)| taken == scope)
+        || assets.adopting.lock().contains(scope)
+        || assets.takeovers.lock().iter().any(|(taken, _)| taken == scope)
 }
 
 /// Lets go, as the machine's owner asked, the copies here `account` of
@@ -719,8 +720,8 @@ pub(crate) fn clear(
     {
         // One at a time; none while what is paused is worked out, an account
         // is taken in again or a listing holds anew what was let go.
-        let _clearing = assets.copies.clearing.lock().expect("clearing");
-        let _settling = assets.copies.settling.lock().expect("settling");
+        let _clearing = assets.copies.clearing.lock();
+        let _settling = assets.copies.settling.lock();
         // Whoever asked from afar may ask still, as it waited its turn.
         if let Some(still) = still {
             still()?;
@@ -1033,7 +1034,7 @@ fn set_here_as(
     let set = {
         // Not while copies are let go: one that found the account paused
         // lets none go after it is taken in again.
-        let _clearing = assets.copies.clearing.lock().expect("clearing");
+        let _clearing = assets.copies.clearing.lock();
         if let Some(still) = still {
             still()?;
         }

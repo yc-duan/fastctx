@@ -39,7 +39,7 @@ pub(super) fn reported(node: &Node, resident: &ResidentId, thread: &str, event: 
 }
 
 /// The homes whose app-server is being started for what it offers.
-static WARMING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>> =
+static WARMING: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>> =
     std::sync::LazyLock::new(Default::default);
 
 pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, Failure> {
@@ -55,13 +55,17 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
     // answer says it is not all there is.
     if !codex.serving() {
         let home = codex.config_home().to_path_buf();
-        if WARMING.lock().expect("never poisoned").insert(home.clone()) {
+        if WARMING.lock().insert(home.clone()) {
             let (node, resident) = (node.clone(), resident.clone());
-            fastctx_platform::task::spawn(async move {
-                if let Err(error) = codex.offers(&thread, goals).await {
-                    node.log.line(format_args!("starting Codex for what {resident} offers: {error}"));
+            fastctx_platform::lasting::spawn(move || {
+                let (codex, thread, node, resident, home) =
+                    (codex.clone(), thread.clone(), node.clone(), resident.clone(), home.clone());
+                async move {
+                    if let Err(error) = codex.offers(&thread, goals).await {
+                        node.log.line(format_args!("starting Codex for what {resident} offers: {error}"));
+                    }
+                    WARMING.lock().remove(&home);
                 }
-                WARMING.lock().expect("never poisoned").remove(&home);
             });
         }
         return Ok(Offers { gathering: true, model: about.model, ..Offers::default() });

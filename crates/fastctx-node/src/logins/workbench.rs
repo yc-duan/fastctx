@@ -241,7 +241,7 @@ pub(crate) fn changed(node: &Arc<Node>) {
 
 /// The record's view as the node holds it, read on first use.
 fn state(node: &Node) -> std::sync::MutexGuard<'_, Open> {
-    let mut state = node.logins.workbench.lock().expect("never poisoned");
+    let mut state = node.logins.workbench.lock();
     if !state.read {
         match kept::read(node) {
             Ok(record) => {
@@ -272,7 +272,7 @@ pub(crate) fn know_defaults(node: &Node) {
 /// Each agent's default login as the user's environment names it now, for
 /// a conversation that records none (`About::home`).
 pub(super) fn defaults(node: &Node, context: &Context) {
-    let mut state = node.logins.workbench.lock().expect("never poisoned");
+    let mut state = node.logins.workbench.lock();
     state.defaults = ["codex", "claude"]
         .into_iter()
         .map(|agent| (agent.to_owned(), context.default_of(agent).to_path_buf()))

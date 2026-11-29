@@ -7,10 +7,10 @@
 //! then. Asked without this, every question of one conversation's sessions
 //! read every session's directory on the machine.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use fastctx_types::ResidentId;
@@ -44,7 +44,7 @@ impl Aliases {
     /// The directories under `root` that name `resident`, and what could
     /// not be read of any.
     pub(super) fn of(&self, root: &Path, resident: &ResidentId) -> (Vec<PathBuf>, Vec<String>) {
-        let mut kept = self.0.lock().expect("never poisoned");
+        let mut kept = self.0.lock();
         let changed = fastctx_platform::disk::metadata(root).and_then(|metadata| metadata.modified()).ok();
         let stands = kept.listed.is_some_and(|(at, was)| was.is_some() && was == changed && at.elapsed() < LISTED_FOR);
         if !stands {
@@ -63,7 +63,7 @@ impl Aliases {
     /// `session`'s directory was just written to name `resident`.
     pub(super) fn named(&self, session: &str, resident: &ResidentId) {
         // Read again at the next listing, as written by then.
-        self.0.lock().expect("never poisoned").named.insert(session.to_string(), (resident.clone(), None));
+        self.0.lock().named.insert(session.to_string(), (resident.clone(), None));
     }
 }
 
@@ -171,7 +171,7 @@ mod tests {
         let aliases = Aliases::default();
         // Listed as of long enough ago that its listing stands.
         {
-            let mut kept = aliases.0.lock().expect("kept");
+            let mut kept = aliases.0.lock();
             let changed = fastctx_platform::disk::metadata(root.path()).and_then(|metadata| metadata.modified()).ok();
             kept.list(root.path(), changed);
             kept.listed = Some((Instant::now(), changed));

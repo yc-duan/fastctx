@@ -50,6 +50,8 @@ async fn release_idle(node: &Arc<Node>, about: &About, going: Going) -> Result<b
     let Ok(_action) = action.try_lock() else { return Ok(false) };
     let management = node.residents.management(id)?;
     let Ok(_exclusive) = management.try_write() else { return Ok(false) };
+    // Held alone while its idle host is asked and let go, by design.
+    let _through = fastctx_platform::doing::held_through("rest");
     let Some((current, _)) = node.residents.about(id) else { return Ok(false) };
     if current.session != about.session || current.home != about.home || !eligible(node, &current, timed).await? {
         return Ok(false);
@@ -203,16 +205,19 @@ async fn relieve_now(node: &Arc<Node>, target: u64, except: Option<&ResidentId>,
 
 pub(super) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        node.ready().await;
-        let mut timer = tokio::time::interval(Duration::from_secs(60));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            timer.tick().await;
-            let mut scan = crate::claude::lifecycle::Scan::default();
-            for resident in node.residents.everyone() {
-                if let Err(error) = consider(&node, &resident.about, &mut scan).await {
-                    node.log.line(format_args!("lifecycle {}: retaining host; {error}", resident.id));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            node.ready().await;
+            let mut timer = tokio::time::interval(Duration::from_secs(60));
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                timer.tick().await;
+                let mut scan = crate::claude::lifecycle::Scan::default();
+                for resident in node.residents.everyone() {
+                    if let Err(error) = consider(&node, &resident.about, &mut scan).await {
+                        node.log.line(format_args!("lifecycle {}: retaining host; {error}", resident.id));
+                    }
                 }
             }
         }

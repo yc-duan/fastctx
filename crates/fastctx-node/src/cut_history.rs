@@ -10,10 +10,11 @@
 //! (design §28.52 52-1): a long history is never in memory whole for its
 //! viewers.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_net::history::{Outline, Planned};
 use fastctx_types::ResidentId;
@@ -45,7 +46,7 @@ struct Cuts {
 static CUTS: LazyLock<Mutex<Cuts>> = LazyLock::new(Default::default);
 
 fn cuts() -> std::sync::MutexGuard<'static, Cuts> {
-    CUTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    CUTS.lock()
 }
 
 /// The holding a reading for a viewer begins in: what it cuts is of it,
@@ -328,7 +329,7 @@ impl CutHistories {
 
     /// The cut kept of `id`'s history, now sent once more.
     pub fn get(&self, id: &ResidentId) -> Option<Arc<CutHistory>> {
-        let mut kept = self.0.lock().expect("never poisoned");
+        let mut kept = self.0.lock();
         kept.sent += 1;
         let sent = kept.sent;
         let (cut, used) = kept.cuts.get_mut(id)?;
@@ -345,7 +346,7 @@ impl CutHistories {
         // What is let go is dropped after the lock, which every viewer of
         // every conversation takes: a cut may be the history of a long one.
         let mut gone = Vec::new();
-        let mut kept = self.0.lock().expect("never poisoned");
+        let mut kept = self.0.lock();
         // Looked at under the lock that clearing takes after the holding
         // moved on (`clear`): one of an earlier holding is not kept.
         if !cut.cut.current() {
@@ -383,7 +384,7 @@ impl CutHistories {
     /// Lets every cut go.
     pub fn clear(&self) {
         let gone: Vec<_> = {
-            let mut kept = self.0.lock().expect("never poisoned");
+            let mut kept = self.0.lock();
             kept.bytes = 0;
             HELD.set(0);
             kept.cuts.drain().collect()
@@ -393,7 +394,7 @@ impl CutHistories {
 
     /// Lets `id`'s cut go, when it is still `cut`.
     pub fn forget(&self, id: &ResidentId, cut: &Arc<CutHistory>) {
-        let mut kept = self.0.lock().expect("never poisoned");
+        let mut kept = self.0.lock();
         if kept.cuts.get(id).is_some_and(|(current, _)| Arc::ptr_eq(current, cut))
             && let Some((gone, _)) = kept.cuts.remove(id)
         {

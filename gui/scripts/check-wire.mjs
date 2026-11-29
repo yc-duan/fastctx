@@ -161,6 +161,90 @@ if (diagnostics.length) {
   process.exit(1);
 }
 
+// The other way: what the interface's types say a reply may carry, each of
+// them carried by some sample, so a field the interface reads that Rust never
+// writes is found (a login's `fable` was so). Each object of the samples is
+// held against the type it stands for, a union's member picked by what the
+// object holds; a field no sample carries is named in `fixtures/wire-unsampled.txt`
+// with why, or the check fails.
+{
+  const checker = program.getTypeChecker();
+  const contract = program.getSourceFile(virtualFile);
+  const unsampledPath = path.join(gui, "fixtures/wire-unsampled.txt");
+  const declaredIn = (symbol) => symbol?.declarations?.[0];
+  const ours = (decl) => decl && !decl.getSourceFile().isDeclarationFile && !decl.getSourceFile().fileName.includes("node_modules");
+  // A type's name: its alias or interface; for a literal written inside one,
+  // that name with the members it lies under and the tag of the union member
+  // it is (`AccountChange[assist].share`).
+  const nameOf = (type) => {
+    const symbol = type.aliasSymbol ?? type.getSymbol();
+    const decl = declaredIn(symbol);
+    if (!ours(decl)) return null;
+    if (!ts.isTypeLiteralNode(decl)) return symbol.getName();
+    const parts = [];
+    for (let node = decl; node; node = node.parent) {
+      if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
+        parts.unshift(node.name.text);
+        break;
+      }
+      if (ts.isPropertySignature(node)) parts.unshift(`.${node.name.getText()}`);
+      if (ts.isTypeLiteralNode(node)) {
+        const tag = node.members.find((member) => ts.isPropertySignature(member) && member.type && ts.isLiteralTypeNode(member.type) && ts.isStringLiteral(member.type.literal));
+        if (tag) parts.unshift(`[${tag.type.literal.text}]`);
+      }
+    }
+    return parts.join("").replace(/^\./, "");
+  };
+  const literalValue = (node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+    return undefined;
+  };
+  const objects = (type) => (type.isUnion() ? type.types : [type]).filter((one) => one.getFlags() & ts.TypeFlags.Object);
+  const seen = new Map();
+  const visit = (node) => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const contextual = checker.getContextualType(node);
+      const present = new Map();
+      for (const property of node.properties) {
+        if (ts.isPropertyAssignment(property)) present.set(property.name.getText(contract).replace(/^"|"$/g, ""), literalValue(property.initializer));
+      }
+      for (const one of contextual ? objects(contextual) : []) {
+        const props = checker.getPropertiesOfType(one);
+        const names = new Set(props.map((prop) => prop.getName()));
+        if ([...present.keys()].some((name) => !names.has(name))) continue;
+        const fits = props.every((prop) => {
+          const value = present.get(prop.getName());
+          if (value === undefined) return true;
+          const declared = checker.getTypeOfSymbolAtLocation(prop, node);
+          return !(declared.isStringLiteral() || declared.isNumberLiteral()) || declared.value === value;
+        });
+        if (!fits) continue;
+        const name = nameOf(one);
+        if (!name) continue;
+        const entry = seen.get(name) ?? { declared: names, carried: new Set() };
+        for (const key of present.keys()) entry.carried.add(key);
+        seen.set(name, entry);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(contract);
+  const unsampled = new Set();
+  for (const [name, entry] of seen) for (const prop of entry.declared) if (!entry.carried.has(prop)) unsampled.add(`${name}.${prop}`);
+  const listed = new Map(readFileSync(unsampledPath, "utf8").split(/\r?\n/).filter((line) => line.trim() && !line.startsWith("#")).map((line) => {
+    const [key, ...why] = line.trim().split(/\s+/);
+    assert(why.length, `${path.relative(gui, unsampledPath)}: ${key} says no reason`);
+    return [key, why.join(" ")];
+  }));
+  const fresh = [...unsampled].filter((key) => !listed.has(key)).sort();
+  const stale = [...listed.keys()].filter((key) => !unsampled.has(key)).sort();
+  assert(!fresh.length, `fields the interface's types declare that no Rust sample carries: sample them in crates/fastctx-types/examples/gui_wire_fixtures, or name each in fixtures/wire-unsampled.txt with why:\n  ${fresh.join("\n  ")}`);
+  assert(!stale.length, `fixtures/wire-unsampled.txt names fields a sample carries now, or no type declares: take them out:\n  ${stale.join("\n  ")}`);
+}
+
 // The model and what it imports run without a DOM: bundled into one module.
 const bundled = await build({
   entryPoints: [path.join(gui, "src/conversation/model.ts")],

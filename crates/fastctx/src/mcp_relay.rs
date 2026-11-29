@@ -5,11 +5,12 @@ use fastctx_client::{
     Client,
     mcp_relay::{McpReader, McpWriter},
 };
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{layout::WorldDir, mcp_message};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
 #[derive(Default)]
@@ -89,7 +90,7 @@ pub(crate) fn run(name: String) -> anyhow::Result<()> {
                     if initializing {
                         let waiting = async {
                             loop {
-                                if shared.lock().expect("never poisoned").sending.is_some() {
+                                if shared.lock().sending.is_some() {
                                     break;
                                 }
                                 connected.changed().await.map_err(|_| "MCP reconnect stopped".to_string())?;
@@ -99,7 +100,7 @@ pub(crate) fn run(name: String) -> anyhow::Result<()> {
                         let _ = tokio::time::timeout(std::time::Duration::from_secs(25), waiting).await;
                     }
                     let (sender, answer) = {
-                        let mut state = shared.lock().expect("never poisoned");
+                        let mut state = shared.lock();
                         if initializing {
                             state.initialize = Some(message.clone());
                         }
@@ -169,7 +170,7 @@ async fn connections(
         let result = match opened {
             Ok((mut reader, mut writer)) => {
                 let (initialize, initialized, epoch) = {
-                    let mut state = shared.lock().expect("never poisoned");
+                    let mut state = shared.lock();
                     state.epoch += 1;
                     (state.initialize.clone(), state.initialized.clone(), state.epoch)
                 };
@@ -210,7 +211,7 @@ async fn connections(
                     Ok(Ok(replayed)) => {
                         delay = 1;
                         let (send, receive) = mpsc::channel(1);
-                        shared.lock().expect("never poisoned").sending = Some(send);
+                        shared.lock().sending = Some(send);
                         changed.send_modify(|v| *v += 1);
                         if replayed {
                             output(&out, &json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})).await?;
@@ -224,7 +225,7 @@ async fn connections(
             Err(e) => Err(e),
         };
         let pending = {
-            let mut state = shared.lock().expect("never poisoned");
+            let mut state = shared.lock();
             state.sending = None;
             state.reverse.clear();
             std::mem::take(&mut state.requests)
@@ -259,7 +260,7 @@ async fn connected(
         loop {
             for mut message in messages(mcp_message::parse(&reader.receive().await?)?) {
                 {
-                    let mut state = shared.lock().expect("never poisoned");
+                    let mut state = shared.lock();
                     if message.get("method").is_some() {
                         if let Some(id) = message.get("id").cloned() {
                             state.serial += 1;

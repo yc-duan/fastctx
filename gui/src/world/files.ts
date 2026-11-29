@@ -73,6 +73,12 @@ export function saveAs(path: string, suggestedName: string): Promise<Saved> {
   return invoke("save_as", { path, suggestedName });
 }
 
+/** Saves a text the page made, such as a conversation as Markdown, where
+ *  the user picks on this device, through the system's own dialog. */
+export function exportText(text: string, suggestedName: string): Promise<Saved> {
+  return invoke("export_text", { text, suggestedName });
+}
+
 /** Brings a file to this device and says where it now is; one on this
  *  computer is where it already was. `held` lets go of it and hears how
  *  it goes. */

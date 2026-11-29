@@ -24,6 +24,33 @@ pub enum TrustStatus {
     Written,
 }
 
+/// One writer of this process at a time asks for Claude's lock. Each took it
+/// without waiting, so of several conversations opened at one moment all but
+/// one found it held by another of them and their first words were never
+/// handed over. They wait their turn here, and wait out only another
+/// program's hold.
+static WRITING: fastctx_platform::sync::Mutex<()> = fastctx_platform::sync::Mutex::new(());
+
+/// How often a lock another program holds is asked for again, and how long
+/// between: Claude Code holds its lock only while it writes.
+const HELD_TRIES: u32 = 100;
+const HELD_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Claude's lock on its global state at `file`, one held now waited out for
+/// a few seconds.
+fn leased(file: &Path) -> io::Result<lease::Lease> {
+    let mut tries = 0;
+    loop {
+        match lease::Lease::acquire(file) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock && tries < HELD_TRIES => {
+                tries += 1;
+                std::thread::sleep(HELD_PAUSE);
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Ensures an explicit `projects[path].hasTrustDialogAccepted = true` record.
 ///
 /// `directory` must exist. Its physical path, with Claude's Windows prefix and
@@ -34,8 +61,9 @@ pub enum TrustStatus {
 ///
 /// This blocking operation resolves `CLAUDE_CONFIG_DIR` and the legacy
 /// `.config.json` exactly as Claude does, takes its mkdir/mtime lease, rereads
-/// the file, and preserves unrelated JSON values. A live lock returns
-/// `WouldBlock`; invalid JSON or object shapes return `InvalidData`. No unlocked
+/// the file, and preserves unrelated JSON values. A live lock is waited out
+/// for a few seconds (`leased`) before it returns `WouldBlock`; invalid JSON
+/// or object shapes return `InvalidData`. No unlocked
 /// fallback, repair from defaults, or in-place truncation is performed.
 ///
 /// Claude also has writers that ignore this lease. This function cannot prevent
@@ -50,7 +78,8 @@ pub fn ensure_trusted(directory: &Path, config_dir: Option<&std::ffi::OsStr>) ->
         return Ok(TrustStatus::AlreadyTrusted);
     }
     fs::create_dir_all(paths.file.parent().expect("absolute global state path"))?;
-    let lease = lease::Lease::acquire(&paths.file)?;
+    let _writing = WRITING.lock();
+    let lease = leased(&paths.file)?;
     let result = (|| {
         let before = state_file::read(&paths.file)?;
         let Some(after) = update(before.as_deref(), &key)? else {
@@ -117,18 +146,8 @@ pub fn edit_state(
         return Ok(None);
     }
     fs::create_dir_all(paths.file.parent().expect("absolute global state path"))?;
-    // Claude Code holds its lock only while it writes: a held lock is
-    // waited out for a moment before the edit gives up.
-    let mut tries = 0;
-    let lease = loop {
-        match lease::Lease::acquire(&paths.file) {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock && tries < 40 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            other => break other?,
-        }
-    };
+    let _writing = WRITING.lock();
+    let lease = leased(&paths.file)?;
     let result = (|| {
         let before = state_file::read(&paths.file)?;
         let Some(after) = edit(before.as_deref())? else { return Ok(None) };

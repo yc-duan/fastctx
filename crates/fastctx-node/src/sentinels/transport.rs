@@ -76,7 +76,7 @@ impl Homes for Transport {
                 (registration.scope.clone(), registration.definition.home.clone(), registration.definition.id.clone());
             let standing = self.standing(registration);
             if let Some(number) = standing {
-                let kept = self.0.sentinels.inspected.lock().expect("never poisoned").get(&asked).cloned();
+                let kept = self.0.sentinels.inspected.lock().get(&asked).cloned();
                 if let Some(kept) =
                     kept.filter(|kept| kept.number == number && kept.summary.definition == registration.definition)
                 {
@@ -89,7 +89,7 @@ impl Homes for Transport {
                     _ => return Err("the sentinel home answered a different assignment".into()),
                 };
             if let Some(number) = standing {
-                let mut inspected = self.0.sentinels.inspected.lock().expect("never poisoned");
+                let mut inspected = self.0.sentinels.inspected.lock();
                 if inspected.len() >= INSPECTED_AT_MOST {
                     inspected.clear();
                 }
@@ -100,7 +100,7 @@ impl Homes for Transport {
     }
     fn withdraw<'a>(&'a self, registration: &'a Registration) -> FutureResult<'a, ()> {
         Box::pin(async move {
-            self.0.sentinels.inspected.lock().expect("never poisoned").remove(&(
+            self.0.sentinels.inspected.lock().remove(&(
                 registration.scope.clone(),
                 registration.definition.home.clone(),
                 registration.definition.id.clone(),
@@ -160,8 +160,7 @@ impl Transport {
         // Whether it keeps sentinels is asked once for each time it connects.
         let since = member.since;
         let able = (scope.hub.clone(), home.clone());
-        let known =
-            since.is_some() && self.0.sentinels.able.lock().expect("never poisoned").get(&able) == since.as_ref();
+        let known = since.is_some() && self.0.sentinels.able.lock().get(&able) == since.as_ref();
         if !known {
             match link
                 .call(home, &scope.account, fastctx_types::access::Purpose::Look, RemoteCall::Facts)
@@ -171,7 +170,7 @@ impl Transport {
             {
                 RemoteReply::Facts(facts) if facts.sentinels => {
                     if let Some(since) = since {
-                        self.0.sentinels.able.lock().expect("never poisoned").insert(able, since);
+                        self.0.sentinels.able.lock().insert(able, since);
                     }
                 }
                 _ => return Err("upgrade the sentinel home to use sentinels".into()),

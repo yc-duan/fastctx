@@ -2,6 +2,7 @@
 //! Host reports and durable background work have no admission deadline.
 
 use std::future::Future;
+use std::panic::Location;
 use std::time::Duration;
 
 use fastctx_platform::doing::{Busy, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -51,69 +52,92 @@ pub(crate) fn remaining() -> Option<Duration> {
     DEADLINE.try_with(|deadline| deadline.map(|until| until.saturating_duration_since(Instant::now()))).ok().flatten()
 }
 
-pub(crate) async fn action<'a>(
+// The gates are taken where the caller asks for them: a holder that says
+// nothing it does is told by that place (`fastctx_platform::doing`).
+
+#[track_caller]
+pub(crate) fn action<'a>(
     node: &Node,
     id: &ResidentId,
     gate: &'a Mutex<()>,
-) -> Result<MutexGuard<'a, ()>, Failure> {
-    match remaining() {
-        Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
-        Some(within) => gate.lock_within(within).await.map_err(|busy| told(node, id, busy)),
-        None => Ok(gate.lock().await),
+) -> impl Future<Output = Result<MutexGuard<'a, ()>, Failure>> {
+    let at = Location::caller();
+    async move {
+        match remaining() {
+            Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
+            Some(within) => gate.lock_within_at(within, at).await.map_err(|busy| told(node, id, busy)),
+            None => Ok(gate.lock_at(at).await),
+        }
     }
 }
 
-pub(crate) async fn shared<'a>(
+#[track_caller]
+pub(crate) fn shared<'a>(
     node: &Node,
     id: &ResidentId,
     gate: &'a RwLock<()>,
-) -> Result<RwLockReadGuard<'a, ()>, Failure> {
-    match remaining() {
-        Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
-        Some(within) => gate.read_within(within).await.map_err(|busy| told(node, id, busy)),
-        None => Ok(gate.read().await),
+) -> impl Future<Output = Result<RwLockReadGuard<'a, ()>, Failure>> {
+    let at = Location::caller();
+    async move {
+        match remaining() {
+            Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
+            Some(within) => gate.read_within_at(within, at).await.map_err(|busy| told(node, id, busy)),
+            None => Ok(gate.read_at(at).await),
+        }
     }
 }
 
 /// Keeps a shared gate owned by work that must survive cancellation of its waiter.
-pub(crate) async fn shared_owned(
+#[track_caller]
+pub(crate) fn shared_owned(
     node: &Node,
     id: &ResidentId,
     gate: &RwLock<()>,
-) -> Result<fastctx_platform::doing::OwnedRwLockReadGuard<()>, Failure> {
-    match remaining() {
-        Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
-        Some(within) => {
-            tokio::time::timeout(within, gate.read_owned()).await.map_err(|_| told(node, id, Busy { doing: None }))
+) -> impl Future<Output = Result<fastctx_platform::doing::OwnedRwLockReadGuard<()>, Failure>> {
+    let at = Location::caller();
+    async move {
+        match remaining() {
+            Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
+            Some(within) => tokio::time::timeout(within, gate.read_owned_at(at))
+                .await
+                .map_err(|_| told(node, id, Busy { doing: None })),
+            None => Ok(gate.read_owned_at(at).await),
         }
-        None => Ok(gate.read_owned().await),
     }
 }
 
-pub(crate) async fn alone<'a>(
+#[track_caller]
+pub(crate) fn alone<'a>(
     node: &Node,
     id: &ResidentId,
     gate: &'a RwLock<()>,
-) -> Result<RwLockWriteGuard<'a, ()>, Failure> {
-    match remaining() {
-        Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
-        Some(within) => gate.write_within(within).await.map_err(|busy| told(node, id, busy)),
-        None => Ok(gate.write().await),
+) -> impl Future<Output = Result<RwLockWriteGuard<'a, ()>, Failure>> {
+    let at = Location::caller();
+    async move {
+        match remaining() {
+            Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
+            Some(within) => gate.write_within_at(within, at).await.map_err(|busy| told(node, id, busy)),
+            None => Ok(gate.write_at(at).await),
+        }
     }
 }
 
 /// Keeps exclusive lifecycle ownership with work after its waiter is cancelled.
-pub(crate) async fn alone_owned(
+#[track_caller]
+pub(crate) fn alone_owned(
     node: &Node,
     id: &ResidentId,
     gate: &RwLock<()>,
-) -> Result<fastctx_platform::doing::OwnedRwLockWriteGuard<()>, Failure> {
-    match remaining() {
-        Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
-        Some(within) => {
-            tokio::time::timeout(within, gate.write_owned()).await.map_err(|_| told(node, id, Busy { doing: None }))
+) -> impl Future<Output = Result<fastctx_platform::doing::OwnedRwLockWriteGuard<()>, Failure>> {
+    let at = Location::caller();
+    async move {
+        match remaining() {
+            Some(within) if within.is_zero() => Err(told(node, id, Busy { doing: None })),
+            Some(within) => tokio::time::timeout(within, gate.write_owned_at(at))
+                .await
+                .map_err(|_| told(node, id, Busy { doing: None })),
+            None => Ok(gate.write_owned_at(at).await),
         }
-        None => Ok(gate.write_owned().await),
     }
 }
 

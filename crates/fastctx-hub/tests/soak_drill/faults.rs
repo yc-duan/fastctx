@@ -5,8 +5,9 @@
 //! patrol: a job on another machine stepping back onto this one every
 //! second for as long as the drill runs.
 
+use fastctx_platform::sync::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_client::World;
@@ -37,13 +38,13 @@ impl Faults {
     /// `kind` begins now; the returned index ends it.
     pub fn begin(&self, kind: &'static str) -> usize {
         say(&format!("fault: {kind} begins"));
-        let mut faults = self.0.lock().expect("never poisoned");
+        let mut faults = self.0.lock();
         faults.push(Fault { kind, began: Instant::now(), ended: None, from: jiff::Timestamp::now(), to: None });
         faults.len() - 1
     }
 
     pub fn end(&self, index: usize) {
-        let mut faults = self.0.lock().expect("never poisoned");
+        let mut faults = self.0.lock();
         let fault = &mut faults[index];
         fault.ended = Some(Instant::now());
         fault.to = Some(jiff::Timestamp::now());
@@ -57,7 +58,7 @@ impl Faults {
     }
 
     pub fn all(&self) -> Vec<Fault> {
-        self.0.lock().expect("never poisoned").clone()
+        self.0.lock().clone()
     }
 }
 

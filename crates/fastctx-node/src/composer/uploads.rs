@@ -250,13 +250,7 @@ fn attach(
 }
 
 pub async fn failed(node: &Arc<Node>, id: &ResidentId, scope: &UploadScope, why: &str) -> Result<(), Failure> {
-    node.composers
-        .upload_failures
-        .lock()
-        .expect("composer upload failures")
-        .entry(id.clone())
-        .or_default()
-        .insert(scope.operation.clone(), why.into());
+    node.composers.upload_failures.lock().entry(id.clone()).or_default().insert(scope.operation.clone(), why.into());
     let cell = node.composers.cell(id);
     let mut cell = cell.lock().await;
     load(node, id, &mut cell).await?;
@@ -287,13 +281,7 @@ pub async fn failed(node: &Arc<Node>, id: &ResidentId, scope: &UploadScope, why:
 /// Its intent is not published as a committed document or discarded by a reload.
 pub(super) fn interrupted(node: &Node, id: &ResidentId, operation: &str, record: &mut UploadRecord) {
     if matches!(record.outcome, Outcome::Uploading)
-        && let Some(why) = node
-            .composers
-            .upload_failures
-            .lock()
-            .expect("composer upload failures")
-            .get(id)
-            .and_then(|failures| failures.get(operation))
+        && let Some(why) = node.composers.upload_failures.lock().get(id).and_then(|failures| failures.get(operation))
     {
         record.outcome = Outcome::Failed { why: why.clone() };
     }
@@ -303,7 +291,7 @@ fn clear_failure(node: &Node, id: &ResidentId, operation: &str) -> impl FnOnce()
     let failures = node.composers.upload_failures.clone();
     let (id, operation) = (id.clone(), operation.to_string());
     move || {
-        let mut failures = failures.lock().expect("composer upload failures");
+        let mut failures = failures.lock();
         if let Some(records) = failures.get_mut(&id) {
             records.remove(&operation);
             if records.is_empty() {

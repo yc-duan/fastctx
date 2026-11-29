@@ -39,7 +39,7 @@ pub(in crate::link) async fn take(
         let _doing = fastctx_platform::doing::doing(format!("persisting letters from {}", inner.hub));
         held.adopt();
         let _held = held;
-        let taken = inner.letters.lock().expect("never poisoned").file.taken;
+        let taken = inner.letters.lock().file.taken;
         let mut pending = Vec::new();
         let mut recent = HashMap::new();
         let mut last = None;

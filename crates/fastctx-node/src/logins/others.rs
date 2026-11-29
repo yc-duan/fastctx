@@ -139,6 +139,8 @@ pub(super) fn side(
             change: change_of(changes, agent, &dir),
             drift: if connected { super::refresh::of(node, agent.name, &dir) } else { None },
             workbench: false,
+            ledger: None,
+            mine: None,
             dir,
         };
         if connected {

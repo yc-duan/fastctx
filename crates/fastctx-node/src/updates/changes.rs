@@ -38,7 +38,7 @@ pub(super) fn start(node: &Arc<Node>) -> std::io::Result<()> {
         .map_err(std::io::Error::other)?;
     watcher.watch(&renewal, notify::RecursiveMode::NonRecursive).map_err(std::io::Error::other)?;
     watcher.watch(&node.root, notify::RecursiveMode::NonRecursive).map_err(std::io::Error::other)?;
-    *node.updates.observer.lock().expect("update observer") = Some(watcher);
+    *node.updates.observer.lock() = Some(watcher);
     Ok(())
 }
 

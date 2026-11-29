@@ -5,7 +5,7 @@ use fastctx_net::link::Status;
 use fastctx_types::ResidentId;
 use fastctx_types::access::Written;
 use fastctx_types::attachments::Attachment;
-use fastctx_types::composer::{Change, Composer, Mutation, Request, Target, Updated};
+use fastctx_types::composer::{Composer, Mutation, Request, Target, Updated};
 use serde::Serialize;
 use tauri::ipc::Channel;
 
@@ -70,23 +70,6 @@ pub async fn composer_update(
         .update_composer(resident(resident_id).map_err(refused)?, machine(machine_name).map_err(refused)?, mutation)
         .await
         .map_err(not_done)
-}
-
-#[fastctx_gui_command::command]
-pub async fn composer_send(
-    shell: tauri::State<'_, Shell>,
-    resident_id: String,
-    machine_name: Option<String>,
-    operation_id: String,
-    epoch: u64,
-) -> Result<Updated, crate::NotSaid> {
-    composer_update(
-        shell,
-        resident_id,
-        machine_name,
-        Mutation { operation: operation_id, change: Change::Send { epoch } },
-    )
-    .await
 }
 
 #[fastctx_gui_command::command]

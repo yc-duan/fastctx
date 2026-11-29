@@ -1,7 +1,7 @@
 //! The sources of one device's package acquisition, timed from its request.
 
+use fastctx_platform::sync::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fastctx_net::link::Link;
@@ -74,13 +74,13 @@ pub(crate) async fn run(
     let github_total = Mutex::new(package.size);
     let shown = Mutex::new(Shown { progress });
     let mut hub_heard = |received, total| {
-        shown.lock().expect("never poisoned").tell(Via::Network, received, total);
+        shown.lock().tell(Via::Network, received, total);
     };
     let mut github_heard = |received, total: Option<u64>| {
         let total = total.or(package.size);
-        github_pace.lock().expect("never poisoned").heard(Instant::now(), received);
-        *github_total.lock().expect("never poisoned") = total;
-        shown.lock().expect("never poisoned").tell(Via::Github, received, total);
+        github_pace.lock().heard(Instant::now(), received);
+        *github_total.lock() = total;
+        shown.lock().tell(Via::Github, received, total);
     };
     // The network's source asks each hub that keeps versions in turn. It
     // failed for want of the line alone when every hub's line was down, or
@@ -154,10 +154,7 @@ pub(crate) async fn run(
     let deadline = tokio::time::sleep(Duration::from_secs(45 * 60));
     tokio::pin!(deadline);
     loop {
-        let verdict = github_pace
-            .lock()
-            .expect("never poisoned")
-            .verdict(Instant::now(), *github_total.lock().expect("never poisoned"));
+        let verdict = github_pace.lock().verdict(Instant::now(), *github_total.lock());
         if !hub_tried
             && !request.links.is_empty()
             && (request.network_now || !github_going || verdict != Verdict::Promising)
@@ -179,7 +176,7 @@ pub(crate) async fn run(
                     Ok(path) => return Ok(Brought { path, github_speed: None, github_at: None }),
                     Err(why) => {
                         log(format!("bringing {target} of {version} from the network: {why}"));
-                        shown.lock().expect("never poisoned").failed(Via::Network, why.clone());
+                        shown.lock().failed(Via::Network, why.clone());
                         failures.push((Via::Network, why, unconnected));
                     }
                 }
@@ -190,7 +187,7 @@ pub(crate) async fn run(
                     Ok(brought) => return Ok(brought),
                     Err(why) => {
                         log(format!("bringing {target} of {version} from the local source: {why}"));
-                        shown.lock().expect("never poisoned").failed(Via::Github, why.clone());
+                        shown.lock().failed(Via::Github, why.clone());
                         failures.push((Via::Github, why, false));
                     }
                 }

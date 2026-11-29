@@ -23,6 +23,7 @@ use fastctx_net::data::{Pace, runs};
 use fastctx_net::pulse::Pulse;
 use fastctx_net::sign::{PublicKey, Signature};
 use fastctx_net::wire::{Down, HEARTBEAT, Refusal, SILENCE};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::MachineName;
 use fastctx_types::asset_lines::{Ask, BytesHead, FRAME_BYTES, FRAMES, OBJECTS, RUN_BYTES, Told};
 use fastctx_types::assets::{APART_FRAME_BYTES, ObjectRef as WireObject, Reply, Request};
@@ -32,7 +33,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -82,7 +83,7 @@ impl Lines {
     }
 
     fn enter(hub: &Arc<Hub>, member: &MachineName) -> Option<Open> {
-        let mut open = hub.assets.lines.open.lock().expect("lines");
+        let mut open = hub.assets.lines.open.lock();
         if open.values().sum::<usize>() >= LINES || open.get(member).is_some_and(|mine| *mine >= LINES_OF_ONE) {
             return None;
         }
@@ -93,7 +94,7 @@ impl Lines {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        let mut open = self.0.assets.lines.open.lock().expect("lines");
+        let mut open = self.0.assets.lines.open.lock();
         if let Some(mine) = open.get_mut(&self.1) {
             *mine -= 1;
             if *mine == 0 {

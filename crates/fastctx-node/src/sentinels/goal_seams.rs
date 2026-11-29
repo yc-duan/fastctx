@@ -167,18 +167,21 @@ impl SentinelWaits for Waits {
 /// one already gone does nothing, so it is tried again until it is done.
 pub(crate) fn retire(node: &Arc<Node>, scope: HubAccount, owner: Address) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut told = None;
-        while let Err(error) = goal::retire(&node, &scope, &owner).await {
-            if told.as_ref() != Some(&error.message) {
-                node.log.line(format_args!(
-                    "ending the sentinel of {}'s goal; will retry: {}",
-                    owner.resident, error.message
-                ));
-                told = Some(error.message.clone());
+    fastctx_platform::lasting::spawn(move || {
+        let (node, scope, owner) = (node.clone(), scope.clone(), owner.clone());
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut told = None;
+            while let Err(error) = goal::retire(&node, &scope, &owner).await {
+                if told.as_ref() != Some(&error.message) {
+                    node.log.line(format_args!(
+                        "ending the sentinel of {}'s goal; will retry: {}",
+                        owner.resident, error.message
+                    ));
+                    told = Some(error.message.clone());
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }

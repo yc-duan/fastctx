@@ -74,7 +74,7 @@ pub(super) fn snapshot(hub: &Hub, asker: &crate::origin::Origin, account: &Accou
         repairs.entry(kept.key).or_insert(&kept.due);
     }
     let sessions = hub.sessions();
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     let network = updates.network(store.hub.updates.clone(), Default::default());
     let mut releases: Vec<_> = updates.manifests().collect();
     releases.sort_by_key(|m| std::cmp::Reverse(m.semver()));
@@ -471,7 +471,7 @@ pub(crate) async fn request(
 }
 
 pub(super) fn problem(hub: &Hub, version: &str, target: Option<&str>, why: Option<String>) {
-    let cache = hub.updates.lock().expect("never poisoned").cache.clone();
+    let cache = hub.updates.lock().cache.clone();
     let available = super::inventory::held(hub, &cache);
     let mut store = hub.edit_store();
     // Background preparation may outlive the final moving snapshot; its
@@ -536,7 +536,7 @@ pub(super) async fn read_manifest(hub: &Hub, version: &str) -> Result<(), String
         return Err(format!("{version} is not a release version"));
     }
     let (known, releases, cache) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.manifest(version).is_some(), updates.looked.releases.clone(), updates.cache.clone())
     };
     if known {
@@ -552,6 +552,6 @@ pub(super) async fn read_manifest(hub: &Hub, version: &str) -> Result<(), String
     fastctx_platform::task::spawn_blocking(move || cache.keep_manifest(&saving))
         .await
         .map_err(|error| error.to_string())??;
-    hub.updates.lock().expect("never poisoned").catalog.insert(manifest.version.clone(), manifest);
+    hub.updates.lock().catalog.insert(manifest.version.clone(), manifest);
     Ok(())
 }

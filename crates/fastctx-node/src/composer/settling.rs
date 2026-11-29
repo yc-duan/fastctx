@@ -8,10 +8,11 @@
 //! operation: a device lets go of a send whose operation a state shows
 //! settled, so none is shown before the disk has it.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::Priority;
 use fastctx_types::ResidentId;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long an answer waits for its barrier before the device is told to
@@ -53,7 +54,7 @@ impl Default for Settling {
 /// the first that withholds it: one withheld already — an earlier attempt
 /// whose outcome is not known — stays withheld whatever becomes of this one.
 pub(super) fn withhold(node: &crate::Node, id: &ResidentId, operation: &str) -> bool {
-    let mut state = node.composers.settling.state.lock().expect("composer settling");
+    let mut state = node.composers.settling.state.lock();
     let operations = state.withheld.entry(id.clone()).or_default();
     if operations.contains_key(operation) {
         return false;
@@ -64,13 +65,13 @@ pub(super) fn withhold(node: &crate::Node, id: &ResidentId, operation: &str) -> 
 
 /// The conversation is gone: nothing of it is withheld.
 pub(super) fn forget(node: &crate::Node, id: &ResidentId) {
-    node.composers.settling.state.lock().expect("composer settling").withheld.remove(id);
+    node.composers.settling.state.lock().withheld.remove(id);
 }
 
 /// Its commit failed for certain, and it was the first to withhold it: the
 /// send is not there to withhold.
 pub(super) fn release(node: &crate::Node, id: &ResidentId, operation: &str) {
-    let mut state = node.composers.settling.state.lock().expect("composer settling");
+    let mut state = node.composers.settling.state.lock();
     if let Some(operations) = state.withheld.get_mut(id) {
         operations.remove(operation);
         if operations.is_empty() {
@@ -85,7 +86,7 @@ pub(super) fn shown(
     id: &ResidentId,
     operations: &mut Vec<fastctx_types::composer::sync::Operation>,
 ) {
-    let state = node.composers.settling.state.lock().expect("composer settling");
+    let state = node.composers.settling.state.lock();
     if let Some(withheld) = state.withheld.get(id) {
         operations.retain(|operation| !withheld.contains_key(&operation.operation));
     }
@@ -117,7 +118,7 @@ pub(super) async fn durable(
 ) -> Result<(), fastctx_types::ipc::Failure> {
     let settling = node.composers.settling.clone();
     let mine = {
-        let mut state = settling.state.lock().expect("composer settling");
+        let mut state = settling.state.lock();
         state.committed += 1;
         let mine = state.committed;
         if let Some((id, operation)) = withheld
@@ -128,7 +129,7 @@ pub(super) async fn durable(
         if !state.running {
             state.running = true;
             let (settling, node) = (settling.clone(), Arc::downgrade(node));
-            fastctx_platform::task::spawn(async move { settle(settling, node).await });
+            fastctx_platform::lasting::spawn(move || settle(settling.clone(), node.clone()));
         }
         mine
     };
@@ -145,7 +146,7 @@ async fn settle(settling: Arc<Settling>, node: std::sync::Weak<crate::Node>) {
     let mut retry = RETRY;
     loop {
         let through = {
-            let mut state = settling.state.lock().expect("composer settling");
+            let mut state = settling.state.lock();
             if *settling.settled.borrow() >= state.committed {
                 state.running = false;
                 return;
@@ -153,7 +154,7 @@ async fn settle(settling: Arc<Settling>, node: std::sync::Weak<crate::Node>) {
             state.committed
         };
         let Some(database) = node.upgrade().map(|node| node.database.clone()) else {
-            settling.state.lock().expect("composer settling").running = false;
+            settling.state.lock().running = false;
             return;
         };
         let result = fastctx_platform::task::spawn_blocking(move || database.settle_now(Priority::Interactive)).await;
@@ -162,7 +163,7 @@ async fn settle(settling: Arc<Settling>, node: std::sync::Weak<crate::Node>) {
                 retry = RETRY;
                 {
                     // Past the barrier: shown from now on.
-                    let mut state = settling.state.lock().expect("composer settling");
+                    let mut state = settling.state.lock();
                     state.withheld.retain(|_, operations| {
                         operations.retain(|_, count| *count > through);
                         !operations.is_empty()

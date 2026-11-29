@@ -30,10 +30,11 @@ pub(crate) mod submitted;
 pub(crate) mod watch;
 pub(crate) mod workbench;
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::Written;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use fastctx_hosts::inventory::walk;
 use fastctx_install::apply::{self, Host, Standing};

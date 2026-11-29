@@ -4,9 +4,10 @@
 //! changed: the files of a source, those already at a destination, and
 //! what arrived of a file before the break.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_hands::copy::Known;
@@ -43,7 +44,7 @@ impl Learned {
     /// What is known under `path`, held by one try of a copy. It is locked
     /// only off the runtime's threads: a walk holds it while it reads.
     pub(crate) fn hold(&self, path: &Path) -> Holding<'_> {
-        let mut kept = self.0.lock().expect("never poisoned");
+        let mut kept = self.0.lock();
         kept.retain(|_, kept| kept.holding > 0 || kept.since.elapsed() < kept_for());
         let entry = kept.entry(path.to_path_buf()).or_insert_with(|| Kept {
             known: Arc::default(),
@@ -57,7 +58,7 @@ impl Learned {
 
 impl Drop for Holding<'_> {
     fn drop(&mut self) {
-        let mut kept = self.learned.0.lock().expect("never poisoned");
+        let mut kept = self.learned.0.lock();
         if let Some(kept) = kept.get_mut(&self.path) {
             kept.holding -= 1;
             kept.since = Instant::now();

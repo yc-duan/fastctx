@@ -64,11 +64,11 @@ pub(super) struct Counted<'a> {
 /// `bytes` of frames were taken, of an owner library caught up as `counted`
 /// says (none: of a scope pulled by itself).
 pub(super) fn took(assets: &Assets, hub: &HubId, counted: Option<&Counted<'_>>, bytes: u64) {
-    assets.received.lock().expect("received").add(bytes);
+    assets.received.lock().add(bytes);
     let Some(counted) = counted else { return };
     // Checked under the lock the forgetting holds: what a listing forgotten
     // meanwhile cleared is not put back (LL01).
-    let mut taken = assets.taken.lock().expect("taken");
+    let mut taken = assets.taken.lock();
     if assets.forgotten.load(std::sync::atomic::Ordering::SeqCst) != counted.era {
         return;
     }
@@ -84,7 +84,7 @@ pub(super) fn took(assets: &Assets, hub: &HubId, counted: Option<&Counted<'_>>, 
 /// This machine stands anew in `owner`'s library of `hub`: what it took
 /// before counts no more.
 pub(super) fn stood(assets: &Assets, hub: &HubId, owner: &str) {
-    assets.taken.lock().expect("taken").remove(&(hub.as_str().to_string(), owner.to_string()));
+    assets.taken.lock().remove(&(hub.as_str().to_string(), owner.to_string()));
 }
 
 /// Which streams, by scope and stream, stay on this machine with the hub
@@ -115,7 +115,7 @@ async fn facts(assets: &Assets, hub: &HubId, link: &Link) -> Result<SyncReport, 
         ))
     })
     .await?;
-    let taken = assets.taken.lock().expect("taken").clone();
+    let taken = assets.taken.lock().clone();
     let owners = feeds
         .into_iter()
         .map(|fed| OwnerStanding {
@@ -138,7 +138,7 @@ async fn facts(assets: &Assets, hub: &HubId, link: &Link) -> Result<SyncReport, 
         missing_bytes: lacking.1,
         unsent_frames: unsent.0,
         unsent_bytes: unsent.1,
-        rate: assets.received.lock().expect("received").rate(),
+        rate: assets.received.lock().rate(),
     })
 }
 
@@ -153,11 +153,11 @@ pub(super) async fn report(assets: &Assets, hub: &HubId, link: &Arc<Link>) -> Re
     // is four passes through the library. No longer than a round follows
     // what was committed (`session::ROUND_AFTER`), so that having caught up,
     // or fallen behind, is told about as soon as it was (codex-15695bc9).
-    if assets.reported.lock().expect("reported").get(hub).is_some_and(|(_, at)| at.elapsed() < LOOKED_APART) {
+    if assets.reported.lock().get(hub).is_some_and(|(_, at)| at.elapsed() < LOOKED_APART) {
         return Ok(());
     }
     let report = facts(assets, hub, link).await?;
-    let due = match assets.reported.lock().expect("reported").get(hub) {
+    let due = match assets.reported.lock().get(hub) {
         None => true,
         Some((last, at)) => {
             at.elapsed() >= EVERY || settled(last) != settled(&report) || (*last != report && at.elapsed() >= SPACING)
@@ -169,7 +169,7 @@ pub(super) async fn report(assets: &Assets, hub: &HubId, link: &Arc<Link>) -> Re
     let Reply::Reported = ask(assets, link, Request::Report { report: report.clone() }).await? else {
         return Err("the hub did not keep the report".into());
     };
-    assets.reported.lock().expect("reported").insert(hub.clone(), (report, Instant::now()));
+    assets.reported.lock().insert(hub.clone(), (report, Instant::now()));
     Ok(())
 }
 

@@ -267,17 +267,20 @@ pub(crate) fn start(node: &Arc<crate::Node>) {
         return;
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let working = node.clone();
-            match fastctx_platform::task::spawn_blocking(move || scheduler::discovery(|| ensure(&working))).await {
-                Ok(Ok(())) => return,
-                Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Ok(Err(error)) => node.log.line(format_args!("migrating the activity book: {error}")),
-                Err(error) => node.log.line(format_args!("activity book migration worker: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let working = node.clone();
+                match fastctx_platform::task::spawn_blocking(move || scheduler::discovery(|| ensure(&working))).await {
+                    Ok(Ok(())) => return,
+                    Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Ok(Err(error)) => node.log.line(format_args!("migrating the activity book: {error}")),
+                    Err(error) => node.log.line(format_args!("activity book migration worker: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }

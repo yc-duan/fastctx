@@ -78,12 +78,12 @@ impl Drop for Pending {
 }
 
 pub(crate) struct SourceOwner {
-    pub(crate) sources: std::sync::Arc<std::sync::Mutex<crate::lines::Sources>>,
+    pub(crate) sources: std::sync::Arc<fastctx_platform::sync::Mutex<crate::lines::Sources>>,
     pub(crate) machine: fastctx_types::access::Written,
     pub(crate) source: String,
 }
 impl Drop for SourceOwner {
     fn drop(&mut self) {
-        self.sources.lock().expect("line sources").remove(&self.machine, &self.source);
+        self.sources.lock().remove(&self.machine, &self.source);
     }
 }

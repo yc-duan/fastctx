@@ -64,25 +64,30 @@ pub(super) fn expires(kind: &str) -> i64 {
 /// theirs, for as long as the node runs.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut swept = None::<tokio::time::Instant>;
-        loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            if let Err(error) = prune(&node).await {
-                node.log.line(format_args!("taking away the composer's old receipts: {error}"));
-            }
-            if swept.is_none_or(|at| at.elapsed() >= SWEEPING) {
-                swept = Some(tokio::time::Instant::now());
-                let sweeping = node.clone();
-                match fastctx_platform::task::spawn_blocking(move || sweep(&sweeping)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        node.log.line(format_args!("migrating an older node's composer receipts: {error}"))
-                    }
-                    Err(error) => node.log.line(format_args!("migrating an older node's composer receipts: {error}")),
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut swept = None::<tokio::time::Instant>;
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if let Err(error) = prune(&node).await {
+                    node.log.line(format_args!("taking away the composer's old receipts: {error}"));
                 }
+                if swept.is_none_or(|at| at.elapsed() >= SWEEPING) {
+                    swept = Some(tokio::time::Instant::now());
+                    let sweeping = node.clone();
+                    match fastctx_platform::task::spawn_blocking(move || sweep(&sweeping)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            node.log.line(format_args!("migrating an older node's composer receipts: {error}"))
+                        }
+                        Err(error) => {
+                            node.log.line(format_args!("migrating an older node's composer receipts: {error}"))
+                        }
+                    }
+                }
+                tokio::time::sleep(PRUNING.saturating_sub(Duration::from_secs(60))).await;
             }
-            tokio::time::sleep(PRUNING.saturating_sub(Duration::from_secs(60))).await;
         }
     });
 }

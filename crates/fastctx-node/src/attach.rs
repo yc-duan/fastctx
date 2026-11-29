@@ -18,6 +18,8 @@ pub async fn command(node: &Arc<Node>, resident: &ResidentId) -> Result<HostComm
     let _action = crate::gate_waits::action(node, resident, &actions).await?;
     let gate = node.residents.management(resident)?;
     let _reading = crate::gate_waits::shared(node, resident, &gate).await?;
+    // Its host is made ready holding its gates, by design.
+    let _through = fastctx_platform::doing::held_through("attach");
     node.residents.active(resident)?;
     let here = node.machine();
     let (about, _) = node.residents.about(resident).ok_or_else(|| {

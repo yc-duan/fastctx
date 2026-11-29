@@ -1,21 +1,25 @@
 //! Runs jobs through their queue on this machine: every piece of work asked
 //! for is done, one of a unit at a time in the order asked for, and a few of
 //! a kind at once; asking again merges; failures wait longer each time and
-//! are set aside; a run that overstays is dropped; what a stopped process
-//! left running runs again.
+//! are set aside; a run that overstays is dropped, and one that panics
+//! fails as any other; what a stopped process left running runs again. Jobs
+//! kept in memory alone run by the same rules and write nothing.
 //!
 //! jobs_drill --root ABSOLUTE_DIRECTORY_THAT_DOES_NOT_EXIST
 
 #[path = "jobs_drill/submitting.rs"]
 mod submitting;
+#[path = "jobs_drill/unkept.rs"]
+mod unkept;
 
 use fastctx_jobs::{Job, Jobs, Kind, Operation, Outcome, Run, Standing, Taken, accept, settle, submit};
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::Database;
 use fastctx_storage::rusqlite::params;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Outcome_<T> = Result<T, Box<dyn std::error::Error>>;
@@ -81,7 +85,7 @@ async fn drill(database: Database) -> Outcome_<()> {
             let now = seen.now.fetch_add(1, Ordering::AcqRel) + 1;
             seen.most.fetch_max(now, Ordering::AcqRel);
             {
-                let mut by_unit = seen.by_unit.lock().expect("units");
+                let mut by_unit = seen.by_unit.lock();
                 let running = by_unit.entry(taken.unit.clone()).or_insert(0);
                 *running += 1;
                 if *running > 1 {
@@ -90,8 +94,8 @@ async fn drill(database: Database) -> Outcome_<()> {
             }
             // A timer would measure the timer: Windows wakes one every 15 ms.
             tokio::task::yield_now().await;
-            seen.ran.lock().expect("ran").entry(taken.key.clone()).or_default().push(taken.payload);
-            *seen.by_unit.lock().expect("units").get_mut(&taken.unit).expect("counted") -= 1;
+            seen.ran.lock().entry(taken.key.clone()).or_default().push(taken.payload);
+            *seen.by_unit.lock().get_mut(&taken.unit).expect("counted") -= 1;
             seen.now.fetch_sub(1, Ordering::AcqRel);
             Outcome::Done
         })
@@ -107,7 +111,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     let merge: Run = Arc::new(move |taken: Taken| {
         let (held, payloads) = (held.clone(), payloads.clone());
         Box::pin(async move {
-            payloads.lock().expect("payloads").push(taken.payload);
+            payloads.lock().push(taken.payload);
             held.acquire().await.expect("the gate stays open").forget();
             Outcome::Done
         })
@@ -117,7 +121,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     let attempts = Arc::new(Mutex::new(Vec::<u32>::new()));
     let tried = attempts.clone();
     let fail: Run = Arc::new(move |taken: Taken| {
-        tried.lock().expect("attempts").push(taken.attempt);
+        tried.lock().push(taken.attempt);
         Box::pin(async { Outcome::Failed("it cannot be done".into()) })
     });
     jobs.register(Kind { name: "fail", at_once: 1, within: Duration::from_secs(5), tries: 3, ready: None }, fail);
@@ -164,6 +168,18 @@ async fn drill(database: Database) -> Outcome_<()> {
     });
     jobs.register(Kind { name: "slow", at_once: 1, within: Duration::from_millis(100), tries: 1, ready: None }, slow);
 
+    let faulted = Arc::new(AtomicUsize::new(0));
+    let faulting = faulted.clone();
+    let faulty: Run = Arc::new(move |taken: Taken| {
+        let runs = faulting.clone();
+        Box::pin(async move {
+            runs.fetch_add(1, Ordering::AcqRel);
+            assert!(taken.key != "first" || taken.attempt > 1, "the drill's first run stops on a fault, as meant");
+            Outcome::Done
+        })
+    });
+    jobs.register(Kind { name: "faulty", at_once: 1, within: Duration::from_secs(5), tries: 3, ready: None }, faulty);
+
     // What a stopped process left running runs again.
     database
         .write(256, |db| {
@@ -176,7 +192,7 @@ async fn drill(database: Database) -> Outcome_<()> {
         .await?;
     jobs.start().await?;
     emptied(&database, "count", Duration::from_secs(10)).await?;
-    if seen.ran.lock().expect("ran").remove("left-running").map(|runs| runs.len()) != Some(1) {
+    if seen.ran.lock().remove("left-running").map(|runs| runs.len()) != Some(1) {
         return Err("a job left running by a stopped process did not run once".into());
     }
 
@@ -196,7 +212,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     emptied(&database, "count", Duration::from_secs(120)).await?;
     let took = began.elapsed();
     {
-        let ran = seen.ran.lock().expect("ran");
+        let ran = seen.ran.lock();
         if ran.len() != COUNTED || ran.values().any(|runs| runs.len() != 1) {
             return Err(format!("{} of {COUNTED} jobs ran, or some ran more than once", ran.len()).into());
         }
@@ -244,7 +260,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     let in_order = ordered.clone();
     let order: Run = Arc::new(move |taken: Taken| {
         let number = u32::from_le_bytes(taken.payload.as_slice().try_into().expect("a number"));
-        in_order.lock().expect("ordered").entry(taken.unit).or_default().push(number);
+        in_order.lock().entry(taken.unit).or_default().push(number);
         Box::pin(async {
             tokio::task::yield_now().await;
             Outcome::Done
@@ -266,7 +282,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     jobs.stir("order");
     emptied(&database, "order", Duration::from_secs(30)).await?;
     {
-        let ordered = ordered.lock().expect("ordered");
+        let ordered = ordered.lock();
         let ran: usize = ordered.values().map(Vec::len).sum();
         if ran != 300 || ordered.values().any(|numbers| !numbers.is_sorted()) {
             return Err(format!("{ran} of 300 ordered jobs ran, or a unit's ran out of the order asked for").into());
@@ -299,14 +315,21 @@ async fn drill(database: Database) -> Outcome_<()> {
     }
 
     // Asked for again while it waits, a job is one job with what was asked
-    // last; asked for while it runs, it runs once more.
-    for payload in [b"first".as_slice(), b"second", b"third"] {
-        let payload = payload.to_vec();
-        database.write(256, move |db| submit(db, &job("merge", "one", "unit", &payload))).await?;
-    }
+    // last; asked for while it runs, it runs once more. Submitting stirs the
+    // runner, whose next look goes through the writer after the submitting
+    // transaction: asked three times in one, the job is still waiting each
+    // time it is asked again.
+    database
+        .write(256, |db| {
+            for payload in [b"first".as_slice(), b"second", b"third"] {
+                submit(db, &job("merge", "one", "unit", payload))?;
+            }
+            Ok(())
+        })
+        .await?;
     jobs.stir("merge");
     let began = Instant::now();
-    while merged.lock().expect("payloads").is_empty() {
+    while merged.lock().is_empty() {
         if began.elapsed() > Duration::from_secs(5) {
             return Err("the merged job did not start".into());
         }
@@ -315,7 +338,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     database.write(256, |db| submit(db, &job("merge", "one", "unit", b"while running"))).await?;
     gate.add_permits(2);
     emptied(&database, "merge", Duration::from_secs(10)).await?;
-    let payloads = merged.lock().expect("payloads").clone();
+    let payloads = merged.lock().clone();
     if payloads != [b"third".to_vec(), b"while running".to_vec()] {
         return Err(format!("asking again did not merge as it should: {payloads:?}").into());
     }
@@ -342,10 +365,8 @@ async fn drill(database: Database) -> Outcome_<()> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
     let waited = began.elapsed();
-    if *attempts.lock().expect("attempts") != [1, 2, 3] || waited < Duration::from_millis(700) {
-        return Err(
-            format!("a failing job was tried {:?} within {waited:?}", attempts.lock().expect("attempts")).into()
-        );
+    if *attempts.lock() != [1, 2, 3] || waited < Duration::from_millis(700) {
+        return Err(format!("a failing job was tried {:?} within {waited:?}", attempts.lock()).into());
     }
     if aside.as_deref() != Some("it cannot be done") {
         return Err("a job set aside does not say why".into());
@@ -353,7 +374,7 @@ async fn drill(database: Database) -> Outcome_<()> {
     database.write(256, |db| submit(db, &job("fail", "never", "unit", b""))).await?;
     jobs.stir("fail");
     let began = Instant::now();
-    while attempts.lock().expect("attempts").len() < 4 {
+    while attempts.lock().len() < 4 {
         if began.elapsed() > Duration::from_secs(5) {
             return Err("a job set aside did not run when asked for again".into());
         }
@@ -398,6 +419,18 @@ async fn drill(database: Database) -> Outcome_<()> {
         return Err("an operation asked for three times was not done once".into());
     }
 
+    // A run that panics failed: its end is recorded, it is tried again, and
+    // the job its unit was asked for after it runs too. The panic's own
+    // message on the drill's output is the first run's, as meant.
+    database.write(256, |db| submit(db, &job("faulty", "first", "unit", b""))).await?;
+    database.write(256, |db| submit(db, &job("faulty", "second", "unit", b""))).await?;
+    jobs.stir("faulty");
+    emptied(&database, "faulty", Duration::from_secs(10)).await?;
+    let runs = faulted.load(Ordering::Acquire);
+    if runs != 3 {
+        return Err(format!("a job whose first run panicked and the job after it ran {runs} times, not 3").into());
+    }
+
     // A run that overstays is dropped and counts as a failure.
     database.write(256, |db| submit(db, &job("slow", "long", "unit", b""))).await?;
     jobs.stir("slow");
@@ -423,5 +456,6 @@ async fn drill(database: Database) -> Outcome_<()> {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    submitting::drill(&jobs).await
+    submitting::drill(&jobs).await?;
+    unkept::drill(&jobs, &database).await
 }

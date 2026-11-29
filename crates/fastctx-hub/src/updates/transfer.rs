@@ -77,7 +77,7 @@ pub(crate) async fn serve(
     };
     let _serving = super::inventory::Serving::new(&hub, &me, Held { version: version.clone(), target: target.clone() });
     let (cache, handing) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.cache.clone(), updates.handing.clone())
     };
     let held = Held { version: version.clone(), target: target.clone() };
@@ -213,7 +213,7 @@ pub(crate) async fn deliver(
         }
     };
     let asked = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         updates
             .fetches
             .get(&id)
@@ -238,16 +238,14 @@ pub(crate) async fn deliver(
     if let Err(why) = &outcome {
         hub.log.line(format_args!("taking {} of {} from {me}: {why}", held.target, held.version));
     }
-    if let Some(done) =
-        hub.updates.lock().expect("never poisoned").fetches.get_mut(&id).and_then(|fetching| fetching.done.take())
-    {
+    if let Some(done) = hub.updates.lock().fetches.get_mut(&id).and_then(|fetching| fetching.done.take()) {
         let _ = done.send(outcome);
     }
 }
 
 async fn take(hub: &Arc<Hub>, mut socket: Socket, held: &Held, attempt: &Arc<Attempt>) -> Result<(), String> {
     let (manifest, cache, intake) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.manifest(&held.version), updates.cache.clone(), updates.intake.clone())
     };
     let manifest = manifest.ok_or_else(|| format!("the hub no longer knows the release {}", held.version))?;
@@ -274,7 +272,7 @@ async fn take(hub: &Arc<Hub>, mut socket: Socket, held: &Held, attempt: &Arc<Att
                 Some(WsMessage::Text(text)) if size.is_none() => {
                     let said: Sized = serde_json::from_str(&text).map_err(|error| error.to_string())?;
                     size = Some(said.size);
-                    let mut progress = attempt.downloaded.lock().expect("never poisoned");
+                    let mut progress = attempt.downloaded.lock();
                     if progress.total.is_none() {
                         progress.total = size;
                     }
@@ -367,7 +365,7 @@ pub(super) async fn take_in(
     })
     .await
     .map_err(|error| error.to_string())??;
-    hub.updates.lock().expect("never poisoned").catalog.insert(manifest.version.clone(), manifest.clone());
+    hub.updates.lock().catalog.insert(manifest.version.clone(), manifest.clone());
     attempt.race.finished.notify_waiters();
     super::obtain::cancel_helpers(hub, &attempt.race, attempt.id);
     hub.log.line(format_args!("holds {target} of {} now, {size} bytes", manifest.version));

@@ -3,10 +3,8 @@ use fastctx_net::{reassembly::Reservation, watch_queue};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::collections::VecDeque;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
@@ -90,10 +88,10 @@ impl Mailbox {
         self.restart.subscribe()
     }
     pub fn closed(&self) -> bool {
-        self.state.lock().expect("WebView mailbox").closed
+        self.state.lock().closed
     }
     pub fn close(&self) {
-        let mut state = self.state.lock().expect("WebView mailbox");
+        let mut state = self.state.lock();
         self.close_state(&mut state);
     }
     fn close_state(&self, state: &mut State) {
@@ -107,7 +105,7 @@ impl Mailbox {
         self.restart.send_replace(state.generation);
     }
     pub fn sender<T>(self: &Arc<Self>, generation: u64, key: fn(&T) -> Option<String>) -> Option<Sender<T>> {
-        let state = self.state.lock().expect("WebView mailbox");
+        let state = self.state.lock();
         if state.closed || state.generation != generation {
             return None;
         }
@@ -120,7 +118,7 @@ impl Mailbox {
         })
     }
     pub fn finish(self: &Arc<Self>, generation: u64) {
-        let mut state = self.state.lock().expect("WebView mailbox");
+        let mut state = self.state.lock();
         if state.generation == generation {
             state.finished = true;
             state.sender.take();
@@ -132,7 +130,7 @@ impl Mailbox {
     /// and more goes. A gap acknowledged starts the source again from what is
     /// now. Whether the stream is over, its close told and taken.
     pub fn acknowledge(self: &Arc<Self>, through: u64) -> Result<bool, String> {
-        let mut state = self.state.lock().expect("WebView mailbox");
+        let mut state = self.state.lock();
         if state.closed {
             return Ok(true);
         }
@@ -159,7 +157,7 @@ impl Mailbox {
     /// The page holds batches up to `through` and missed what came after:
     /// those it has not acknowledged go again, and the next after them.
     pub fn resend(self: &Arc<Self>, through: u64) -> Result<(), String> {
-        let mut state = self.state.lock().expect("WebView mailbox");
+        let mut state = self.state.lock();
         if state.closed {
             return self.channel.send(Push::Closed { id: self.id }).map_err(|error| error.to_string());
         }
@@ -194,7 +192,7 @@ impl Mailbox {
             let (mailbox, wait) = (self.clone(), SPACING - last.elapsed());
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(wait).await;
-                let mut state = mailbox.state.lock().expect("WebView mailbox");
+                let mut state = mailbox.state.lock();
                 state.scheduled = false;
                 mailbox.push(&mut state);
             });
@@ -248,7 +246,7 @@ impl Mailbox {
                 let mailbox = self.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(SPACING).await;
-                    let mut state = mailbox.state.lock().expect("WebView mailbox");
+                    let mut state = mailbox.state.lock();
                     state.scheduled = false;
                     mailbox.push(&mut state);
                 });
@@ -296,7 +294,7 @@ impl<T: Serialize> Sender<T> {
             self.failed.store(true, Ordering::Release);
             self.sender.lag();
         }
-        let mut state = self.mailbox.state.lock().expect("WebView mailbox");
+        let mut state = self.mailbox.state.lock();
         if state.generation != self.generation || state.closed {
             return Err(());
         }

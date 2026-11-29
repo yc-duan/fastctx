@@ -1,13 +1,14 @@
 //! Append-only ranges let projections skip history without copying its sequence index.
 
-use std::{collections::BTreeMap, sync::RwLock};
+use fastctx_platform::sync::RwLock;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct HistoryRanges(RwLock<BTreeMap<u64, u64>>);
 
 impl HistoryRanges {
     pub fn append(&self, seq: u64) {
-        let mut ranges = self.0.write().expect("never poisoned");
+        let mut ranges = self.0.write();
         if let Some(mut last) = ranges.last_entry()
             && last.get().checked_add(1) == Some(seq)
         {
@@ -19,7 +20,7 @@ impl HistoryRanges {
 
     /// Appends can extend a range while a page reads; its committed end cannot move.
     pub fn through(&self, seq: u64, last: u64) -> Option<u64> {
-        let ranges = self.0.read().expect("never poisoned");
+        let ranges = self.0.read();
         let (_, end) = ranges.range(..=seq).next_back()?;
         (*end >= seq).then_some((*end).min(last))
     }

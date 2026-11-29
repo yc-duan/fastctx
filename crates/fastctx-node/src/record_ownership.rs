@@ -40,7 +40,7 @@ pub(crate) fn resident(node: &Node, id: &ResidentId, hub: &HubId, account: &Acco
 /// A conversation's records are registered at every full pass over the
 /// replicas and before every history call, and the hub keeps what it is told.
 #[derive(Default)]
-pub(crate) struct Registered(std::sync::Mutex<std::collections::HashMap<(HubId, ResidentId), Told>>);
+pub(crate) struct Registered(fastctx_platform::sync::Mutex<std::collections::HashMap<(HubId, ResidentId), Told>>);
 
 #[derive(PartialEq)]
 struct Told {
@@ -109,7 +109,7 @@ pub(crate) async fn register_at(
         }),
         _ => None,
     };
-    if told.is_some() && node.registered.0.lock().expect("never poisoned").get(&key) == told.as_ref() {
+    if told.is_some() && node.registered.0.lock().get(&key) == told.as_ref() {
         return Ok(());
     }
     let answered = link
@@ -135,7 +135,7 @@ pub(crate) async fn register_at(
         if conversation.birth.generation.is_some());
     if let Some(mut told) = told {
         told.born &= kept;
-        node.registered.0.lock().expect("never poisoned").insert(key, told);
+        node.registered.0.lock().insert(key, told);
     }
     Ok(())
 }

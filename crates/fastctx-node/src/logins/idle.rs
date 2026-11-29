@@ -3,10 +3,11 @@
 //! its directory, as with the models changed in one (`kept`); what one
 //! account set is apart from every other's, and none set is off.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_platform::{Permissions, publish};
 use fastctx_types::AgentName;
@@ -64,7 +65,7 @@ fn read(world: &Path) -> io::Result<Vec<Kept>> {
 
 fn kept(node: &Node) -> io::Result<Arc<Vec<Kept>>> {
     let world = node.world.path();
-    let mut all = KEPT.lock().expect("never poisoned");
+    let mut all = KEPT.lock();
     if let Some(settings) = all.get(world) {
         return Ok(settings.clone());
     }
@@ -146,7 +147,7 @@ pub(crate) fn set(
     }
     super::known(node, agent, dir)?;
     let world = node.world.path();
-    let _keeping = node.logins.keeping.lock().expect("never poisoned");
+    let _keeping = node.logins.keeping.lock();
     let mut settings = read(world).map_err(|error| Failure::new(error.to_string()))?;
     for account in accounts {
         let at = settings
@@ -167,6 +168,6 @@ pub(crate) fn set(
         return Err(Failure::not_run(format!("the settings would exceed {RECORD_BYTES} bytes")));
     }
     publish(&path(world), &bytes, Permissions::Private).map_err(|error| Failure::new(error.to_string()))?;
-    KEPT.lock().expect("never poisoned").insert(world.to_path_buf(), Arc::new(settings));
+    KEPT.lock().insert(world.to_path_buf(), Arc::new(settings));
     Ok(())
 }

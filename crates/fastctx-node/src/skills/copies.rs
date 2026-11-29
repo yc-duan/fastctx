@@ -3,6 +3,7 @@
 //! running jobs; edits on disk never become account-record edits.
 
 use crate::{Node, admission::Asker};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     Address,
     access::{Acting, HubAccount},
@@ -16,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 mod follow;
@@ -91,7 +92,7 @@ pub(crate) async fn prepare(
     }
     let opened = view.account(&scope.account).ok_or_else(|| failure("the skill account is unavailable"))?.opened;
     drop(view);
-    let gate = node.skill_copies.accounts.lock().expect("never poisoned").entry(scope.clone()).or_default().clone();
+    let gate = node.skill_copies.accounts.lock().entry(scope.clone()).or_default().clone();
     let one = gate.lock_owned().await;
     let root = root(node, &scope, opened)?;
     follow::register(node, &scope, name);
@@ -125,7 +126,7 @@ pub(crate) async fn prepare(
             if fastctx_platform::disk::is_dir(&root) {
                 keep(&root, &kept)?;
             }
-            node.skill_copies.held.lock().expect("never poisoned").remove(&(scope, name.into()));
+            node.skill_copies.held.lock().remove(&(scope, name.into()));
             return Err(failure(fastctx_types::skills::words::missing(name)));
         };
         let version = snapshot.metadata.ok_or_else(|| failure("the skill has no version"))?.version;

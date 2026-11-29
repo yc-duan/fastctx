@@ -190,6 +190,7 @@ impl Library {
                     signature,
                     frame.body
                 ])?;
+                super::produced::frame(frame.body.len());
                 let mut hashes = BTreeSet::new();
                 for record in &commit.records[frame.records.clone()] {
                     if let State::Is { objects, .. } = &record.record.state {
@@ -235,7 +236,7 @@ impl Library {
             self.database().write_relaxed_now_at(Priority::Normal, bytes, write)?
         };
         if !committed.duplicate {
-            self.0.committed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(scope_key);
+            self.0.committed.lock().insert(scope_key);
         }
         self.wrote();
         Ok(committed)

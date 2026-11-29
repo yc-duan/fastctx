@@ -23,7 +23,13 @@ pub(crate) fn listen(node: Arc<Node>, mut reports: mpsc::UnboundedReceiver<Limit
             let (keeping, home) = (node.clone(), report.home.clone());
             let kept = fastctx_platform::task::spawn_blocking(move || keep(&keeping, report)).await;
             match kept {
-                Ok(Ok(true)) => crate::usage::after_reading(&node, "codex", &home).await,
+                Ok(Ok(true)) => {
+                    // A fault here is this report's: the next is still kept.
+                    let read = crate::usage::after_reading(&node, "codex", &home);
+                    if let Err(fault) = fastctx_platform::task::guarded(read).await {
+                        node.log.line(format_args!("after reading Codex's limits: {fault}"));
+                    }
+                }
                 Ok(Ok(false)) => {}
                 Ok(Err(error)) => node.log.line(format_args!("keeping Codex's limits: {error}")),
                 Err(error) => node.log.line(format_args!("keeping Codex's limits: {error}")),
@@ -37,7 +43,7 @@ pub(crate) fn listen(node: Arc<Node>, mut reports: mpsc::UnboundedReceiver<Limit
 /// them.
 pub(super) fn keep(node: &Node, report: LimitsReport) -> std::io::Result<bool> {
     let (home, at) = (report.home.clone(), report.at);
-    let _keeping = node.logins.keeping.lock().expect("never poisoned");
+    let _keeping = node.logins.keeping.lock();
     let mut kept = kept::read(node)?;
     let Some((observed, identity)) = &report.owner else { return Ok(false) };
     let account = if identity.email.is_some() || identity.organization.is_some() {

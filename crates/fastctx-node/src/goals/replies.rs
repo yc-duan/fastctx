@@ -62,13 +62,7 @@ fn inherits_now(node: &Node, resident: &ResidentId) -> io::Result<bool> {
         return Ok(!mode.owner.is_some_and(|owner| super::same(node, &owner, &asked_by)));
     }
     // Earlier local goals predate the separate accepted reply mode.
-    let cached = node
-        .goals
-        .views
-        .lock()
-        .expect("goal views")
-        .get(resident)
-        .map(|view| view.goal.as_ref().map(|goal| goal.owner.clone()));
+    let cached = node.goals.views.lock().get(resident).map(|view| view.goal.as_ref().map(|goal| goal.owner.clone()));
     let owner = match cached {
         Some(owner) => owner,
         None => {

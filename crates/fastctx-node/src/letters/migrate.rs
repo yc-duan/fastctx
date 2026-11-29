@@ -61,26 +61,29 @@ fn all(database: &Database, world: &Path) -> io::Result<()> {
 }
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let working = node.clone();
-            let result = task::spawn_blocking(move || {
-                let world: PathBuf = working.world.path().into();
-                let source = world.clone();
-                let database = working.database.clone();
-                scheduler::discovery(|| {
-                    scheduler::request(&world, "@node", "letter-receipts", move || all(&database, &source))
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let working = node.clone();
+                let result = task::spawn_blocking(move || {
+                    let world: PathBuf = working.world.path().into();
+                    let source = world.clone();
+                    let database = working.database.clone();
+                    scheduler::discovery(|| {
+                        scheduler::request(&world, "@node", "letter-receipts", move || all(&database, &source))
+                    })
                 })
-            })
-            .await;
-            match result {
-                Ok(Ok(())) => return,
-                Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Ok(Err(error)) => node.log.line(format_args!("moving business letter receipts: {error}")),
-                Err(error) => node.log.line(format_args!("letter receipt migration worker: {error}")),
+                .await;
+                match result {
+                    Ok(Ok(())) => return,
+                    Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Ok(Err(error)) => node.log.line(format_args!("moving business letter receipts: {error}")),
+                    Err(error) => node.log.line(format_args!("letter receipt migration worker: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }

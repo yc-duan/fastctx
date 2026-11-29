@@ -2,12 +2,8 @@
 use super::{MigrationGate, gate::WeakGate};
 use crate::Result;
 use fastctx_platform::rooted_path::{FileIdentity, path_identity};
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{LazyLock, Mutex},
-    time::Duration,
-};
+use fastctx_platform::sync::Mutex;
+use std::{collections::HashMap, path::Path, sync::LazyLock, time::Duration};
 static RUNS: LazyLock<Mutex<HashMap<FileIdentity, WeakGate>>> = LazyLock::new(Default::default);
 /// Never by opening the database's file: closing that descriptor would drop
 /// this process's locks on a database it has open (`path_identity`).
@@ -16,7 +12,7 @@ fn key(path: &Path) -> Result<FileIdentity> {
 }
 pub(super) fn claim(path: &Path, elapsed: Duration) -> Result<(MigrationGate, bool)> {
     let id = key(path)?;
-    let mut runs = RUNS.lock().expect("format backup registry");
+    let mut runs = RUNS.lock();
     runs.retain(|_, run| run.upgrade().is_some());
     if let Some(gate) = runs.get(&id).and_then(WeakGate::upgrade)
         && !gate.needs_resume()
@@ -36,7 +32,7 @@ pub fn stop_format_backup(path: &Path, within: Duration) -> Result<()> {
         Err(_) if !path.try_exists()? => return Ok(()),
         Err(e) => return Err(e),
     };
-    let gate = RUNS.lock().expect("format backup registry").get(&id).and_then(WeakGate::upgrade);
+    let gate = RUNS.lock().get(&id).and_then(WeakGate::upgrade);
     if let Some(gate) = gate {
         gate.drain(within)?;
     }

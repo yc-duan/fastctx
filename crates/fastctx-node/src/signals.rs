@@ -5,9 +5,10 @@
 //! of it on the machine it works on hears of it from there
 //! (`RemoteCall::WordsCame`, `RemoteCall::TurnInterrupted`).
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::Address;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::watch;
 
 #[derive(Default)]
@@ -18,14 +19,14 @@ pub struct Signals {
 impl Signals {
     /// The signal is raised for `resident`.
     pub fn raise(&self, resident: &Address) {
-        if let Some(sender) = self.came.lock().expect("signals poisoned").get(resident) {
+        if let Some(sender) = self.came.lock().get(resident) {
             sender.send_modify(|count| *count += 1);
         }
     }
 
     /// Changes whenever the signal is raised for `resident` from now on.
     pub fn watch(&self, resident: &Address) -> watch::Receiver<u64> {
-        let mut entries = self.came.lock().expect("signals poisoned");
+        let mut entries = self.came.lock();
         if let Some(sender) = entries.get(resident) {
             return sender.subscribe();
         }
@@ -36,7 +37,7 @@ impl Signals {
             loop {
                 sender.closed().await;
                 let Some(registry) = registry.upgrade() else { return };
-                let mut entries = registry.lock().expect("signals poisoned");
+                let mut entries = registry.lock();
                 // Subscription and retirement share the registry lock.
                 if sender.receiver_count() == 0 {
                     entries.remove(&resident);

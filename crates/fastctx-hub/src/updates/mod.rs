@@ -55,7 +55,7 @@ use crate::Hub;
 /// it was brought in: where it is.
 pub(crate) fn held_archive(hub: &Hub, version: &str, archive: &str) -> Option<std::path::PathBuf> {
     let package = fastctx_types::kernel::held_package(archive)?;
-    let cache = hub.updates.lock().expect("never poisoned").cache.clone();
+    let cache = hub.updates.lock().cache.clone();
     cache.get(version, package)
 }
 
@@ -260,7 +260,7 @@ fn running(report: &Report) -> Running {
 
 /// What `name` ran when it last told its versions, while the hub ran.
 pub(crate) fn running_of(hub: &Hub, key: &fastctx_net::sign::PublicKey) -> Option<Running> {
-    hub.updates.lock().expect("never poisoned").last.get(key).map(|last| running(&last.report))
+    hub.updates.lock().last.get(key).map(|last| running(&last.report))
 }
 
 fn network_in(
@@ -288,7 +288,7 @@ fn network_in(
         })
         .collect();
     let mut network = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         let mut network = updates.network(policy, due);
         for (key, last) in &updates.last {
             if let Some(member) = directory.by_key(key) {
@@ -328,7 +328,7 @@ fn network_in(
 /// Flushes accepted report changes before shutdown or the frozen handover.
 pub(crate) async fn flush(hub: &Hub) -> Result<(), String> {
     let (writer, publishing) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         (updates.history_writer.clone(), updates.publishing.clone())
     };
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
@@ -341,7 +341,7 @@ pub(crate) async fn flush(hub: &Hub) -> Result<(), String> {
 
 /// Identities whose last report says this hub runs there.
 pub(crate) fn hub_hosts(hub: &Hub) -> std::collections::BTreeSet<fastctx_net::sign::PublicKey> {
-    hub.updates.lock().expect("never poisoned").hub_hosts.clone()
+    hub.updates.lock().hub_hosts.clone()
 }
 
 /// Membership changes, not every report, retire records of removed devices.
@@ -358,7 +358,7 @@ pub(crate) fn directory_changed(hub: &Hub) {
         }
         keys
     };
-    let mut updates = hub.updates.lock().expect("never poisoned");
+    let mut updates = hub.updates.lock();
     let gone: Vec<_> = updates.last.keys().filter(|key| !keys.contains(key)).copied().collect();
     for key in gone {
         updates.last.remove(&key);
@@ -378,7 +378,7 @@ pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut rep
         (report.kernel.clone(), report.app.as_ref().map(|a| a.version.clone()), report.asked.clone());
     let Some(key) = hub.store().book.directory.member(name).map(|m| m.key) else { return };
     let planning_changed = {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         let changed = updates.reports.get(name).is_none_or(|(_, previous)| {
             let mut previous = previous.clone();
             previous.stage = report.stage.clone();
@@ -410,7 +410,7 @@ pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut rep
         settle(hub, name, &kernel, app.as_deref(), asked);
     }
     let mut due_changed = false;
-    let stage = hub.updates.lock().expect("never poisoned").last.get(&key).map(|last| last.report.stage.clone());
+    let stage = hub.updates.lock().last.get(&key).map(|last| last.report.stage.clone());
     if let Some(fastctx_types::update::Stage::Failed { version, problem }) = stage {
         let mut store = hub.edit_store();
         // A machine brought to a newer release than it was asked for fails
@@ -430,7 +430,7 @@ pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut rep
     // Progress updates the durable account view without repeating discovery
     // or rebuilding every member's version notice on each byte sample.
     if planning_changed || due_changed {
-        hub.updates.lock().expect("never poisoned").publishing.request(None, planning_changed);
+        hub.updates.lock().publishing.request(None, planning_changed);
     }
 }
 
@@ -485,7 +485,7 @@ pub(crate) fn opened(hub: &Hub, name: &MachineName) {
 /// The release each machine runs, by its key, as its last report of its
 /// versions said.
 pub(crate) fn running_kernels(hub: &Hub) -> HashMap<fastctx_net::sign::PublicKey, String> {
-    let updates = hub.updates.lock().expect("never poisoned");
+    let updates = hub.updates.lock();
     updates.last.iter().map(|(key, last)| (*key, last.report.kernel.clone())).collect()
 }
 
@@ -493,19 +493,19 @@ pub(crate) fn running_kernels(hub: &Hub) -> HashMap<fastctx_net::sign::PublicKey
 /// kept while it is away: a computer someone sits at, a machine with no
 /// application, a managed machine or a phone.
 pub(crate) fn reported_kind(hub: &Hub, key: &fastctx_net::sign::PublicKey) -> Option<fastctx_types::update::Kind> {
-    hub.updates.lock().expect("never poisoned").last.get(key).and_then(|last| last.report.kind)
+    hub.updates.lock().last.get(key).and_then(|last| last.report.kind)
 }
 
 /// How many machines last reported they are of `kind`.
 pub(crate) fn reported_of_kind(hub: &Hub, kind: fastctx_types::update::Kind) -> usize {
-    hub.updates.lock().expect("never poisoned").last.values().filter(|last| last.report.kind == Some(kind)).count()
+    hub.updates.lock().last.values().filter(|last| last.report.kind == Some(kind)).count()
 }
 
 /// The session `generation` of `name` ended: what it reported goes, and
 /// whatever it was asked to fetch is asked of another.
 pub(crate) fn closed(hub: &Hub, name: &MachineName, generation: u64) {
     let had = {
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         let requests: Vec<_> = updates
             .requests
             .range((name.clone(), generation, 0)..=(name.clone(), generation, u64::MAX))
@@ -532,7 +532,7 @@ pub(crate) fn closed(hub: &Hub, name: &MachineName, generation: u64) {
 /// Tells every machine that reads versions what changed, or, with `only`,
 /// tells that one machine all of it.
 pub(crate) fn tell(hub: &Hub, only: Option<&MachineName>) {
-    hub.updates.lock().expect("never poisoned").publishing.request(only, false);
+    hub.updates.lock().publishing.request(only, false);
 }
 
 /// Looks on GitHub now and every few hours, while the hub runs.
@@ -554,7 +554,7 @@ pub(crate) async fn look_every(hub: Weak<Hub>) {
 pub(crate) fn health(hub: &Hub) -> serde_json::Value {
     let named = |held: &Held| format!("{} {}", held.target, held.version);
     let (cache, coming, helping) = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         let coming: Vec<String> = updates.obtaining.keys().map(named).collect();
         let helping: Vec<serde_json::Value> = updates
             .fetches
@@ -582,7 +582,7 @@ pub(super) fn placed(hub: &Hub, held: &Held) -> Option<(std::fs::File, u64)> {
     let metadata = file.metadata().ok()?;
     let mark = (metadata.len(), metadata.modified().ok());
     let signature = {
-        let updates = hub.updates.lock().expect("never poisoned");
+        let updates = hub.updates.lock();
         if updates.placed.get(held) == Some(&mark) {
             return Some((file, mark.0));
         }
@@ -593,6 +593,6 @@ pub(super) fn placed(hub: &Hub, held: &Held) -> Option<(std::fs::File, u64)> {
         return None;
     }
     file.rewind().ok()?;
-    hub.updates.lock().expect("never poisoned").placed.insert(held.clone(), mark);
+    hub.updates.lock().placed.insert(held.clone(), mark);
     Some((file, mark.0))
 }

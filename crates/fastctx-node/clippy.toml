@@ -44,3 +44,12 @@ disallowed-methods = [
 await-holding-invalid-types = [
   "fastctx_platform::doing::sync::RankedGuard",
 ]
+
+# The World's locks outlive a holder's panic (`fastctx_platform::sync`, history
+# note `fault-containment`): the standard library's are taken only there, and
+# by the crates that do not depend on it, which say so.
+disallowed-types = [
+  { path = "std::sync::Mutex", reason = "use fastctx_platform::sync::Mutex, which a holder's panic does not poison" },
+  { path = "std::sync::RwLock", reason = "use fastctx_platform::sync::RwLock, which a holder's panic does not poison" },
+  { path = "std::sync::Condvar", reason = "use fastctx_platform::sync::Condvar, which waits on the World's Mutex" },
+]

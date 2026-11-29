@@ -7,8 +7,8 @@
 //! since the hub started and since its health was last written, and each
 //! kind's total, so it stays small however large the network.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use fastctx_net::wire::{Down, Told};
 use fastctx_types::MachineName;
@@ -43,7 +43,7 @@ impl Egress {
         if written.is_empty() {
             return;
         }
-        let mut counts = self.counts.lock().expect("never poisoned");
+        let mut counts = self.counts.lock();
         for (kind, bytes) in written {
             let tally = counts.sent.entry((member.clone(), *kind)).or_default();
             tally.frames += 1;
@@ -56,7 +56,7 @@ impl Egress {
         if frames == 0 && bytes == 0 {
             return;
         }
-        let mut counts = self.counts.lock().expect("never poisoned");
+        let mut counts = self.counts.lock();
         let tally = counts.sent.entry((member.clone(), kind)).or_default();
         tally.frames += frames;
         tally.bytes += bytes;
@@ -65,7 +65,7 @@ impl Egress {
     /// The member and kind pairs that took the most, since the hub started
     /// and since the last look, and each kind's total.
     pub(crate) fn snapshot(&self) -> serde_json::Value {
-        let mut counts = self.counts.lock().expect("never poisoned");
+        let mut counts = self.counts.lock();
         let mut kinds: HashMap<&'static str, Tally> = HashMap::new();
         let mut members: HashMap<&str, (Tally, Tally)> = HashMap::new();
         let mut most = Vec::with_capacity(counts.sent.len());

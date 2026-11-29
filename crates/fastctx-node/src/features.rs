@@ -12,7 +12,7 @@ use fastctx_types::layout::WorldDir;
 #[derive(Default)]
 pub(crate) struct Switches {
     changed: tokio::sync::watch::Sender<u64>,
-    writing: std::sync::Mutex<()>,
+    writing: fastctx_platform::sync::Mutex<()>,
 }
 
 impl Switches {
@@ -50,7 +50,7 @@ pub(crate) fn speak(world: &WorldDir, switches: &Switches, language: &str) -> Re
 /// Changes the switches as `edit` says, one change at a time, telling the
 /// watching interfaces when anything changed.
 fn change(world: &WorldDir, switches: &Switches, edit: impl FnOnce(&mut Features)) -> Result<Features, Failure> {
-    let _writing = switches.writing.lock().expect("never poisoned");
+    let _writing = switches.writing.lock();
     let current = read(world)?;
     let mut next = current.clone();
     edit(&mut next);

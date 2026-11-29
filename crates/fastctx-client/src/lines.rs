@@ -19,7 +19,7 @@ pub(crate) enum Held {
 
 impl World {
     pub fn close_line_sources(&self) {
-        let mut sources = self.line_sources.lock().expect("line sources");
+        let mut sources = self.line_sources.lock();
         sources.generation += 1;
         sources.held.clear();
     }
@@ -50,7 +50,7 @@ impl World {
         path: String,
         decoding: Decoding,
     ) -> Result<LinesReply, Error> {
-        let generation = self.line_sources.lock().expect("line sources").generation;
+        let generation = self.line_sources.lock().generation;
         let selected = machine.clone();
         let (reply, held) = if let Some(device) = self.device() {
             let machine = machine.ok_or_else(|| Error::Other("choose the machine holding the text file".into()))?;
@@ -67,7 +67,7 @@ impl World {
         let Answer::Opened { source, .. } = &reply.result else {
             return Err(Error::Unexpected("opened line source".into()));
         };
-        let mut sources = self.line_sources.lock().expect("line sources");
+        let mut sources = self.line_sources.lock();
         if sources.generation != generation {
             return Err(Error::Other("the page owning this line source closed while it opened".into()));
         }
@@ -87,7 +87,7 @@ impl World {
         };
         let closing = matches!(request, Request::Close { .. });
         let kept = {
-            let sources = self.line_sources.lock().expect("line sources");
+            let sources = self.line_sources.lock();
             match sources.held.get(&(machine.clone(), source.clone())) {
                 Some(Held::Kept { cache, key, closed }) => Some((cache.clone(), key.clone(), closed.subscribe())),
                 _ => None,
@@ -95,7 +95,7 @@ impl World {
         };
         if let Some((cache, key, mut closed)) = kept {
             if closing {
-                self.line_sources.lock().expect("line sources").held.remove(&(machine.clone(), source.clone()));
+                self.line_sources.lock().held.remove(&(machine.clone(), source.clone()));
                 return Ok(LinesReply { machine: machine.name, result: Answer::Closed });
             }
             if matches!(request, Request::Changed { .. }) {
@@ -104,7 +104,7 @@ impl World {
             }
             return self.kept_lines(cache, key, machine, request).await;
         }
-        if !self.line_sources.lock().expect("line sources").held.contains_key(&(machine.clone(), source.clone())) {
+        if !self.line_sources.lock().held.contains_key(&(machine.clone(), source.clone())) {
             if closing {
                 return Ok(LinesReply { machine: machine.name, result: Answer::Closed });
             }
@@ -116,7 +116,7 @@ impl World {
         }
         let answer = self.call(Call::Lines { machine: Some(machine.clone()), request }).await;
         if closing {
-            self.line_sources.lock().expect("line sources").held.remove(&(machine, id));
+            self.line_sources.lock().held.remove(&(machine, id));
         }
         match answer?.0 {
             Reply::Lines(reply) => Ok(reply),

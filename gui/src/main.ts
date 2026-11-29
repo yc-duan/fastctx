@@ -108,7 +108,7 @@ import { ServerLists } from "./app/mcp-switches";
 import { enAgentChange, zhAgentChange } from "./app/agent-change";
 import "./app/agent-logins.css";
 import "./app/disclose.css";
-import { specimenChange as specimenLoginChange, specimenChangeModels, specimenFolder, specimenLogins, specimenPreview, specimenScan, specimenSetIdleCompaction, specimenSetResetInPlace, specimenSetTitle, specimenTakeUp } from "./specimen/logins";
+import { specimenChange as specimenLoginChange, specimenChangeModels, specimenFolder, specimenLogins, specimenPreview, specimenScan, specimenSetIdleCompaction, specimenSetTitle, specimenTakeUp } from "./specimen/logins";
 import { TalksPage, enTalks, zhTalks } from "./app/talks";
 import { FeaturesPage } from "./app/features";
 import { workbenchShown } from "./app/workbench-shown";
@@ -214,7 +214,7 @@ import { LASTING, loginsOf, type AccountChange, type Login, type TokenSeen, type
 import { assistantOf, assistantsOf, fileHome, groupsOf, inNoNetwork, loginKey, loginLabel, machinesOf, residentIn } from "./app/reach";
 import { folders as foldersOf, type Folders } from "./world/focus";
 import { ComposerSession } from "./conversation/composer";
-import { allowPrivacy, attachmentThumbnail, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
+import { allowPrivacy, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
 import { askProgram } from "./app/program-sheet";
 import { enProgram, zhProgram } from "./app/program-words";
 import { specimenComposer, type SpecimenComposer } from "./specimen/composer";
@@ -256,7 +256,7 @@ import { HistoryForm } from "./project/history-form";
 import { ProjectPage } from "./project/page";
 import { enProject, zhProject } from "./project/words";
 import { specimenMap } from "./specimen/project";
-import { markdownOf } from "./conversation/export";
+import { markdownFileName, markdownOf } from "./conversation/export";
 import { specimens, type Specimen } from "./specimen/sessions";
 import { answering, playLater, playTimed, streamSpecimen } from "./specimen/streams";
 import { agentsSpecimen, specimenAgentRecord } from "./specimen/agents";
@@ -300,7 +300,6 @@ import {
   previewAgentChange,
   readAgentLimits,
   setAgentTitle,
-  setAgentResetInPlace,
   setAgentWeek,
   resetAgentUsage,
   changeAgentModels,
@@ -689,7 +688,6 @@ function agentsPage(next: Place): Page {
       change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => (live ? changeAgentLogin(machine, agent, dir, into, raise, takeBack, expected, workbench) : specimenLoginChange(machine, agent, dir, into, workbench)),
       limits: (machine, agent, dir) => (live ? readAgentLimits(machine, agent, dir) : notLive()),
       setTitle: (machine, agent, dir, on) => (live ? setAgentTitle(machine, agent, dir, on) : specimenSetTitle(machine, agent, dir, on, specimen!.now)),
-      setResetInPlace: (machine, agent, dir, on) => (live ? setAgentResetInPlace(machine, agent, dir, on) : specimenSetResetInPlace(machine, agent, dir, on, specimen!.now)),
       setWeek: (machine, agent, dir, week, swing) => (live ? setAgentWeek(machine, agent, dir, week, swing) : notLive()),
       resetUsage: (machine, agent, dir, id, toTenths, weekEnd, holder) => (live ? resetAgentUsage(machine, agent, dir, id, toTenths, weekEnd, holder) : notLive()),
       changeModels: (machine, agent, dir, change) => (live ? changeAgentModels(machine, agent, dir, change) : specimenChangeModels(machine, agent, dir, change, specimen!.now)),
@@ -1248,13 +1246,18 @@ function talkManage(address: Address, page: () => ConversationPage, markdown?: (
         deleted: () => replacePlace(link({ kind: "home" })),
         ...(markdown
           ? {
-              copy: () =>
+              export: () => {
+                page().notify(talkMenuWords.exporting);
                 void markdown()
-                  .then((text) => navigator.clipboard.writeText(text))
+                  .then((text) => exportText(text, markdownFileName(text)))
                   .then(
-                    () => page().notify(talkMenuWords.copied),
+                    (saved) => {
+                      if (saved.kind === "saved") page().notify(talkMenuWords.exported);
+                      else if (saved.kind === "failed") page().notify(words.notDone(saved.reason), true, saved.reason);
+                    },
                     (error: unknown) => page().notify(words.notDone(String(error)), true, String(error)),
-                  ),
+                  );
+              },
             }
           : {}),
         ...(own
@@ -3409,7 +3412,6 @@ function show(next: Place): void {
         benched: (open) => workbenchChanged(open),
         limits: (machine, agent, dir) => (live ? readAgentLimits(machine, agent, dir) : notLive()),
         setTitle: (machine, agent, dir, on) => (live ? setAgentTitle(machine, agent, dir, on) : specimenSetTitle(machine, agent, dir, on, specimen!.now)),
-        setResetInPlace: (machine, agent, dir, on) => (live ? setAgentResetInPlace(machine, agent, dir, on) : specimenSetResetInPlace(machine, agent, dir, on, specimen!.now)),
         changeModels: (machine, agent, dir, change) => (live ? changeAgentModels(machine, agent, dir, change) : specimenChangeModels(machine, agent, dir, change, specimen!.now)),
         setIdleCompaction: (machine, agent, dir, setting) => (live ? setIdleCompaction(machine, agent, dir, setting) : specimenSetIdleCompaction(machine, agent, dir, setting, specimen!.now)),
         usageOf: (machine, agent, dir) => (live ? agentUsage(machine, agent, dir) : specimenUsage(machine, agent, dir, specimen!.now)),

@@ -85,10 +85,10 @@ const READING: &str = "DELETE FROM line; DELETE FROM block; DELETE FROM member;"
 /// reading's objects being put as it is read (`assets::Early`) — and how
 /// many admissions of a new holder hold new ones off: a new holder finds
 /// none on the disk (`assets::session`, design §28.51).
-static KEPT: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+static KEPT: fastctx_platform::sync::Mutex<(usize, usize)> = fastctx_platform::sync::Mutex::new((0, 0));
 
 fn kept_now() -> std::sync::MutexGuard<'static, (usize, usize)> {
-    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    KEPT.lock()
 }
 
 /// Held while a new holder is admitted: no reading begins to be kept on
@@ -1593,10 +1593,10 @@ mod tests {
     use serde_json::json;
 
     /// One test at a time: holding off is the whole process's.
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static ONE: fastctx_platform::sync::Mutex<()> = fastctx_platform::sync::Mutex::new(());
 
     fn spill(name: &str) -> (PathBuf, Spill, std::sync::MutexGuard<'static, ()>) {
-        let one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let one = ONE.lock();
         let root = std::env::temp_dir().join(format!("fastctx-spill-{name}-{}", std::process::id()));
         let _ = clear(&root);
         (root.clone(), Spill::new(root, "codex-a0a0"), one)

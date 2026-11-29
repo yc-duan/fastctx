@@ -45,11 +45,11 @@ pub(crate) mod requests;
 mod snapshot;
 pub(crate) mod standby;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use fastctx_net::sign::{PublicKey, Secret, SecretKey};
@@ -511,7 +511,7 @@ impl Moving {
                 SETTLING.as_secs()
             ));
         };
-        *hub.moving.quieted.lock().expect("never poisoned") = Some(quieted);
+        *hub.moving.quieted.lock() = Some(quieted);
         Ok(())
     }
 
@@ -527,7 +527,7 @@ impl Moving {
         for out in sessions {
             let _ = out.send(crate::Out::End(fastctx_net::wire::Refusal::ShuttingDown));
         }
-        hub.moving.olds.lock().expect("never poisoned").clear();
+        hub.moving.olds.lock().clear();
         if !hub.moving.settled(tokio::time::Instant::now() + SETTLING).await {
             return Err(format!("what the hub took was not done within {} s of it stopping", SETTLING.as_secs()));
         }
@@ -539,7 +539,7 @@ impl Moving {
     /// The hub takes changes again, and writes of its own accord again.
     pub fn thaw(&self) {
         self.frozen.store(false, Ordering::SeqCst);
-        self.quieted.lock().expect("never poisoned").take();
+        self.quieted.lock().take();
         self.thawed.notify_waiters();
     }
 
@@ -566,6 +566,6 @@ impl Moving {
     }
 
     pub fn old_connected(&self, id: &str) -> bool {
-        self.olds.lock().expect("never poisoned").contains_key(id)
+        self.olds.lock().contains_key(id)
     }
 }

@@ -1,13 +1,8 @@
 //! The hub's isolated heavy workers, reused by role for its lifetime.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_platform::worker::{Pool, Role, Settings};
-use std::{
-    collections::HashMap,
-    io,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, io, path::PathBuf, sync::Arc, time::Duration};
 
 /// Worker roles linked into the executable before its command runtime starts.
 pub const ROLES: &[Role] = &[];
@@ -39,7 +34,7 @@ impl crate::Hub {
         if !ROLES.iter().any(|known| known.name == role) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown hub worker role"));
         }
-        let mut pools = self.workers.pools.lock().expect("worker pools");
+        let mut pools = self.workers.pools.lock();
         Ok(pools
             .entry(role)
             .or_insert_with(|| {

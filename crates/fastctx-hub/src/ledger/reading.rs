@@ -67,7 +67,7 @@ fn serve(
                 return;
             }
         };
-        let page = hub.ledgers.lock().expect("never poisoned").page(town.clone(), after);
+        let page = hub.ledgers.lock().page(town.clone(), after);
         // Dropping the receiver stops a running read between files. Aborting
         // its task also stops a read still waiting for a blocking thread.
         let (wanted, reader) = oneshot::channel::<()>();

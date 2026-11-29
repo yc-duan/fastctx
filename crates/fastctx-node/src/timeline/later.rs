@@ -7,8 +7,9 @@
 //! when it grows again; each asking costs only a look at whether the record
 //! changed.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use fastctx_types::ResidentId;
@@ -25,38 +26,41 @@ static WATCHED: LazyLock<Mutex<HashMap<ResidentId, Instant>>> = LazyLock::new(De
 /// `resident`'s record grew now: it is looked at again after each step.
 pub(super) fn grew(node: &Arc<Node>, resident: &ResidentId) {
     let now = Instant::now();
-    let watching = WATCHED.lock().expect("never poisoned").insert(resident.clone(), now).is_some();
+    let watching = WATCHED.lock().insert(resident.clone(), now).is_some();
     if watching {
         return;
     }
     let (node, resident) = (Arc::downgrade(node), resident.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut from = now;
-        let mut step = 0;
-        loop {
-            {
-                let mut watched = WATCHED.lock().expect("never poisoned");
-                let Some(last) = watched.get(&resident).copied() else { return };
-                if last != from {
-                    from = last;
-                    step = 0;
+    fastctx_platform::lasting::spawn(move || {
+        let (resident, node) = (resident.clone(), node.clone());
+        async move {
+            let mut from = now;
+            let mut step = 0;
+            loop {
+                {
+                    let mut watched = WATCHED.lock();
+                    let Some(last) = watched.get(&resident).copied() else { return };
+                    if last != from {
+                        from = last;
+                        step = 0;
+                    }
+                    if step == STEPS.len() {
+                        watched.remove(&resident);
+                        return;
+                    }
                 }
-                if step == STEPS.len() {
-                    watched.remove(&resident);
+                let due = from + STEPS[step];
+                if Instant::now() < due {
+                    tokio::time::sleep_until(due).await;
+                    continue;
+                }
+                let Some(node) = node.upgrade() else {
+                    WATCHED.lock().remove(&resident);
                     return;
-                }
+                };
+                super::tail::wanted(&node, &resident);
+                step += 1;
             }
-            let due = from + STEPS[step];
-            if Instant::now() < due {
-                tokio::time::sleep_until(due).await;
-                continue;
-            }
-            let Some(node) = node.upgrade() else {
-                WATCHED.lock().expect("never poisoned").remove(&resident);
-                return;
-            };
-            super::tail::wanted(&node, &resident);
-            step += 1;
         }
     });
 }

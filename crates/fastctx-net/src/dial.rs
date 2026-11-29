@@ -187,12 +187,12 @@ enum ExitKind {
 /// The way out that last reached each address is tried first next time. A
 /// dead proxy must not delay every new data connection after the system
 /// route has already succeeded.
-static LAST_EXIT: std::sync::Mutex<std::collections::BTreeMap<SocketAddr, ExitKind>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static LAST_EXIT: fastctx_platform::sync::Mutex<std::collections::BTreeMap<SocketAddr, ExitKind>> =
+    fastctx_platform::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// A formerly successful interface or proxy may no longer exist.
 pub(crate) fn network_changed() {
-    LAST_EXIT.lock().expect("never poisoned").clear();
+    LAST_EXIT.lock().clear();
 }
 
 /// Connects to the first of the hub's addresses that answers, each by the
@@ -350,7 +350,7 @@ where
     let mut failures = Vec::new();
     for address in addresses {
         let (mut exits, note) = exits(*address);
-        if let Some(previous) = LAST_EXIT.lock().expect("never poisoned").get(address).copied() {
+        if let Some(previous) = LAST_EXIT.lock().get(address).copied() {
             // A stable sort keeps the rest in order.
             exits.sort_by_key(|exit| exit.kind() != previous);
         }
@@ -372,7 +372,7 @@ where
             };
             match tokio::time::timeout(SILENCE, tried).await {
                 Ok(Ok(dialed)) => {
-                    LAST_EXIT.lock().expect("never poisoned").insert(*address, exit.kind());
+                    LAST_EXIT.lock().insert(*address, exit.kind());
                     return Ok(dialed);
                 }
                 Ok(Err(error)) => failures.push(format!("{address} {exit}: {error}")),

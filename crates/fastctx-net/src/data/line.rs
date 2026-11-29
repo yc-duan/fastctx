@@ -22,7 +22,8 @@
 //! connection to one that stays quiet past `SILENCE` ends; whoever holds
 //! the stream opens it again.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -112,7 +113,7 @@ impl Line {
     pub(super) async fn next(&mut self) -> Result<Option<Received>, String> {
         match self.incoming.recv().await {
             Some(received) => Ok(Some(received)),
-            None => match self.stopped.lock().expect("never poisoned").clone() {
+            None => match self.stopped.lock().clone() {
                 None => Ok(None),
                 Some(why) => Err(why),
             },
@@ -149,7 +150,7 @@ impl Sender {
     }
 
     fn gone(&self) -> String {
-        self.stopped.lock().expect("never poisoned").clone().unwrap_or_else(|| "the data connection ended".into())
+        self.stopped.lock().clone().unwrap_or_else(|| "the data connection ended".into())
     }
 }
 
@@ -164,7 +165,7 @@ impl Drop for Line {
 /// tells both directions it is over.
 fn end(stopped: &Mutex<Option<String>>, ending: &watch::Sender<bool>, why: Option<String>) {
     {
-        let mut stopped = stopped.lock().expect("never poisoned");
+        let mut stopped = stopped.lock();
         if stopped.is_none() {
             *stopped = why;
         }

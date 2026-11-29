@@ -13,9 +13,10 @@
 //! conversation, whether it goes whole; each goes where it is now, and only
 //! then what the hub keeps of it.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_net::sign::PublicKey;
 use fastctx_types::access::GrantId;
@@ -338,7 +339,7 @@ pub(crate) fn purged(
         let mut went = Vec::new();
         match (&purge.step, outcome) {
             (Step::Closing, Purged::Closed { born }) => {
-                let owners = hub.account_records.owners.lock().expect("never poisoned");
+                let owners = hub.account_records.owners.lock();
                 purge.items = decide(&hub_id, &store.book.directory, &owners, &purge, born);
                 drop(owners);
                 purge.step =
@@ -522,13 +523,13 @@ pub(crate) fn settle(hub: &crate::Hub) {
     };
     for (purge, resident) in went {
         let id = purge.id;
-        if !SETTLING.lock().expect("never poisoned").insert((id, resident.clone())) {
+        if !SETTLING.lock().insert((id, resident.clone())) {
             continue;
         }
         let hub = hub.clone();
         // It changes the records: a hub moving waits for it (`moving`).
         let Some(held) = crate::moving::Moving::enter(&hub) else {
-            SETTLING.lock().expect("never poisoned").remove(&(id, resident));
+            SETTLING.lock().remove(&(id, resident));
             return;
         };
         fastctx_platform::task::spawn(async move {
@@ -538,7 +539,7 @@ pub(crate) fn settle(hub: &crate::Hub) {
             if let Err(error) = settled {
                 hub.log.line(format_args!("letting go of what the hub keeps of {resident}, purged ({id}): {error}"));
             }
-            SETTLING.lock().expect("never poisoned").remove(&(id, resident));
+            SETTLING.lock().remove(&(id, resident));
         });
     }
 }
@@ -583,7 +584,6 @@ async fn settle_one(
         .account_records
         .owners
         .lock()
-        .expect("never poisoned")
         .opened(account, generation, resident.as_str())
         .map(|(conversation, _)| conversation.clone());
     // Its record, each version let go of only where it is this very

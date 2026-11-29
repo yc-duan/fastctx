@@ -62,61 +62,66 @@ const OTHERS_AFTER: Duration = Duration::from_secs(5);
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut residents = node.residents.changes();
-        let mut views = node.views.subscribe();
-        let mut goals = node.goals.changed.subscribe();
-        let mut every = tokio::time::interval(Duration::from_secs(30));
-        // As the goals' engine does (`engine::start`): a goal's lifecycle is
-        // looked at when its own conversation changes, and with every other
-        // a few seconds after some conversation did.
-        let (mut seen, mut all) = (0u64, true);
-        let mut others: Option<tokio::time::Instant> = None;
-        loop {
-            let moved = node.residents.changed_since(seen);
-            seen = moved.at;
-            let everyone = all || moved.everyone;
-            let candidates: Vec<_> = node
-                .goals
-                .views
-                .lock()
-                .expect("goal views")
-                .iter()
-                .filter(|(id, view)| {
-                    (everyone || moved.has(id)) && view.goal.as_ref().is_some_and(|goal| goal.retired.is_none())
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            if everyone {
-                others = None;
-            } else if moved.any() && others.is_none() {
-                others = Some(tokio::time::Instant::now() + OTHERS_AFTER);
-            }
-            for id in candidates {
-                if !node.goals.lifecycle.lock().expect("goal lifecycle").insert(id.clone()) {
-                    continue;
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut residents = node.residents.changes();
+            let mut views = node.views.subscribe();
+            let mut goals = node.goals.changed.subscribe();
+            let mut every = tokio::time::interval(Duration::from_secs(30));
+            // As the goals' engine does (`engine::start`): a goal's lifecycle is
+            // looked at when its own conversation changes, and with every other
+            // a few seconds after some conversation did.
+            let (mut seen, mut all) = (0u64, true);
+            let mut others: Option<tokio::time::Instant> = None;
+            loop {
+                let moved = node.residents.changed_since(seen);
+                seen = moved.at;
+                let everyone = all || moved.everyone;
+                let candidates: Vec<_> = node
+                    .goals
+                    .views
+                    .lock()
+                    .iter()
+                    .filter(|(id, view)| {
+                        (everyone || moved.has(id)) && view.goal.as_ref().is_some_and(|goal| goal.retired.is_none())
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                if everyone {
+                    others = None;
+                } else if moved.any() && others.is_none() {
+                    others = Some(tokio::time::Instant::now() + OTHERS_AFTER);
                 }
-                let node = node.clone();
-                fastctx_platform::task::spawn(async move {
-                    if let Err(error) = reconcile(&node, &id).await {
-                        node.log.line(format_args!("reconciling {id}'s goal lifecycle: {}", error.message));
+                for id in candidates {
+                    if !node.goals.lifecycle.lock().insert(id.clone()) {
+                        continue;
                     }
-                    node.goals.lifecycle.lock().expect("goal lifecycle").remove(&id);
-                });
-            }
-            let rest = async {
-                match others {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
+                    let node = node.clone();
+                    fastctx_platform::lasting::spawn(move || {
+                        let (node, id) = (node.clone(), id.clone());
+                        async move {
+                            if let Err(error) = reconcile(&node, &id).await {
+                                node.log.line(format_args!("reconciling {id}'s goal lifecycle: {}", error.message));
+                            }
+                            node.goals.lifecycle.lock().remove(&id);
+                        }
+                    });
                 }
-            };
-            all = tokio::select! {
-                result = residents.changed() => { if result.is_err() { return; } false },
-                result = views.changed() => { if result.is_err() { return; } true },
-                result = goals.changed() => { if result.is_err() { return; } true },
-                _ = every.tick() => true,
-                () = rest => true,
-            };
+                let rest = async {
+                    match others {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                all = tokio::select! {
+                    result = residents.changed() => { if result.is_err() { return; } false },
+                    result = views.changed() => { if result.is_err() { return; } true },
+                    result = goals.changed() => { if result.is_err() { return; } true },
+                    _ = every.tick() => true,
+                    () = rest => true,
+                };
+            }
         }
     });
 }
@@ -128,7 +133,7 @@ async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     if node.residents.is_deleting(id) {
         return Ok(());
     }
-    let Some(view) = node.goals.views.lock().expect("goal views").get(id).cloned() else { return Ok(()) };
+    let Some(view) = node.goals.views.lock().get(id).cloned() else { return Ok(()) };
     let mut held = hold(node, id).await.map_err(failure)?;
     let view = if let Some(held) = &held {
         let directory = node.world.conversation(id);

@@ -37,7 +37,7 @@ struct Trial {
 
 impl Hub {
     fn trials(&self) -> crate::locks::Guard<'_, Trials> {
-        self.trials.lock().expect("never poisoned")
+        self.trials.lock()
     }
 
     /// The addresses the hub checks `machine` at now, if it does.

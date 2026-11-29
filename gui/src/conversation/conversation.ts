@@ -1228,21 +1228,24 @@ export class Conversation {
     const generation = this.generation;
     if (this.replica) {
       if (!source?.page) throw new Error("this source cannot export the complete conversation");
-      // From its first event on, a page after another, none of it held.
-      let from: ReadFrom = { from: "after", place: { order: "", item: "00" } };
+      // From its first event on, a page after another, none of it held;
+      // the next page is asked for while this one is put together.
+      const page = source.page.bind(source);
+      let next = page(generation, { from: "after", place: { order: "", item: "00" } });
       for (;;) {
-        const read = await source.page(generation, from);
+        const read = await next;
         if (!read) {
           yield { restart: true };
           return;
         }
+        const more = !!read.newer && read.events.length > 0;
+        if (more) next = page(generation, { from: "after", place: read.newer! });
         const fold = new Fold("export");
         fold.thoughtWords = this.thoughts;
         fold.history(read.events.map((shown) => shown.event), [], read.events.map((shown) => shown.key), false, []);
         yield fold.entries;
         for (const shown of read.events) if (shown.deferred) yield { previewBytes: shown.deferred.bytes };
-        if (!read.newer || read.events.length === 0) return;
-        from = { from: "after", place: read.newer };
+        if (!more) return;
       }
     }
     let at = 0;

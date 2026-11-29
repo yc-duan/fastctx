@@ -6,6 +6,7 @@ use super::{
 };
 use crate::Node;
 use fastctx_net::link::Link;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::{
     access::HubAccount,
@@ -15,7 +16,7 @@ use fastctx_types::{
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
@@ -72,13 +73,13 @@ type Refusal = (u32, Instant, String);
 static REFUSED: LazyLock<Mutex<HashMap<ResidentId, Refusal>>> = LazyLock::new(Mutex::default);
 
 fn refused_lately(resident: &ResidentId) -> bool {
-    REFUSED.lock().expect("refused registrations").get(resident).is_some_and(|(_, again, _)| Instant::now() < *again)
+    REFUSED.lock().get(resident).is_some_and(|(_, again, _)| Instant::now() < *again)
 }
 
 /// Notes that `resident`'s registration was refused with `why`: whether
 /// that is news — the first time, or another reason than last.
 fn refused(resident: &ResidentId, why: &str) -> bool {
-    let mut refused = REFUSED.lock().expect("refused registrations");
+    let mut refused = REFUSED.lock();
     let (tries, again, said) = refused.entry(resident.clone()).or_insert((0, Instant::now(), String::new()));
     let after = REFUSED_AGAIN.saturating_mul(1 << (*tries).min(16)).min(REFUSED_AGAIN_MOST);
     *tries = tries.saturating_add(1);
@@ -123,7 +124,7 @@ pub(crate) async fn all(node: &Arc<Node>, link: &Arc<Link>) -> Result<(), String
         }
         match crate::record_ownership::register(node, &resident.id, &resident.about.acting).await {
             Ok(()) => {
-                REFUSED.lock().expect("refused registrations").remove(&resident.id);
+                REFUSED.lock().remove(&resident.id);
             }
             Err(error) => {
                 if refused(&resident.id, &error.message) {
@@ -139,14 +140,13 @@ pub(crate) async fn all(node: &Arc<Node>, link: &Arc<Link>) -> Result<(), String
         }
     }
     // What was refused to a conversation no longer here is kept no longer.
-    REFUSED.lock().expect("refused registrations").retain(|resident, _| here.contains(resident));
+    REFUSED.lock().retain(|resident, _| here.contains(resident));
     let asked = |scope: &Scope| !matches!(scope, Scope::Conversation { conversation } if unasked.contains(&conversation.address.resident));
     let known: Vec<_> = node
         .replicas
         .state
         .routes
         .lock()
-        .expect("never poisoned")
         .iter()
         .filter(|(_, route)| match &route.head.document {
             Document::Plan { owner } => !unasked.contains(&owner.resident),
@@ -154,16 +154,8 @@ pub(crate) async fn all(node: &Arc<Node>, link: &Arc<Link>) -> Result<(), String
         })
         .map(|(id, route)| (id.clone(), route.clone()))
         .collect();
-    let known_folders: Vec<_> = node
-        .replicas
-        .state
-        .folders
-        .lock()
-        .expect("never poisoned")
-        .values()
-        .filter(|folder| asked(&folder.scope))
-        .cloned()
-        .collect();
+    let known_folders: Vec<_> =
+        node.replicas.state.folders.lock().values().filter(|folder| asked(&folder.scope)).cloned().collect();
     let catalog_view = crate::authorization::current_view(link).map_err(failure)?;
     let Response::Replicas { mut catalog } = link.owned_records(&account, Request::Replicas).await? else {
         return Err("the hub did not return the replica catalog".into());
@@ -442,7 +434,6 @@ pub(crate) async fn project(
         .state
         .folders
         .lock()
-        .expect("never poisoned")
         .values()
         .filter(|folder| {
             folder.account.hub == link.membership().id
@@ -495,7 +486,7 @@ pub(crate) async fn record(
     } else {
         change.metadata.key.split_once('/').map(|(resident, _)| resident).ok_or("invalid history record key")?
     };
-    let folders: Vec<_> = node.replicas.state.folders.lock().expect("never poisoned").values()
+    let folders: Vec<_> = node.replicas.state.folders.lock().values()
         .filter(|folder| folder.account.hub == link.membership().id && matches!(&folder.scope, Scope::Conversation { conversation } if conversation.account == change.account && conversation.address.resident.as_str() == resident)).cloned().collect();
     if folders.is_empty() {
         return all(node, link).await;
@@ -643,8 +634,7 @@ pub(crate) async fn topic(
     let project = view.project(town).ok_or("the history project is unavailable")?;
     let scope = Scope::Project { town: town.clone(), name: project.name.clone() };
     let folder = folder(node, link, &scope)?;
-    let account =
-        node.replicas.state.folders.lock().expect("never poisoned").get(&folder).map(|folder| folder.account.clone());
+    let account = node.replicas.state.folders.lock().get(&folder).map(|folder| folder.account.clone());
     let Some(account) = account else {
         return all(node, link).await;
     };

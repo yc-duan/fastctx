@@ -2,17 +2,20 @@
 //! 规矩由机器守): work that blocked a thread that must not block, a task that
 //! kept its thread too long at once, a runtime whose tasks waited too long
 //! for a thread, a lock over many units held too long, a thread holding a
-//! database's read connection asking for another.
+//! database's read connection asking for another, a task that served
+//! something for as long as the process runs stopping on a fault, whether
+//! or not it was made again.
 //!
 //! Each kind at each place is counted, with its latest occurrence. A
 //! released build only counts: on someone's machine, stopping is worse than
 //! the violation. A development build stops at the first violation when
 //! `FASTCTX_STRICT_ROLES=1`, as the drills run it.
 
+use crate::sync::Mutex;
 use std::collections::BTreeMap;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use fastctx_types::readings::Violation;
@@ -28,6 +31,9 @@ enum Kind {
     HeldUp,
     HeldLong,
     NestedRead,
+    Lost,
+    Restarted,
+    HeldOutside,
 }
 
 impl Kind {
@@ -40,6 +46,9 @@ impl Kind {
             Kind::HeldUp => "held-up",
             Kind::HeldLong => "held-long",
             Kind::NestedRead => "nested-read",
+            Kind::Lost => "lost",
+            Kind::Restarted => "restarted",
+            Kind::HeldOutside => "held-outside",
         }
     }
 }
@@ -56,6 +65,21 @@ const PLACES: usize = 512;
 
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 static SEEN: LazyLock<Mutex<BTreeMap<(Kind, String), Seen>>> = LazyLock::new(Default::default);
+/// Stirred whenever something a process's checks count happens.
+static STIRRED: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+/// Tells whoever keeps this process's checks that a count of them moved
+/// that should not be lost to the process ending: a rule broken, a task's
+/// fault, a lock a panic left.
+pub(crate) fn stir() {
+    STIRRED.notify_one();
+}
+
+/// Returns once a count of this process's checks moved since it last
+/// returned, at once where one did already.
+pub async fn stirred() {
+    STIRRED.notified().await;
+}
 
 fn strict() -> bool {
     static STRICT: OnceLock<bool> = OnceLock::new();
@@ -73,7 +97,8 @@ fn traced() -> bool {
 /// Counts a violation; whether it is the first at its place.
 fn note(kind: Kind, place: String, doing: String, took: Duration) -> bool {
     TOTAL.fetch_add(1, Ordering::Relaxed);
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    stir();
+    let mut seen = SEEN.lock();
     let full = seen.len() >= PLACES;
     let now = jiff::Timestamp::now();
     match seen.get_mut(&(kind, place.clone())) {
@@ -112,6 +137,13 @@ pub(crate) fn blocked(role: Role, what: &'static str, at: &Location<'_>) {
             std::backtrace::Backtrace::force_capture()
         );
     }
+}
+
+/// A task began to wait on something outside the process, at `place`,
+/// while it held a gate of a conversation: whoever needs the gate waits on
+/// that too. Whether it is the first at its place.
+pub(crate) fn held_outside(place: String, doing: String) -> bool {
+    note(Kind::HeldOutside, place, doing, Duration::ZERO)
 }
 
 /// A task kept its thread for `took` at once.
@@ -155,6 +187,21 @@ pub fn nested_read(database: &str, at: &Location<'_>) {
     note(Kind::NestedRead, place, doing, Duration::ZERO);
 }
 
+/// A task that had run for `ran`, long enough to be serving something for as
+/// long as the process runs, stopped on a fault: what it served is not
+/// served until the process starts again.
+pub(crate) fn lost(task: &str, ran: Duration) {
+    let doing = crate::doing::said_label().map(|label| label.to_string()).unwrap_or_default();
+    note(Kind::Lost, task.to_string(), doing, ran);
+}
+
+/// A task that serves something for as long as the process runs, started at
+/// `at`, stopped on a fault after `ran` and is made again.
+pub(crate) fn restarted(at: &Location<'_>, ran: Duration) {
+    let doing = crate::doing::said_label().map(|label| label.to_string()).unwrap_or_default();
+    note(Kind::Restarted, format!("a task started at {}:{}", at.file(), at.line()), doing, ran);
+}
+
 /// Every violation since the process started.
 pub fn total() -> u64 {
     TOTAL.load(Ordering::Relaxed)
@@ -162,7 +209,7 @@ pub fn total() -> u64 {
 
 /// Each kind at each place, the most frequent first.
 pub fn snapshot() -> Vec<Violation> {
-    let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let seen = SEEN.lock();
     let mut violations: Vec<Violation> = seen
         .iter()
         .map(|((kind, place), seen)| Violation {

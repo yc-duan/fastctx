@@ -45,7 +45,7 @@ struct Held {
 static WINDOWS: LazyLock<Mutex<HashMap<ResidentId, Held>>> = LazyLock::new(Mutex::default);
 
 fn windows() -> std::sync::MutexGuard<'static, HashMap<ResidentId, Held>> {
-    WINDOWS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    WINDOWS.lock()
 }
 
 /// Lets go every window held.

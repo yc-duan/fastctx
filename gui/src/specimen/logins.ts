@@ -74,7 +74,6 @@ let scanUntil = 0;
 /** Codex logins the specimen does not name conversations in, as the
  *  toggle sets: naming is on unless turned off. */
 const untitled = new Set<string>();
-const resetting = new Set<string>();
 /** The World's table of Claude models (`fastctx-hosts`, claude/models.rs)
  *  as the specimen's node offers it, and what its holders changed in each
  *  Claude Code login's models; `?modelsEdited` opens on a changed list. */
@@ -129,7 +128,7 @@ const drifting = import.meta.env.DEV && new URLSearchParams(location.search).has
 function desktop(now: number): MachineLogins {
   const record = desktopAsIs(now);
   for (const side of [record.codex, record.claude]) {
-    side.listed = side.listed.map((login) => ({ ...login, ...(benches.has(login.dir) ? { workbench: true } : {}), ...(resetting.has(login.dir) ? { reset_in_place: true } : {}), ...((idle) => (idle ? { idle_compaction: idle } : {}))(idleSettings.get(login.dir)) }));
+    side.listed = side.listed.map((login) => ({ ...login, ...(benches.has(login.dir) ? { workbench: true } : {}), ...((idle) => (idle ? { idle_compaction: idle } : {}))(idleSettings.get(login.dir)) }));
   }
   record.claude.listed = record.claude.listed.map((login) => ({ ...login, ...claudeModels(login.dir) }));
   return { ...record, by_login: true, others: otherAgents() };
@@ -372,17 +371,6 @@ export function specimenSetTitle(machine: string, agent: string, dir: string, on
   });
 }
 
-/** Turns counting a week cleared before its reset anew on or off in the
- *  specimen. */
-export function specimenSetResetInPlace(machine: string, agent: string, dir: string, on: boolean, at: Date): Promise<MachineLogins> {
-  void machine;
-  void agent;
-  base = at.getTime();
-  return saveSetting(() => {
-    if (on) resetting.add(dir);
-    else resetting.delete(dir);
-  });
-}
 
 /** Changes a Claude Code login's models in the specimen, as its node would:
  *  never to none. */

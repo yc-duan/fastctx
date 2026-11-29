@@ -9,7 +9,8 @@ mod ssh;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -135,7 +136,7 @@ pub(crate) struct Opened {
 
 fn keep(sessions: &Sessions, remote: ssh::Remote) -> u64 {
     let session = sessions.next.fetch_add(1, Ordering::Relaxed);
-    sessions.open.lock().expect("never poisoned").insert(session, Arc::new(remote));
+    sessions.open.lock().insert(session, Arc::new(remote));
     session
 }
 
@@ -156,7 +157,6 @@ pub(crate) async fn remote_join(
     let remote = sessions
         .open
         .lock()
-        .expect("never poisoned")
         .get(&session)
         .cloned()
         .ok_or("the connection to the server is gone")?;
@@ -180,7 +180,6 @@ pub(crate) async fn remote_arrive(
     let remote = sessions
         .open
         .lock()
-        .expect("never poisoned")
         .get(&session)
         .cloned()
         .ok_or("the connection to the server is gone")?;
@@ -194,7 +193,7 @@ pub(crate) async fn remote_close(sessions: tauri::State<'_, Sessions>, session: 
 }
 
 async fn close(sessions: &Sessions, session: u64) -> Result<(), String> {
-    let Some(remote) = sessions.open.lock().expect("never poisoned").remove(&session) else { return Ok(()) };
+    let Some(remote) = sessions.open.lock().remove(&session) else { return Ok(()) };
     remote.close().await
 }
 

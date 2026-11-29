@@ -2,10 +2,11 @@
 //! hubs asking it to help. Subscribers leaving cancel only their interest;
 //! the last one leaving stops the transfer and waits for its files to go.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use fastctx_net::link::Link;
 use fastctx_types::update::{FailureReason, Fetch, Manifest, Package, Problem};
@@ -26,7 +27,7 @@ pub struct Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        let mut pins = self.pool.1.lock().expect("never poisoned");
+        let mut pins = self.pool.1.lock();
         if let Some(count) = pins.get_mut(&self.version) {
             *count -= 1;
             if *count == 0 {
@@ -69,7 +70,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 
 impl Pool {
     pub fn retain(&self, version: &str) -> Lease {
-        *self.1.lock().expect("never poisoned").entry(version.to_string()).or_default() += 1;
+        *self.1.lock().entry(version.to_string()).or_default() += 1;
         Lease { pool: self.clone(), version: version.to_string() }
     }
 
@@ -136,7 +137,7 @@ impl Pool {
         let key = cache.path(&request.version, &request.target)?;
         loop {
             let (mut state, stopping) = {
-                let mut owners = self.0.lock().expect("never poisoned");
+                let mut owners = self.0.lock();
                 if let Some(path) = cache.get(&request.version, &request.target) {
                     return Ok(Brought { path, github_speed: None, github_at: None });
                 }
@@ -240,7 +241,7 @@ impl Pool {
                     tokio::select! {
                         result = &mut work => break result,
                         () = state.closed() => {
-                            let mut owners = self.0.lock().expect("never poisoned");
+                            let mut owners = self.0.lock();
                             if state.receiver_count() == 0 {
                                 owners.get_mut(&key).expect("owner stays until cleanup").stopping = true;
                                 break Err("nobody needs this package anymore".into());
@@ -258,7 +259,7 @@ impl Pool {
         if let Err(why) = &outcome {
             log(format!("bringing {} of {}: {why}", request.target, request.version));
         }
-        let mut owners = self.0.lock().expect("never poisoned");
+        let mut owners = self.0.lock();
         state.send_modify(|state| state.outcome = Some(outcome));
         owners.remove(&key);
     }
@@ -272,7 +273,7 @@ impl Pool {
         target: &str,
         mut before: impl FnMut(&std::path::Path) -> Result<(), String>,
     ) -> Result<bool, String> {
-        let owners = self.0.lock().expect("never poisoned");
+        let owners = self.0.lock();
         if owners.contains_key(&cache.path(version, target)?) {
             return Ok(false);
         }
@@ -285,9 +286,9 @@ impl Pool {
 
     /// Retires unused versions without racing a newly admitted acquisition.
     pub fn prune(&self, cache: &Cache, keep: &[String], log: Log) {
-        let owners = self.0.lock().expect("never poisoned");
+        let owners = self.0.lock();
         let mut keep = keep.to_vec();
-        let pins = self.1.lock().expect("never poisoned");
+        let pins = self.1.lock();
         keep.extend(pins.keys().cloned());
         keep.extend(
             owners.keys().filter_map(|path| path.parent()?.file_name()?.to_str()?.strip_prefix('v').map(str::to_owned)),
@@ -318,7 +319,6 @@ impl Pool {
     pub fn active_versions(&self) -> Vec<String> {
         self.0
             .lock()
-            .expect("never poisoned")
             .keys()
             .filter_map(|path| path.parent()?.file_name()?.to_str()?.strip_prefix('v').map(str::to_owned))
             .collect()

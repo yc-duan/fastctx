@@ -9,10 +9,10 @@
 //! waiting need. An input once delivered is never kept again
 //! (`inbox::keep`), so one passed over has nothing left to settle.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use fastctx_hosts::claude::exchange;
 
@@ -38,7 +38,7 @@ impl Receipts {
     pub(super) fn listed(&self, directory: &Path) -> io::Result<Vec<(String, String)>> {
         let names = exchange::receipt_names(directory)?;
         let unread: Vec<String> = {
-            let known = self.0.lock().expect("never poisoned");
+            let known = self.0.lock();
             let turns = known.get(directory).map(|known| &known.turns);
             names.iter().filter(|name| turns.is_none_or(|turns| !turns.contains_key(*name))).cloned().collect()
         };
@@ -48,7 +48,7 @@ impl Receipts {
                 read.push((name, turn));
             }
         }
-        let mut known = self.0.lock().expect("never poisoned");
+        let mut known = self.0.lock();
         let known = known.entry(directory.to_path_buf()).or_default();
         known.turns.extend(read);
         // One gone, as when the session's books are retired, is let go.
@@ -62,36 +62,36 @@ impl Receipts {
 
     /// The receipts of `listed` that may still need settling.
     pub(super) fn open(&self, directory: &Path, listed: Vec<(String, String)>) -> Vec<(String, String)> {
-        let known = self.0.lock().expect("never poisoned");
+        let known = self.0.lock();
         let Some(known) = known.get(directory) else { return listed };
         listed.into_iter().filter(|(name, _)| !known.done.contains(name)).collect()
     }
 
     pub(super) fn done(&self, directory: &Path, name: &str) {
-        let mut known = self.0.lock().expect("never poisoned");
+        let mut known = self.0.lock();
         known.entry(directory.to_path_buf()).or_default().done.insert(name.to_string());
     }
 
     pub(super) fn settled(&self, directory: &Path, name: &str) -> bool {
-        self.0.lock().expect("never poisoned").get(directory).is_some_and(|known| known.settled.contains(name))
+        self.0.lock().get(directory).is_some_and(|known| known.settled.contains(name))
     }
 
     pub(super) fn settle(&self, directory: &Path, name: &str) {
-        let mut known = self.0.lock().expect("never poisoned");
+        let mut known = self.0.lock();
         known.entry(directory.to_path_buf()).or_default().settled.insert(name.to_string());
     }
 
     pub(super) fn cleared(&self, directory: &Path, name: &str) -> bool {
-        self.0.lock().expect("never poisoned").get(directory).is_some_and(|known| known.cleared.contains(name))
+        self.0.lock().get(directory).is_some_and(|known| known.cleared.contains(name))
     }
 
     pub(super) fn clear(&self, directory: &Path, names: Vec<String>) {
-        let mut known = self.0.lock().expect("never poisoned");
+        let mut known = self.0.lock();
         known.entry(directory.to_path_buf()).or_default().cleared.extend(names);
     }
 
     /// The session is no longer looked at.
     pub(super) fn forget(&self, directory: &Path) {
-        self.0.lock().expect("never poisoned").remove(directory);
+        self.0.lock().remove(directory);
     }
 }

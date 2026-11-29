@@ -12,28 +12,31 @@ pub(super) struct Resume {
 impl Resume {
     pub fn new() -> Self {
         let (sender, receiver) = mpsc::unbounded_channel();
-        let task = fastctx_platform::task::spawn(async move {
-            let mut reported = None;
-            loop {
-                match listen(&sender).await {
-                    Ok(()) => return,
-                    Err(error) => {
-                        let error = error.to_string();
-                        if reported.as_ref() != Some(&error) {
-                            let message = format!(
-                                "logind resume notifications unavailable: {error}; checking again and monitoring running-time clocks every {} s",
-                                crate::wire::HEARTBEAT.as_secs()
-                            );
-                            if sender.send(Err(message)).is_err() {
-                                return;
+        let task = fastctx_platform::lasting::spawn(move || {
+            let sender = sender.clone();
+            async move {
+                let mut reported = None;
+                loop {
+                    match listen(&sender).await {
+                        Ok(()) => return,
+                        Err(error) => {
+                            let error = error.to_string();
+                            if reported.as_ref() != Some(&error) {
+                                let message = format!(
+                                    "logind resume notifications unavailable: {error}; checking again and monitoring running-time clocks every {} s",
+                                    crate::wire::HEARTBEAT.as_secs()
+                                );
+                                if sender.send(Err(message)).is_err() {
+                                    return;
+                                }
+                                reported = Some(error);
                             }
-                            reported = Some(error);
                         }
                     }
+                    // logind can start after the node at boot or restart. Use
+                    // the existing liveness cadence to discover its return.
+                    tokio::time::sleep(crate::wire::HEARTBEAT).await;
                 }
-                // logind can start after the node at boot or restart. Use
-                // the existing liveness cadence to discover its return.
-                tokio::time::sleep(crate::wire::HEARTBEAT).await;
             }
         });
         Self { receiver, task }

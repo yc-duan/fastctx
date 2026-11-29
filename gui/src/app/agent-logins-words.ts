@@ -84,8 +84,6 @@ export interface AgentLoginsWords extends MachinePickWords {
   copied: string;
   autoTitle: string;
   autoTitleWhy: string;
-  resetInPlace: string;
-  resetInPlaceWhy: string;
   /** A Claude Code login's models, as those who hold it change them. */
   models: string;
   modelsTitle: string;
@@ -231,8 +229,6 @@ export const zhAgentLogins: AgentLoginsWords = {
   copied: "已复制",
   autoTitle: "自动命名对话",
   autoTitleWhy: "新对话发出首条消息时，由该登录生成标题，与 Codex 官方客户端一致；每个对话多一次小型模型请求",
-  resetInPlace: "自动检测重置",
-  resetInPlaceWhy: "周剩余额度恢复到98%—100%且增加至少2个百分点，经至少5分钟变化的新读数确认后重算本周；关闭不撤销已确认的重置",
   models: "模型…",
   modelsTitle: "模型",
   modelsOf: (who) => `${who} 的模型`,
@@ -363,8 +359,6 @@ export const enAgentLogins: AgentLoginsWords = {
   copied: "Copied",
   autoTitle: "Name conversations",
   autoTitleWhy: "As a new conversation's first words go in, this login names it, as the Codex app does: one small model request per conversation",
-  resetInPlace: "Detect resets automatically",
-  resetInPlaceWhy: "Detect a weekly recovery to 98–100% remaining, rising by at least 2 points, confirmed by changed readings over at least 5 minutes. Turning this off keeps confirmed resets",
   models: "Models…",
   modelsTitle: "Models",
   modelsOf: (who) => `Models of ${who}`,

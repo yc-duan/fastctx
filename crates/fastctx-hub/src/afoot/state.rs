@@ -46,7 +46,7 @@ impl Default for Afoots {
 
 impl Afoots {
     pub(super) fn member(&self, key: PublicKey, sequence: u64) -> Arc<MemoryMutex<Status>> {
-        let mut shard = self.shards[shard(&key)].lock().expect("activity index");
+        let mut shard = self.shards[shard(&key)].lock();
         let entry = shard.entry(key).or_insert_with(|| Entry {
             sequence,
             state: Arc::new(MemoryMutex::new(
@@ -61,8 +61,7 @@ impl Afoots {
     }
 
     pub(super) fn get(&self, key: &PublicKey) -> Option<Arc<Afoot>> {
-        let member =
-            self.shards[shard(key)].lock().expect("activity index").get(key).map(|entry| entry.state.clone())?;
+        let member = self.shards[shard(key)].lock().get(key).map(|entry| entry.state.clone())?;
         let snapshot = member.lock().told.clone();
         Some(snapshot)
     }
@@ -70,14 +69,14 @@ impl Afoots {
     pub(super) fn retain(&self, directory: &fastctx_net::directory_index::Indexed<'_>, sequence: u64) {
         for shard in &self.shards {
             let gone: Vec<_> = {
-                let held = shard.lock().expect("activity index");
+                let held = shard.lock();
                 held.iter()
                     .filter(|(key, entry)| entry.sequence <= sequence && directory.by_key(key).is_none())
                     .map(|(key, _)| *key)
                     .collect()
             };
             for key in gone {
-                let mut held = shard.lock().expect("activity index");
+                let mut held = shard.lock();
                 let old = if held.get(&key).is_some_and(|entry| entry.sequence <= sequence) {
                     held.remove(&key)
                 } else {

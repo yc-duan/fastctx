@@ -53,7 +53,8 @@ type Inputs = (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Vec<O
 
 /// The last answer, kept while its inputs stand: an interface asks every few
 /// seconds, and each answer starts a Codex.
-static LAST: std::sync::Mutex<Option<(Inputs, Result<(), String>)>> = std::sync::Mutex::new(None);
+static LAST: fastctx_platform::sync::Mutex<Option<(Inputs, Result<(), String>)>> =
+    fastctx_platform::sync::Mutex::new(None);
 
 fn codex_in(home: &Path, cwd: &Path) -> Result<(), String> {
     // The program the World starts for this login: a home the desktop app
@@ -72,13 +73,13 @@ fn codex_in(home: &Path, cwd: &Path) -> Result<(), String> {
         cwd.to_path_buf(),
         vec![stamp(&launch.binary), stamp(&home.join("config.toml")), stamp(&cwd.join(".codex").join("config.toml"))],
     );
-    if let Some((last, answer)) = LAST.lock().expect("never poisoned").as_ref()
+    if let Some((last, answer)) = LAST.lock().as_ref()
         && *last == inputs
     {
         return answer.clone();
     }
     let answer = features(&launch, home, cwd);
-    *LAST.lock().expect("never poisoned") = Some((inputs, answer.clone()));
+    *LAST.lock() = Some((inputs, answer.clone()));
     answer
 }
 

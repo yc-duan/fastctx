@@ -9,23 +9,20 @@ import { reachDrawing } from "../app/agents-reach";
 import type { Pickable } from "../app/agent-machines";
 import { agentGlyph, glyph } from "../conversation/glyphs";
 import { waiting } from "../app/waiting";
-import { converses, daysOf, deeds, familyName, logins, machines, plateOf, unread, usable, type Family, type Login, type Machine } from "./data";
+import { converses, daysOf, deeds, FABLE_LINE, familyName, logins, machines, plateOf, unread, usable, type Family, type Login, type Machine } from "./data";
 import { resetsSaid, whole } from "./format";
 import { rule } from "./marks";
 import { draw, goTo, linkOf, on, say, state } from "./state";
 import { chevron, escape, gauge, machineOf, menu, toggle } from "./ui";
 
-/** The part of a login's week Fable may use, of a hundred (用户
- *  2026-11-15): at it, the whole login stops Fable. */
-export const FABLE_LINE = 50;
 /** Whether the reader sees a login whole: its owner, or one who manages
  *  it with its owner. Anyone else sees their own part alone. */
 export const seesWhole = (login: Login) => !login.lent || !!login.lent.manages;
 /** Fable's part of a login's week, of a hundred: as the World says, or as
- *  its usage reckons it once fetched. */
+ *  its usage reckons it once fetched, where its machine told none. */
 export function fablePart(login: Login): number | undefined {
   if (login.fable !== undefined) return login.fable;
-  if (login.family !== "claude" || !seesWhole(login)) return undefined;
+  if (login.family !== "claude" || !seesWhole(login) || login.ledgerTold) return undefined;
   const days = usable(daysOf(login));
   if (!days) return undefined;
   return (days.people.reduce((sum, one) => sum + one.fable, 0) / plateOf(login)) * 100;
@@ -43,7 +40,10 @@ const startsOver = (reading: { resets: string; reset?: boolean }) => (reading.re
  *  a share too. */
 function weekStartsOver(login: Login): string {
   if (login.week) return startsOver(login.week);
-  const at = usable(daysOf(login))?.resetsAt;
+  // What the login's machine told with the login, where it told it; else
+  // its usage, fetched.
+  const told = login.lent?.told ? login.lent : login.ledgerTold ? { ends: login.weekEnds } : null;
+  const at = told ? told.ends : usable(daysOf(login))?.resetsAt;
   if (!at) return "";
   const left = resetsSaid(at, new Date());
   return at.getTime() <= Date.now() ? left : `${left}重置`;
@@ -93,25 +93,37 @@ export function reckoned(login: Login, tall?: number): [string, string] {
   const plate = plateOf(login);
   const more = tall ? { tall } : {};
   const week = weekPart(login);
-  const fable = fablePart(login);
   return [
     week === undefined ? "" : gauge(`${login.id}-spent-${tall ?? 0}`, Math.round(week), { ...more, idle, under: money(week, plate), said: "按账本推算：本周额度美元 ÷ 本周周额度" }),
-    fable === undefined ? "" : gauge(`${login.id}-fable-${tall ?? 0}`, fableUsed(login), { ...more, idle, near: fableUsed(login) >= 90, under: `${money(fableUsed(login), plate / 2)}${login.fableHeld ? `　<span class="lg-caution">已暂停</span>` : ""}`, said: fableSaid }),
+    reckonedFable(login, tall),
   ];
+}
+
+/** Fable's gauge alone, as the ledger reckons it: nothing else of the
+ *  login's usage is fetched for it. */
+function reckonedFable(login: Login, tall?: number): string {
+  const fable = fablePart(login);
+  if (fable === undefined) return "";
+  const plate = plateOf(login);
+  const idle = !machineOf(login).online;
+  const more = tall ? { tall } : {};
+  return gauge(`${login.id}-fable-${tall ?? 0}`, fableUsed(login), { ...more, idle, near: fableUsed(login) >= 90, under: `${money(fableUsed(login), plate / 2)}${login.fableHeld ? `　<span class="lg-caution">已暂停</span>` : ""}`, said: fableSaid });
 }
 
 /** A login's three columns on the page of limits: its two windows as the
  *  vendor reads them, then Fable as the ledger reckons it. */
 export function windows(login: Login): string[] {
   const [five, week] = official(login);
-  return [five, week, five.includes("lg-unread") ? "" : reckoned(login)[1]];
+  return [five, week, five.includes("lg-unread") ? "" : reckonedFable(login)];
 }
 
 /** What I used this week of a login that assists me, in quota dollars: as
- *  its usage tells, which names me where it tells of others too. */
+ *  its machine told with the login, else as its usage tells, which names me
+ *  where it tells of others too. */
 export function lentSpent(login: Login): { week: number; fable: number } {
-  const days = usable(daysOf(login));
   const plate = plateOf(login);
+  if (login.lent?.told) return { week: (login.lent.used / 100) * plate, fable: (login.lent.fable / 100) * plate };
+  const days = usable(daysOf(login));
   if (!days) return { week: ((login.lent?.used ?? 0) / 100) * plate, fable: ((login.lent?.fable ?? 0) / 100) * plate };
   // Named so in every report that tells of them: one that names them not
   // is one in which they used nothing.
@@ -144,7 +156,12 @@ function quotaBody(): string {
   const row = (login: Login, heads: [string, string, string]) => {
     const lent = login.lent;
     const cells = lent && !lent.manages ? ["", ...allotted(login)] : windows(login);
-    const under = lent ? `来自 ${escape(lent.by)}　${lent.until ? `至 ${lent.until}` : "不限期"}` : `${escape(login.machine)}${login.plan ? `　${escape(login.plan)}` : ""}${machineOf(login).online ? "" : "　离线"}`;
+    // Each part wraps whole: a date or a machine's name does not break where
+    // there is room for it on the next line.
+    const parts = lent
+      ? [`来自 ${escape(lent.by)}`, lent.until ? `至 ${lent.until}` : "不限期"]
+      : [escape(login.machine), ...(login.plan ? [escape(login.plan)] : []), ...(machineOf(login).online ? [] : ["离线"])];
+    const under = parts.map((part) => `<span>${part}</span>`).join("　");
     return `<div class="lg-row lg-cols${state.fresh === login.id ? " fresh" : ""}" role="link" tabindex="0" data-go="${loginPlace(login)}">
       <span class="lg-who"><b>${escape(login.who)}</b><small>${under}</small></span>
       ${cells.map((drawn, at) => cell(drawn, heads[at] ?? "")).join("")}

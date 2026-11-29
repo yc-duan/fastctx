@@ -63,13 +63,14 @@ mod watching;
 mod ways;
 pub use watching::{Input as WatchInput, Watching};
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, MutexGuard, Weak};
 
 use fastctx_types::access::{Purpose, TownId};
 use fastctx_types::contract::Pool;
@@ -126,7 +127,9 @@ pub trait Node: Send + Sync + 'static {
     ) -> BoxFuture<Result<admission::Admitted, fastctx_types::ipc::Failure>> {
         let place = self.place(&request.machine, &request.account, request.pool);
         Box::pin(async move {
-            place.map(|guard| Arc::new(admission::Held { _guard: std::sync::Mutex::new(guard) }) as admission::Admitted)
+            place.map(|guard| {
+                Arc::new(admission::Held { _guard: fastctx_platform::sync::Mutex::new(guard) }) as admission::Admitted
+            })
         })
     }
     /// Known local login directories, without scanning or asking a host.
@@ -669,7 +672,7 @@ impl Link {
             };
             session::run(running, changes).await;
         });
-        *inner.task.lock().expect("never poisoned") = Some(task);
+        *inner.task.lock() = Some(task);
         Ok(Self { inner })
     }
 
@@ -714,11 +717,11 @@ impl Link {
 
     /// Closes the connection and stops connecting.
     pub fn stop(&self) {
-        if let Some(task) = self.inner.task.lock().expect("never poisoned").take() {
+        if let Some(task) = self.inner.task.lock().take() {
             task.abort();
         }
         self.inner.direct.stop();
-        *self.inner.connection.lock().expect("never poisoned") = None;
+        *self.inner.connection.lock() = None;
         self.inner.status.send_replace(Status::Stopped { reason: "the link was stopped".to_string() });
         self.inner.ways_changed();
     }
@@ -776,7 +779,7 @@ impl Link {
     /// Whether the essential connection task ended unexpectedly. A removal
     /// or a local stop is a normal end.
     pub fn failed(&self) -> bool {
-        let ended = self.inner.task.lock().expect("never poisoned").as_ref().is_some_and(|task| task.is_finished());
+        let ended = self.inner.task.lock().as_ref().is_some_and(|task| task.is_finished());
         ended && !matches!(self.status(), Status::Stopped { .. })
     }
 
@@ -822,7 +825,7 @@ impl Link {
 
     /// The round trip to the hub, as last measured.
     pub fn hub_ms(&self) -> Option<u32> {
-        *self.inner.hub_ms.lock().expect("never poisoned")
+        *self.inner.hub_ms.lock()
     }
 
     /// Tells the hub that what is afoot on this machine is `afoot` now
@@ -1105,7 +1108,7 @@ impl Inner {
     /// Whether the session on may be dialled anew for stalling now: three
     /// times an hour at most; past that it is left to its own endings.
     pub(super) fn may_renew(&self) -> bool {
-        let mut renewed = self.renewed.lock().expect("never poisoned");
+        let mut renewed = self.renewed.lock();
         let hour = std::time::Duration::from_secs(60 * 60);
         while renewed.front().is_some_and(|at| at.elapsed() >= hour) {
             renewed.pop_front();
@@ -1118,12 +1121,12 @@ impl Inner {
     }
 
     fn view(&self) -> Arc<View> {
-        self.view.lock().expect("never poisoned").clone()
+        self.view.lock().clone()
     }
 
     /// This machine's place on the hub, as kept now.
     pub(crate) fn membership(&self) -> Membership {
-        self.membership.lock().expect("never poisoned").clone()
+        self.membership.lock().clone()
     }
 
     /// Runs `work` on the node's runtime: what the hub's frames mean, and
@@ -1154,7 +1157,7 @@ impl Inner {
 
     /// This machine's name on the hub now.
     pub(crate) fn me(&self) -> MachineName {
-        self.membership.lock().expect("never poisoned").name.clone()
+        self.membership.lock().name.clone()
     }
 
     /// Changes the membership as `change` does, and keeps it in the
@@ -1162,13 +1165,13 @@ impl Inner {
     /// the node runs even when keeping it fails; after a restart the hub
     /// says it again.
     pub(crate) fn change_membership(&self, change: impl FnOnce(&mut Membership)) {
-        change(&mut self.membership.lock().expect("never poisoned"));
+        change(&mut self.membership.lock());
         let Some(inner) = self.this.upgrade() else { return };
         self.blocking(move || {
-            let _writing = inner.membership_writing.lock().unwrap_or_else(PoisonError::into_inner);
+            let _writing = inner.membership_writing.lock();
             // The membership as it is now: a change made meanwhile is kept
             // by this write or a later one, never undone by an earlier one.
-            let membership = inner.membership.lock().expect("never poisoned").clone();
+            let membership = inner.membership.lock().clone();
             if let Err(error) = state::write(&inner.dir.membership(), &membership) {
                 inner.node.log(format!("keeping the membership: {error}"));
             }
@@ -1191,12 +1194,12 @@ impl Inner {
     }
 
     fn connection(&self) -> Option<Connection> {
-        self.connection.lock().expect("never poisoned").clone()
+        self.connection.lock().clone()
     }
 
     /// How this machine's lines go, for the hub.
     fn paths(&self) -> crate::directory::Paths {
-        crate::directory::Paths { hub_ms: *self.hub_ms.lock().expect("never poisoned"), links: self.direct.seen() }
+        crate::directory::Paths { hub_ms: *self.hub_ms.lock(), links: self.direct.seen() }
     }
 
     /// The ways to the hub, in order: this machine's own line, then through
@@ -1233,14 +1236,14 @@ impl Inner {
 
     /// Hands `event` to the call `id` made on `on`.
     fn call_event(&self, on: &CallOn, id: u64, event: CallEvent) {
-        if let Some(waiter) = self.calls.lock().expect("never poisoned").get(&id).filter(|waiter| waiter.on == *on) {
+        if let Some(waiter) = self.calls.lock().get(&id).filter(|waiter| waiter.on == *on) {
             let _ = waiter.events.send(event);
         }
     }
 
     /// Tells every call made on `on` that it ended, and why.
     fn fail_calls_on(&self, on: &CallOn, reason: &str) {
-        for waiter in self.calls.lock().expect("never poisoned").values().filter(|waiter| waiter.on == *on) {
+        for waiter in self.calls.lock().values().filter(|waiter| waiter.on == *on) {
             let _ = waiter.events.send(CallEvent::Disconnected(reason.to_string()));
         }
     }
@@ -1487,7 +1490,7 @@ impl Inner {
     }
 
     fn letters(&self) -> MutexGuard<'_, Letters> {
-        self.letters.lock().expect("never poisoned")
+        self.letters.lock()
     }
 }
 

@@ -55,7 +55,7 @@ pub(crate) async fn run(hub: Weak<crate::Hub>, changed: Arc<tokio::sync::Notify>
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(hub) = hub.upgrade() else { return };
         let _ = fastctx_platform::task::spawn_blocking(move || {
-            let names = std::mem::take(&mut *hub.pending_presence.lock().expect("presence changes"));
+            let names = std::mem::take(&mut *hub.pending_presence.lock());
             let mut came_or_went = false;
             for (name, (rev, more_than_numbers)) in names {
                 hub.publish_presence(&name, rev, more_than_numbers);

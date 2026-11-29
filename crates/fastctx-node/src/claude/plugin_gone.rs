@@ -70,7 +70,7 @@ pub(super) async fn check(node: &Arc<Node>, host: &Host, session_directory: &Pat
         return;
     }
     let key = (host.session.clone(), host.instance.clone());
-    if !node.claude.bridge.gone.lock().expect("never poisoned").insert(key.clone()) {
+    if !node.claude.bridge.gone.lock().insert(key.clone()) {
         return;
     }
     let updated = BEGAN.elapsed() < UPDATED_WITHIN;
@@ -93,7 +93,7 @@ pub(super) async fn check(node: &Arc<Node>, host: &Host, session_directory: &Pat
         }
     };
     if !restarted {
-        node.claude.bridge.gone.lock().expect("never poisoned").remove(&key);
+        node.claude.bridge.gone.lock().remove(&key);
     }
 }
 

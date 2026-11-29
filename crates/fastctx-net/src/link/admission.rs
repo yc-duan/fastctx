@@ -112,7 +112,7 @@ pub fn stays() {
 
 /// Compatibility for handlers that do not schedule incoming work.
 pub(super) struct Held {
-    pub _guard: std::sync::Mutex<Box<dyn Send>>,
+    pub _guard: fastctx_platform::sync::Mutex<Box<dyn Send>>,
 }
 impl Permit for Held {}
 

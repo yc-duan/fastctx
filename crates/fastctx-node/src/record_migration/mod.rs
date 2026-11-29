@@ -174,97 +174,105 @@ fn start(node: &std::sync::Arc<crate::Node>) {
     crate::letters::migrate(node);
     maintenance::start(node);
     let stopping = node.clone();
-    fastctx_platform::task::spawn(async move {
-        crate::on_stop::resume(&stopping).await;
-        crate::run_stops::resume(&stopping);
+    fastctx_platform::lasting::spawn(move || {
+        let stopping = stopping.clone();
+        async move {
+            crate::on_stop::resume(&stopping).await;
+            crate::run_stops::resume(&stopping);
+        }
     });
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        // What this release's migrations found is not looked for again at
-        // every start, each look reading every conversation's place and
-        // every job's path: only an import, which clears the mark
-        // (`conversation_store::transfer`), or a release adding a migration,
-        // which raises `BORN`, has discovery look again.
-        let reading = node.clone();
-        let discovered = fastctx_platform::task::spawn_blocking(move || {
-            reading.database.read_background_now(|db| {
-                use fastctx_storage::rusqlite::OptionalExtension;
-                db.query_row("SELECT value FROM node_record_state WHERE name='legacy-discovery-complete'", [], |row| {
-                    row.get::<_, i64>(0)
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            // What this release's migrations found is not looked for again at
+            // every start, each look reading every conversation's place and
+            // every job's path: only an import, which clears the mark
+            // (`conversation_store::transfer`), or a release adding a migration,
+            // which raises `BORN`, has discovery look again.
+            let reading = node.clone();
+            let discovered = fastctx_platform::task::spawn_blocking(move || {
+                reading.database.read_background_now(|db| {
+                    use fastctx_storage::rusqlite::OptionalExtension;
+                    db.query_row(
+                        "SELECT value FROM node_record_state WHERE name='legacy-discovery-complete'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()
+                    .map_err(Into::into)
                 })
-                .optional()
-                .map_err(Into::into)
-            })
-        })
-        .await;
-        if matches!(discovered, Ok(Ok(Some(generation))) if generation >= scheduler::BORN) {
-            return;
-        }
-        let mut again = crate::again::Again::default();
-        let mut catalog = catalog::Catalog::default();
-        loop {
-            let working = node.clone();
-            let next = fastctx_platform::task::spawn_blocking(move || {
-                let result = scheduler::discovery(|| catalog.scan(&working));
-                (catalog, result)
             })
             .await;
-            let result = match next {
-                Ok((state, result)) => {
-                    catalog = state;
-                    Ok(result)
-                }
-                Err(error) => {
-                    catalog = catalog::Catalog::default();
-                    Err(error)
-                }
-            };
-            match result {
-                Ok(Ok(true)) => break,
-                Ok(Ok(false)) => {
-                    again.reset();
-                    // The next pass waits for some family to move, and for
-                    // the queue to drain to half, so each pass asks for a
-                    // batch rather than for one place at a time.
-                    let world = node.world.path();
-                    loop {
-                        tokio::select! {
-                            () = node.record_migration.wait_progress() => {},
-                            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {},
-                        }
-                        if scheduler::queued(world) <= scheduler::DRAINED {
-                            break;
-                        }
+            if matches!(discovered, Ok(Ok(Some(generation))) if generation >= scheduler::BORN) {
+                return;
+            }
+            let mut again = crate::again::Again::default();
+            let mut catalog = catalog::Catalog::default();
+            loop {
+                let working = node.clone();
+                let next = fastctx_platform::task::spawn_blocking(move || {
+                    let result = scheduler::discovery(|| catalog.scan(&working));
+                    (catalog, result)
+                })
+                .await;
+                let result = match next {
+                    Ok((state, result)) => {
+                        catalog = state;
+                        Ok(result)
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    continue;
+                    Err(error) => {
+                        catalog = catalog::Catalog::default();
+                        Err(error)
+                    }
+                };
+                match result {
+                    Ok(Ok(true)) => break,
+                    Ok(Ok(false)) => {
+                        again.reset();
+                        // The next pass waits for some family to move, and for
+                        // the queue to drain to half, so each pass asks for a
+                        // batch rather than for one place at a time.
+                        let world = node.world.path();
+                        loop {
+                            tokio::select! {
+                                () = node.record_migration.wait_progress() => {},
+                                () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {},
+                            }
+                            if scheduler::queued(world) <= scheduler::DRAINED {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
+                    Ok(Err(error)) => node.log.line(format_args!("discovering legacy records: {error}")),
+                    Err(error) => node.log.line(format_args!("legacy discovery worker: {error}")),
                 }
-                Ok(Err(error)) => node.log.line(format_args!("discovering legacy records: {error}")),
-                Err(error) => node.log.line(format_args!("legacy discovery worker: {error}")),
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
-        }
-        let projecting = node.clone();
-        let _ = fastctx_platform::task::spawn_blocking(move || crate::context::migrate(&projecting)).await;
-        loop {
-            let working = node.clone();
-            let result = fastctx_platform::task::spawn_blocking(move || {
-                working.database.write_now_at(fastctx_storage::Priority::Background, 64, |db| {
-                    db.execute(
-                        "INSERT INTO node_record_state(name,value) VALUES('legacy-discovery-complete',?1) ON CONFLICT(name) DO UPDATE SET value=?1",
-                        [scheduler::BORN],
-                    )?;
-                    Ok(())
-                }).map_err(std::io::Error::other)?;
-                maintenance::collect(&working.database)
-            })
-            .await;
-            match result {
-                Ok(Ok(())) => break,
-                Ok(Err(error)) => node.log.line(format_args!("finishing legacy discovery: {error}")),
-                Err(error) => node.log.line(format_args!("discovery completion worker: {error}")),
+            let projecting = node.clone();
+            let _ = fastctx_platform::task::spawn_blocking(move || crate::context::migrate(&projecting)).await;
+            loop {
+                let working = node.clone();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    working.database.write_now_at(fastctx_storage::Priority::Background, 64, |db| {
+                        db.execute(
+                            "INSERT INTO node_record_state(name,value) VALUES('legacy-discovery-complete',?1) ON CONFLICT(name) DO UPDATE SET value=?1",
+                            [scheduler::BORN],
+                        )?;
+                        Ok(())
+                    }).map_err(std::io::Error::other)?;
+                    maintenance::collect(&working.database)
+                })
+                .await;
+                match result {
+                    Ok(Ok(())) => break,
+                    Ok(Err(error)) => node.log.line(format_args!("finishing legacy discovery: {error}")),
+                    Err(error) => node.log.line(format_args!("discovery completion worker: {error}")),
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }

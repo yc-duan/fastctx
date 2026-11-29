@@ -280,6 +280,7 @@ pub(crate) fn view_for_in(
         package_progress: true,
         due: true,
         uninstalls: true,
+        checks: true,
         tokens,
         hub_addresses: crate::moving::addresses_for(store, me),
         hub_moves: crate::moving::requests::told(hub, store, me, whole),

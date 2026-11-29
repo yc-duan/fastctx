@@ -197,7 +197,7 @@ pub(crate) struct Troubles {
     shelf: Shelf,
     /// The rows written, in the order they were made: a trouble's row made
     /// later is never written over by one made before it.
-    rows: std::sync::Mutex<std::sync::mpsc::Sender<(u64, Changes)>>,
+    rows: fastctx_platform::sync::Mutex<std::sync::mpsc::Sender<(u64, Changes)>>,
     kept: ArcSwap<Shelved>,
     next: AtomicU64,
     recent: Mutex<Recent>,
@@ -283,14 +283,21 @@ impl Troubles {
         let writing = shelf.clone();
         std::thread::Builder::new().name("hub troubles".into()).spawn(move || {
             for (id, changes) in writes {
-                if let Err(error) = writing.write(changes) {
-                    log.line(format_args!("keeping trouble {id}: {error}"));
+                // A write that faults loses that trouble's keeping alone; the
+                // thread goes on to the next.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writing.write(changes))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => log.line(format_args!("keeping trouble {id}: {error}")),
+                    Err(panic) => log.line(format_args!(
+                        "keeping trouble {id} stopped on a fault: {}",
+                        fastctx_platform::task::said(panic.as_ref())
+                    )),
                 }
             }
         })?;
         Ok(Self {
             shelf,
-            rows: std::sync::Mutex::new(rows),
+            rows: fastctx_platform::sync::Mutex::new(rows),
             kept: ArcSwap::from_pointee(Shelved::of(all)),
             next: AtomicU64::new(next),
             recent: Mutex::new("hub troubles", Rank::HUB_TROUBLES, Recent { told, migrations, ..Recent::default() }),
@@ -304,7 +311,7 @@ impl Troubles {
     pub(crate) fn migrating(&self, hub: &Hub, name: &MachineName, key: PublicKey, migrating: &Migrating, first: bool) {
         let now = Timestamp::now();
         let changed = {
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             let before = recent.migrations.get(&key);
             let same = before.is_some_and(|before| {
                 (before.remaining, before.failed, before.damaged)
@@ -349,7 +356,7 @@ impl Troubles {
     /// The machines whose earlier records last stood set aside or failing,
     /// with since when.
     pub(crate) fn migrations(&self) -> Vec<serde_json::Value> {
-        let Ok(recent) = self.recent.lock();
+        let recent = self.recent.lock();
         let mut found: Vec<&Migrated> =
             recent.migrations.values().filter(|migrated| migrated.failed > 0 || migrated.damaged > 0).collect();
         found.sort_by_key(|migrated| std::cmp::Reverse(migrated.damaged));
@@ -375,7 +382,7 @@ impl Troubles {
         let now = Timestamp::now();
         let mut over = Vec::new();
         // Made and sent to be written in one order (`rows`).
-        let rows = self.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows = self.rows.lock();
         self.kept.rcu(|shelved| {
             over.clear();
             let all = shelved
@@ -405,7 +412,7 @@ impl Troubles {
             return;
         }
         {
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             recent.told.remove(&(Some(key), kind));
         }
         let store = hub.store();
@@ -481,7 +488,7 @@ impl Troubles {
         }
         let now = Instant::now();
         let times = {
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             recent.prune(now, Timestamp::now());
             let times = recent.connected.entry(key).or_default();
             while times.front().is_some_and(|at| now.duration_since(*at) >= CONNECTED_WITHIN)
@@ -508,7 +515,7 @@ impl Troubles {
         self.raise(hub, Some((name, key)), TroubleKind::Silent, Detail { seconds: Some(seconds), ..Detail::default() });
         let now = Instant::now();
         let (together, counted) = {
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             while recent.silent.front().is_some_and(|at| now.duration_since(*at) >= SILENT_WITHIN) {
                 recent.silent.pop_front();
             }
@@ -522,7 +529,7 @@ impl Troubles {
         }
         let staying = counted.unwrap_or_else(|| {
             let staying = crate::updates::reported_of_kind(hub, Kind::Headless);
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             recent.staying = Some((now, staying));
             staying
         });
@@ -544,7 +551,7 @@ impl Troubles {
         let now = Timestamp::now();
         let key = machine.map(|(_, key)| key);
         {
-            let Ok(mut recent) = self.recent.lock();
+            let mut recent = self.recent.lock();
             recent.prune(Instant::now(), now);
             let quiet_until = recent.told.get(&(key, kind)).and_then(|at| at.checked_add(quiet(kind)).ok());
             if quiet_until.is_some_and(|until| until > now) {
@@ -597,7 +604,7 @@ impl Troubles {
         ));
         let kept = Arc::new(Kept { trouble, key, pending: told.clone(), told, pending_known: true });
         let mut dropped = Vec::new();
-        let rows = self.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows = self.rows.lock();
         self.kept.rcu(|shelved| {
             let mut all = Vec::with_capacity(shelved.all.len() + 1);
             all.extend(shelved.all.iter().cloned());
@@ -630,7 +637,7 @@ impl Troubles {
         let stood: HashMap<u64, Option<Timestamp>> =
             written.iter().map(|trouble| (trouble.id, trouble.resolved)).collect();
         let mut changed = Vec::new();
-        let rows = self.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows = self.rows.lock();
         self.kept.rcu(|shelved| {
             changed.clear();
             let all = shelved

@@ -1,8 +1,9 @@
 //! Letters sent through the hub in their thousands, and whether each came
 //! once.
 
+use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fastctx_net::link::Link;
@@ -46,14 +47,14 @@ impl Sending {
             sender??;
         }
         if let Some(flow) = self.flow.take() {
-            self.wanted.extend(flow.more.lock().expect("never poisoned").drain(..));
+            self.wanted.extend(flow.more.lock().drain(..));
         }
         Ok(())
     }
 
     /// Whether some letter sent so far has not come to `lab` yet.
     pub fn on_their_way(&self, lab: &Lab) -> bool {
-        let more = self.flow.as_ref().map_or(0, |flow| flow.more.lock().expect("never poisoned").len());
+        let more = self.flow.as_ref().map_or(0, |flow| flow.more.lock().len());
         lab.received() < self.wanted.len() + more
     }
 }
@@ -158,7 +159,7 @@ async fn flowing(
         // Counted before it goes, as it can come before its sender says so.
         flow.sent.fetch_add(1, Ordering::SeqCst);
         if more {
-            flow.more.lock().expect("never poisoned").push(id);
+            flow.more.lock().push(id);
         }
         // A resident's leaving is told as an echo of the sender's own.
         link.send_letter(&to, &account, Purpose::Echo, letter_id, Letter::Left { resident: resident.clone() })?;

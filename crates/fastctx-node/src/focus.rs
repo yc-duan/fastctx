@@ -145,7 +145,10 @@ pub(crate) async fn note(node: &Arc<Node>, acting: &Acting, focus: &Focus) -> Op
     let mut reading = tokio::task::JoinSet::new();
     for (index, machine) in focus.machines.iter().enumerate() {
         let (node, acting, machine) = (node.clone(), acting.clone(), machine.clone());
-        reading.spawn(async move { (index, read(&node, &acting, &machine).await) });
+        // Each read works for the one that waits for them all.
+        reading.spawn(fastctx_platform::doing::for_this_task(
+            async move { (index, read(&node, &acting, &machine).await) },
+        ));
     }
     let mut read = vec![None; focus.machines.len()];
     while let Some(done) = reading.join_next().await {

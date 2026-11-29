@@ -50,9 +50,10 @@ pub(crate) mod timers;
 
 use fastctx_content::StreamKey;
 use fastctx_jobs::{Job, Kind, Outcome, Taken};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 /// The kind of job that brings a conversation's timeline to its history.
@@ -130,6 +131,7 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
     tail::register_check(node);
     let jobs = node.durable_jobs.clone();
     let node = Arc::downgrade(node);
+    let kept = node.clone();
     let run = move |taken: Taken| -> std::pin::Pin<Box<dyn Future<Output = Outcome> + Send>> {
         let node = node.upgrade();
         Box::pin(async move {
@@ -140,7 +142,10 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
             }
         })
     };
-    jobs.register(Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None }, Arc::new(run));
+    let kind = Kind { name: KIND, at_once: AT_ONCE, within: WITHIN, tries: TRIES, ready: None };
+    if let Some(node) = kept.upgrade() {
+        crate::earlier_ways::register_job(&node, &jobs, kind, Arc::new(run));
+    }
 }
 
 /// Brings the timelines of the conversations whose history grew to it, read
@@ -148,16 +153,19 @@ pub(crate) fn register(node: &Arc<crate::Node>) {
 fn produce(node: &std::sync::Weak<crate::Node>) {
     let Some(watched) = node.upgrade().map(|node| node.watchers.produced.clone()) else { return };
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            watched.notify.notified().await;
-            let Some(node) = node.upgrade() else { return };
-            // The asset timeline only: the content database's is made
-            // again for a reader that asks for it (`wanted_content`), not
-            // read whole as each history grows (design §28.53).
-            for resident in watched.take() {
-                tail::grew(&node, &resident);
-                later::grew(&node, &resident);
+    fastctx_platform::lasting::spawn(move || {
+        let (watched, node) = (watched.clone(), node.clone());
+        async move {
+            loop {
+                watched.notify.notified().await;
+                let Some(node) = node.upgrade() else { return };
+                // The asset timeline only: the content database's is made
+                // again for a reader that asks for it (`wanted_content`), not
+                // read whole as each history grows (design §28.53).
+                for resident in watched.take() {
+                    tail::grew(&node, &resident);
+                    later::grew(&node, &resident);
+                }
             }
         }
     });
@@ -168,45 +176,50 @@ fn produce(node: &std::sync::Weak<crate::Node>) {
 /// stopped, its job not yet written, is not left behind (AA09).
 fn rescan(node: &std::sync::Weak<crate::Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        tokio::time::sleep(RESCAN_AFTER).await;
-        let Some(node) = node.upgrade() else { return };
-        // Archived ones are brought too — their metadata and words, whose
-        // job may not have been written as the node stopped (J06) — and
-        // their histories not checked.
-        let archived: Vec<ResidentId> = node
-            .residents
-            .everyone()
-            .filter(|record| record.here && record.removed.is_some())
-            .map(|record| record.id)
-            .collect();
-        for resident in &archived {
-            tail::wanted(&node, resident);
-        }
-        let here: Vec<ResidentId> = node
-            .residents
-            .everyone()
-            .filter(|record| record.here && record.removed.is_none())
-            .map(|record| record.id)
-            .collect();
-        // The asset timeline of each, whose version — what its history is
-        // read from, as cheaply as it can be told — tells at once whether
-        // anything is to do (BB06): one unchanged is not read, one changed
-        // read on from where it was. None is checked whole for the node
-        // having started (design §28.53: a change that hid itself from its
-        // version is found by the week's check), nor the content database's
-        // made again unless a reader asks.
-        for resident in &here {
-            tail::wanted(&node, resident);
-        }
-        drop(here);
-        // And each one not checked for a week, every day after.
-        let weak = std::sync::Arc::downgrade(&node);
-        drop(node);
-        loop {
-            tokio::time::sleep(STALE_SWEEP).await;
-            let Some(node) = weak.upgrade() else { return };
-            tail::check_stale(&node).await;
+    // Made again after a fault: what it brings is read again from the
+    // conversations as they are, and bringing one twice does nothing more.
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            tokio::time::sleep(RESCAN_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            // Archived ones are brought too — their metadata and words, whose
+            // job may not have been written as the node stopped (J06) — and
+            // their histories not checked.
+            let archived: Vec<ResidentId> = node
+                .residents
+                .everyone()
+                .filter(|record| record.here && record.removed.is_some())
+                .map(|record| record.id)
+                .collect();
+            for resident in &archived {
+                tail::wanted(&node, resident);
+            }
+            let here: Vec<ResidentId> = node
+                .residents
+                .everyone()
+                .filter(|record| record.here && record.removed.is_none())
+                .map(|record| record.id)
+                .collect();
+            // The asset timeline of each, whose version — what its history is
+            // read from, as cheaply as it can be told — tells at once whether
+            // anything is to do (BB06): one unchanged is not read, one changed
+            // read on from where it was. None is checked whole for the node
+            // having started (design §28.53: a change that hid itself from its
+            // version is found by the week's check), nor the content database's
+            // made again unless a reader asks.
+            for resident in &here {
+                tail::wanted(&node, resident);
+            }
+            drop(here);
+            // And each one not checked for a week, every day after.
+            let weak = std::sync::Arc::downgrade(&node);
+            drop(node);
+            loop {
+                tokio::time::sleep(STALE_SWEEP).await;
+                let Some(node) = weak.upgrade() else { return };
+                tail::check_stale(&node).await;
+            }
         }
     });
 }
@@ -218,7 +231,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
     if node.residents.about(resident).is_none() {
         return Outcome::Done;
     }
-    let since = BUILT.lock().expect("built timelines").get(resident).map(Instant::elapsed);
+    let since = BUILT.lock().get(resident).map(Instant::elapsed);
     if let Some(since) = since
         && since < APART
     {
@@ -232,7 +245,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
         && fastctx_platform::roles::in_place("choosing a timeline", || reads::from_assets(node, resident))
             .unwrap_or(false);
     if assets {
-        UNREAD.lock().expect("unread timelines").remove(resident);
+        UNREAD.lock().remove(resident);
         return Outcome::Done;
     }
     // Its asset timeline being made now, it is read there once made: asked
@@ -242,11 +255,11 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
     }
     match build::build(node, resident).await {
         Ok(built) => {
-            BUILT.lock().expect("built timelines").insert(resident.clone(), Instant::now());
+            BUILT.lock().insert(resident.clone(), Instant::now());
             // A reading that missed a record is read again a while later:
             // the host may write its last lines late (AA06).
             if built.unread {
-                let mut unread = UNREAD.lock().expect("unread timelines");
+                let mut unread = UNREAD.lock();
                 let tries = unread.entry(resident.clone()).or_default();
                 *tries += 1;
                 if *tries < UNREAD_TRIES {
@@ -254,7 +267,7 @@ async fn run(node: &Arc<crate::Node>, resident: &ResidentId) -> Outcome {
                 }
                 unread.remove(resident);
             } else {
-                UNREAD.lock().expect("unread timelines").remove(resident);
+                UNREAD.lock().remove(resident);
             }
             if built.written + built.gone > 0 || cfg!(feature = "timeline-drill") {
                 node.log.line(format_args!(
@@ -285,11 +298,13 @@ pub(crate) fn wanted_content(node: &Arc<crate::Node>, resident: &ResidentId) {
     // only to be put back again (AA12).
     let pause = BUILT
         .lock()
-        .expect("built timelines")
         .get(resident)
         .map(Instant::elapsed)
         .filter(|since| *since < APART)
         .map_or(Duration::ZERO, |since| APART - since);
+    if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::After(pause)) {
+        return;
+    }
     let (database, jobs, log) = (node.database.clone(), node.durable_jobs.clone(), node.log.clone());
     fastctx_platform::task::spawn(async move {
         let bytes = job.key.len() * 2 + 64;

@@ -17,6 +17,8 @@ export interface RepairReport {
   by?: string;
   started?: string;
   finished: string | null;
+  /** The process that made the repair. */
+  process?: { pid: number; token: string };
   steps: RepairStep[];
   success: boolean;
   unchanged: boolean;

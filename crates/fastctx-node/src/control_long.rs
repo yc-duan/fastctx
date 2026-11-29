@@ -5,8 +5,9 @@
 //! and as it ends both go on. A Codex compaction needs none of this: its
 //! host answers as it starts, and it ends with a turn of its own.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::ResidentId;
 use fastctx_types::session::control::{Control, Controlled, PendingControl};
@@ -23,7 +24,7 @@ pub(crate) struct Running(Mutex<HashSet<ResidentId>>);
 impl Running {
     /// Whether a long control of `id` is running now.
     pub(crate) fn of(&self, id: &ResidentId) -> bool {
-        self.0.lock().expect("never poisoned").contains(id)
+        self.0.lock().contains(id)
     }
 }
 
@@ -38,18 +39,21 @@ pub(crate) fn long(node: &Node, id: &ResidentId, control: &Control) -> bool {
 /// go; it is told in its conversation as it ends, and what waited for it
 /// goes on then. The caller hears at once that it began.
 pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> Controlled {
-    node.long_controls.0.lock().expect("never poisoned").insert(id.clone());
+    node.long_controls.0.lock().insert(id.clone());
     let (node, id) = (node.clone(), id.clone());
-    fastctx_platform::task::spawn(async move {
-        let result = crate::control::execute(&node, &id, row.control.clone()).await;
-        if let Err(error) = crate::control_queue::end(&node, &id, row, result).await
-            && error.code != Some(fastctx_types::ipc::FailureCode::Told)
-        {
-            node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
+    fastctx_platform::lasting::spawn(move || {
+        let (node, id, row) = (node.clone(), id.clone(), row.clone());
+        async move {
+            let result = crate::control::execute(&node, &id, row.control.clone()).await;
+            if let Err(error) = crate::control_queue::end(&node, &id, row, result).await
+                && error.code != Some(fastctx_types::ipc::FailureCode::Told)
+            {
+                node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
+            }
+            node.long_controls.0.lock().remove(&id);
+            crate::control_queue::schedule(&node, &id);
+            crate::lifecycle::retry::kick(&node, &id);
         }
-        node.long_controls.0.lock().expect("never poisoned").remove(&id);
-        crate::control_queue::schedule(&node, &id);
-        crate::lifecycle::retry::kick(&node, &id);
     });
     Controlled::Reported { said: None, queued: None }
 }

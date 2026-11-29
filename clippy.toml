@@ -1,0 +1,10 @@
+# The lints every crate keeps; a crate with a `clippy.toml` of its own repeats
+# these there, as clippy reads one file only.
+# The World's locks outlive a holder's panic (`fastctx_platform::sync`, history
+# note `fault-containment`): the standard library's are taken only there, and
+# by the crates that do not depend on it, which say so.
+disallowed-types = [
+  { path = "std::sync::Mutex", reason = "use fastctx_platform::sync::Mutex, which a holder's panic does not poison" },
+  { path = "std::sync::RwLock", reason = "use fastctx_platform::sync::RwLock, which a holder's panic does not poison" },
+  { path = "std::sync::Condvar", reason = "use fastctx_platform::sync::Condvar, which waits on the World's Mutex" },
+]

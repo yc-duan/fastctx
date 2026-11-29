@@ -70,7 +70,8 @@ mod user_path;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 
 #[cfg(not(target_os = "android"))]
 use fastctx_client::Conversation;
@@ -102,6 +103,7 @@ mod names;
 #[cfg(windows)]
 mod package_removal;
 mod reading;
+mod export_text;
 mod save_as;
 mod uploading;
 
@@ -151,7 +153,7 @@ impl Shell {
         self.world().close_line_sources();
         self.line_requests.cancel_all();
         self.held_reads.release_all();
-        for (_, watch) in self.watches.lock().expect("watch table").drain() {
+        for (_, watch) in self.watches.lock().drain() {
             watch.abort();
         }
         self.transcripts.close_all();
@@ -167,7 +169,7 @@ impl Shell {
         id: u64,
         work: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> Result<(), String> {
-        let mut watches = self.watches.lock().expect("watch table");
+        let mut watches = self.watches.lock();
         if self.page.load(Ordering::Relaxed) != page {
             return Err("the conversation's page closed".into());
         }
@@ -180,7 +182,7 @@ impl Shell {
             impl Drop for Finished {
                 fn drop(&mut self) {
                     if let Some(registry) = self.registry.upgrade() {
-                        registry.lock().expect("watch table").remove(&self.id);
+                        registry.lock().remove(&self.id);
                     }
                 }
             }
@@ -196,22 +198,6 @@ impl Shell {
 #[tauri::command]
 fn connection_state(shell: tauri::State<'_, Shell>) -> connection::State {
     shell.connection.state()
-}
-
-/// Desktop can use a local node or a device identity; mobile uses a device.
-#[fastctx_gui_command::command]
-async fn select_connection(
-    shell: tauri::State<'_, Shell>,
-    mode: connection::Mode,
-) -> Result<connection::State, String> {
-    let previous = shell.world();
-    let (state, changed) = shell.connection.select(mode)?;
-    if changed {
-        previous.close_file_searches();
-        previous.close_line_sources();
-        shell.close_page();
-    }
-    Ok(state)
 }
 
 /// Everything that broke is tried again now: the page calls this when the
@@ -436,7 +422,7 @@ async fn watch(
 
 #[tauri::command]
 fn unwatch(shell: tauri::State<'_, Shell>, id: u64) {
-    if let Some(task) = shell.watches.lock().expect("watch table").remove(&id) {
+    if let Some(task) = shell.watches.lock().remove(&id) {
         task.abort();
     }
     shell.transcripts.close(id);
@@ -962,6 +948,18 @@ async fn save_as(
     save_as::save(app, window, path, suggested_name).await
 }
 
+/// Save a text the page made, such as a conversation as Markdown, where the
+/// user chooses on this device.
+#[fastctx_gui_command::command]
+async fn export_text(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    text: String,
+    suggested_name: String,
+) -> save_as::Outcome {
+    export_text::export(app, window, text, suggested_name).await
+}
+
 /// The system's own folder picker on this computer; none when the user
 /// cancelled it.
 #[fastctx_gui_command::command]
@@ -1280,7 +1278,6 @@ pub fn run() {
             #[cfg(desktop)]
             retention::retention_write,
             connection_state,
-            select_connection,
             reconnect,
             pause,
             names::name_problem,
@@ -1299,10 +1296,6 @@ pub fn run() {
             sentinel_controls::sentinel_record,
             sentinel_controls::sentinel_overview,
             sentinels::sentinel_settings_read,
-            skills::skills_list,
-            skills::skill_read,
-            skills::skill_save,
-            skills::skill_delete,
             skills::skill_files,
             skills::skill_folder_pick,
             sentinels::sentinel_settings_write,
@@ -1354,7 +1347,6 @@ pub fn run() {
             logins::set_agent_title,
             logins::change_agent_models,
             logins::set_idle_compaction,
-            logins::set_agent_reset_in_place,
             logins::set_agent_week,
             logins::reset_agent_usage,
             logins::agent_usage,
@@ -1389,7 +1381,6 @@ pub fn run() {
             item_details::item_detail,
             item_details::agent_activity,
             goals::goal_read,
-            goals::goal_history,
             goals::goal_past,
             goals::goal_update,
             goals::goal_watch,
@@ -1399,13 +1390,11 @@ pub fn run() {
             composer_documents::composer_document_input,
             composer_legacy_input::composer_sync_text,
             composer::composer_update,
-            composer::composer_send,
             composer::composer_attach_path,
             composer::composer_attach_bytes,
             talk,
             upload_path,
             upload_bytes,
-            uploading::attachment_places,
             open,
             stop,
             stop_job,
@@ -1427,13 +1416,13 @@ pub fn run() {
             fetch_attachment,
             line_reading::lines_open,
             line_reading::lines_read,
-            line_reading::lines_read_projected,
             line_reading::lines_find,
             line_reading::lines_close,
             line_reading::cancel_line_request,
             cancel_read,
             open_local,
             save_as,
+            export_text,
             pick_folder,
             reveal,
             allow_privacy,

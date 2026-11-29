@@ -10,11 +10,12 @@ use crate::updates::receipt_writer::Writer;
 use crate::updates::transfer::{heard, put as write};
 use crate::{Hub, Socket};
 use fastctx_net::wire::HEARTBEAT;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::MachineName;
 use fastctx_types::assets::{APART_FRAME_BYTES, CHUNK_BYTES, ChunkHead, INLINE_FRAME_BYTES};
 use futures_util::StreamExt as _;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
@@ -60,7 +61,7 @@ pub(crate) struct Apart {
 
 impl Apart {
     fn reserve(&self, ticket: u64, key: [u8; 32], bytes: usize, body: Body) -> Result<(), String> {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         waiting.retain(|_, kept| {
             matches!(kept.body, Body::Receiving | Body::Sending | Body::Taking(..)) || kept.at.elapsed() < WAITS
         });
@@ -75,7 +76,7 @@ impl Apart {
 
     /// The staged body under `ticket` is coming now.
     fn receiving(&self, ticket: u64, key: &[u8; 32]) -> Result<(), String> {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         match waiting.get_mut(&ticket) {
             Some(kept) if kept.key == *key && matches!(kept.body, Body::Coming) => {
                 kept.body = Body::Receiving;
@@ -87,14 +88,14 @@ impl Apart {
 
     /// Lets the room under `ticket` go, whatever it held.
     fn forget(&self, ticket: u64, key: &[u8; 32]) {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         if waiting.get(&ticket).is_some_and(|kept| kept.key == *key) {
             waiting.remove(&ticket);
         }
     }
 
     pub(super) fn staged(&self, ticket: u64, key: &[u8; 32], bytes: Vec<u8>) -> Result<(), String> {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         match waiting.get_mut(&ticket) {
             Some(kept) if kept.key == *key && matches!(kept.body, Body::Coming | Body::Receiving) => {
                 kept.body = Body::Staged(Arc::new(bytes));
@@ -110,7 +111,7 @@ impl Apart {
     /// kept for the frame asked again until `release`, and given to one
     /// take at a time (`untake`, `touch`).
     pub(crate) fn body(&self, ticket: u64, key: &[u8; 32]) -> Result<(Arc<Vec<u8>>, u64), String> {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         match waiting.get_mut(&ticket) {
             Some(kept) if kept.key == *key && matches!(kept.body, Body::Taking(..)) => {
                 Err("the frame staged under that ticket is being taken now: ask again".into())
@@ -132,7 +133,7 @@ impl Apart {
     /// without a word on it: the body waits for the frame asked again. A
     /// later take's hold on it is not let go (AD07).
     pub(crate) fn untake(&self, ticket: u64, key: &[u8; 32], take: u64) {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         if let Some(kept) = waiting.get_mut(&ticket)
             && kept.key == *key
             && let Body::Taking(body, taking) = &kept.body
@@ -145,7 +146,7 @@ impl Apart {
     /// Every body the device whose key is `key` staged waits on: it puts an
     /// object its frame waits for.
     pub(crate) fn keep_staged(&self, key: &[u8; 32]) {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         for kept in waiting.values_mut().filter(|kept| kept.key == *key && matches!(kept.body, Body::Staged(_))) {
             kept.at = Instant::now();
         }
@@ -153,7 +154,7 @@ impl Apart {
 
     /// The staged body under `ticket` waits on: its frame waits for objects.
     pub(crate) fn touch(&self, ticket: u64, key: &[u8; 32]) {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         if let Some(kept) = waiting.get_mut(&ticket)
             && kept.key == *key
         {
@@ -170,7 +171,7 @@ impl Apart {
 
     /// Lets the staged body under `ticket` go: its frame is settled.
     pub(crate) fn release(&self, ticket: u64, key: &[u8; 32]) {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         if waiting.get(&ticket).is_some_and(|kept| kept.key == *key) {
             waiting.remove(&ticket);
         }
@@ -179,7 +180,7 @@ impl Apart {
     /// The bodies kept under `ticket`, to go now: they stay counted in the
     /// room until they went (`forget`).
     pub(super) fn going(&self, ticket: u64, key: &[u8; 32]) -> Option<Vec<Vec<u8>>> {
-        let mut waiting = self.waiting.lock().expect("bodies apart");
+        let mut waiting = self.waiting.lock();
         match waiting.get_mut(&ticket) {
             Some(kept) if kept.key == *key && matches!(kept.body, Body::Going(_)) => {
                 match std::mem::replace(&mut kept.body, Body::Sending) {

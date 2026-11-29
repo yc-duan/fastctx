@@ -1,9 +1,10 @@
 //! A negative idle observation expires, or is invalidated by new activity.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -15,7 +16,7 @@ pub(crate) struct Cooldowns(Mutex<HashMap<ResidentId, (Instant, Arc<()>)>>);
 impl Cooldowns {
     /// A token prevents a late probe from replacing activity observed while it ran.
     pub(super) fn begin(&self, id: &ResidentId) -> Option<Arc<()>> {
-        let mut rows = self.0.lock().expect("never poisoned");
+        let mut rows = self.0.lock();
         let now = Instant::now();
         rows.retain(|_, (until, _)| *until > now);
         if rows.contains_key(id) {
@@ -27,13 +28,13 @@ impl Cooldowns {
     }
 
     pub(super) fn clear(&self, id: &ResidentId, token: &Arc<()>) {
-        let mut rows = self.0.lock().expect("never poisoned");
+        let mut rows = self.0.lock();
         if rows.get(id).is_some_and(|(_, current)| Arc::ptr_eq(current, token)) {
             rows.remove(id);
         }
     }
 
     pub(crate) fn touched(&self, id: &ResidentId) {
-        self.0.lock().expect("never poisoned").remove(id);
+        self.0.lock().remove(id);
     }
 }

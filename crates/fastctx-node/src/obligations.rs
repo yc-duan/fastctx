@@ -156,8 +156,9 @@ pub(crate) fn retry_record(node: &Node, path: &Path, reason: &str) -> io::Result
 }
 
 /// Why each obligation whose retry reason could not be kept waits, said once.
-static UNWRITABLE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, String>>> =
-    std::sync::LazyLock::new(Default::default);
+static UNWRITABLE: std::sync::LazyLock<
+    fastctx_platform::sync::Mutex<std::collections::HashMap<std::path::PathBuf, String>>,
+> = std::sync::LazyLock::new(Default::default);
 
 pub(crate) fn retry(node: &Node, path: &Path, reason: &str) -> io::Result<()> {
     let marker = path.with_extension("retry");
@@ -175,14 +176,12 @@ pub(crate) fn retry(node: &Node, path: &Path, reason: &str) -> io::Result<()> {
     match written {
         Ok(false) => {}
         Ok(true) => {
-            UNWRITABLE.lock().expect("never poisoned").remove(path);
+            UNWRITABLE.lock().remove(path);
             node.log.line(format_args!("delivery pending for {}: {reason}", path.display()));
         }
         Err(error) => {
             let message = format!("{reason}; keeping its retry reason failed: {error}");
-            let changed =
-                UNWRITABLE.lock().expect("never poisoned").insert(path.to_path_buf(), message.clone()).as_ref()
-                    != Some(&message);
+            let changed = UNWRITABLE.lock().insert(path.to_path_buf(), message.clone()).as_ref() != Some(&message);
             if changed {
                 node.log.line(format_args!("delivery pending for {}: {message}", path.display()));
             }
@@ -194,7 +193,7 @@ pub(crate) fn retry(node: &Node, path: &Path, reason: &str) -> io::Result<()> {
 /// The obligation at `path` that waited (`retry`) went: why it waited goes
 /// too, so a reason kept from before does not say it waits still.
 pub(crate) fn settled(node: &Node, path: &Path) {
-    UNWRITABLE.lock().expect("never poisoned").remove(path);
+    UNWRITABLE.lock().remove(path);
     let marker = path.with_extension("retry");
     match fastctx_platform::disk::remove_file(&marker) {
         Ok(()) => node.log.line(format_args!("delivered what waited for {}", path.display())),
@@ -385,8 +384,12 @@ pub(crate) fn start(node: &std::sync::Arc<Node>) {
 
 /// Retiring what remote completions can no longer settle is a pass
 /// (`crate::passes`) over every conversation here.
-const RETIRING: crate::passes::Pass =
-    crate::passes::Pass { name: "obligations/retire", within: Duration::from_secs(30 * 60), rests: None };
+const RETIRING: crate::passes::Pass = crate::passes::Pass {
+    name: "obligations/retire",
+    within: Duration::from_secs(30 * 60),
+    rests: None,
+    apart: Duration::ZERO,
+};
 
 /// How long after the ways changed obligations are looked at again.
 const WAYS_SETTLE: Duration = Duration::from_secs(5);

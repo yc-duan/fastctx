@@ -58,7 +58,7 @@ pub(crate) type Following = watch::Receiver<Option<Told>>;
 /// The collaborations followed from this node, by what is followed and as
 /// whom.
 pub(crate) struct Followed {
-    kept: std::sync::Mutex<HashMap<String, Kept>>,
+    kept: fastctx_platform::sync::Mutex<HashMap<String, Kept>>,
     /// The version of the latest tree told, higher with each.
     version: AtomicU64,
     /// The turns of the whole histories read for them (`READS`).
@@ -115,7 +115,7 @@ pub(crate) fn follow(
 ) -> Following {
     let key = Key { id: id.clone(), machine, follow, acting: acting.clone() };
     let name = key.name();
-    let mut kept = node.collaboration_followed.kept.lock().expect("never poisoned");
+    let mut kept = node.collaboration_followed.kept.lock();
     let mut following = match kept.get(&name) {
         Some(kept) => {
             let following = kept.told.subscribe();
@@ -127,7 +127,9 @@ pub(crate) fn follow(
             let (told, came) = (Arc::new(told), Arc::new(Notify::new()));
             kept.insert(name.clone(), Kept { told: told.clone(), came: came.clone() });
             let node = node.clone();
-            fastctx_platform::task::spawn(async move { keep(node, key, name, told, came).await });
+            fastctx_platform::lasting::spawn(move || {
+                keep(node.clone(), key.clone(), name.clone(), told.clone(), came.clone())
+            });
             following
         }
     };
@@ -157,7 +159,7 @@ async fn keep(node: Arc<Node>, key: Key, name: String, told: Sender, came: Arc<N
             }
             None => node.log.line(format_args!("stopped following {what} after {lasted}: no one follows it")),
         }
-        let mut kept = node.collaboration_followed.kept.lock().expect("never poisoned");
+        let mut kept = node.collaboration_followed.kept.lock();
         match ended {
             Some(failure) => {
                 told.send_replace(Some(Told::Ended(failure)));

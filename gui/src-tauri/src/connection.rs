@@ -1,7 +1,7 @@
 //! The shell selects a transport once; every page keeps the same World API.
 
+use fastctx_platform::sync::RwLock;
 use std::path::PathBuf;
-use std::sync::RwLock;
 
 use fastctx_client::World;
 #[cfg(not(target_os = "android"))]
@@ -12,7 +12,6 @@ pub use fastctx_types::device::{ConnectionMode as Mode, ConnectionState as State
 use fastctx_types::{ipc::Peer, layout::WorldDir};
 
 pub struct Connection {
-    directory: PathBuf,
     current: RwLock<Selected>,
 }
 
@@ -52,41 +51,22 @@ impl Connection {
             publish(&directory.join("connection.json"), b"\"device\"", Permissions::Private)
                 .map_err(|error| error.to_string())?;
         }
-        Ok(Self { directory, current: RwLock::new(current) })
+        Ok(Self { current: RwLock::new(current) })
     }
 
     pub fn world(&self) -> World {
-        self.current.read().expect("shell connection").world.clone()
+        self.current.read().world.clone()
     }
 
     pub fn state(&self) -> State {
-        let selected = self.current.read().expect("shell connection");
+        let selected = self.current.read();
         State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }
-    }
-
-    pub fn select(&self, mode: Mode) -> Result<(State, bool), String> {
-        let mut selected = self.current.write().expect("shell connection");
-        let changed = selected.mode != mode;
-        if changed {
-            if let Some(device) = selected.world.device()
-                && device.state().name.is_some()
-            {
-                return Err("leave this device's network before switching to a local node".into());
-            }
-            let next = Self::make(&self.directory, mode)?;
-            let bytes = serde_json::to_vec(&mode).map_err(|error| error.to_string())?;
-            publish(&self.directory.join("connection.json"), &bytes, Permissions::Private)
-                .map_err(|error| error.to_string())?;
-            *selected = next;
-        }
-        Ok((State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }, changed))
     }
 
     #[cfg(desktop)]
     pub fn local_program(&self) -> Result<PathBuf, String> {
         self.current
             .read()
-            .expect("shell connection")
             .program
             .clone()
             .ok_or_else(|| "this interface is a device; there is no local node or agent host".into())
@@ -97,7 +77,7 @@ impl Connection {
     /// more is written under the fastctx root.
     #[cfg(desktop)]
     pub fn forget_kept(&self) {
-        let mut selected = self.current.write().expect("shell connection");
+        let mut selected = self.current.write();
         selected.world = selected.world.clone().without_cache();
     }
 
@@ -105,7 +85,7 @@ impl Connection {
     /// must never pass a device World to code that installs a node service.
     #[cfg(desktop)]
     pub fn local_world(&self) -> Result<World, String> {
-        let selected = self.current.read().expect("shell connection");
+        let selected = self.current.read();
         if selected.mode != Mode::Local {
             return Err("this interface is a device; it does not join a local node".into());
         }

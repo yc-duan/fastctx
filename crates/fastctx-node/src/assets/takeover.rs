@@ -22,7 +22,7 @@ use fastctx_types::assets::{Received, Reply, Request};
 use std::sync::Arc;
 
 /// The scopes being adopted that looked done, by how many looks running.
-static QUIET: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> =
+static QUIET: std::sync::LazyLock<fastctx_platform::sync::Mutex<std::collections::HashMap<String, u32>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// How often the hub may ask again for the objects of one frame.
@@ -44,18 +44,18 @@ pub(crate) fn want(node: &Arc<Node>, hub: &HubId, scope: &str, stream: &str) {
     }
     let directory = assets.conversation_dir(resident_of(scope));
     let wish = (scope.to_string(), stream.to_string());
-    let adopted = assets.adopting.lock().expect("adopting").contains(scope)
+    let adopted = assets.adopting.lock().contains(scope)
         || super::release::adopting(&directory, hub.as_str(), scope, &assets.device());
     if !adopted && super::release::carried(&directory, hub.as_str(), scope, stream, &assets.device()).is_none() {
         // Said once: the producer asks again and again while it waits.
-        if assets.unreleased.lock().expect("unreleased").insert(wish) {
+        if assets.unreleased.lock().insert(wish) {
             node.log.line(format_args!(
                 "{scope}/{stream} is ordered by another device and came with no release for this machine: held as a replica"
             ));
         }
         return;
     }
-    if assets.takeovers.lock().expect("takeovers").insert(wish) {
+    if assets.takeovers.lock().insert(wish) {
         node.log.line(format_args!("{scope}/{stream} came released to this machine: asking {hub} to hand it over"));
     }
     super::wake(node, hub);
@@ -72,31 +72,25 @@ pub(super) async fn run(
     key: &PublicKey,
     scope: &str,
 ) -> Result<(), String> {
-    let asked: Vec<String> = assets
-        .takeovers
-        .lock()
-        .expect("takeovers")
-        .iter()
-        .filter(|(of, _)| of == scope)
-        .map(|(_, stream)| stream.clone())
-        .collect();
+    let asked: Vec<String> =
+        assets.takeovers.lock().iter().filter(|(of, _)| of == scope).map(|(_, stream)| stream.clone()).collect();
     // An adopting not done is looked at again, its streams found since among
     // them (NN11, L05).
-    if asked.is_empty() && !assets.adopting.lock().expect("adopting").contains(scope) {
+    if asked.is_empty() && !assets.adopting.lock().contains(scope) {
         return Ok(());
     }
     let resident = resident_of(scope);
     let directory = assets.conversation_dir(resident);
     if !fastctx_platform::disk::is_file(directory.join("about")) {
-        assets.takeovers.lock().expect("takeovers").retain(|(of, _)| of != scope);
-        assets.adopting.lock().expect("adopting").remove(scope);
+        assets.takeovers.lock().retain(|(of, _)| of != scope);
+        assets.adopting.lock().remove(scope);
         super::release::adopted(&directory, &assets.device());
         return Ok(());
     }
     let mut taken = false;
     for stream in asked {
         taken |= take_over(assets, hub, link, key, scope, &stream).await?;
-        assets.takeovers.lock().expect("takeovers").remove(&(scope.to_string(), stream));
+        assets.takeovers.lock().remove(&(scope.to_string(), stream));
     }
     // Adopting is over once every stream of the scope is ordered here —
     // those begun later by the device it was taken from among them (MM09,
@@ -119,9 +113,9 @@ pub(super) async fn run(
     // And so in two looks running, each over the streams as the hub listed
     // them just then: a stream the device it was taken from began as it let
     // the others go is seen by the second (PP06).
-    let adopting = assets.adopting.lock().expect("adopting").contains(scope);
+    let adopting = assets.adopting.lock().contains(scope);
     let settled = {
-        let mut quiet = QUIET.lock().expect("quiet adoptings");
+        let mut quiet = QUIET.lock();
         // Counted only while adopting: another's leaving it is no look of
         // this one (QQ13).
         if adopting && theirs.is_empty() && whole {
@@ -134,12 +128,12 @@ pub(super) async fn run(
         }
     };
     if settled {
-        QUIET.lock().expect("quiet adoptings").remove(scope);
-        assets.adopting.lock().expect("adopting").remove(scope);
+        QUIET.lock().remove(scope);
+        assets.adopting.lock().remove(scope);
         super::release::adopted(&directory, &assets.device());
-    } else if assets.adopting.lock().expect("adopting").contains(scope) {
+    } else if assets.adopting.lock().contains(scope) {
         // Streams found since the adopting began are taken over too.
-        let mut takeovers = assets.takeovers.lock().expect("takeovers");
+        let mut takeovers = assets.takeovers.lock();
         for stream in theirs {
             takeovers.insert((scope.to_string(), stream));
         }
@@ -187,8 +181,8 @@ async fn take_over(
     let directory = assets.conversation_dir(resident_of(scope));
     // Adopted by the account's word, a package beside it — broken, it may
     // be — is not used (LL08).
-    let adopted = assets.adopting.lock().expect("adopting").contains(scope)
-        || super::release::adopting(&directory, hub.as_str(), scope, &device);
+    let adopted =
+        assets.adopting.lock().contains(scope) || super::release::adopting(&directory, hub.as_str(), scope, &device);
     let carried =
         if adopted { None } else { super::release::carried(&directory, hub.as_str(), scope, stream, &device) };
     // A stream kept by the machine that orders it (`direct`) is not adopted
@@ -367,8 +361,8 @@ pub(crate) fn adopt(node: &Arc<Node>, resident: &fastctx_types::ResidentId) -> R
     // when it starts (LL09).
     super::release::adopt(&assets.conversation_dir(resident.as_str()), hub.as_str(), &scope, &assets.device())
         .map_err(|error| error.to_string())?;
-    assets.adopting.lock().expect("adopting").insert(scope.clone());
-    assets.unreleased.lock().expect("unreleased").retain(|(of, _)| *of != scope);
+    assets.adopting.lock().insert(scope.clone());
+    assets.unreleased.lock().retain(|(of, _)| *of != scope);
     // Every stream of the conversation's scope another device orders now —
     // its timeline, metadata, words, attachments, jobs — and those its
     // producers ask for later (MM15).

@@ -1,12 +1,13 @@
 //! Confirmation belongs to a process, not to the mere existence of a directory.
 #[path = "confirmed.rs"]
 mod confirmed;
+use crate::sync::{Condvar, Mutex};
 use confirmed::Confirmed;
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Component, Path},
-    sync::{Arc, Condvar, LazyLock, Mutex, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 const CACHE_BYTES: usize = 4 * 1024 * 1024;
@@ -50,9 +51,9 @@ struct Entry {
 }
 impl Entry {
     fn wait(&self) -> bool {
-        let mut result = self.result.lock().unwrap_or_else(|e| e.into_inner());
+        let mut result = self.result.lock();
         while result.is_none() {
-            result = self.changed.wait(result).unwrap_or_else(|e| e.into_inner());
+            result = self.changed.wait(result);
         }
         result.expect("confirmation completed")
     }
@@ -65,7 +66,7 @@ struct Confirmation<'a> {
 }
 impl Drop for Confirmation<'_> {
     fn drop(&mut self) {
-        let mut state = self.cache.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.cache.state.lock();
         state.inflight.remove(self.path.as_ref());
         state.inflight_bytes -= charge(&self.path);
         if self.prepared {
@@ -74,7 +75,7 @@ impl Drop for Confirmation<'_> {
         }
         state.readings();
         drop(state);
-        *self.entry.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.prepared);
+        *self.entry.result.lock() = Some(self.prepared);
         self.entry.changed.notify_all();
         self.cache.available.notify_all();
     }
@@ -86,7 +87,7 @@ fn charge(path: &Path) -> usize {
 impl Cache {
     fn prepare(&self, path: &Path, before_confirm: &impl Fn(&Path)) -> io::Result<()> {
         {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.state.lock();
             if state.confirmed.contains(path) {
                 state.readings();
                 return Ok(());
@@ -101,7 +102,7 @@ impl Cache {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "content path exceeds confirmation budget"));
         }
         let mut confirmation = loop {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.state.lock();
             if state.confirmed.contains(path) {
                 state.readings();
                 return Ok(());
@@ -116,7 +117,7 @@ impl Cache {
             while state.confirmed.bytes + state.inflight_bytes + bytes > self.limit && state.confirmed.evict() {}
             state.readings();
             if state.inflight.len() >= MAX_CONFIRMATIONS || state.inflight_bytes + bytes > self.limit {
-                drop(self.available.wait(state).unwrap_or_else(|e| e.into_inner()));
+                drop(self.available.wait(state));
                 continue;
             }
             let path: Arc<Path> = Arc::from(path);

@@ -32,10 +32,10 @@ const KNOWN_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// Each conversation's scratch directory on each machine, as it answered,
 /// and when.
 type Known = std::collections::HashMap<(ResidentId, String), (String, std::time::Instant)>;
-static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
+static KNOWN: std::sync::LazyLock<fastctx_platform::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
 
 fn known(id: &ResidentId, machine: &str) -> Option<String> {
-    let known = KNOWN.lock().expect("never poisoned");
+    let known = KNOWN.lock();
     known
         .get(&(id.clone(), machine.to_string()))
         .filter(|(_, at)| at.elapsed() < KNOWN_FOR)
@@ -93,7 +93,7 @@ pub(crate) async fn descriptions(
                 {
                     RemoteReply::Scratch { path } => {
                         let key = (resident, machine.clone());
-                        KNOWN.lock().expect("never poisoned").insert(key, (path.clone(), std::time::Instant::now()));
+                        KNOWN.lock().insert(key, (path.clone(), std::time::Instant::now()));
                         Ok(path)
                     }
                     _ => Err(words::WRONG_REPLY.into()),
@@ -116,7 +116,7 @@ pub(crate) async fn descriptions(
 }
 
 #[derive(Default)]
-pub(crate) struct Deliveries(std::sync::Mutex<std::collections::BTreeSet<ResidentId>>);
+pub(crate) struct Deliveries(fastctx_platform::sync::Mutex<std::collections::BTreeSet<ResidentId>>);
 
 pub(crate) fn described(node: &Node, id: &ResidentId, paths: Descriptions) -> io::Result<()> {
     storage::observe(&node.world, id, paths, true)
@@ -161,7 +161,7 @@ pub(crate) fn reserve(
     if receipt.shown.is_empty() {
         return None;
     }
-    if !node.scratch_deliveries.0.lock().expect("never poisoned").insert(id.clone()) {
+    if !node.scratch_deliveries.0.lock().insert(id.clone()) {
         let shown = receipt.shown.clone();
         heard.scratch = None;
         return Some(shown);
@@ -172,7 +172,7 @@ pub(crate) fn reserve(
 
 pub(crate) fn release(node: &Node, id: &ResidentId, heard: &crate::residents::Heard) {
     if heard.scratch.as_ref().is_some_and(|receipt| receipt.reserved) {
-        node.scratch_deliveries.0.lock().expect("never poisoned").remove(id);
+        node.scratch_deliveries.0.lock().remove(id);
     }
 }
 

@@ -97,7 +97,7 @@ pub(crate) type ConversationOf = (fastctx_types::AccountName, jiff::Timestamp, S
 pub(crate) struct Bodies {
     control: Database,
     /// The conversations described into bodies, each with its body.
-    conversations: std::sync::Mutex<std::collections::BTreeMap<ConversationOf, String>>,
+    conversations: fastctx_platform::sync::Mutex<std::collections::BTreeMap<ConversationOf, String>>,
     /// The hub, under whose directory writer a body's first members are
     /// taken: no save comes between reading them and keeping them (each save
     /// keeps them up to date in its own transaction after).
@@ -120,7 +120,7 @@ impl Bodies {
                 Ok(rows.collect::<std::result::Result<_, _>>()?)
             })
             .map_err(io::Error::other)?;
-        let mut kept = self.conversations.lock().expect("body conversations");
+        let mut kept = self.conversations.lock();
         for (opener, opened, resident, body) in rows {
             let (Ok(opener), Some(opened)) = (
                 fastctx_types::AccountName::try_from(opener),
@@ -135,22 +135,17 @@ impl Bodies {
 
     /// The body the conversation `of` was described into.
     pub(crate) fn conversation(&self, of: &ConversationOf) -> Option<String> {
-        self.conversations.lock().expect("body conversations").get(of).cloned()
+        self.conversations.lock().get(of).cloned()
     }
 
     /// The conversations described into bodies, each with its body.
     pub(crate) fn conversations(&self) -> std::collections::BTreeMap<ConversationOf, String> {
-        self.conversations.lock().expect("body conversations").clone()
+        self.conversations.lock().clone()
     }
 
     /// Every opener, as opened, of a conversation described into a body.
     pub(crate) fn conversation_openers(&self) -> BTreeSet<(fastctx_types::AccountName, jiff::Timestamp)> {
-        self.conversations
-            .lock()
-            .expect("body conversations")
-            .keys()
-            .map(|(opener, opened, _)| (opener.clone(), *opened))
-            .collect()
+        self.conversations.lock().keys().map(|(opener, opened, _)| (opener.clone(), *opened)).collect()
     }
 
     /// The opener `opener` as opened at the millisecond `at`, of a
@@ -158,7 +153,6 @@ impl Bodies {
     pub(crate) fn opener_at(&self, opener: &fastctx_types::AccountName, at: i64) -> Option<jiff::Timestamp> {
         self.conversations
             .lock()
-            .expect("body conversations")
             .keys()
             .find(|(name, opened, _)| name == opener && opened.as_millisecond() == at)
             .map(|(_, opened, _)| *opened)
@@ -198,7 +192,6 @@ impl Bodies {
     ) {
         self.conversations
             .lock()
-            .expect("body conversations")
             .entry((opener.clone(), opened, resident.to_string()))
             .or_insert_with(|| body.to_string());
     }

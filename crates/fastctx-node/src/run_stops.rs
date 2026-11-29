@@ -141,73 +141,79 @@ pub(crate) fn answered(node: &Node, owner: &Address, dispatch: &NoticeId, answer
 
 pub(crate) fn resume(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        loop {
-            let recovering = node.clone();
-            let result = fastctx_platform::task::spawn_blocking(move || {
-                let result = (|| -> io::Result<()> {
-                    for directory in recovering.world.book_directories("run-stops")? {
-                        for path in items::entries(&directory, None)? {
-                            if path.extension().is_some_and(|ext| ext == "json") {
-                                start(&recovering, path, true);
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let recovering = node.clone();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    let result = (|| -> io::Result<()> {
+                        for directory in recovering.world.book_directories("run-stops")? {
+                            for path in items::entries(&directory, None)? {
+                                if path.extension().is_some_and(|ext| ext == "json") {
+                                    start(&recovering, path, true);
+                                }
                             }
                         }
+                        Ok(())
+                    })();
+                    if let Err(error) = &result {
+                        let _ = crate::obligations::retry(
+                            &recovering,
+                            &recovering.world.path().join("run-stop-recovery"),
+                            &error.to_string(),
+                        );
                     }
-                    Ok(())
-                })();
-                if let Err(error) = &result {
-                    let _ = crate::obligations::retry(
-                        &recovering,
-                        &recovering.world.path().join("run-stop-recovery"),
-                        &error.to_string(),
-                    );
+                    result
+                })
+                .await;
+                if matches!(result, Ok(Ok(()))) {
+                    return;
                 }
-                result
-            })
-            .await;
-            if matches!(result, Ok(Ok(()))) {
-                return;
+                if let Err(error) = result {
+                    node.log.line(format_args!("restoring addressed stops: {error}"));
+                }
+                tokio::time::sleep(again.next()).await;
             }
-            if let Err(error) = result {
-                node.log.line(format_args!("restoring addressed stops: {error}"));
-            }
-            tokio::time::sleep(again.next()).await;
         }
     });
 }
 
 fn start(node: &Arc<Node>, path: PathBuf, recovered: bool) {
-    if !node.on_delivering.lock().expect("never poisoned").insert(path.clone()) {
+    if !node.on_delivering.lock().insert(path.clone()) {
         return;
     }
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let _doing = fastctx_platform::doing::doing("delivering a turn's addressed stop");
-        let mut again = crate::again::Again::default();
-        loop {
-            let changed = node.control_letters.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let mut ways = node.ways.subscribe();
-            match attempt(&node, &path, recovered).await {
-                Ok(true) => break,
-                Ok(false) => {}
-                Err(error) => {
-                    let (keeping, at) = (node.clone(), path.clone());
-                    let _ = fastctx_platform::task::blocking(move || {
-                        crate::obligations::retry_record(&keeping, &at, &error.to_string())
-                    })
-                    .await;
+    fastctx_platform::lasting::spawn(move || {
+        let (node, path) = (node.clone(), path.clone());
+        async move {
+            let _doing = fastctx_platform::doing::doing("delivering a turn's addressed stop");
+            let mut again = crate::again::Again::default();
+            loop {
+                let changed = node.control_letters.changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let mut ways = node.ways.subscribe();
+                match attempt(&node, &path, recovered).await {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(error) => {
+                        let (keeping, at) = (node.clone(), path.clone());
+                        let _ = fastctx_platform::task::blocking(move || {
+                            crate::obligations::retry_record(&keeping, &at, &error.to_string())
+                        })
+                        .await;
+                    }
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(again.next()) => {},
+                    () = &mut changed => {},
+                    _ = ways.changed() => {},
                 }
             }
-            tokio::select! {
-                () = tokio::time::sleep(again.next()) => {},
-                () = &mut changed => {},
-                _ = ways.changed() => {},
-            }
+            node.on_delivering.lock().remove(&path);
         }
-        node.on_delivering.lock().expect("never poisoned").remove(&path);
     });
 }
 

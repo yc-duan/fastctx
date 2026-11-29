@@ -79,7 +79,7 @@ impl Library {
     /// lease alone keeps — gone at a later pass — or a refused write kept
     /// for its user, which waits for the user to send it again or drop it.
     pub fn clear_unrooted(&self) -> Result<Option<String>> {
-        let _clearing = self.0.clearing.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _clearing = self.0.clearing.write();
         let parts: Vec<(i64, String)> = self.database().read_now(|db| {
             let mut statement = db.prepare_cached("SELECT id, part FROM transfers")?;
             let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;

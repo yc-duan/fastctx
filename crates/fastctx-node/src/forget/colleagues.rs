@@ -15,11 +15,12 @@
 //! living here is asked of no hub: from the machine a conversation lives on,
 //! a hub takes a deletion as done there.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::ipc::Failure;
@@ -225,7 +226,7 @@ pub(super) async fn sweep(node: &Arc<Node>, only: Option<&ResidentId>) -> Swept 
     };
     let path = file(node);
     let kept = match fastctx_platform::task::spawn_blocking(move || {
-        let _file = FILE.lock().expect("never poisoned");
+        let _file = FILE.lock();
         read(&path)
     })
     .await
@@ -355,13 +356,13 @@ struct Taken(ResidentId);
 
 impl Taken {
     fn take(id: &ResidentId) -> Option<Taken> {
-        TAKEN.lock().expect("never poisoned").insert(id.clone()).then(|| Taken(id.clone()))
+        TAKEN.lock().insert(id.clone()).then(|| Taken(id.clone()))
     }
 }
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        TAKEN.lock().expect("never poisoned").remove(&self.0);
+        TAKEN.lock().remove(&self.0);
     }
 }
 
@@ -541,7 +542,7 @@ fn file(node: &Node) -> PathBuf {
 async fn keep(node: &Node, due: Vec<Due>) -> std::io::Result<()> {
     let path = file(node);
     fastctx_platform::task::spawn_blocking(move || {
-        let _file = FILE.lock().expect("never poisoned");
+        let _file = FILE.lock();
         let mut kept = read(&path)?;
         let mut changed = false;
         for one in due {
@@ -567,7 +568,7 @@ async fn keep(node: &Node, due: Vec<Due>) -> std::io::Result<()> {
 async fn settle(node: &Node, settled: Vec<Due>) -> std::io::Result<()> {
     let path = file(node);
     fastctx_platform::task::spawn_blocking(move || {
-        let _file = FILE.lock().expect("never poisoned");
+        let _file = FILE.lock();
         let mut kept = read(&path)?;
         let before = kept.len();
         kept.retain(|one| !settled.iter().any(|settled| settled.same(one)));

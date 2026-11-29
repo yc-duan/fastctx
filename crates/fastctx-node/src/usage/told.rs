@@ -1,0 +1,104 @@
+//! What a Claude Code login's ledger comes to this week, as the login's
+//! record tells it (`fastctx_types::logins::LedgerWeek`): how far Fable came
+//! toward the whole login's line, what each account the login assists used,
+//! and when the week ends. The pages show these at once rather than fetch
+//! the login's usage and reckon them themselves. They are rounded to what
+//! the pages show, and a change in what the accounts used alone is told at
+//! most once a minute: other machines fetch the record again whenever it
+//! changes.
+
+use super::allowance::{charges, whole_fable};
+use super::ledger::Book;
+use super::reckoning::{Reckoned, quota};
+use crate::Node;
+use fastctx_platform::sync::Mutex;
+use fastctx_types::access::HubAccount;
+use fastctx_types::logins::{LedgerWeek, WeekShare};
+use fastctx_types::usage::Usd;
+use jiff::{SignedDuration, Timestamp};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The least time between two tellings of a login's week that differ only
+/// in what the accounts it assists used.
+const SHARES_APART: Duration = Duration::from_secs(60);
+const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// What was last told of each login's week, by its ledger, and when.
+#[derive(Default)]
+pub(crate) struct Told {
+    last: Mutex<HashMap<PathBuf, (Instant, LedgerWeek)>>,
+}
+
+/// The week of the Claude Code login `dir` to tell in its record; none
+/// where its ledger cannot be read now.
+pub(crate) fn week(node: &Node, dir: &Path) -> Option<LedgerWeek> {
+    let path = super::ledger(node, "claude", dir);
+    let now = Timestamp::now();
+    let fresh = super::with_book(node, &path, |book| {
+        let reckoned = super::reckoning::of(&path, book, "claude", now);
+        Ok(reckon(book, &reckoned, now))
+    });
+    let fresh = match fresh {
+        Ok(fresh) => fresh,
+        Err(error) => {
+            node.log.line(format_args!("reckoning the week of {} to tell: {error}", path.display()));
+            return None;
+        }
+    };
+    let mut last = node.usage.told.last.lock();
+    if let Some((at, told)) = last.get(&path)
+        && told.fable == fresh.fable
+        && told.fable_held == fresh.fable_held
+        && told.ends == fresh.ends
+        && (told.shares == fresh.shares || at.elapsed() < SHARES_APART)
+    {
+        return Some(told.clone());
+    }
+    last.insert(path, (Instant::now(), fresh.clone()));
+    Some(fresh)
+}
+
+/// The week as it stands at `now`: the whole login's Fable as its line
+/// counts it (`allowance::whole_fable`), and each account's use as its
+/// assistance counts it (`allowance::assisted`), of this week where a
+/// reading of the vendor's told it, else of the last seven days.
+pub(super) fn reckon(book: &Book, reckoned: &Reckoned, now: Timestamp) -> LedgerWeek {
+    let line = whole_fable(book, reckoned, now);
+    let week = reckoned.week;
+    let mut used: BTreeMap<HubAccount, (Usd, Usd)> = BTreeMap::new();
+    for charge in charges(book) {
+        let Some(who) = charge.who.clone() else { continue };
+        let within = if week.window { charge.at >= week.start } else { charge.at > now - WEEK };
+        if charge.at > now || !within {
+            continue;
+        }
+        let spent = quota(&charge);
+        let spent = if week.window { reckoned.counted(charge.at, spent) } else { spent };
+        let (all, fable) = used.entry(who).or_insert((Usd::ZERO, Usd::ZERO));
+        *all = all.saturating_add(spent);
+        if charge.fable {
+            *fable = fable.saturating_add(spent);
+        }
+    }
+    LedgerWeek {
+        fable: part_of(line.spent, line.allowance, 100),
+        fable_held: line.until.is_some(),
+        shares: used
+            .into_iter()
+            .map(|(account, (all, fable))| WeekShare {
+                account,
+                week: part_of(all, reckoned.figure, 1000),
+                fable: part_of(fable, reckoned.figure, 1000),
+            })
+            .collect(),
+        ends: week.window.then_some(week.end),
+    }
+}
+
+/// `part` of `whole`, of `of`, to the nearest.
+pub(super) fn part_of(part: Usd, whole: Usd, of: u128) -> u16 {
+    let whole = u128::from(whole.0.max(1));
+    ((u128::from(part.0) * of + whole / 2) / whole).min(u128::from(u16::MAX)) as u16
+}

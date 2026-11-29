@@ -42,8 +42,8 @@ const QUEUED_PUT_BYTES: usize = 8 * 1024 * 1024;
 const QUEUED_WRITES: usize = 256;
 
 /// The objects being put on this machine: how many, how many bytes.
-static PUTTING: (std::sync::Mutex<(usize, usize)>, std::sync::Condvar) =
-    (std::sync::Mutex::new((0, 0)), std::sync::Condvar::new());
+static PUTTING: (fastctx_platform::sync::Mutex<(usize, usize)>, fastctx_platform::sync::Condvar) =
+    (fastctx_platform::sync::Mutex::new((0, 0)), fastctx_platform::sync::Condvar::new());
 
 /// A place among the objects being put (`PUTS_AT_ONCE`, `PUT_BYTES_IN_FLIGHT`),
 /// held while one of `bytes` is put; one larger than the budget goes alone.
@@ -52,9 +52,9 @@ struct Putting(usize);
 impl Putting {
     fn take(bytes: usize) -> Self {
         let (busy, freed) = &PUTTING;
-        let mut busy = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut busy = busy.lock();
         while busy.0 >= PUTS_AT_ONCE || (busy.0 > 0 && busy.1 + bytes > PUT_BYTES_IN_FLIGHT) {
-            busy = freed.wait(busy).unwrap_or_else(std::sync::PoisonError::into_inner);
+            busy = freed.wait(busy);
         }
         busy.0 += 1;
         busy.1 += bytes;
@@ -65,7 +65,7 @@ impl Putting {
 impl Drop for Putting {
     fn drop(&mut self) {
         let (busy, freed) = &PUTTING;
-        let mut busy = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut busy = busy.lock();
         busy.0 -= 1;
         busy.1 -= self.0;
         freed.notify_all();
@@ -103,8 +103,8 @@ pub(crate) struct Early {
 struct EarlyShared {
     library: Library,
     holder: String,
-    state: std::sync::Mutex<EarlyState>,
-    changed: std::sync::Condvar,
+    state: fastctx_platform::sync::Mutex<EarlyState>,
+    changed: fastctx_platform::sync::Condvar,
 }
 
 #[derive(Default)]
@@ -128,8 +128,8 @@ impl Early {
         let shared = Arc::new(EarlyShared {
             library,
             holder: format!("timeline:{resident}"),
-            state: std::sync::Mutex::new(EarlyState::default()),
-            changed: std::sync::Condvar::new(),
+            state: fastctx_platform::sync::Mutex::new(EarlyState::default()),
+            changed: fastctx_platform::sync::Condvar::new(),
         });
         let workers: Vec<_> = (0..PUTS_AT_ONCE)
             .filter_map(|_| {
@@ -140,13 +140,13 @@ impl Early {
         // No thread to put them: nothing is taken to be put, all is left to
         // the write.
         if workers.is_empty() {
-            shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).closed = true;
+            shared.state.lock().closed = true;
         }
         Some(Self { shared, workers, entered: Some(entered) })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, EarlyState> {
-        self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.shared.state.lock()
     }
 
     /// Offers `encoded`, an event too large for a record, to be put now: left
@@ -174,7 +174,7 @@ impl Early {
         state.closed = true;
         self.shared.changed.notify_all();
         while !state.waiting.is_empty() || state.working > 0 {
-            state = self.shared.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = self.shared.changed.wait(state);
         }
         state.leases.remove(object)
     }
@@ -184,7 +184,7 @@ impl EarlyShared {
     fn work(&self) {
         loop {
             let encoded = {
-                let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut state = self.state.lock();
                 loop {
                     if let Some(encoded) = state.waiting.pop_front() {
                         state.bytes -= encoded.len();
@@ -194,15 +194,15 @@ impl EarlyShared {
                     if state.closed {
                         return;
                     }
-                    state = self.changed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state = self.changed.wait(state);
                 }
             };
             // Offered twice (an event told again), an object is put once.
             let hash: [u8; 32] = Sha256::digest(&encoded).into();
-            let again = !self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).seen.insert(hash);
+            let again = !self.state.lock().seen.insert(hash);
             let lease = if again { None } else { self.put(&encoded, &hash) };
             drop(encoded);
-            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.state.lock();
             state.working -= 1;
             if let Some(lease) = lease {
                 match state.leases.entry(lease.object) {
@@ -266,8 +266,8 @@ fn put_all(library: &Library, resident: &ResidentId, queued: &mut [Queued]) -> R
     if !puts.is_empty() {
         let holder = format!("timeline:{resident}");
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let put: std::sync::Mutex<Vec<(usize, Result<fastctx_content::v2::Lease, Failure>)>> =
-            std::sync::Mutex::new(Vec::with_capacity(puts.len()));
+        let put: fastctx_platform::sync::Mutex<Vec<(usize, Result<fastctx_content::v2::Lease, Failure>)>> =
+            fastctx_platform::sync::Mutex::new(Vec::with_capacity(puts.len()));
         let lined: &[Queued] = queued;
         std::thread::scope(|scope| {
             for _ in 0..PUTS_AT_ONCE.min(puts.len()) {
@@ -286,7 +286,7 @@ fn put_all(library: &Library, resident: &ResidentId, queued: &mut [Queued]) -> R
                             }
                         });
                         let failed = result.is_err();
-                        put.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((at, result));
+                        put.lock().push((at, result));
                         if failed {
                             // None after a failure is begun.
                             next.store(usize::MAX / 2, std::sync::atomic::Ordering::Relaxed);
@@ -295,7 +295,7 @@ fn put_all(library: &Library, resident: &ResidentId, queued: &mut [Queued]) -> R
                 });
             }
         });
-        let mut put = put.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut put = put.into_inner();
         put.sort_by_key(|(at, _)| *at);
         let mut failed = None;
         for (at, result) in put {
@@ -450,8 +450,8 @@ fn lined<R>(
 
 /// The conversations whose timeline is being written here now, and the
 /// signal that one is done.
-static WRITING: (std::sync::Mutex<std::collections::BTreeSet<String>>, std::sync::Condvar) =
-    (std::sync::Mutex::new(std::collections::BTreeSet::new()), std::sync::Condvar::new());
+static WRITING: (fastctx_platform::sync::Mutex<std::collections::BTreeSet<String>>, fastctx_platform::sync::Condvar) =
+    (fastctx_platform::sync::Mutex::new(std::collections::BTreeSet::new()), fastctx_platform::sync::Condvar::new());
 
 /// One conversation's timeline written by one writer at a time: a build its
 /// job gave up on, still writing, is done before the next one reads what is
@@ -461,9 +461,9 @@ struct Writing(String);
 impl Writing {
     fn take(resident: &ResidentId) -> Self {
         let (busy, done) = &WRITING;
-        let mut busy = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut busy = busy.lock();
         while busy.contains(resident.as_str()) {
-            busy = done.wait(busy).unwrap_or_else(std::sync::PoisonError::into_inner);
+            busy = done.wait(busy);
         }
         busy.insert(resident.to_string());
         Self(resident.to_string())
@@ -473,7 +473,7 @@ impl Writing {
 impl Drop for Writing {
     fn drop(&mut self) {
         let (busy, done) = &WRITING;
-        busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
+        busy.lock().remove(&self.0);
         done.notify_all();
     }
 }
@@ -1177,20 +1177,22 @@ fn holding(library: &Library, placed: &Placed, expected: Option<i64>) -> Result<
 /// How long each part of the writes kept on disk took, for the bench: by
 /// part, seconds in all.
 #[cfg(feature = "bench")]
-pub(crate) static PHASES: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
+pub(crate) static PHASES: fastctx_platform::sync::Mutex<Vec<(&'static str, f64)>> =
+    fastctx_platform::sync::Mutex::new(Vec::new());
 
 /// The most resident memory the bench's sampler saw since the last part
 /// ended (`phase`), and the most of each part, for the bench.
 #[cfg(feature = "bench")]
 pub(crate) static PHASE_PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(feature = "bench")]
-pub(crate) static PEAKS: std::sync::Mutex<Vec<(&'static str, u64)>> = std::sync::Mutex::new(Vec::new());
+pub(crate) static PEAKS: fastctx_platform::sync::Mutex<Vec<(&'static str, u64)>> =
+    fastctx_platform::sync::Mutex::new(Vec::new());
 
 /// Begins counting the parts afresh, for the bench.
 #[cfg(feature = "bench")]
 pub(crate) fn begin_phases() {
-    PHASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-    PEAKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    PHASES.lock().clear();
+    PEAKS.lock().clear();
     PHASE_PEAK.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1199,13 +1201,13 @@ pub(super) fn phase(part: &'static str, since: &mut std::time::Instant) {
     #[cfg(feature = "bench")]
     {
         let took = since.elapsed().as_secs_f64();
-        let mut phases = PHASES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut phases = PHASES.lock();
         match phases.iter_mut().find(|(name, _)| *name == part) {
             Some((_, all)) => *all += took,
             None => phases.push((part, took)),
         }
         let peak = PHASE_PEAK.swap(0, std::sync::atomic::Ordering::Relaxed);
-        let mut peaks = PEAKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut peaks = PEAKS.lock();
         match peaks.iter_mut().find(|(name, _)| *name == part) {
             Some((_, most)) => *most = (*most).max(peak),
             None => peaks.push((part, peak)),

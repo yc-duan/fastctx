@@ -6,7 +6,7 @@
 // Serialized replies, before any presentation.
 
 import type { AccountSync } from "./sync";
-import type { LinkState, Strain } from "./world";
+import type { LinkState } from "./world";
 import type { MachineName, Timestamp, TownName } from "./wire";
 
 export type AccountName = string;
@@ -107,8 +107,6 @@ export interface MemberSeen {
   reach?: Reach;
   /** How its lines go, as it last said, while it is online. */
   paths?: Paths;
-  /** How its own work goes while it is online (`Strain`). */
-  strain?: Strain;
   /** The start of its key, to tell two devices of one name apart. */
   key: string;
   /** A managed machine: registered under `home`, logged in to nothing

@@ -1,8 +1,9 @@
 //! Connection-owned searches and the idle leases of legacy callers.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 use fastctx_file_search::Search;
 use fastctx_types::MachineName;
@@ -49,7 +50,7 @@ impl Session {
 
     pub fn query(&self, roots: Vec<String>, query: String, limit: usize) -> io::Result<FileSearchResult> {
         let (index, replaced) = {
-            let mut state = self.state.lock().expect("search session poisoned");
+            let mut state = self.state.lock();
             self.check_open()?;
             let replaced = if state.roots != roots {
                 let index = Arc::new(Search::new(roots.clone())?);
@@ -86,7 +87,7 @@ impl Session {
     fn close(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         self.closed.send_replace(true);
         fastctx_platform::task::spawn_blocking(move || {
-            self.state.lock().expect("search session poisoned").index.close();
+            self.state.lock().index.close();
             drop(self);
         })
     }
@@ -95,15 +96,12 @@ impl Session {
 impl Searches {
     pub(super) fn insert(&self, key: Key, session: Session) -> Lease {
         let ended = session.closed.subscribe();
-        self.0
-            .lock()
-            .expect("searches poisoned")
-            .insert(key.clone(), Entry { session: Arc::new(session), expires: None });
+        self.0.lock().insert(key.clone(), Entry { session: Arc::new(session), expires: None });
         Lease { sessions: Arc::downgrade(&self.0), key: Some(key), ended }
     }
 
     pub(super) fn get(&self, key: &Key) -> Result<Arc<Session>, Failure> {
-        let mut sessions = self.0.lock().expect("searches poisoned");
+        let mut sessions = self.0.lock();
         let now = Instant::now();
         if let Some(entry) = sessions.get_mut(key) {
             if entry.expires.is_none_or(|expires| now < expires) {
@@ -125,7 +123,7 @@ impl Searches {
 }
 
 fn close(sessions: &Sessions, key: &Key) -> Option<tokio::task::JoinHandle<()>> {
-    let entry = sessions.lock().expect("searches poisoned").remove(key);
+    let entry = sessions.lock().remove(key);
     entry.map(|entry| entry.session.close())
 }
 
@@ -146,7 +144,7 @@ impl Lease {
         let key = self.key.as_ref().expect("connection owns the search");
         let expires = Instant::now() + START_IDLE_TIMEOUT;
         {
-            let mut sessions = sessions.lock().expect("searches poisoned");
+            let mut sessions = sessions.lock();
             let Some(entry) = sessions.get_mut(key) else { return };
             entry.expires = Some(expires);
         }
@@ -173,7 +171,7 @@ async fn expire(sessions: Weak<Sessions>, key: Key, mut ended: watch::Receiver<b
         }
         let Some(sessions) = sessions.upgrade() else { return };
         let expired = {
-            let mut sessions = sessions.lock().expect("searches poisoned");
+            let mut sessions = sessions.lock();
             let Some(entry) = sessions.get(&key) else { return };
             expires = entry.expires.expect("legacy search has an idle deadline");
             if Instant::now() < expires {

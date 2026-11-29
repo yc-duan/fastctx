@@ -1,7 +1,8 @@
 //! Scope-local wakeups for standalone histories; network scopes use their link.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::history::Scope;
-use std::{collections::BTreeMap, sync::Mutex};
+use std::collections::BTreeMap;
 use tokio::sync::watch;
 
 pub(crate) fn readers(
@@ -17,13 +18,12 @@ impl Changes {
     pub(crate) fn subscribe(&self, scope: &Scope) -> watch::Receiver<u64> {
         self.0
             .lock()
-            .expect("history watches")
             .entry(serde_json::to_string(scope).expect("history scope serializes"))
             .or_insert_with(|| watch::channel(0).0)
             .subscribe()
     }
     pub(crate) fn changed(&self, scope: &Scope) {
-        let mut watchers = self.0.lock().expect("history watches");
+        let mut watchers = self.0.lock();
         watchers.retain(|_, sender| sender.receiver_count() != 0);
         if let Some(sender) = watchers.get(&serde_json::to_string(scope).expect("history scope serializes")) {
             sender.send_modify(|revision| *revision = revision.wrapping_add(1));

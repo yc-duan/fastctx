@@ -4,7 +4,7 @@
 //! `crate::task::watch`), what is stuck, the rules broken (`crate::conduct`),
 //! and how much of each registered bound was used.
 
-use std::sync::RwLock;
+use crate::sync::RwLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -76,7 +76,7 @@ static DAMAGED: RwLock<Option<&'static str>> = RwLock::new(None);
 /// Notes that the store `name` of this process's records was found damaged;
 /// the health tells of it from then on.
 pub fn damaged(name: &'static str) {
-    *DAMAGED.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(name);
+    *DAMAGED.write() = Some(name);
 }
 
 /// How many of this process's tasks are stuck now.
@@ -119,12 +119,10 @@ static BOUNDS: RwLock<Vec<&'static Bound>> = RwLock::new(Vec::new());
 /// The bound named `name`, made the first time it is asked for. Whoever
 /// notes it often keeps what this returns.
 pub fn bound(name: &'static str) -> &'static Bound {
-    if let Some(bound) =
-        BOUNDS.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|bound| bound.name == name)
-    {
+    if let Some(bound) = BOUNDS.read().iter().find(|bound| bound.name == name) {
         return bound;
     }
-    let mut bounds = BOUNDS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut bounds = BOUNDS.write();
     if let Some(bound) = bounds.iter().find(|bound| bound.name == name) {
         return bound;
     }
@@ -141,7 +139,6 @@ pub fn summary() -> Health {
     let held_up_ms = LAGS[..claimed].iter().map(|lag| lag.waited(at)).max().unwrap_or(0);
     let near = BOUNDS
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
         .map(|bound| (bound.name, bound.recent(at)))
         .max_by_key(|(_, used)| *used)
@@ -153,7 +150,7 @@ pub fn summary() -> Health {
         stuck: STUCK.load(Ordering::Relaxed),
         violations: crate::conduct::total(),
         near,
-        damaged: DAMAGED.read().unwrap_or_else(|poisoned| poisoned.into_inner()).map(str::to_string),
+        damaged: DAMAGED.read().map(str::to_string),
         migrating: migrating(),
         calls: crate::call_readings::get(),
     }

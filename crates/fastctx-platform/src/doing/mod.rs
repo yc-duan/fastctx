@@ -20,11 +20,12 @@ mod snapshot_lock;
 pub use snapshot_lock::snapshot_lock;
 mod sync;
 
+use crate::sync::Mutex as StdMutex;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, LazyLock, Mutex as StdMutex};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 pub use lock::{
@@ -170,6 +171,14 @@ static LABELS: LazyLock<StdMutex<Labels>> = LazyLock::new(Default::default);
 
 thread_local! {
     static THREAD: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+    /// The task that handed a blocking thread its work, while it does it.
+    static CARRIER: RefCell<Option<tokio::task::Id>> = const { RefCell::new(None) };
+}
+
+/// The task the current blocking thread does work for, where the work was
+/// `carried` from one.
+pub(super) fn carrier() -> Option<tokio::task::Id> {
+    CARRIER.with(|carrier| *carrier.borrow())
 }
 
 /// What a task does from here until this is dropped: the locks it waits for
@@ -185,7 +194,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
     let task = tokio::task::try_id();
     let token = registry::next();
     if let Some(task) = task {
-        let mut labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut labels = LABELS.lock_spared();
         labels.entry(task).or_default().push((token, label.into()));
     }
     Doing { task, token }
@@ -194,7 +203,7 @@ pub fn doing(label: impl Into<Arc<str>>) -> Doing {
 impl Drop for Doing {
     fn drop(&mut self) {
         let Some(task) = self.task else { return };
-        let mut labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut labels = LABELS.lock_spared();
         if let Some(said) = labels.get_mut(&task) {
             said.retain(|(token, _)| *token != self.token);
             if said.is_empty() {
@@ -210,20 +219,91 @@ pub async fn labeled<F: Future>(label: impl Into<Arc<str>>, work: F) -> F::Outpu
     work.await
 }
 
-/// `work`, to run on a blocking thread as doing what the current task does.
+/// `work`, to run on a blocking thread as doing what the current task does,
+/// and for it: a wait outside the process it begins is that task's.
 pub fn carried<R>(work: impl FnOnce() -> R) -> impl FnOnce() -> R {
-    let label = label();
+    let (label, carrier) = (label(), tokio::task::try_id());
     move || {
         // The pool's thread goes on to other work, also after a panic.
         struct Said;
         impl Drop for Said {
             fn drop(&mut self) {
                 THREAD.with(|said| *said.borrow_mut() = None);
+                CARRIER.with(|carried| *carried.borrow_mut() = None);
             }
         }
         THREAD.with(|said| *said.borrow_mut() = Some(label));
+        CARRIER.with(|carried| *carried.borrow_mut() = carrier);
         let _said = Said;
+        // The pool's task works for its asker, so work it hands on in turn
+        // is told against the asker's gates too.
+        let _working = working_for(carrier);
         work()
+    }
+}
+
+/// While it is kept, the current task works for `asker`, which waits for
+/// what it does: a wait outside the process it begins is `asker`'s too, as
+/// are the gates `asker` holds meanwhile.
+pub struct WorkingFor {
+    task: Option<tokio::task::Id>,
+}
+
+/// Says the current task works for `asker` from here, until the result is
+/// dropped. Nothing where there is no asker or it is this task itself.
+pub fn working_for(asker: Option<tokio::task::Id>) -> WorkingFor {
+    match (tokio::task::try_id(), asker) {
+        (Some(task), Some(asker)) if task != asker => {
+            registry::behalf(task, asker);
+            WorkingFor { task: Some(task) }
+        }
+        _ => WorkingFor { task: None },
+    }
+}
+
+impl Drop for WorkingFor {
+    fn drop(&mut self) {
+        if let Some(task) = self.task {
+            registry::unbehalf(task);
+        }
+    }
+}
+
+/// While it is kept, the current task waits on what is outside the process
+/// holding a conversation's gate by design, as `key` says: a wait whose
+/// holding the code has weighed, counted under `doing.held_through.<key>`
+/// rather than as a violation, for the release that takes the gates away to
+/// see how often and where.
+pub struct HeldThrough {
+    task: Option<tokio::task::Id>,
+    token: u64,
+}
+
+/// Says the current task holds its conversation's gates through the waits
+/// outside it begins from here, by design, until the result is dropped.
+pub fn held_through(key: &'static str) -> HeldThrough {
+    let (task, token) = (tokio::task::try_id(), registry::next());
+    if let Some(task) = task {
+        registry::through(task, token, key);
+    }
+    HeldThrough { task, token }
+}
+
+impl Drop for HeldThrough {
+    fn drop(&mut self) {
+        if let Some(task) = self.task {
+            registry::unthrough(task, self.token);
+        }
+    }
+}
+
+/// `work`, to run as a task of its own that the current task waits for: it
+/// works for the current task while it runs (`working_for`).
+pub fn for_this_task<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    let asker = tokio::task::try_id();
+    async move {
+        let _working = working_for(asker);
+        work.await
     }
 }
 
@@ -236,7 +316,7 @@ pub fn label() -> Arc<str> {
     }
     match tokio::task::try_id() {
         Some(task) => {
-            let labels = LABELS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let labels = LABELS.lock_spared();
             labels
                 .get(&task)
                 .and_then(|said| said.last())

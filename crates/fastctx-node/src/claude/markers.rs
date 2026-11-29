@@ -2,9 +2,9 @@
 //! (`exchange::compact_applied`): now and then while a session's mod vouches
 //! for what it has written, and once its process is gone.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use fastctx_hosts::claude::exchange;
@@ -44,7 +44,7 @@ impl Markers {
     /// Notes the reports of `session` applied in one look and the floors
     /// they declared; returns the floor to compact up to when it is time.
     pub(super) fn applied(&self, session: &str, reports: u32, floor: Option<String>) -> Option<String> {
-        let mut paces = self.0.lock().expect("never poisoned");
+        let mut paces = self.0.lock();
         let pace = paces.entry(session.to_string()).or_default();
         pace.applied = pace.applied.saturating_add(reports);
         if floor.as_ref().is_some_and(|floor| pace.floor.as_ref().is_none_or(|known| floor > known)) {
@@ -67,7 +67,6 @@ impl Markers {
             && self
                 .0
                 .lock()
-                .expect("never poisoned")
                 .get(session)
                 .and_then(|pace| pace.quiet)
                 .is_some_and(|(found, at)| found == now && at.elapsed() < QUIET_FOR)
@@ -76,12 +75,11 @@ impl Markers {
     /// Notes what the session's files held when they were just read:
     /// nothing, as of `now`, or something (`None`).
     pub(super) fn note_quiet(&self, session: &str, now: Option<Changed>) {
-        self.0.lock().expect("never poisoned").entry(session.to_string()).or_default().quiet =
-            now.map(|now| (now, Instant::now()));
+        self.0.lock().entry(session.to_string()).or_default().quiet = now.map(|now| (now, Instant::now()));
     }
 
     pub(super) fn forget(&self, session: &str) {
-        self.0.lock().expect("never poisoned").remove(session);
+        self.0.lock().remove(session);
     }
 }
 

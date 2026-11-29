@@ -3,9 +3,10 @@
 //! changes; what the hub tells back; the packages it holds, downloaded from
 //! it; and the ones it asks this machine to fetch for others, delivered.
 
+use fastctx_platform::sync::Mutex;
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::update::{FailureReason, Fetch, Network, PackageProgress, Problem, Report};
 use serde::{Deserialize, Serialize};
@@ -66,7 +67,7 @@ impl Inner {
     /// Tells the hub the versions of this machine, once the session takes
     /// them and again whenever they change.
     pub(crate) fn tell_versions(&self, report: Report) {
-        let mut kept = self.versions.report.lock().expect("never poisoned");
+        let mut kept = self.versions.report.lock();
         if kept.0.as_ref() == Some(&report) {
             return;
         }
@@ -78,7 +79,7 @@ impl Inner {
     /// told this machine's.
     pub(super) fn versions_synced(&self, generation: u64) {
         self.versions.synced.store(generation, std::sync::atomic::Ordering::Release);
-        let mut kept = self.versions.report.lock().expect("never poisoned");
+        let mut kept = self.versions.report.lock();
         if kept.1 != Some(generation) {
             kept.1 = None;
             self.send_versions(&mut kept);
@@ -99,7 +100,7 @@ impl Inner {
     pub(super) fn heard_versions(&self, generation: u64, network: Network) {
         let policy = super::update_policy::UpdatePolicy::of(&network);
         let changed = {
-            let mut kept = self.versions.policy.lock().expect("never poisoned");
+            let mut kept = self.versions.policy.lock();
             let changed = kept.as_ref() != Some(&policy);
             if changed {
                 *kept = Some(policy);
@@ -108,9 +109,9 @@ impl Inner {
         };
         if changed && let Some(inner) = self.this.upgrade() {
             self.blocking(move || {
-                let _writing = inner.versions.policy_writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _writing = inner.versions.policy_writing.lock();
                 // The policy as it is now, never one an earlier write outdated.
-                let policy = inner.versions.policy.lock().expect("never poisoned").clone();
+                let policy = inner.versions.policy.lock().clone();
                 if let Some(policy) = policy
                     && let Err(error) = policy.save(inner.dir.path())
                 {
@@ -118,7 +119,7 @@ impl Inner {
                 }
             });
         }
-        *self.versions.network.lock().expect("never poisoned") = Some((generation, network));
+        *self.versions.network.lock() = Some((generation, network));
         self.node.versions_changed();
     }
 
@@ -129,7 +130,7 @@ impl Inner {
         let id = fetch.id;
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         {
-            let mut fetching = self.versions.fetching.lock().expect("never poisoned");
+            let mut fetching = self.versions.fetching.lock();
             if fetching.contains_key(&(generation, id)) {
                 return;
             }
@@ -163,7 +164,7 @@ impl Inner {
                     }
                 }
             };
-            inner.versions.fetching.lock().expect("never poisoned").remove(&(generation, id));
+            inner.versions.fetching.lock().remove(&(generation, id));
             if let Err(why) = delivered {
                 inner.node.log(format!("fetching a package for the hub's request {id}: {why}"));
                 if let Some(connection) = inner.connection().filter(|c| c.generation == generation) {
@@ -174,7 +175,7 @@ impl Inner {
     }
 
     pub(super) fn cancel_fetches(&self, generation: u64) {
-        for ((session, _), stop) in self.versions.fetching.lock().expect("never poisoned").iter() {
+        for ((session, _), stop) in self.versions.fetching.lock().iter() {
             if *session == generation {
                 stop.send_replace(true);
             }
@@ -182,7 +183,7 @@ impl Inner {
     }
 
     pub(super) fn cancel_fetch(&self, generation: u64, id: u64) {
-        if let Some(stop) = self.versions.fetching.lock().expect("never poisoned").get(&(generation, id)) {
+        if let Some(stop) = self.versions.fetching.lock().get(&(generation, id)) {
             stop.send_replace(true);
         }
     }
@@ -242,7 +243,7 @@ impl Link {
     /// What the hub last told of the network's versions; none from a hub
     /// that does not keep them, or before it told.
     pub fn versions(&self) -> Option<Network> {
-        self.inner.versions.network.lock().expect("never poisoned").as_ref().map(|(_, network)| network.clone())
+        self.inner.versions.network.lock().as_ref().map(|(_, network)| network.clone())
     }
 
     /// Last received versions, or only the durable policy before the hub answers.
@@ -257,7 +258,6 @@ impl Link {
                 .versions
                 .policy
                 .lock()
-                .expect("never poisoned")
                 .as_ref()
                 .map(|policy| policy.network(&self.inner.key.public().to_string()))
         })
@@ -270,7 +270,6 @@ impl Link {
             .versions
             .network
             .lock()
-            .expect("never poisoned")
             .as_ref()
             .filter(|(generation, _)| *generation == connection.generation)
             .map(|(_, network)| network.clone())

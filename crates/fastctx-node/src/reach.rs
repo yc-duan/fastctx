@@ -25,16 +25,16 @@ const RECONNECTING: std::time::Duration = std::time::Duration::from_secs(10);
 impl Node {
     /// The links to the hubs this computer is on.
     pub(crate) fn links(&self) -> Vec<Arc<Link>> {
-        self.links.read().expect("never poisoned").values().cloned().collect()
+        self.links.read().values().cloned().collect()
     }
 
     pub(crate) fn link_of(&self, hub: &HubId) -> Option<Arc<Link>> {
-        self.links.read().expect("never poisoned").get(hub).cloned()
+        self.links.read().get(hub).cloned()
     }
 
     /// Whether this computer is on any hub.
     pub(crate) fn connected_anywhere(&self) -> bool {
-        !self.links.read().expect("never poisoned").is_empty()
+        !self.links.read().is_empty()
     }
 
     /// The ways to other machines may have changed: a link said so, or one

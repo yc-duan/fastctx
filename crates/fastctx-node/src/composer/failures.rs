@@ -21,17 +21,10 @@ pub(super) fn storage(error: fastctx_storage::Error) -> Failure {
 }
 
 pub(super) fn hold(node: &Node, id: &ResidentId, revision: u64, reason: String) {
-    let mut holds = node.composers.holds.lock().expect("composer checkpoint failures");
+    let mut holds = node.composers.holds.lock();
     // A timeout can race a successful commit. Its callback updates the cache
     // before taking this lock, so a known commit never becomes an unknown one.
-    if node
-        .composers
-        .snapshots
-        .lock()
-        .expect("composer snapshots")
-        .get(id)
-        .is_some_and(|snapshot| snapshot.revision >= revision)
-    {
+    if node.composers.snapshots.lock().get(id).is_some_and(|snapshot| snapshot.revision >= revision) {
         return;
     }
     if holds.get(id).is_none_or(|(previous, _)| *previous <= revision) {
@@ -40,13 +33,13 @@ pub(super) fn hold(node: &Node, id: &ResidentId, revision: u64, reason: String) 
 }
 
 pub(super) fn apply(node: &Node, id: &ResidentId, state: &mut Stored) {
-    if let Some((_, reason)) = node.composers.holds.lock().expect("composer checkpoint failures").get(id) {
+    if let Some((_, reason)) = node.composers.holds.lock().get(id) {
         state.held = Some(reason.clone());
     }
 }
 
 pub(super) fn committed(node: &Node, id: &ResidentId, revision: u64) {
-    let mut holds = node.composers.holds.lock().expect("composer checkpoint failures");
+    let mut holds = node.composers.holds.lock();
     if holds.get(id).is_some_and(|(failed, _)| *failed <= revision) {
         holds.remove(id);
     }

@@ -5,9 +5,10 @@ mod lifecycle;
 mod process;
 mod protocol;
 
+use crate::sync::{Condvar, Mutex};
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::child::Child;
@@ -128,7 +129,7 @@ impl Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         let children: Vec<_> = {
-            let mut state = self.shared.state.lock().expect("never poisoned");
+            let mut state = self.shared.state.lock();
             state.closed = true;
             state.children.iter().filter_map(Weak::upgrade).collect()
         };
@@ -150,7 +151,7 @@ struct Cancel(Arc<Mutex<Cancellation>>);
 impl Drop for Cancel {
     fn drop(&mut self) {
         let child = {
-            let mut cancellation = self.0.lock().expect("never poisoned");
+            let mut cancellation = self.0.lock();
             cancellation.cancelled = true;
             cancellation.child.take()
         };
@@ -166,11 +167,11 @@ fn exchange(
     cancellation: &Mutex<Cancellation>,
     request: &[u8],
 ) -> Result<Vec<u8>, Failure> {
-    if cancellation.lock().expect("never poisoned").cancelled {
+    if cancellation.lock().cancelled {
         return Err(Failure::Timeout);
     }
     let cached = {
-        let mut state = shared.state.lock().expect("never poisoned");
+        let mut state = shared.state.lock();
         if state.closed {
             return Err(Failure::Unavailable(io::Error::other("the worker pool is closed")));
         }
@@ -188,12 +189,12 @@ fn exchange(
     };
     let result = process.exchange(request);
     let reusable = {
-        let mut cancellation = cancellation.lock().expect("never poisoned");
+        let mut cancellation = cancellation.lock();
         cancellation.child = None;
         !cancellation.cancelled && result.is_ok() && process.answered < settings.recycled_after
     };
     if reusable && !settings.idle.is_zero() && process.alive() {
-        let mut state = shared.state.lock().expect("never poisoned");
+        let mut state = shared.state.lock();
         if !state.closed {
             state.idle.push((Instant::now(), process));
             shared.changed.notify_one();
@@ -204,7 +205,7 @@ fn exchange(
 
 fn attach(shared: &Shared, cancellation: &Mutex<Cancellation>, child: &Arc<Child>) -> io::Result<()> {
     {
-        let mut state = shared.state.lock().expect("never poisoned");
+        let mut state = shared.state.lock();
         if state.closed {
             return Err(io::Error::other("the worker pool is closed"));
         }
@@ -213,7 +214,7 @@ fn attach(shared: &Shared, cancellation: &Mutex<Cancellation>, child: &Arc<Child
             state.children.push(Arc::downgrade(child));
         }
     }
-    let mut cancellation = cancellation.lock().expect("never poisoned");
+    let mut cancellation = cancellation.lock();
     if cancellation.cancelled {
         return Err(io::Error::other("the worker request was cancelled"));
     }
@@ -224,7 +225,7 @@ fn attach(shared: &Shared, cancellation: &Mutex<Cancellation>, child: &Arc<Child
 fn reap(shared: &Shared, available: &Arc<tokio::sync::Semaphore>, idle: Duration) {
     let _role = crate::roles::scoped(crate::roles::Role::Blocking);
     loop {
-        let mut state = shared.state.lock().expect("never poisoned");
+        let mut state = shared.state.lock();
         if state.closed {
             let processes = std::mem::take(&mut state.idle);
             drop(state);
@@ -245,8 +246,8 @@ fn reap(shared: &Shared, available: &Arc<tokio::sync::Semaphore>, idle: Duration
         }
         let next = state.idle.iter().filter_map(|(since, _)| idle.checked_sub(since.elapsed())).min();
         match next {
-            Some(next) => drop(shared.changed.wait_timeout(state, next).expect("never poisoned")),
-            None => drop(shared.changed.wait(state).expect("never poisoned")),
+            Some(next) => drop(shared.changed.wait_timeout(state, next)),
+            None => drop(shared.changed.wait(state)),
         }
     }
 }

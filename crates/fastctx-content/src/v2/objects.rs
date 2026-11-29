@@ -108,6 +108,7 @@ fn new_life(db: &Connection, object: ObjectRef, chunk: u64) -> fastctx_storage::
         "INSERT INTO objects (hash, life, size, state, placed, unreferenced, chunk) VALUES (?1, ?2, ?3, 0, ?4, NULL, ?5)",
     )?
     .execute(params![&object.hash[..], life, object.size as i64, now(), chunk as i64])?;
+    super::produced::object(object.size);
     Ok(life)
 }
 

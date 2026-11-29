@@ -39,7 +39,7 @@ env:
   TAURI_CLI: '@tauri-apps/cli@2.12.1'
   # The release before this one: the network drill runs its hub with this one's machines on every
   # system it was published for, and its node on this one's hub on Linux.
-  EARLIER_RELEASE: 1.0.1-beta.28
+  EARLIER_RELEASE: 1.0.1-beta.29
   # The drills run on a ci/ branch, never for a version tag.
   DRILLS: ${{ github.ref_type == 'branch' }}
 
@@ -56,6 +56,9 @@ jobs:
       - run: python scripts/check-sync-dependencies.py
       - run: python scripts/check-sync-wire.py
       - run: python scripts/check-sync-entrypoints.py
+      # Every task or thread whose body loops is made again after a fault, or says why it need
+      # not be (`scripts/check-tasks-allow.txt`).
+      - run: python scripts/check-tasks.py
 
   # The notices in the tree must be the ones scripts/notices.py writes for it; when they are not,
   # nothing is released and the ones to commit are uploaded.
@@ -606,6 +609,15 @@ jobs:
           curl -fsSL "https://github.com/openai/codex/releases/download/rust-v0.160.0/codex-${arch}-unknown-linux-musl.tar.gz" | tar -xz -C "$RUNNER_TEMP"
           sudo install -m 0755 "$RUNNER_TEMP/codex-${arch}-unknown-linux-musl" /usr/local/bin/codex
           sudo python3 scripts/concurrency.py kernel/fastctx --codex /usr/local/bin/codex --minutes 4 --restarts --faults --clock --root "$RUNNER_TEMP"
+      # The same drill with a holder of a lock panicking in each node started, and one node's
+      # start stopped on a fault (`fault-containment`); and with every asking for a conversation's
+      # waiting work lost, which the conversation's owner must find (`conversation-owners`).
+      - if: env.DRILLS == 'true' && matrix.target == 'x86_64-unknown-linux-gnu'
+        name: Concurrency drill with faults in the node
+        run: sudo python3 scripts/concurrency.py kernel/fastctx --codex /usr/local/bin/codex --minutes 3 --restarts --panics --seed 261 --root "$RUNNER_TEMP"
+      - if: env.DRILLS == 'true' && matrix.target == 'x86_64-unknown-linux-gnu'
+        name: Concurrency drill with every asking for waiting work lost
+        run: sudo python3 scripts/concurrency.py kernel/fastctx --codex /usr/local/bin/codex --minutes 3 --drops 1 --seed 425 --root "$RUNNER_TEMP"
       - if: env.DRILLS == 'true'
         name: Verify the bundled ripgrep, the node's lifetime, job control and byte streams
         run: |

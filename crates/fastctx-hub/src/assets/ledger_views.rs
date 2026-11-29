@@ -21,13 +21,14 @@ use super::{Assets, scopes, told};
 use fastctx_content::v2::{Kind as _, KindRecord, LEASE, ProjectLedger};
 use fastctx_content::{Record as Item, State};
 use fastctx_net::directory::Directory;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::TownId;
 use fastctx_types::{AccountName, MachineName};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 /// The projections the hub keeps, in its control database.
 pub(crate) const SCHEMA: &str = "
@@ -107,7 +108,7 @@ pub(crate) fn look_at(hub: &Arc<crate::Hub>, town: &TownId) {
 
 fn ask(hub: &Arc<crate::Hub>, town: Option<TownId>) {
     {
-        let mut asked = ASKED.lock().expect("asked");
+        let mut asked = ASKED.lock();
         match (asked.as_mut(), town) {
             (Some(towns), Some(town)) => {
                 towns.insert(town);
@@ -119,9 +120,9 @@ fn ask(hub: &Arc<crate::Hub>, town: Option<TownId>) {
     fastctx_platform::task::spawn_blocking(move || {
         AGAIN.store(true, Ordering::SeqCst);
         loop {
-            let Ok(looking) = LOOKING.try_lock() else { return };
+            let Some(looking) = LOOKING.try_lock() else { return };
             while AGAIN.swap(false, Ordering::SeqCst) {
-                let only = ASKED.lock().expect("asked").replace(BTreeSet::new());
+                let only = ASKED.lock().replace(BTreeSet::new());
                 if let Err(error) = look_now(&hub, only.as_ref()) {
                     FAILED.store(true, Ordering::SeqCst);
                     hub.log.line(format_args!("writing the projects' ledgers into their readers' records: {error}"));
@@ -156,7 +157,6 @@ fn look_now(hub: &crate::Hub, only: Option<&BTreeSet<TownId>>) -> Result<(), Str
     let towns: BTreeMap<TownId, u64> = hub
         .ledgers
         .lock()
-        .expect("never poisoned")
         .towns
         .iter()
         .filter(|(town, _)| only.is_none_or(|only| only.contains(*town)))
@@ -245,7 +245,7 @@ fn project_for(
     let history = |revision: &mut fastctx_types::history::HistoryRevision| revision.author.stamp.for_reader(&usable);
     let mut records = Vec::new();
     for seq in from..next {
-        let at = hub.ledgers.lock().expect("never poisoned").entry_at(town, seq);
+        let at = hub.ledgers.lock().entry_at(town, seq);
         let signed = crate::ledger::read_entry(&at).map_err(|error| format!("entry {seq}: {error}"))?;
         let entry = fastctx_net::ledger::open(&signed, hub_id, town)?;
         let projection = crate::ledger::for_reader::entry(seq, &entry, &usable, &history);

@@ -88,7 +88,6 @@ async fn locate_inner(node: &Arc<Node>, path: &Path, refresh: bool) -> Result<Op
         .state
         .folders
         .lock()
-        .expect("never poisoned")
         .values()
         .find(|folder| state::path_key(&folder.path) == state::path_key(parent))
         .cloned();
@@ -140,7 +139,6 @@ async fn locate_inner(node: &Arc<Node>, path: &Path, refresh: bool) -> Result<Op
         .state
         .routes
         .lock()
-        .expect("never poisoned")
         .values()
         .filter(|route| {
             route.account == folder.account
@@ -185,7 +183,7 @@ fn authorize(node: &Node, caller: &Caller, copy: &Copy) -> Result<(), Failure> {
     let allowed = node.accounts_on(&link, &acting).iter().any(|account| match &copy.head.document {
         Document::History { scope: Scope::Project { town, .. }, .. } => view.in_project(account, town),
         Document::History { scope: Scope::Conversation { conversation }, .. } => fastctx_net::record_ownership::allows(&view.directory, account, std::slice::from_ref(&conversation.account), conversation.shared_on.as_ref()),
-        Document::Plan { owner } => node.replicas.state.folders.lock().expect("never poisoned").values().any(|folder| {
+        Document::Plan { owner } => node.replicas.state.folders.lock().values().any(|folder| {
             folder.account.hub == copy.account.hub && matches!(&folder.scope, Scope::Conversation { conversation } if &conversation.address == owner && fastctx_net::record_ownership::allows(&view.directory, account, std::slice::from_ref(&conversation.account), conversation.shared_on.as_ref()))
         }),
     });

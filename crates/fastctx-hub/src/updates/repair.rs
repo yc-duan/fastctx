@@ -31,7 +31,7 @@ pub(super) async fn request(
                 return Err(fastctx_types::sharing::MANAGER_REQUIRED.into());
             }
             let helper = directory.member(asker).ok_or("repair helper no longer exists")?;
-            let updates = hub.updates.lock().expect("repair helper identity");
+            let updates = hub.updates.lock();
             if !updates.last.get(&helper.key).is_some_and(|r| r.report.hub_here) {
                 return Err("only the node on this hub's machine reports legacy repairs".into());
             }
@@ -109,13 +109,8 @@ pub(super) async fn request(
                 }
                 if !manifests.contains_key(&version) {
                     super::view::read_manifest(hub, &version).await?;
-                    let manifest = hub
-                        .updates
-                        .lock()
-                        .expect("repair manifest")
-                        .manifest(&version)
-                        .ok_or("repair manifest is unavailable")?;
-                    let cache = hub.updates.lock().expect("repair manifest cache").cache.clone();
+                    let manifest = hub.updates.lock().manifest(&version).ok_or("repair manifest is unavailable")?;
+                    let cache = hub.updates.lock().cache.clone();
                     let keeping = manifest.clone();
                     fastctx_platform::task::spawn_blocking(move || cache.keep_manifest(&keeping))
                         .await
@@ -236,7 +231,7 @@ fn record_helper_result(
         return Err(fastctx_types::sharing::MANAGER_REQUIRED.into());
     }
     let key = directory.member(machine).ok_or("repair target disappeared")?.key;
-    if !hub.updates.lock().expect("repair helper identity").last.get(&asker.key).is_some_and(|r| r.report.hub_here) {
+    if !hub.updates.lock().last.get(&asker.key).is_some_and(|r| r.report.hub_here) {
         return Err("only the node on this hub's machine reports legacy repairs".into());
     }
     if !store.hub.repairs.iter().any(|r| r.key == key && r.due.id == report.id) {
@@ -246,7 +241,7 @@ fn record_helper_result(
         settle_in(hub, &mut store, machine, &report);
     }
     drop(store);
-    let mut updates = hub.updates.lock().expect("repair result");
+    let mut updates = hub.updates.lock();
     let last = updates.last.get_mut(&key).ok_or("the legacy machine has never reported its version")?;
     let last = std::sync::Arc::make_mut(last);
     last.report.stage = stage(&report);
@@ -266,9 +261,7 @@ pub(super) fn merge_legacy_report(hub: &Hub, machine: &MachineName, report: &mut
         return;
     }
     let Some(key) = hub.store().book.directory.member(machine).map(|m| m.key) else { return };
-    if let Some(repair) =
-        hub.updates.lock().expect("legacy repair receipt").last.get(&key).and_then(|r| r.report.repair.clone())
-    {
+    if let Some(repair) = hub.updates.lock().last.get(&key).and_then(|r| r.report.repair.clone()) {
         report.stage = stage(&repair);
         report.repair = Some(repair);
     }

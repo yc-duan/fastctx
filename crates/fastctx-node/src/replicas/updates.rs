@@ -1,6 +1,7 @@
 //! One coalescing worker per hub; a changed document never downloads its peers.
 
 use crate::Node;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     AccountName,
     access::{HubAccount, HubId, TownId},
@@ -9,7 +10,7 @@ use fastctx_types::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 #[derive(Default)]
@@ -99,7 +100,7 @@ pub(crate) fn schedule(node: &Arc<Node>, hub: &HubId, change: Change) {
 /// running worker is woken only for news, not for work given back to it.
 fn start(node: &Arc<Node>, hub: &HubId, news: bool, add: impl FnOnce(&mut Pending)) {
     let wake = {
-        let mut updates = node.replicas.updates.0.lock().expect("never poisoned");
+        let mut updates = node.replicas.updates.0.lock();
         let running = updates.contains_key(hub);
         let pending = updates.entry(hub.clone()).or_default();
         add(pending);
@@ -112,7 +113,7 @@ fn start(node: &Arc<Node>, hub: &HubId, news: bool, add: impl FnOnce(&mut Pendin
         pending.wake.clone()
     };
     let (node, hub) = (node.clone(), hub.clone());
-    fastctx_platform::task::spawn(async move { run(node, hub, wake).await });
+    fastctx_platform::lasting::spawn(move || run(node.clone(), hub.clone(), wake.clone()));
 }
 
 async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
@@ -120,11 +121,11 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
     let mut previous = None;
     loop {
         let Some(link) = node.link_of(&hub) else {
-            node.replicas.updates.0.lock().expect("never poisoned").remove(&hub);
+            node.replicas.updates.0.lock().remove(&hub);
             return;
         };
         let (all, projects, topics, records, documents) = {
-            let mut updates = node.replicas.updates.0.lock().expect("never poisoned");
+            let mut updates = node.replicas.updates.0.lock();
             let pending = updates.get_mut(&hub).expect("one worker owns the pending entry");
             if !pending.all
                 && pending.projects.is_empty()
@@ -185,7 +186,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
             previous = Some(error);
         }
         {
-            let mut updates = node.replicas.updates.0.lock().expect("never poisoned");
+            let mut updates = node.replicas.updates.0.lock();
             let pending = updates.get_mut(&hub).expect("worker entry");
             pending.all |= retry.all;
             pending.projects.extend(retry.projects);

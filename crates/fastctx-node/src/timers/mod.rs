@@ -142,81 +142,85 @@ fn page_reply(mut page: page::Page, paged: bool) -> Result<Reply, Failure> {
 
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut again = crate::again::Again::default();
-        let mut last_error = None;
-        let store = loop {
-            let path = node.world.path().join("timers");
-            match fastctx_platform::task::spawn_blocking(move || Store::open(&path)).await {
-                Ok(Ok(store)) => break Arc::new(store),
-                result => {
-                    let error = match result {
-                        Ok(Err(error)) => error.to_string(),
-                        Err(error) => error.to_string(),
-                        _ => unreachable!(),
-                    };
-                    if last_error.as_ref() != Some(&error) {
-                        node.log.line(format_args!("recovering timers: {error}"));
-                        last_error = Some(error);
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            let mut last_error = None;
+            let store = loop {
+                let path = node.world.path().join("timers");
+                match fastctx_platform::task::spawn_blocking(move || Store::open(&path)).await {
+                    Ok(Ok(store)) => break Arc::new(store),
+                    result => {
+                        let error = match result {
+                            Ok(Err(error)) => error.to_string(),
+                            Err(error) => error.to_string(),
+                            _ => unreachable!(),
+                        };
+                        if last_error.as_ref() != Some(&error) {
+                            node.log.line(format_args!("recovering timers: {error}"));
+                            last_error = Some(error);
+                        }
+                        tokio::time::sleep(again.next()).await;
                     }
-                    tokio::time::sleep(again.next()).await;
                 }
-            }
-        };
-        let _ = node.timers.set(store.clone());
-        let mut running = tokio::task::JoinSet::new();
-        loop {
-            // notify_one retains a permit when a mutation happens before this is polled.
-            let changed = store.changed.notified();
-            while running.len() < CONCURRENT {
-                let timer = match store.claim(Timestamp::now()).await {
-                    Ok(Some(timer)) => timer,
-                    Ok(None) => break,
-                    Err(error) => {
-                        node.log.line(format_args!("claiming timer: {error}"));
-                        break;
-                    }
-                };
-                let node = node.clone();
-                let store = store.clone();
-                running.spawn(async move {
-                    let _claim = Claimed(store.clone(), timer.clone());
-                    let result = execute(&node, &store, &timer).await;
-                    // Fired or tried: its conversation's timers are written again.
-                    crate::timeline::timers::changed(&node, &timer.owner);
-                    if let Err(error) = result {
-                        if timer.error.as_deref() != Some(&error) {
-                            node.log.line(format_args!("timer {}: {error}", timer.id));
-                        }
-                        if let Err(error) = store.retry(&timer, Timestamp::now(), error).await {
-                            node.log.line(format_args!("keeping timer {} retry: {error}", timer.id));
-                            store.release(&timer, Timestamp::now());
-                        }
-                    }
-                });
-            }
-            let wait = if running.len() == CONCURRENT {
-                HEARTBEAT
-            } else {
-                store
-                    .next()
-                    .await
-                    .unwrap_or_else(|error| {
-                        node.log.line(format_args!("reading timer deadline: {error}"));
-                        None
-                    })
-                    // Every change to the timers stirs `changed`, so with
-                    // none due the loop sleeps until the earliest falls due.
-                    .map_or(QUIET, |at| {
-                        Duration::from_secs_f64(at.duration_since(Timestamp::now()).as_secs_f64().max(0.0)).min(QUIET)
-                    })
             };
-            tokio::select! {
-                () = changed => {},
-                () = tokio::time::sleep(wait) => {},
-                result = running.join_next(), if !running.is_empty() => {
-                    if let Some(Err(error)) = result {
-                        node.log.line(format_args!("timer worker ended unexpectedly: {error}"));
+            let _ = node.timers.set(store.clone());
+            let mut running = tokio::task::JoinSet::new();
+            loop {
+                // notify_one retains a permit when a mutation happens before this is polled.
+                let changed = store.changed.notified();
+                while running.len() < CONCURRENT {
+                    let timer = match store.claim(Timestamp::now()).await {
+                        Ok(Some(timer)) => timer,
+                        Ok(None) => break,
+                        Err(error) => {
+                            node.log.line(format_args!("claiming timer: {error}"));
+                            break;
+                        }
+                    };
+                    let node = node.clone();
+                    let store = store.clone();
+                    running.spawn(async move {
+                        let _claim = Claimed(store.clone(), timer.clone());
+                        let result = execute(&node, &store, &timer).await;
+                        // Fired or tried: its conversation's timers are written again.
+                        crate::timeline::timers::changed(&node, &timer.owner);
+                        if let Err(error) = result {
+                            if timer.error.as_deref() != Some(&error) {
+                                node.log.line(format_args!("timer {}: {error}", timer.id));
+                            }
+                            if let Err(error) = store.retry(&timer, Timestamp::now(), error).await {
+                                node.log.line(format_args!("keeping timer {} retry: {error}", timer.id));
+                                store.release(&timer, Timestamp::now());
+                            }
+                        }
+                    });
+                }
+                let wait = if running.len() == CONCURRENT {
+                    HEARTBEAT
+                } else {
+                    store
+                        .next()
+                        .await
+                        .unwrap_or_else(|error| {
+                            node.log.line(format_args!("reading timer deadline: {error}"));
+                            None
+                        })
+                        // Every change to the timers stirs `changed`, so with
+                        // none due the loop sleeps until the earliest falls due.
+                        .map_or(QUIET, |at| {
+                            Duration::from_secs_f64(at.duration_since(Timestamp::now()).as_secs_f64().max(0.0))
+                                .min(QUIET)
+                        })
+                };
+                tokio::select! {
+                    () = changed => {},
+                    () = tokio::time::sleep(wait) => {},
+                    result = running.join_next(), if !running.is_empty() => {
+                        if let Some(Err(error)) = result {
+                            node.log.line(format_args!("timer worker ended unexpectedly: {error}"));
+                        }
                     }
                 }
             }

@@ -42,10 +42,10 @@ pub(super) enum Next {
 }
 
 pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool, bool) {
-    let mut state = node.unclaimed.state.lock().expect("host reports");
+    let mut state = node.unclaimed.state.lock();
     let claimed = node.residents.resident_of_thread(&thread).is_some();
     if !claimed {
-        if *node.unclaimed.starting.lock().expect("host starting") > 0 && super::durable(&event) {
+        if *node.unclaimed.starting.lock() > 0 && super::durable(&event) {
             state
                 .queues
                 .entry(thread)
@@ -68,14 +68,14 @@ pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool,
 pub(super) async fn persist(node: Arc<Node>, thread: String) {
     loop {
         if node.residents.resident_of_thread(&thread).is_none() {
-            if let Some(queue) = node.unclaimed.state.lock().expect("host reports").queues.get_mut(&thread) {
+            if let Some(queue) = node.unclaimed.state.lock().queues.get_mut(&thread) {
                 queue.flushing = false;
             }
             return;
         }
         let result = flush(&node, &thread).await;
         let done = {
-            let mut state = node.unclaimed.state.lock().expect("host reports");
+            let mut state = node.unclaimed.state.lock();
             let Some(queue) = state.queues.get_mut(&thread) else { return };
             let done = result.is_err() || queue.incoming.is_empty();
             if done {
@@ -108,14 +108,14 @@ pub(super) async fn flush(node: &Arc<Node>, thread: &str) -> io::Result<()> {
     let gate = persisting(node, thread);
     let _persisting = gate.lock().await;
     let (initialize, fence) = {
-        let mut state = node.unclaimed.state.lock().expect("host reports");
+        let mut state = node.unclaimed.state.lock();
         let queue = state.queues.entry(thread.to_string()).or_default();
         (queue.tail.is_none(), queue.incoming.back().map(|(id, _)| id.clone()))
     };
     if initialize {
         let (reading, name) = (node.clone(), thread.to_string());
         let tail = local(move || report_store::latest(&reading, &name)).await?;
-        let mut state = node.unclaimed.state.lock().expect("host reports");
+        let mut state = node.unclaimed.state.lock();
         let Some(queue) = state.queues.get_mut(thread) else { return Ok(()) };
         queue.tail = Some(tail);
     }
@@ -129,7 +129,6 @@ pub(super) async fn flush(node: &Arc<Node>, thread: &str) -> io::Result<()> {
                         .unclaimed
                         .state
                         .lock()
-                        .expect("host reports")
                         .queues
                         .get(&name)
                         .and_then(|queue| queue.incoming.get(index))
@@ -146,7 +145,7 @@ pub(super) async fn flush(node: &Arc<Node>, thread: &str) -> io::Result<()> {
             return Ok(());
         }
         let mut positions = positions.into_iter();
-        let mut state = node.unclaimed.state.lock().expect("host reports");
+        let mut state = node.unclaimed.state.lock();
         let Some(queue) = state.queues.get_mut(thread) else { return Ok(()) };
         for (id, event, durable) in selected {
             if queue.incoming.front().is_none_or(|(key, _)| *key != id) {
@@ -168,14 +167,12 @@ pub(super) async fn flush(node: &Arc<Node>, thread: &str) -> io::Result<()> {
 pub(super) async fn next(node: &Arc<Node>, thread: &str) -> io::Result<Next> {
     let gate = persisting(node, thread);
     let _persisting = gate.lock().await;
-    if let Some(applied) =
-        node.unclaimed.state.lock().expect("host reports").queues.get(thread).and_then(|queue| queue.applied.clone())
-    {
+    if let Some(applied) = node.unclaimed.state.lock().queues.get(thread).and_then(|queue| queue.applied.clone()) {
         return Ok(Next::Event(Box::new(applied)));
     }
     let (reading, name) = (node.clone(), thread.to_string());
     let stored = local(move || report_store::first(&reading, &name)).await?;
-    let mut state = node.unclaimed.state.lock().expect("host reports");
+    let mut state = node.unclaimed.state.lock();
     let queue = state.queues.entry(thread.to_string()).or_default();
     if let Some((after, id, event)) = queue.live.front()
         && stored.as_ref().is_none_or(|(position, _)| position > after)
@@ -196,7 +193,7 @@ pub(super) async fn next(node: &Arc<Node>, thread: &str) -> io::Result<Next> {
     Ok(Next::Empty)
 }
 pub(super) fn applied(node: &Node, thread: &str, selected: &Selected) {
-    if let Some(queue) = node.unclaimed.state.lock().expect("host reports").queues.get_mut(thread) {
+    if let Some(queue) = node.unclaimed.state.lock().queues.get_mut(thread) {
         let mut selected = selected.clone();
         selected.applied = true;
         queue.applied = Some(selected);
@@ -207,7 +204,7 @@ pub(super) async fn acknowledge(node: &Arc<Node>, thread: &str, selected: &Selec
         let (writing, name) = (node.clone(), thread.to_string());
         local(move || report_store::acknowledge(&writing, &name, position)).await?;
     }
-    let mut state = node.unclaimed.state.lock().expect("host reports");
+    let mut state = node.unclaimed.state.lock();
     if let Some(queue) = state.queues.get_mut(thread) {
         if let Identity::Live(ref id) = selected.identity {
             if queue.live.front().is_none_or(|(_, key, _)| key != id) {
@@ -220,7 +217,7 @@ pub(super) async fn acknowledge(node: &Arc<Node>, thread: &str, selected: &Selec
     Ok(())
 }
 pub(super) fn failed(node: &Node, thread: &str) {
-    if let Some(queue) = node.unclaimed.state.lock().expect("host reports").queues.get_mut(thread) {
+    if let Some(queue) = node.unclaimed.state.lock().queues.get_mut(thread) {
         queue.scheduled = false;
     }
 }
@@ -229,7 +226,6 @@ pub(super) async fn empty(node: &Arc<Node>, thread: &str) -> io::Result<bool> {
         .unclaimed
         .state
         .lock()
-        .expect("host reports")
         .queues
         .get(thread)
         .is_none_or(|queue| queue.incoming.is_empty() && queue.live.is_empty() && queue.applied.is_none());
@@ -247,7 +243,6 @@ pub(super) fn pending(node: &Node, thread: &str) -> bool {
     node.unclaimed
         .state
         .lock()
-        .expect("host reports")
         .queues
         .get(thread)
         .is_some_and(|queue| !queue.incoming.is_empty() || !queue.live.is_empty() || queue.applied.is_some())

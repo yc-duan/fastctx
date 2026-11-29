@@ -41,7 +41,7 @@ pub(super) fn reconcile(node: &Arc<Node>) {
     {
         return;
     }
-    let mut held = node.updates.held.lock().expect("never poisoned");
+    let mut held = node.updates.held.lock();
     if held.fetching.is_some() || matches!(held.activity, Some(Stage::Installing { .. } | Stage::Renewing { .. })) {
         return;
     }

@@ -29,49 +29,52 @@ const DEFERRED: Duration = Duration::from_secs(60);
 /// Starts writing the wakes of the sentinels here as they come.
 pub(crate) fn start(node: &Arc<Node>) {
     let weak: Weak<Node> = Arc::downgrade(node);
-    let mut moved = node.topics.watch();
-    fastctx_platform::task::spawn(async move {
-        let mut seen = None;
-        let mut more = false;
-        // A wake whose conversation's scope is not writable here yet is
-        // looked at again after this, doubling while it stays so.
-        let mut deferred: Option<Duration> = None;
-        loop {
-            if !more {
-                let wait = match (seen, deferred) {
-                    (None, _) => SETTLE,
-                    (Some(_), Some(after)) => after,
-                    (Some(_), None) => QUIET,
-                };
-                let quiet = tokio::time::sleep(wait);
-                tokio::pin!(quiet);
-                loop {
-                    tokio::select! {
-                        changed = moved.changed() => {
-                            if changed.is_err() { return }
-                            let Some(node) = weak.upgrade() else { return };
-                            if Some(node.topics.revision(fastctx_types::topics::SENTINELS)) != seen { break }
+    let moved = node.topics.watch();
+    fastctx_platform::lasting::spawn(move || {
+        let (mut moved, weak) = (moved.clone(), weak.clone());
+        async move {
+            let mut seen = None;
+            let mut more = false;
+            // A wake whose conversation's scope is not writable here yet is
+            // looked at again after this, doubling while it stays so.
+            let mut deferred: Option<Duration> = None;
+            loop {
+                if !more {
+                    let wait = match (seen, deferred) {
+                        (None, _) => SETTLE,
+                        (Some(_), Some(after)) => after,
+                        (Some(_), None) => QUIET,
+                    };
+                    let quiet = tokio::time::sleep(wait);
+                    tokio::pin!(quiet);
+                    loop {
+                        tokio::select! {
+                            changed = moved.changed() => {
+                                if changed.is_err() { return }
+                                let Some(node) = weak.upgrade() else { return };
+                                if Some(node.topics.revision(fastctx_types::topics::SENTINELS)) != seen { break }
+                            }
+                            () = &mut quiet => break,
                         }
-                        () = &mut quiet => break,
                     }
+                    tokio::time::sleep(SETTLE).await;
                 }
-                tokio::time::sleep(SETTLE).await;
-            }
-            let Some(node) = weak.upgrade() else { return };
-            seen = Some(node.topics.revision(fastctx_types::topics::SENTINELS));
-            more = false;
-            if node.assets.is_none() {
-                continue;
-            }
-            let working = node.clone();
-            match fastctx_platform::task::blocking(move || look(&working)).await {
-                Ok((left, waits)) => {
-                    more = left;
-                    deferred = waits.then(|| deferred.map_or(DEFERRED, |after| (after * 2).min(QUIET)));
+                let Some(node) = weak.upgrade() else { return };
+                seen = Some(node.topics.revision(fastctx_types::topics::SENTINELS));
+                more = false;
+                if node.assets.is_none() {
+                    continue;
                 }
-                Err(error) => {
-                    deferred = Some(deferred.map_or(DEFERRED, |after| (after * 2).min(QUIET)));
-                    node.log.line(format_args!("writing the sentinels' wakes into the asset library: {error}"));
+                let working = node.clone();
+                match fastctx_platform::task::blocking(move || look(&working)).await {
+                    Ok((left, waits)) => {
+                        more = left;
+                        deferred = waits.then(|| deferred.map_or(DEFERRED, |after| (after * 2).min(QUIET)));
+                    }
+                    Err(error) => {
+                        deferred = Some(deferred.map_or(DEFERRED, |after| (after * 2).min(QUIET)));
+                        node.log.line(format_args!("writing the sentinels' wakes into the asset library: {error}"));
+                    }
                 }
             }
         }

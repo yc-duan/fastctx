@@ -1,9 +1,10 @@
 //! Two diagnostic files, each at most ten decimal megabytes.
 
+use crate::sync::Mutex;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 pub const FILE_BYTES: u64 = 10_000_000;
 
@@ -16,7 +17,7 @@ impl RollingLog {
     /// Concurrent service children share one writer and rotation state.
     pub fn shared(path: &Path) -> io::Result<Arc<Self>> {
         static LOGS: OnceLock<Mutex<std::collections::BTreeMap<PathBuf, Weak<RollingLog>>>> = OnceLock::new();
-        let mut logs = LOGS.get_or_init(Default::default).lock().expect("never poisoned");
+        let mut logs = LOGS.get_or_init(Default::default).lock();
         if let Some(log) = logs.get(path).and_then(Weak::upgrade) {
             return Ok(log);
         }
@@ -29,7 +30,7 @@ impl RollingLog {
     }
 
     pub fn write(&self, mut bytes: &[u8]) -> io::Result<()> {
-        let mut writer = self.writer.lock().expect("never poisoned");
+        let mut writer = self.writer.lock();
         while !bytes.is_empty() {
             if writer.is_none() {
                 *writer = Some(open(&self.path)?);

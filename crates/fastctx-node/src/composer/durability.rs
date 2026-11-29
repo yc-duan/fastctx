@@ -2,9 +2,10 @@
 //! loss can discard at most the last second of typing. The barrier starts after
 //! 500 ms; a blocked or failed barrier is reported and remains pending.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::{Database, Error, Priority};
 use std::{
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -40,59 +41,66 @@ impl Durability {
         self: &Arc<Self>,
         database: &Database,
         runtime: &tokio::runtime::Handle,
-        failed: impl Fn(&Error) + Send + 'static,
+        failed: impl Fn(&Error) + Send + Sync + 'static,
     ) {
         {
-            let mut pending = self.pending.lock().expect("composer disk barriers");
+            let mut pending = self.pending.lock();
             pending.first.get_or_insert_with(Instant::now);
             if pending.running {
                 return;
             }
             pending.running = true;
         }
-        let (state, database) = (self.clone(), database.clone());
-        fastctx_platform::task::spawn_on(runtime, async move {
-            let mut retry = RETRY;
-            loop {
-                let due = {
-                    let mut pending = state.pending.lock().expect("composer disk barriers");
-                    let Some(first) = pending.first else {
-                        pending.running = false;
-                        return;
+        let (state, database, failed) = (self.clone(), database.clone(), Arc::new(failed));
+        fastctx_platform::lasting::spawn_on(runtime, move || {
+            let (state, database, failed) = (state.clone(), database.clone(), failed.clone());
+            async move {
+                let mut retry = RETRY;
+                loop {
+                    let due = {
+                        let mut pending = state.pending.lock();
+                        let Some(first) = pending.first else {
+                            pending.running = false;
+                            return;
+                        };
+                        first + AFTER
                     };
-                    first + AFTER
-                };
-                tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
-                let first = state.pending.lock().expect("composer disk barriers").first.take().expect("pending edit");
-                let barrier = database.clone();
-                let mut writing =
-                    fastctx_platform::task::spawn_blocking(move || barrier.settle_now(Priority::Interactive));
-                let result =
-                    match tokio::time::timeout_at(tokio::time::Instant::from_std(first + WITHIN), &mut writing).await {
-                        Ok(result) => result,
-                        Err(_) => {
-                            failed(&Error::new("accepted composer text exceeded its one-second disk-sync deadline"));
-                            writing.await
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+                    let first = state.pending.lock().first.take().expect("pending edit");
+                    let barrier = database.clone();
+                    let mut writing =
+                        fastctx_platform::task::spawn_blocking(move || barrier.settle_now(Priority::Interactive));
+                    let result =
+                        match tokio::time::timeout_at(tokio::time::Instant::from_std(first + WITHIN), &mut writing)
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                failed(&Error::new(
+                                    "accepted composer text exceeded its one-second disk-sync deadline",
+                                ));
+                                writing.await
+                            }
+                        };
+                    let error = match result {
+                        Ok(Ok(())) => None,
+                        Ok(Err(error)) => Some(error),
+                        Err(error) => Some(Error::new(error.to_string())),
+                    };
+                    if let Some(error) = error {
+                        {
+                            let mut pending = state.pending.lock();
+                            pending.first = Some(pending.first.map_or(first, |next| next.min(first)));
                         }
-                    };
-                let error = match result {
-                    Ok(Ok(())) => None,
-                    Ok(Err(error)) => Some(error),
-                    Err(error) => Some(Error::new(error.to_string())),
-                };
-                if let Some(error) = error {
-                    {
-                        let mut pending = state.pending.lock().expect("composer disk barriers");
-                        pending.first = Some(pending.first.map_or(first, |next| next.min(first)));
+                        failed(&error);
+                        tokio::time::sleep(retry).await;
+                        retry = (retry * 2).min(RETRY_AT_MOST);
+                    } else {
+                        retry = RETRY;
                     }
-                    failed(&error);
-                    tokio::time::sleep(retry).await;
-                    retry = (retry * 2).min(RETRY_AT_MOST);
-                } else {
-                    retry = RETRY;
+                    // Commits while the barrier was in flight remain pending for the
+                    // next pass; clearing that state would race a later NORMAL commit.
                 }
-                // Commits while the barrier was in flight remain pending for the
-                // next pass; clearing that state would race a later NORMAL commit.
             }
         });
     }

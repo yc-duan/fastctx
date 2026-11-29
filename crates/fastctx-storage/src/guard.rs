@@ -4,6 +4,9 @@
 //! every row: on the node's records that made a row's write four times as
 //! dear. A guard costs a lookup.
 //!
+//! The same hook counts the rows of each table the writer changes
+//! (`crate::rows`), on a database with no guard too.
+//!
 //! The check is SQLite's pre-update hook, built into the bundled library by
 //! the workspace's `LIBSQLITE3_FLAGS` (`.cargo/config.toml`); a build without
 //! it fails to link rather than run unguarded.
@@ -12,13 +15,14 @@ mod composite;
 pub use composite::CompositeGuard;
 
 use crate::Error;
+use fastctx_platform::sync::Mutex;
 use rusqlite::ffi;
 use rusqlite::types::ValueRef;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 /// A row of the main database about to be inserted, updated or deleted.
 pub struct Change<'a> {
@@ -182,11 +186,12 @@ pub(crate) fn validate(guard: &Shared, connection: &rusqlite::Connection) -> Res
 /// takes itself off.
 pub(crate) struct Hooked {
     db: *mut ffi::sqlite3,
-    guard: *mut Shared,
+    guard: *mut Option<Shared>,
 }
 
-/// Has the writer's connection tell `guard` each change.
-pub(crate) fn install(connection: &rusqlite::Connection, guard: Shared) -> Hooked {
+/// Has the writer's connection count each change, and tell it to `guard`
+/// where the database has one.
+pub(crate) fn install(connection: &rusqlite::Connection, guard: Option<Shared>) -> Hooked {
     let guard = Box::into_raw(Box::new(guard));
     // SAFETY: the handle is the open connection's, and the guard it is given
     // lives until `Hooked` takes the hook off again.
@@ -222,11 +227,13 @@ unsafe extern "C" fn changing(
         // SAFETY: SQLite calls with the argument `install` gave and the
         // names of the change's database and table.
         let (guard, database, table) =
-            unsafe { (&*guard.cast::<Shared>(), CStr::from_ptr(database), CStr::from_ptr(table)) };
+            unsafe { (&*guard.cast::<Option<Shared>>(), CStr::from_ptr(database), CStr::from_ptr(table)) };
         let Ok(table) = table.to_str() else { return };
         if database.to_bytes() != b"main" {
             return;
         }
+        crate::rows::changing(table);
+        let Some(guard) = guard else { return };
         let action = match op {
             ffi::SQLITE_INSERT => Action::Insert,
             ffi::SQLITE_DELETE => Action::Delete,
@@ -279,5 +286,5 @@ pub(crate) fn refused() -> Option<Error> {
 }
 
 pub(crate) fn lock(guard: &Shared) -> std::sync::MutexGuard<'_, Box<dyn Guard>> {
-    guard.lock().unwrap_or_else(PoisonError::into_inner)
+    guard.lock()
 }

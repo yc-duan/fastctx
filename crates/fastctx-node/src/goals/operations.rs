@@ -382,7 +382,7 @@ pub(crate) async fn apply(node: &Arc<Node>, resident: &ResidentId, view: &View) 
 }
 
 pub(crate) fn publish(node: &Node, resident: &ResidentId, view: &View) {
-    node.goals.views.lock().expect("goal views").insert(resident.clone(), view.clone());
+    node.goals.views.lock().insert(resident.clone(), view.clone());
     node.watchers.publish(
         resident,
         &fastctx_types::session::SessionEvent {

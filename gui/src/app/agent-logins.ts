@@ -90,7 +90,6 @@ export interface AgentLoginsOptions {
   limits(machine: string, agent: Agent, dir: string): Promise<MachineLogins>;
   /** Codex only: turns naming new conversations in a login on or off. */
   setTitle(machine: string, agent: Agent, dir: string, on: boolean): Promise<MachineLogins>;
-  setResetInPlace(machine: string, agent: Agent, dir: string, on: boolean): Promise<MachineLogins>;
   /** Claude Code only: changes the models a login offers. */
   changeModels(machine: string, agent: Agent, dir: string, change: ModelChange): Promise<MachineLogins>;
   /** Codex and Claude Code: compacting conversations idle a while in a
@@ -163,7 +162,7 @@ export class AgentLoginsPage implements Page {
   private drawn = "";
 
   /** The calls that name a machine, as `options` makes them. */
-  private readonly calls: Pick<AgentLoginsOptions, "read" | "scan" | "add" | "folder" | "folders" | "preview" | "change" | "limits" | "setTitle" | "setResetInPlace" | "changeModels" | "setIdleCompaction" | "usageOf">;
+  private readonly calls: Pick<AgentLoginsOptions, "read" | "scan" | "add" | "folder" | "folders" | "preview" | "change" | "limits" | "setTitle" | "changeModels" | "setIdleCompaction" | "usageOf">;
   private readonly modelsSheet: LoginModelsSheet;
   private readonly idleSheet: LoginIdleSheet;
 
@@ -184,7 +183,6 @@ export class AgentLoginsPage implements Page {
       change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => options.change(as(machine), agent, dir, into, raise, takeBack, expected, workbench),
       limits: (machine, agent, dir) => options.limits(as(machine), agent, dir),
       setTitle: (machine, agent, dir, on) => options.setTitle(as(machine), agent, dir, on),
-      setResetInPlace: (machine, agent, dir, on) => options.setResetInPlace(as(machine), agent, dir, on),
       changeModels: (machine, agent, dir, change) => options.changeModels(as(machine), agent, dir, change),
       setIdleCompaction: (machine, agent, dir, setting) => options.setIdleCompaction(as(machine), agent, dir, setting),
       usageOf: (machine, agent, dir) => options.usageOf(as(machine), agent, dir),
@@ -741,13 +739,6 @@ export class AgentLoginsPage implements Page {
     if (this.agent === "codex" && found.machine.mine && login.integration === "in") {
       switches.push({ act: "title", icon: "edit", label: words.autoTitle, on: !!login.auto_title, hint: words.autoTitleWhy,
         toggle: { key: `title:${machineName}:${this.agent}:${dir}`, busy: () => this.changing.has(`s:${machineName}:${dir}`), problem: () => this.notes.get(`s:${machineName}:${dir}`), change: (on) => this.quietly(null, `s:${machineName}:${dir}`, () => this.calls.setTitle(machineName, "codex", dir, on)) } });
-    }
-    // The week's start is the owner's to choose, where the workbench keeps
-    // the login's usage (`world-usage.md`).
-    if (found.machine.mine && benched) {
-      const agent = this.agent;
-      switches.push({ act: "reset", icon: "reread", label: words.resetInPlace, on: !!login.reset_in_place, hint: words.resetInPlaceWhy,
-        toggle: { key: `reset:${machineName}:${agent}:${dir}`, busy: () => this.changing.has(`s:${machineName}:${dir}`), problem: () => this.notes.get(`s:${machineName}:${dir}`), change: (on) => this.quietly(null, `s:${machineName}:${dir}`, () => this.calls.setResetInPlace(machineName, agent, dir, on)) } });
     }
     if (switches.length) entries.push({ rule: true }, ...switches);
     if (identity?.method === "oauth_token" && admin) {

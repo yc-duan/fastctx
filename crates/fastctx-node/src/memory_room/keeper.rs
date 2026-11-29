@@ -11,7 +11,7 @@ pub(crate) fn start(node: &Arc<Node>) {
     #[cfg(target_os = "linux")]
     {
         let node = node.clone();
-        fastctx_platform::task::spawn(async move { keep(node).await });
+        fastctx_platform::lasting::spawn(move || keep(node.clone()));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = node;

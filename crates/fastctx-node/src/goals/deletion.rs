@@ -66,7 +66,7 @@ pub(crate) async fn apply(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failu
                 "the goals of {id} at {}: {}; nothing of them is this machine's to forget there",
                 account.account, failure.message
             ));
-            node.goals.views.lock().expect("goal views").remove(id);
+            node.goals.views.lock().remove(id);
             crate::sentinels::goal_seams::retire(node, account, resident);
             Ok(())
         }
@@ -93,7 +93,7 @@ async fn forget(node: &Arc<Node>, id: &ResidentId, account: &HubAccount, residen
         if current.goal.is_none() {
             super::archive::for_resident(node, &account, id).await?;
             operations::publish(node, id, &current);
-            node.goals.views.lock().expect("goal views").remove(id);
+            node.goals.views.lock().remove(id);
             crate::sentinels::goal_seams::retire(node, account, resident);
             return Ok(());
         }

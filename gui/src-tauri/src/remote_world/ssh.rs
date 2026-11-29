@@ -18,7 +18,8 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use fastctx_platform::sync::Mutex;
 
 use fastctx_types::kernel::{AARCH64_ARCHIVE, X86_64_ARCHIVE};
 use russh::client::{self, Handle};
@@ -81,7 +82,7 @@ impl client::Handler for Checked {
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let key = key.public_key();
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
-        *self.seen.lock().expect("never poisoned") = Some(key);
+        *self.seen.lock() = Some(key);
         Ok(self.expected.as_deref() == Some(fingerprint.as_str()))
     }
 }
@@ -203,7 +204,7 @@ pub async fn probe(host: &str, port: u16) -> Result<Probed, String> {
         // ends at once.
         let _ = handle.disconnect(Disconnect::ByApplication, "", "").await;
     }
-    let key = seen.lock().expect("never poisoned").take().ok_or_else(|| format!("{host} showed no key"))?;
+    let key = seen.lock().take().ok_or_else(|| format!("{host} showed no key"))?;
     let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
     let known = match russh::keys::check_known_hosts(host, port, &key) {
         Ok(true) => "known",
@@ -624,9 +625,9 @@ pub async fn move_login(
         };
         // What the run says of the move it is (`MOVE_SAID`), as it goes: a run
         // that made none, refused before it began, says none.
-        let said = std::sync::Mutex::new(String::new());
+        let said = fastctx_platform::sync::Mutex::new(String::new());
         let telling = |piece: String| {
-            said.lock().expect("said").push_str(&piece);
+            said.lock().push_str(&piece);
             tell(piece);
         };
         let status = if matches!(ask, MoveAsk::Status) {
@@ -640,7 +641,6 @@ pub async fn move_login(
             // of output names is taken for it.
             MoveAsk::Move { .. } | MoveAsk::Resume => said
                 .lock()
-                .expect("said")
                 .lines()
                 .filter_map(|line| line.strip_prefix(MOVE_SAID))
                 .map(str::trim)

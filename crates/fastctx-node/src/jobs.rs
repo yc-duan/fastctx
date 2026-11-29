@@ -129,6 +129,9 @@ impl Jobs {
             Some(place) => Some(node.places.using(&place).await),
             None => None,
         };
+        // A command starts sharing its place's gate, by design: its script is
+        // read by bash and its supervisor started before the place may go.
+        let _through = fastctx_platform::doing::held_through("job-start");
         if let Some(address) = owner.resident()
             && node.is_me(&address.machine)
         {

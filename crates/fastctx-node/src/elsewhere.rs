@@ -19,9 +19,10 @@
 //! machine changes: an answer asked for before that, still on its way or
 //! held by a reader, is not told after it (codex-580b4d87).
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fastctx_net::around::{Asked, Heard, Reachable};
@@ -168,7 +169,7 @@ impl Reading {
 /// How many times what decides what an account may see of `hub`'s machines
 /// changed, as this node saw.
 fn epoch(node: &Node, hub: &HubId) -> u64 {
-    node.elsewhere.rights.lock().expect("never poisoned").get(hub).map_or(0, |(_, epoch)| *epoch)
+    node.elsewhere.rights.lock().get(hub).map_or(0, |(_, epoch)| *epoch)
 }
 
 /// What each of `reachable` says of `kind`, read as `reading` says. One not
@@ -209,7 +210,7 @@ pub(crate) async fn ask(
         };
         let key = (kind, asked.source.hub.clone(), asked.source.key.clone(), asked.account.clone(), opened);
         let since = epoch(node, &asked.source.hub);
-        let kept = node.elsewhere.held.lock().expect("never poisoned").kept.get(&key).map(|kept| {
+        let kept = node.elsewhere.held.lock().kept.get(&key).map(|kept| {
             (
                 kept.heard.clone(),
                 reading != Reading::Fresh && standing(kept, seen.numbers.and_then(|numbers| numbers.logins), now),
@@ -293,7 +294,7 @@ fn standing(kept: &Kept, number: Option<u64>, now: Instant) -> bool {
 /// machine's logins while it was asked has it asked once more; what decides
 /// what may be seen changing meanwhile leaves its answer untold.
 fn asking(node: &Arc<Node>, kind: Kind, key: Target, target: Reachable, number: Option<u64>) -> Asking {
-    let mut asking = node.elsewhere.asking.lock().expect("never poisoned");
+    let mut asking = node.elsewhere.asking.lock();
     if let Some(underway) = asking.get(&key) {
         return underway.clone();
     }
@@ -302,52 +303,55 @@ fn asking(node: &Arc<Node>, kind: Kind, key: Target, target: Reachable, number: 
     let place = (key.1.clone(), key.2.clone());
     let since = epoch(node, &key.1);
     let (weak, turns) = (Arc::downgrade(node), node.elsewhere.turns.clone());
-    fastctx_platform::task::spawn(async move {
-        let mut tries = 0;
-        let (heard, changed) = loop {
-            tries += 1;
-            let moves = weak.upgrade().map_or(0, |node| {
-                node.elsewhere.held.lock().expect("never poisoned").moves.get(&place).copied().unwrap_or(0)
-            });
-            let heard = match tokio::time::timeout(WAITED, turns.clone().acquire_owned()).await {
-                Ok(Ok(_turn)) => fastctx_net::around::ask_known(vec![target.clone()], |_| kind.call(), WAITED)
-                    .await
-                    .pop()
-                    .map_or_else(|| Heard::NoAnswer("it was not asked".to_string()), |(_, heard)| heard),
-                _ => Heard::NoAnswer("it was not asked in time: too many were asked before it".to_string()),
+    fastctx_platform::lasting::spawn(move || {
+        let (weak, place, turns, target, key, answer) =
+            (weak.clone(), place.clone(), turns.clone(), target.clone(), key.clone(), answer.clone());
+        async move {
+            let mut tries = 0;
+            let (heard, changed) = loop {
+                tries += 1;
+                let moves =
+                    weak.upgrade().map_or(0, |node| node.elsewhere.held.lock().moves.get(&place).copied().unwrap_or(0));
+                let heard = match tokio::time::timeout(WAITED, turns.clone().acquire_owned()).await {
+                    Ok(Ok(_turn)) => fastctx_net::around::ask_known(vec![target.clone()], |_| kind.call(), WAITED)
+                        .await
+                        .pop()
+                        .map_or_else(|| Heard::NoAnswer("it was not asked".to_string()), |(_, heard)| heard),
+                    _ => Heard::NoAnswer("it was not asked in time: too many were asked before it".to_string()),
+                };
+                let Some(node) = weak.upgrade() else { return };
+                if epoch(&node, &key.1) != since {
+                    break (
+                        Heard::NoAnswer("what it may show changed while it was asked; it is asked anew".to_string()),
+                        false,
+                    );
+                }
+                match keep(&node, &key, &heard, number, moves) {
+                    Some(changed) => break (heard, changed),
+                    // Changed here while it was asked: asked once more.
+                    None if tries < 2 => continue,
+                    None => break (heard, true),
+                }
             };
             let Some(node) = weak.upgrade() else { return };
-            if epoch(&node, &key.1) != since {
-                break (
-                    Heard::NoAnswer("what it may show changed while it was asked; it is asked anew".to_string()),
-                    false,
-                );
-            }
-            match keep(&node, &key, &heard, number, moves) {
-                Some(changed) => break (heard, changed),
-                // Changed here while it was asked: asked once more.
-                None if tries < 2 => continue,
-                None => break (heard, true),
-            }
-        };
-        let Some(node) = weak.upgrade() else { return };
-        node.elsewhere.asking.lock().expect("never poisoned").remove(&key);
-        let again = match &heard {
-            Heard::NoAnswer(_) | Heard::Late(_) => Some(FAILED),
-            Heard::Answered(_) if number.is_none() => Some(FRESH),
-            _ => None,
-        };
-        answer.send_replace(Some(heard));
-        if changed {
-            node.topics.changed(TOPIC);
-        }
-        // One that did not answer, or tells no number, is read again once
-        // what is kept of it stands no longer, by whoever still reads.
-        if let Some(again) = again {
-            drop(node);
-            tokio::time::sleep(again + Duration::from_millis(100)).await;
-            if let Some(node) = weak.upgrade() {
+            node.elsewhere.asking.lock().remove(&key);
+            let again = match &heard {
+                Heard::NoAnswer(_) | Heard::Late(_) => Some(FAILED),
+                Heard::Answered(_) if number.is_none() => Some(FRESH),
+                _ => None,
+            };
+            answer.send_replace(Some(heard));
+            if changed {
                 node.topics.changed(TOPIC);
+            }
+            // One that did not answer, or tells no number, is read again once
+            // what is kept of it stands no longer, by whoever still reads.
+            if let Some(again) = again {
+                drop(node);
+                tokio::time::sleep(again + Duration::from_millis(100)).await;
+                if let Some(node) = weak.upgrade() {
+                    node.topics.changed(TOPIC);
+                }
             }
         }
     });
@@ -372,7 +376,7 @@ async fn answered(mut underway: Asking) -> Option<Heard> {
 /// what was kept.
 fn keep(node: &Node, key: &Target, answer: &Heard, number: Option<u64>, moves: u64) -> Option<bool> {
     let place = (key.1.clone(), key.2.clone());
-    let mut held = node.elsewhere.held.lock().expect("never poisoned");
+    let mut held = node.elsewhere.held.lock();
     if held.moves.get(&place).copied().unwrap_or(0) != moves {
         return None;
     }
@@ -403,7 +407,7 @@ pub(crate) fn directory_changed(node: &Node, link: &Link) {
     let hub = link.membership().id;
     let now = rights(link);
     let changed = {
-        let mut rights = node.elsewhere.rights.lock().expect("never poisoned");
+        let mut rights = node.elsewhere.rights.lock();
         let entry = rights.entry(hub.clone()).or_insert((now, 0));
         let changed = entry.0 != now;
         if changed {
@@ -412,8 +416,8 @@ pub(crate) fn directory_changed(node: &Node, link: &Link) {
         changed
     };
     if changed {
-        node.elsewhere.held.lock().expect("never poisoned").kept.retain(|(_, at, _, _, _), _| *at != hub);
-        node.elsewhere.asking.lock().expect("never poisoned").retain(|(_, at, _, _, _), _| *at != hub);
+        node.elsewhere.held.lock().kept.retain(|(_, at, _, _, _), _| *at != hub);
+        node.elsewhere.asking.lock().retain(|(_, at, _, _, _), _| *at != hub);
         node.topics.changed(TOPIC);
         // What this machine answers others of its agents and logins may
         // change with it too (`logins::remote::seen`): its number moves, so
@@ -453,14 +457,9 @@ pub(crate) fn view_changed(node: &Node, link: &Link) {
     drop(view);
     let online: HashSet<String> =
         standing.iter().filter(|(_, (online, _))| *online).map(|(key, _)| key.clone()).collect();
-    let mut moved = node
-        .elsewhere
-        .online
-        .lock()
-        .expect("never poisoned")
-        .insert(hub.clone(), online.clone())
-        .is_some_and(|before| before != online);
-    let mut held = node.elsewhere.held.lock().expect("never poisoned");
+    let mut moved =
+        node.elsewhere.online.lock().insert(hub.clone(), online.clone()).is_some_and(|before| before != online);
+    let mut held = node.elsewhere.held.lock();
     held.kept.retain(|(_, at, key, _, _), _| *at != hub || standing.contains_key(key));
     for ((_, at, key, _, _), kept) in held.kept.iter_mut() {
         if *at != hub {
@@ -490,7 +489,7 @@ pub(crate) fn moved(node: &Node, machine: &Written) {
             Some((link.membership().id, key))
         })
         .collect();
-    let mut held = node.elsewhere.held.lock().expect("never poisoned");
+    let mut held = node.elsewhere.held.lock();
     for place in &places {
         *held.moves.entry(place.clone()).or_default() += 1;
     }
@@ -527,7 +526,7 @@ const BOOK_TOLD_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) fn told_numbers(node: &Node) -> fastctx_types::numbers::Numbers {
     let book = node.topics.number(fastctx_types::topics::BOOK);
     let book = {
-        let mut told = node.elsewhere.book_told.lock().expect("never poisoned");
+        let mut told = node.elsewhere.book_told.lock();
         match *told {
             Some((at, was)) if was != book && at.elapsed() < BOOK_TOLD_EVERY => was,
             Some((_, was)) if was == book => was,

@@ -12,13 +12,14 @@
 
 use super::owners::Owner;
 use super::{Assets, chain, scopes};
+use fastctx_platform::sync::Mutex;
 use fastctx_storage::rusqlite::params;
 use fastctx_types::assets::{Push, Readers};
 use fastctx_types::{Address, MachineName};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
 use std::io;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// What the chain calls a scope's deletion.
 const KIND: &str = "scope-deleted";
@@ -103,7 +104,7 @@ impl Assets {
     /// Whether the scope `key` was deleted with its conversation.
     pub(crate) fn was_deleted(&self, key: &str) -> bool {
         self.deleted_keys().is_ok_and(|keys| {
-            let keys = keys.lock().expect("deleted scopes");
+            let keys = keys.lock();
             !keys.is_empty() && keys.contains(&stamp(key))
         })
     }
@@ -111,7 +112,7 @@ impl Assets {
     /// Whether to try deleting the scopes of the conversation `key` now: not
     /// while a try is under way, nor soon after one failed.
     fn try_conversation(&self, key: &str) -> bool {
-        let mut trying = self.deleted.trying.lock().expect("conversations being deleted");
+        let mut trying = self.deleted.trying.lock();
         match trying.get(key) {
             Some(None) => false,
             Some(Some(failed)) if failed.elapsed() < AGAIN => false,
@@ -125,7 +126,7 @@ impl Assets {
     /// The try to delete the scopes of the conversation `key` ended, all of
     /// them gone or not.
     fn tried_conversation(&self, key: &str, gone: bool) {
-        let mut trying = self.deleted.trying.lock().expect("conversations being deleted");
+        let mut trying = self.deleted.trying.lock();
         if gone {
             trying.remove(key);
         } else {
@@ -136,7 +137,7 @@ impl Assets {
     /// The owner library of `owner` has something of an ended period in
     /// it: it lets go of that at the next turn (`let_go`).
     fn lets_go(&self, owner: &Owner) {
-        self.deleted.purging.lock().expect("libraries letting go").insert(owner.clone());
+        self.deleted.purging.lock().insert(owner.clone());
     }
 
     /// An owner library opens: what a scope deleted before the hub stopped
@@ -144,7 +145,7 @@ impl Assets {
     /// reached then is let go of now.
     pub(super) fn library_opened(&self, owner: &Owner, library: &fastctx_content::v2::Library) {
         if self.look_through(owner, library).is_err() {
-            self.deleted.unlooked.lock().expect("libraries to look through").insert(owner.clone());
+            self.deleted.unlooked.lock().insert(owner.clone());
         }
     }
 
@@ -154,7 +155,7 @@ impl Assets {
         if library.purging().map_err(other)? {
             self.lets_go(owner);
         }
-        if self.deleted_keys()?.lock().expect("deleted scopes").is_empty() {
+        if self.deleted_keys()?.lock().is_empty() {
             return Ok(());
         }
         for key in library.keys_ending("").map_err(other)? {
@@ -177,7 +178,7 @@ impl Assets {
         }
         let keys = self.deleted_keys()?;
         let stamp = stamp(key);
-        keys.lock().expect("deleted scopes").insert(stamp);
+        keys.lock().insert(stamp);
         // In one write, after any description that passed its look at the
         // marks before they had this one: its row, as written, deleted with
         // what the hub's history kept of it, and the mark kept for good,
@@ -217,7 +218,7 @@ impl Assets {
         // Not written, or not known to be: it stays marked, and is tried
         // again as a whole.
         let Ok((stored, appended)) = written.map_err(io::Error::other)? else {
-            keys.lock().expect("deleted scopes").remove(&stamp);
+            keys.lock().remove(&stamp);
             return Ok(false);
         };
         self.listing_moved();
@@ -252,7 +253,7 @@ impl Assets {
         let stamp = stamp(key);
         // Known as deleted before its row goes: what asks of it meanwhile is
         // answered as of one read no more, not as of one never described.
-        keys.lock().expect("deleted scopes").insert(stamp);
+        keys.lock().insert(stamp);
         let (owner, name, sealing) = (scope.owner.key(), key.to_string(), self.sealing.clone());
         let written = self.control.write_now(1024, move |c| {
             super::unsealed(&sealing)?;
@@ -282,7 +283,7 @@ impl Assets {
                 });
                 match kept {
                     Ok(true) => {
-                        keys.lock().expect("deleted scopes").remove(&stamp);
+                        keys.lock().remove(&stamp);
                         return Err(io::Error::other(error));
                     }
                     Ok(false) => self.catch_up(),
@@ -298,20 +299,17 @@ impl Assets {
     /// What follows the row of the scope `key` of `owner` deleted: its
     /// holders told it is revoked, and its owner library let go of it.
     fn let_go_of_stored(&self, key: &str, owner: &Owner) {
-        if let Some(scopes) = self.changed.lock().expect("changed scopes").get_mut(owner) {
+        if let Some(scopes) = self.changed.lock().get_mut(owner) {
             scopes.remove(key);
         }
-        self.receipted.lock().expect("receipted").remove(key);
-        let held = self.holders.lock().expect("holders").remove(key).unwrap_or_default();
-        self.pushes
-            .lock()
-            .expect("pushes")
-            .extend(held.into_iter().map(|machine| (machine, Push::Revoked { scope: key.to_string() })));
+        self.receipted.lock().remove(key);
+        let held = self.holders.lock().remove(key).unwrap_or_default();
+        self.pushes.lock().extend(held.into_iter().map(|machine| (machine, Push::Revoked { scope: key.to_string() })));
         // The owner library holds it no more, and lets go of it in turns;
         // one not reached now is reached at a later turn.
         match self.library(owner).and_then(|library| library.revoke(key).map_err(other)) {
             Ok(()) => self.lets_go(owner),
-            Err(_) => self.deleted.unreached.lock().expect("scopes unreached").push((owner.clone(), key.to_string())),
+            Err(_) => self.deleted.unreached.lock().push((owner.clone(), key.to_string())),
         }
     }
 
@@ -320,26 +318,25 @@ impl Assets {
     /// a time, so many conversations deleted together make one line of
     /// passes, not one each. Call on a thread that may block.
     pub(crate) fn let_go(&self) {
-        let Ok(mut served) = self.deleted.turn.try_lock() else { return };
+        let Some(mut served) = self.deleted.turn.try_lock() else { return };
         let begun = std::time::Instant::now();
-        let unlooked = std::mem::take(&mut *self.deleted.unlooked.lock().expect("libraries to look through"));
+        let unlooked = std::mem::take(&mut *self.deleted.unlooked.lock());
         for owner in unlooked {
             let looked = self.library(&owner).and_then(|library| self.look_through(&owner, &library));
             if looked.is_err() && !self.deleting(&owner).unwrap_or(false) {
-                self.deleted.unlooked.lock().expect("libraries to look through").insert(owner);
+                self.deleted.unlooked.lock().insert(owner);
             }
         }
-        let unreached = std::mem::take(&mut *self.deleted.unreached.lock().expect("scopes unreached"));
+        let unreached = std::mem::take(&mut *self.deleted.unreached.lock());
         for (owner, key) in unreached {
             match self.library(&owner).and_then(|library| library.revoke(&key).map_err(other)) {
                 Ok(()) => self.lets_go(&owner),
                 // A library being deleted goes whole.
                 Err(_) if self.deleting(&owner).unwrap_or(false) => {}
-                Err(_) => self.deleted.unreached.lock().expect("scopes unreached").push((owner, key)),
+                Err(_) => self.deleted.unreached.lock().push((owner, key)),
             }
         }
-        let mut owners: Vec<Owner> =
-            self.deleted.purging.lock().expect("libraries letting go").iter().cloned().collect();
+        let mut owners: Vec<Owner> = self.deleted.purging.lock().iter().cloned().collect();
         if let Some(last) = served.as_ref() {
             let after = owners.partition_point(|owner| owner <= last);
             owners.rotate_left(after);
@@ -365,7 +362,7 @@ impl Assets {
             })();
             // A library being deleted goes whole.
             if matches!(done, Ok(true)) || self.deleting(&owner).unwrap_or(false) {
-                self.deleted.purging.lock().expect("libraries letting go").remove(&owner);
+                self.deleted.purging.lock().remove(&owner);
                 // A scope deleted from it meanwhile put it here again, which
                 // the line above undid: looked at once more.
                 if self.library(&owner).is_ok_and(|library| library.purging().unwrap_or(false)) {

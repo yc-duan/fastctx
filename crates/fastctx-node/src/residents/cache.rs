@@ -306,7 +306,7 @@ impl PutAside {
 /// conversation records at every start as the rest of this cache is.
 #[derive(Default)]
 pub(crate) struct Index {
-    entries: std::sync::Mutex<HashMap<Vec<u8>, Vec<u8>>>,
+    entries: fastctx_platform::sync::Mutex<HashMap<Vec<u8>, Vec<u8>>>,
 }
 
 impl Index {
@@ -316,21 +316,21 @@ impl Index {
 
     pub fn insert(&self, key: impl Serialize, value: impl Serialize) {
         let value = serde_json::to_vec(&value).expect("index value serializes");
-        self.entries.lock().expect("never poisoned").insert(Self::key(&key), value);
+        self.entries.lock().insert(Self::key(&key), value);
     }
 
     pub fn get<V: DeserializeOwned>(&self, key: &(impl Serialize + ?Sized)) -> Option<V> {
-        let entries = self.entries.lock().expect("never poisoned");
+        let entries = self.entries.lock();
         let bytes = entries.get(&Self::key(key))?;
         Some(serde_json::from_slice(bytes).expect("index values decode as they were encoded"))
     }
 
     pub fn contains(&self, key: &(impl Serialize + ?Sized)) -> bool {
-        self.entries.lock().expect("never poisoned").contains_key(&Self::key(key))
+        self.entries.lock().contains_key(&Self::key(key))
     }
 
     pub fn remove(&self, key: &impl Serialize) {
-        self.entries.lock().expect("never poisoned").remove(&Self::key(key));
+        self.entries.lock().remove(&Self::key(key));
     }
 }
 

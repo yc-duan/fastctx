@@ -67,7 +67,7 @@ impl Receipt {
 }
 
 #[derive(Default)]
-pub(crate) struct Deliveries(std::sync::Mutex<std::collections::BTreeSet<(ResidentId, u64)>>);
+pub(crate) struct Deliveries(fastctx_platform::sync::Mutex<std::collections::BTreeSet<(ResidentId, u64)>>);
 
 /// Replaces a named block; empty text removes it. Text is capped at 16 KiB
 /// with an explicit truncation notice. Up to eight blocks fit in one reply.
@@ -169,7 +169,7 @@ pub(crate) fn reserve(
     if receipt.shown.is_empty() {
         return None;
     }
-    if !node.context_deliveries.0.lock().expect("never poisoned").insert((id.clone(), receipt.epoch)) {
+    if !node.context_deliveries.0.lock().insert((id.clone(), receipt.epoch)) {
         let shown = receipt.shown.clone();
         heard.context = None;
         return Some(shown);
@@ -183,7 +183,7 @@ pub(crate) fn release(node: &Node, id: &ResidentId, heard: &crate::residents::He
     if let Some(receipt) = &heard.context
         && receipt.reserved
     {
-        node.context_deliveries.0.lock().expect("never poisoned").remove(&(id.clone(), receipt.epoch));
+        node.context_deliveries.0.lock().remove(&(id.clone(), receipt.epoch));
     }
 }
 

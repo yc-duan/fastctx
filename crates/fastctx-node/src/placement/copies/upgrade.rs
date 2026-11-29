@@ -11,7 +11,6 @@ pub(crate) async fn take(
         .copies
         .slots
         .lock()
-        .expect("never poisoned")
         .values()
         .filter(|slot| {
             slot.account.hub == link.membership().id

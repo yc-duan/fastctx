@@ -4,8 +4,10 @@ mod allowance;
 mod calls;
 mod checkpoint;
 mod checks;
+mod checks_here;
 pub(crate) mod copied;
 pub(crate) use calls::calls;
+pub(crate) use checks_here::logins as login_checks;
 mod claude;
 mod codex;
 mod health;
@@ -21,10 +23,14 @@ mod report;
 mod resets;
 mod tail;
 pub(crate) mod terminal_record;
+mod told;
+mod told_checks;
 mod week_read;
 
 use crate::Node;
 pub(crate) use allowance::{after_reading, fable_line, used_up};
+pub(crate) use told::week as ledger_week;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::agents::AgentLimits;
@@ -41,7 +47,7 @@ pub(crate) use report::{Reader, report};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 const KEPT_DAYS: i64 = 371;
 const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 
@@ -57,6 +63,8 @@ pub(crate) struct Usage {
     measuring: Mutex<HashMap<PathBuf, Timestamp>>,
     logins: Mutex<HashMap<ResidentId, PathBuf>>,
     legacy: Mutex<Option<HashMap<String, claude::Legacy>>>,
+    /// What was last told of each Claude Code login's week (`told`).
+    told: told::Told,
 }
 
 fn root(node: &Node) -> PathBuf {
@@ -151,7 +159,7 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
     }
     let path = ledger(node, agent, dir);
     {
-        let mut due = node.usage.measuring.lock().expect("never poisoned");
+        let mut due = node.usage.measuring.lock();
         if due.get(&path).is_some_and(|until| *until > Timestamp::now()) {
             return;
         }
@@ -159,44 +167,47 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
         due.insert(path.clone(), Timestamp::MAX);
     }
     let (node, dir) = (node.clone(), dir.to_path_buf());
-    fastctx_platform::task::spawn(async move {
-        let (working, at) = (node.clone(), path.clone());
-        let measured = fastctx_platform::task::blocking(move || {
-            with_book(&working, &at, |book| reckoning::measure_due(&at, book, "claude", Timestamp::now()))
-        })
-        .await;
-        // Looked at again within the hour however long nothing is due: the
-        // login may be in another account by then, whose weeks are not
-        // measured yet.
-        let hour = Timestamp::now() + jiff::SignedDuration::from_hours(1);
-        let until = match &measured {
-            Ok((until, _)) => {
-                until.map_or(Timestamp::now() + jiff::SignedDuration::from_mins(10), |until| until.min(hour))
-            }
-            Err(_) => hour,
-        };
-        node.usage.measuring.lock().expect("never poisoned").insert(path.clone(), until);
-        match measured {
-            // The week's figure may have moved: what holds those the login
-            // assists is looked at again.
-            Ok((_, true)) => after_reading(&node, "claude", &dir).await,
-            Ok(_) => {}
-            Err(error) => {
-                node.log.line(format_args!("measuring what the weeks of {} came to: {error}", path.display()))
+    fastctx_platform::lasting::spawn(move || {
+        let (node, path, dir) = (node.clone(), path.clone(), dir.clone());
+        async move {
+            let (working, at) = (node.clone(), path.clone());
+            let measured = fastctx_platform::task::blocking(move || {
+                with_book(&working, &at, |book| reckoning::measure_due(&at, book, "claude", Timestamp::now()))
+            })
+            .await;
+            // Looked at again within the hour however long nothing is due: the
+            // login may be in another account by then, whose weeks are not
+            // measured yet.
+            let hour = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+            let until = match &measured {
+                Ok((until, _)) => {
+                    until.map_or(Timestamp::now() + jiff::SignedDuration::from_mins(10), |until| until.min(hour))
+                }
+                Err(_) => hour,
+            };
+            node.usage.measuring.lock().insert(path.clone(), until);
+            match measured {
+                // The week's figure may have moved: what holds those the login
+                // assists is looked at again.
+                Ok((_, true)) => after_reading(&node, "claude", &dir).await,
+                Ok(_) => {}
+                Err(error) => {
+                    node.log.line(format_args!("measuring what the weeks of {} came to: {error}", path.display()))
+                }
             }
         }
     });
 }
 
 fn with_book<T>(node: &Node, path: &Path, f: impl FnOnce(&mut Book) -> io::Result<T>) -> io::Result<T> {
-    let book = node.usage.books.lock().expect("never poisoned").entry(path.to_path_buf()).or_default().clone();
-    let mut book = book.lock().expect("never poisoned");
+    let book = node.usage.books.lock().entry(path.to_path_buf()).or_default().clone();
+    let mut book = book.lock();
     let result = book.load(path).and_then(|()| {
         // What a write is marked as made under (7965 P08).
         book.sharing = Some(crate::timeline::born_shared::now(node));
         f(&mut book)
     });
-    let mut failures = node.usage.failures.lock().expect("never poisoned");
+    let mut failures = node.usage.failures.lock();
     match &result {
         Ok(_) => {
             failures.remove(path);
@@ -405,7 +416,7 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
             if about.world_managed() {
                 return claude_default();
             }
-            if let Some(known) = node.usage.logins.lock().expect("never poisoned").get(id) {
+            if let Some(known) = node.usage.logins.lock().get(id) {
                 return Some(known.clone());
             }
             let found = about
@@ -416,7 +427,7 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
                     fastctx_hosts::claude::exchange::transcript(&exchange).ok().flatten()
                 })
                 .and_then(|transcript| crate::logins::claude_login_of(node, &transcript).ok())?;
-            node.usage.logins.lock().expect("never poisoned").insert(id.clone(), found.clone());
+            node.usage.logins.lock().insert(id.clone(), found.clone());
             Some(found)
         }
         _ => None,
@@ -427,8 +438,9 @@ pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<Pa
 /// at most every `DEFAULT_READ_EVERY`: each turn's events ask for it, and
 /// the user's environment is read from several files.
 pub(crate) fn claude_default() -> Option<PathBuf> {
-    static READ: std::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>> = std::sync::Mutex::new(None);
-    if let Some((at, default)) = READ.lock().expect("never poisoned").as_ref()
+    static READ: fastctx_platform::sync::Mutex<Option<(std::time::Instant, Option<PathBuf>)>> =
+        fastctx_platform::sync::Mutex::new(None);
+    if let Some((at, default)) = READ.lock().as_ref()
         && at.elapsed() < DEFAULT_READ_EVERY
     {
         return default.clone();
@@ -438,7 +450,7 @@ pub(crate) fn claude_default() -> Option<PathBuf> {
     let env = crate::claude::environment().ok()?;
     let home = fastctx_platform::user_home().ok()?;
     let default = Some(crate::homes::claude_default(&env, &home));
-    *READ.lock().expect("never poisoned") = Some((std::time::Instant::now(), default.clone()));
+    *READ.lock() = Some((std::time::Instant::now(), default.clone()));
     default
 }
 

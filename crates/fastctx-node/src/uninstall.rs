@@ -29,7 +29,7 @@ pub(crate) async fn prepare(node: &Arc<Node>) -> Result<(), Failure> {
             Err(error) => failures.push(format!("{}: {error}", about.id)),
         }
     }
-    let links = node.links.read().expect("never poisoned").values().cloned().collect::<Vec<_>>();
+    let links = node.links.read().values().cloned().collect::<Vec<_>>();
     for link in links {
         link.stop();
     }

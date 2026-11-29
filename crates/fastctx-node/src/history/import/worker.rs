@@ -23,7 +23,7 @@ pub(crate) fn schedule(node: &Arc<Node>) {
     {
         return;
     }
-    let mut work = node.history_imports.work.lock().expect("never poisoned");
+    let mut work = node.history_imports.work.lock();
     work.requested = true;
     node.history_imports.wake.notify_one();
     if work.running {
@@ -31,14 +31,14 @@ pub(crate) fn schedule(node: &Arc<Node>) {
     }
     work.running = true;
     let node = node.clone();
-    fastctx_platform::task::spawn(async move { run(node).await });
+    fastctx_platform::lasting::spawn(move || run(node.clone()));
 }
 
 async fn run(node: Arc<Node>) {
     let mut again = crate::again::Again::default();
     let mut last = None;
     loop {
-        node.history_imports.work.lock().expect("never poisoned").requested = false;
+        node.history_imports.work.lock().requested = false;
         let mut errors = Vec::new();
         for resident in node.residents.everyone().filter(|resident| resident.removed.is_none()) {
             if let Err(error) = one(&node, &resident.id).await {
@@ -53,7 +53,7 @@ async fn run(node: Arc<Node>) {
             last = error.clone();
         }
         {
-            let mut work = node.history_imports.work.lock().expect("never poisoned");
+            let mut work = node.history_imports.work.lock();
             if node.links().is_empty() || (error.is_none() && !work.requested) {
                 work.running = false;
                 return;

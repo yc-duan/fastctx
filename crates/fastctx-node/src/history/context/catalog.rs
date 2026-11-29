@@ -1,9 +1,10 @@
 //! Reader-independent work shared by conversations using one catalog snapshot.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::history::Catalog;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Weak},
 };
 
 pub(crate) struct Prepared {
@@ -20,7 +21,7 @@ struct Entry {
 pub(crate) struct Catalogs(Mutex<BTreeMap<usize, Entry>>);
 impl Catalogs {
     pub(crate) fn prepare(&self, catalog: &Arc<Catalog>) -> Arc<Prepared> {
-        let mut entries = self.0.lock().expect("history context catalogs");
+        let mut entries = self.0.lock();
         let key = Arc::as_ptr(catalog) as usize;
         if let Some(entry) = entries.get(&key)
             && entry.catalog.upgrade().is_some_and(|kept| Arc::ptr_eq(&kept, catalog))

@@ -18,6 +18,10 @@
 //! Events are `notify`'s. The shared instance reports changes only, not the
 //! openings and closings `notify` reports on Linux.
 
+// This crate does not depend on fastctx-platform: its locks are the standard
+// library's.
+#![allow(clippy::disallowed_types)]
+
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};

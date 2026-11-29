@@ -178,7 +178,6 @@ export interface WhoReply {
   machine: MachineName;
   residents: ResidentNow[];
   jobs: RunningJob[];
-  history?: import("./since").SinceCoverage & { events: import("./since").SinceEvent[]; undated: import("./since").UndatedFact[] };
   /** How many agents are at work or waiting on the machine, whosever they
    *  are: told to its owner alone (`world-gui.md`, 机器页). */
   busy?: number;

@@ -81,7 +81,7 @@ struct Inner {
     database: Database,
     objects: Objects,
     wakes: wake::Wakes,
-    reclaiming: std::sync::Mutex<reclaim::Passes>,
+    reclaiming: fastctx_platform::sync::Mutex<reclaim::Passes>,
 }
 
 impl Content {
@@ -100,7 +100,7 @@ impl Content {
             database,
             objects,
             wakes: wake::Wakes::default(),
-            reclaiming: std::sync::Mutex::default(),
+            reclaiming: fastctx_platform::sync::Mutex::default(),
         })))
     }
 

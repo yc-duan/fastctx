@@ -2,8 +2,8 @@
 //! pieces under the same lock that receives them, so late parts cannot recreate
 //! an abandoned assembly.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use tokio::sync::oneshot;
 
@@ -81,14 +81,11 @@ impl Questions {
         long: bool,
     ) {
         let asked = awake();
-        self.pending
-            .lock()
-            .expect("never poisoned")
-            .insert(id, Pending { generation, answer, parts: None, progress, long, asked });
+        self.pending.lock().insert(id, Pending { generation, answer, parts: None, progress, long, asked });
         if long {
             return;
         }
-        let mut watch = self.watch.lock().expect("never poisoned");
+        let mut watch = self.watch.lock();
         // One asked on a connection already ended counts for none.
         if watch.generation > generation {
             return;
@@ -106,7 +103,7 @@ impl Questions {
     /// answer, a part of one, its progress, or a late answer to a question
     /// given up on. Slow as it may be, the hub is answering.
     fn answered(&self, generation: u64) {
-        let mut watch = self.watch.lock().expect("never poisoned");
+        let mut watch = self.watch.lock();
         if watch.generation <= generation {
             *watch = Watch { generation, ..Watch::default() };
         }
@@ -118,7 +115,7 @@ impl Questions {
     /// many, and how long, if so.
     pub(super) fn stalled(&self, generation: u64) -> Option<(u32, std::time::Duration)> {
         let (asked, since) = {
-            let watch = self.watch.lock().expect("never poisoned");
+            let watch = self.watch.lock();
             (watch.generation == generation && watch.asked >= STALLED_ASKED).then_some((watch.asked, watch.since?))?
         };
         let now = awake()?;
@@ -126,7 +123,7 @@ impl Questions {
         if quiet < STALLED_AFTER {
             return None;
         }
-        let pending = self.pending.lock().expect("never poisoned");
+        let pending = self.pending.lock();
         let (waiting, long) = pending.values().filter(|question| question.generation == generation).fold(
             (false, false),
             |(waiting, long), question| {
@@ -142,7 +139,7 @@ impl Questions {
 
     pub(super) fn progress(&self, generation: u64, id: u64, progress: fastctx_types::update::PackageProgress) {
         self.answered(generation);
-        let pending = self.pending.lock().expect("never poisoned");
+        let pending = self.pending.lock();
         if let Some(sender) = pending.get(&id).filter(|p| p.generation == generation).and_then(|p| p.progress.as_ref())
         {
             sender.send_replace(progress);
@@ -150,7 +147,7 @@ impl Questions {
     }
 
     pub(super) fn remove(&self, id: u64) {
-        let mut pending = self.pending.lock().expect("never poisoned");
+        let mut pending = self.pending.lock();
         pending.remove(&id);
         if pending.is_empty() {
             *pending = HashMap::new();
@@ -158,7 +155,7 @@ impl Questions {
     }
 
     pub(super) fn end(&self, generation: u64) {
-        let mut pending = self.pending.lock().expect("never poisoned");
+        let mut pending = self.pending.lock();
         pending.retain(|_, question| question.generation != generation);
         if pending.is_empty() {
             *pending = HashMap::new();
@@ -167,7 +164,7 @@ impl Questions {
 
     pub(super) fn told(&self, generation: u64, id: u64, answer: Answer) {
         self.answered(generation);
-        let mut pending = self.pending.lock().expect("never poisoned");
+        let mut pending = self.pending.lock();
         if pending.get(&id).is_none_or(|question| question.generation != generation) {
             return;
         }
@@ -182,7 +179,7 @@ impl Questions {
     /// be many megabytes, and the lines' thread only reads and routes.
     pub(super) fn part(&self, generation: u64, id: u64, index: u32, total: u32, text: String) -> Option<Decode> {
         self.answered(generation);
-        let mut pending = self.pending.lock().expect("never poisoned");
+        let mut pending = self.pending.lock();
         let question = pending.get(&id).filter(|question| question.generation == generation)?;
         let full = question.parts.is_none()
             && pending

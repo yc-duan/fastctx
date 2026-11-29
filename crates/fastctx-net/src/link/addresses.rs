@@ -16,7 +16,7 @@ use crate::directory::View;
 impl Inner {
     /// Where the hub is reached now, in the order to try.
     pub(crate) fn hub_addresses(&self) -> Vec<SocketAddr> {
-        self.addresses.lock().expect("never poisoned").clone()
+        self.addresses.lock().clone()
     }
 
     /// Takes the addresses `view` gives, when it gives some that differ
@@ -29,7 +29,7 @@ impl Inner {
             return;
         }
         let before = {
-            let mut held = self.addresses.lock().expect("never poisoned");
+            let mut held = self.addresses.lock();
             if *held == view.hub_addresses {
                 return;
             }
@@ -44,7 +44,7 @@ impl Inner {
             list(&view.hub_addresses),
             list(&before)
         ));
-        let mut connection = self.connection.lock().expect("never poisoned");
+        let mut connection = self.connection.lock();
         if let Some(connection) = connection.as_mut()
             && matches!(connection.upstream, Upstream::Hub(_))
             && view.hub_addresses.first() == Some(&connection.address)
@@ -62,7 +62,7 @@ impl super::Link {
     /// again: kept in the membership file, and the link connects anew.
     pub fn reach_hub_at(&self, addresses: Vec<SocketAddr>) {
         let inner = &self.inner;
-        let before = std::mem::replace(&mut *inner.addresses.lock().expect("never poisoned"), addresses.clone());
+        let before = std::mem::replace(&mut *inner.addresses.lock(), addresses.clone());
         inner.change_membership(|kept| kept.addresses = addresses.clone());
         inner.node.log(format!("the hub is reached at {} now, no longer at {}", list(&addresses), list(&before)));
         inner.rerouted.notify_waiters();

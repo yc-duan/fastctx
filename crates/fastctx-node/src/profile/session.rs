@@ -332,6 +332,9 @@ async fn refresh(
         if node.residents.active(&resident.id).is_err() {
             continue;
         }
+        // The profile is brought up to date from its hub sharing the gate,
+        // by design, as the context is.
+        let _through = fastctx_platform::doing::held_through("profile");
         let result = if resident.about.host.agent.as_str() == "claude" {
             load_claude(node, &resident.id, false).await.map(|_| ())
         } else if resident.about.host.agent.as_str() == "codex" {
@@ -376,43 +379,46 @@ fn sweep(node: &Node) -> bool {
 /// left uncollected, a while later.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let mut views = node.views.subscribe();
-        let mut ways = node.ways.subscribe();
-        let mut seen = std::collections::BTreeMap::new();
-        let (mut busy, mut swept, mut all) = (BTreeSet::new(), true, true);
-        loop {
-            let failed = match refresh(&node, (!all).then_some(&busy), &mut seen).await {
-                Ok(updated) => {
-                    busy = updated;
-                    false
-                }
-                Err(error) => {
-                    node.log.line(format_args!("refreshing session configurations: {error}"));
-                    true
-                }
-            };
-            if all || !swept {
-                let collecting = node.clone();
-                swept = match fastctx_platform::task::spawn_blocking(move || sweep(&collecting)).await {
-                    Ok(swept) => swept,
-                    Err(error) => {
-                        node.log.line(format_args!("collecting session configurations: {error}"));
+    fastctx_platform::lasting::spawn(move || {
+        let node = node.clone();
+        async move {
+            let mut views = node.views.subscribe();
+            let mut ways = node.ways.subscribe();
+            let mut seen = std::collections::BTreeMap::new();
+            let (mut busy, mut swept, mut all) = (BTreeSet::new(), true, true);
+            loop {
+                let failed = match refresh(&node, (!all).then_some(&busy), &mut seen).await {
+                    Ok(updated) => {
+                        busy = updated;
                         false
                     }
+                    Err(error) => {
+                        node.log.line(format_args!("refreshing session configurations: {error}"));
+                        true
+                    }
                 };
+                if all || !swept {
+                    let collecting = node.clone();
+                    swept = match fastctx_platform::task::spawn_blocking(move || sweep(&collecting)).await {
+                        Ok(swept) => swept,
+                        Err(error) => {
+                            node.log.line(format_args!("collecting session configurations: {error}"));
+                            false
+                        }
+                    };
+                }
+                let changed = tokio::select! {
+                    _ = views.changed() => true,
+                    _ = ways.changed() => true,
+                    () = tokio::time::sleep(AGAIN), if failed || !busy.is_empty() || !swept => false,
+                };
+                if changed {
+                    tokio::time::sleep(SETTLE).await;
+                    views.mark_unchanged();
+                    ways.mark_unchanged();
+                }
+                all = changed || failed;
             }
-            let changed = tokio::select! {
-                _ = views.changed() => true,
-                _ = ways.changed() => true,
-                () = tokio::time::sleep(AGAIN), if failed || !busy.is_empty() || !swept => false,
-            };
-            if changed {
-                tokio::time::sleep(SETTLE).await;
-                views.mark_unchanged();
-                ways.mark_unchanged();
-            }
-            all = changed || failed;
         }
     });
 }

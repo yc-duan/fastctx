@@ -6,9 +6,10 @@
 //! this one that is still open or closing.
 
 use crate::{Error, ErrorKind, Result};
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// How long an open waits for another process to let the database go.
@@ -36,7 +37,7 @@ pub(crate) fn keep(path: &Path) -> Result<Kept> {
     let began = Instant::now();
     loop {
         {
-            let mut kept = KEPT.lock().expect("kept databases");
+            let mut kept = KEPT.lock();
             let kept = kept.get_or_insert_with(HashMap::new);
             kept.retain(|_, keeper| keeper.strong_count() > 0);
             if let Some(keeper) = kept.get(path).and_then(Weak::upgrade) {
@@ -58,12 +59,7 @@ pub(crate) fn keep(path: &Path) -> Result<Kept> {
 pub(crate) fn wait_closed(path: &Path, within: Duration) -> Result<()> {
     let deadline = Instant::now() + within;
     loop {
-        let open = KEPT
-            .lock()
-            .expect("kept databases")
-            .as_ref()
-            .and_then(|kept| kept.get(path))
-            .is_some_and(|kept| kept.strong_count() > 0);
+        let open = KEPT.lock().as_ref().and_then(|kept| kept.get(path)).is_some_and(|kept| kept.strong_count() > 0);
         if !open {
             return Ok(());
         }

@@ -2,11 +2,12 @@
 
 use crate::Node;
 use fastctx_net::{ids::HubId, link::Link};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{history_switch::HistorySwitch, ipc::Failure, layout::WorldDir};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -39,7 +40,7 @@ fn keep(world: &WorldDir, setting: HistorySwitch) -> std::io::Result<()> {
 }
 
 pub(crate) fn read(node: &Node) -> Result<HistorySwitch, Failure> {
-    let mut value = node.own_history.value.lock().expect("never poisoned");
+    let mut value = node.own_history.value.lock();
     if let Some(setting) = *value {
         return Ok(setting);
     }
@@ -51,7 +52,7 @@ pub(crate) fn read(node: &Node) -> Result<HistorySwitch, Failure> {
 }
 
 pub(crate) fn write(node: &Node, on: bool) -> Result<(), Failure> {
-    let mut value = node.own_history.value.lock().expect("never poisoned");
+    let mut value = node.own_history.value.lock();
     if node.connected_anywhere() {
         return Err(Failure::not_run(
             "this computer is in a network; name the account whose notes setting is being changed",
@@ -81,7 +82,7 @@ pub(crate) async fn carry(node: &Arc<Node>, hub: &HubId) {
 async fn carry_now(node: &Arc<Node>, hub: &HubId) -> Result<(), String> {
     let own_path = path(&node.world);
     let (setting, generation) = {
-        let _value = node.own_history.value.lock().expect("never poisoned");
+        let _value = node.own_history.value.lock();
         let Some(setting) = read_at(&own_path).map_err(|error| error.to_string())? else { return Ok(()) };
         (setting, node.own_history.generation.load(Ordering::Relaxed))
     };
@@ -95,7 +96,7 @@ async fn carry_now(node: &Arc<Node>, hub: &HubId) -> Result<(), String> {
     if setting.on && !link.history_switch_read(&home)?.on {
         link.history_switch_write(&home, true).await?;
     }
-    let mut value = node.own_history.value.lock().expect("never poisoned");
+    let mut value = node.own_history.value.lock();
     // Leaving or writing while the hub was answering keeps the newer local choice.
     if node.own_history.generation.load(Ordering::Relaxed) != generation
         || !node.link_of(hub).is_some_and(|current| Arc::ptr_eq(&current, &link))
@@ -110,7 +111,7 @@ async fn carry_now(node: &Arc<Node>, hub: &HubId) -> Result<(), String> {
 
 /// The last network's registered account becomes the computer's own choice.
 pub(crate) fn take_back(node: &Node, link: &Link) {
-    let mut value = node.own_history.value.lock().expect("never poisoned");
+    let mut value = node.own_history.value.lock();
     node.own_history.generation.fetch_add(1, Ordering::Relaxed);
     let result = (|| -> std::io::Result<()> {
         if read_at(&path(&node.world))?.is_some() {

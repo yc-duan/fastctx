@@ -14,10 +14,11 @@
 //! in its own processes and go on across the change; a watch is a stream,
 //! not a call, and its watcher comes back to the successor.
 
+use fastctx_platform::sync::Mutex;
 use std::fs::File;
 use std::io::Write as _;
+use std::sync::Arc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 
 use fastctx_platform::service_channel::{ServiceCommand, ServiceEvent};
 use tokio::sync::Notify;
@@ -128,7 +129,7 @@ enum Kind {
 impl Drop for Busy {
     fn drop(&mut self) {
         {
-            let mut state = self.handoff.state.lock().expect("never poisoned");
+            let mut state = self.handoff.state.lock();
             match self.kind {
                 Kind::Starting => state.starting -= 1,
                 Kind::Call => state.calls -= 1,
@@ -141,7 +142,7 @@ impl Drop for Busy {
 impl Handoff {
     pub(crate) async fn pause_for_uninstall(&self) {
         {
-            let mut state = self.state.lock().expect("never poisoned");
+            let mut state = self.state.lock();
             state.maintenance = true;
             state.yielding = true;
         }
@@ -149,18 +150,18 @@ impl Handoff {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if self.state.lock().expect("never poisoned").starting == 0 {
+            if self.state.lock().starting == 0 {
                 return;
             }
             changed.await;
         }
     }
     pub fn yielding(&self) -> bool {
-        self.state.lock().expect("never poisoned").yielding
+        self.state.lock().yielding
     }
 
     pub fn cancel(&self) -> bool {
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.committed {
             return false;
         }
@@ -173,7 +174,7 @@ impl Handoff {
     /// May words be submitted now? Even a busy thread may finish before
     /// `turn/start` reaches it, so all new submissions wait while yielding.
     pub fn start_turn(self: &Arc<Self>) -> Option<Busy> {
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.committed || state.yielding {
             return None;
         }
@@ -187,7 +188,7 @@ impl Handoff {
 
     /// A call is being answered; `None` once the node is on its way out.
     pub fn call(self: &Arc<Self>) -> Option<Busy> {
-        let mut state = self.state.lock().expect("never poisoned");
+        let mut state = self.state.lock();
         if state.committed {
             return None;
         }
@@ -222,7 +223,7 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
         let node = node.clone();
         let events = events.clone();
         move |event: ServiceEvent| {
-            if let Err(error) = event.write(&mut *events.lock().expect("never poisoned")) {
+            if let Err(error) = event.write(&mut *events.lock()) {
                 node.log.line(format_args!("telling the guardian {event:?}: {error}"));
             }
         }
@@ -231,15 +232,18 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
     let watching = node.clone();
     let say_yielded = say.clone();
     node.handoff.watching.store(true, std::sync::atomic::Ordering::SeqCst);
-    fastctx_platform::task::spawn(async move { yield_when_idle(watching, say_yielded).await });
+    fastctx_platform::lasting::spawn(move || yield_when_idle(watching.clone(), say_yielded.clone()));
     let reading = node.clone();
     let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         loop {
-            match control.recv().expect("the pipe reader exits the process on closure") {
+            let command = control.recv().expect("the pipe reader exits the process on closure");
+            // A command whose handling faults is lost alone: the guardian's next
+            // one is heard all the same.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match command {
                 ServiceCommand::YieldWhenIdle => {
                     reading.log.line("the guardian asks for the World to be handed on when idle");
-                    let mut state = reading.handoff.state.lock().expect("never poisoned");
+                    let mut state = reading.handoff.state.lock();
                     state.guardian = true;
                     state.yielding = true;
                     drop(state);
@@ -247,7 +251,7 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
                 }
                 ServiceCommand::CancelYield => {
                     let resumed = {
-                        let mut state = reading.handoff.state.lock().expect("never poisoned");
+                        let mut state = reading.handoff.state.lock();
                         let resumed = state.guardian && !state.committed;
                         if resumed {
                             state.guardian = false;
@@ -264,7 +268,7 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
                 }
                 // Activate is for a node not yet serving.
                 ServiceCommand::Activate => {}
-            }
+            }));
         }
     });
 }
@@ -275,13 +279,13 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
 pub(crate) fn hand_over(node: Arc<Node>) {
     node.log.line("a service keeps this World's node now: handing the World over once idle");
     {
-        let mut state = node.handoff.state.lock().expect("never poisoned");
+        let mut state = node.handoff.state.lock();
         state.maintenance = true;
         state.yielding = true;
     }
     node.handoff.changed();
     if !node.handoff.watching.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        fastctx_platform::task::spawn(async move { yield_when_idle(node, |_| {}).await });
+        fastctx_platform::lasting::spawn(move || yield_when_idle(node.clone(), |_| {}));
     }
 }
 
@@ -305,7 +309,7 @@ async fn yield_when_idle(node: Arc<Node>, say: impl Fn(ServiceEvent)) {
         tokio::pin!(changed);
         changed.as_mut().enable();
         {
-            let mut state = node.handoff.state.lock().expect("never poisoned");
+            let mut state = node.handoff.state.lock();
             if state.yielding {
                 let settled = node.codex.settled();
                 only_calls =

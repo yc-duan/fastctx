@@ -104,8 +104,11 @@ async function pricedRequest($, context, e) {
     first_at: Number.isFinite(duration) && Number.isFinite(first) ? new Date(ended - duration + first).toISOString() : null }
   const source = typeof a.query_source === 'string' && a.query_source.startsWith('agent:') ? 'agent'
     : ['sdk', 'repl_main'].includes(a.query_source) ? 'main' : 'background'
+  // What the request was for, as Claude Code names it, kept beside its
+  // source: a compaction, a title, a side question.
+  const purpose = typeof a.query_source === 'string' && a.query_source.length <= 64 ? a.query_source : null
   // The effort is the one the request body carried, absent when none was sent.
-  const priced = { key: String(a['event.sequence']), usd: a.cost_usd, model: a.model, timing, source,
+  const priced = { key: String(a['event.sequence']), usd: a.cost_usd, model: a.model, timing, source, purpose,
     effort: typeof a.effort === 'string' ? a.effort : null, turn: null, agent: null, tokens: { input: Number(a.input_tokens ?? 0), output: Number(a.output_tokens ?? 0),
       cache_read: Number(a.cache_read_tokens ?? 0), cache_write: Number(a.cache_creation_tokens ?? 0), reasoning: 0 } }
   if (a['event.sequence'] === undefined) throw new Error('Claude request has no accounting sequence')

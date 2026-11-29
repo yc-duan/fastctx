@@ -2,8 +2,8 @@
 //! a failure is told when it starts or changes, not at every try, so the log
 //! keeps what is new.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use fastctx_types::ResidentId;
 
@@ -17,7 +17,7 @@ impl Said {
     /// Whether `failure` of `what` for `id` is to be told: it is new, or not
     /// what was told last. A success (`None`) clears what was told.
     pub(crate) fn changed(&self, id: &ResidentId, what: &'static str, failure: Option<&str>) -> bool {
-        let mut said = self.0.lock().expect("never poisoned");
+        let mut said = self.0.lock();
         let key = (id.clone(), what);
         let Some(failure) = failure else {
             said.remove(&key);

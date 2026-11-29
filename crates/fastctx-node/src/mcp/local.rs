@@ -5,12 +5,13 @@ use crate::{
     town::caller::{self, Caller},
 };
 use fastctx_platform::ipc::{FrameReader, FrameWriter};
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     access::{Acting, Purpose},
     ipc::{ClientFrame, Failure, NodeFrame, Peer},
     profile::Entry,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn io(error: impl ToString) -> std::io::Error {
     std::io::Error::other(error.to_string())
@@ -158,7 +159,7 @@ pub(crate) async fn serve(
             Err::<(), String>("the MCP stopped".into())
         };
         let result = tokio::select! { result=incoming=>result, result=outgoing=>result, result=revoked=>result };
-        let log = process.log.lock().expect("never poisoned").clone();
+        let log = process.log.lock().clone();
         if let Err(error) = super::store::keep_log(node, &link.membership().id, &account, &name, &log) {
             node.log.line(format_args!("keeping MCP diagnostics: {error}"));
         }
@@ -168,7 +169,7 @@ pub(crate) async fn serve(
     // connection belongs to the relay process, which settles pending IDs.
     let pair = Arc::new(Mutex::new(Some((reader, writer))));
     let feed: fastctx_net::link::Feed = Box::new(move |stream| {
-        let (mut reader, mut writer) = pair.lock().expect("never poisoned").take().expect("one data connection");
+        let (mut reader, mut writer) = pair.lock().take().expect("one data connection");
         Box::pin(async move {
             let (mut receive, mut send) = stream.split();
             let incoming = async {

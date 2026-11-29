@@ -73,7 +73,7 @@ pub(super) fn measured(
         .transpose()?;
     let total = usage.pointer("/cost/usd").and_then(Value::as_f64).and_then(Usd::from_dollars);
     let legacy = if counted.is_none() {
-        let mut legacy = node.usage.legacy.lock().expect("never poisoned");
+        let mut legacy = node.usage.legacy.lock();
         if legacy.is_none() {
             *legacy = Some(match fastctx_platform::disk::read(super::root(node).join("claude-costs.json")) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
@@ -257,6 +257,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
                     outcome: *outcome,
                     phase: *phase,
                     observed: usage.is_some(),
+                    purpose: None,
                 }),
             ),
         };
@@ -285,6 +286,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
                 outcome: CallOutcome::Unknown,
                 phase: CallPhase::Unknown,
                 observed: false,
+                purpose: None,
             }),
         });
     }

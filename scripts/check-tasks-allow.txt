@@ -1,0 +1,81 @@
+# Tasks and threads whose body loops, started plainly, and why each may end on a fault
+# (`scripts/check-tasks.py`, history note `fault-containment`). One line each:
+# <file>::<function> <why>. Checked one by one on 2026-11-28.
+
+# Serving one connection, one caller or one command: a fault ends that one alone.
+crates/fastctx/src/command_guard.rs::run One command owner pipe. The independent deadline still stops and reaps the child.
+crates/fastctx/src/talk.rs::run One interactive talk command. Losing the typed sender ends the command.
+crates/fastctx/src/wake_guard.rs::run One launcher owner pipe. The independent deadline still kills and reaps the launcher.
+crates/fastctx-client/src/composer.rs::watch_composer One composer subscription. Losing its sender closes Composing::next and a new watch subscribes afresh.
+crates/fastctx-client/src/conversation/mod.rs::read One conversation watch generation. Queue closure interrupts the watch and broke reopens it from held history.
+crates/fastctx-client/src/device/file_read.rs::read_attachment One attachment read. Queue closure without a terminal result returns an explicit error.
+crates/fastctx-hosts/src/codex/identify.rs::ask_once One identification probe. RPC deadlines bound it and ask_once kills and waits for its temporary app-server.
+crates/fastctx-hub/src/catalog.rs::new Catalog ownership pump. Editing::drop restores the committed state and returns the store on requester unwind.
+crates/fastctx-hub/src/control.rs::session One hub client session. Losing the writer drops its stop sender and ends the session.
+crates/fastctx-hub/src/control.rs::handle One Assets or KernelRelease question per worker. Request guards drop and caller deadlines bound missing answers.
+crates/fastctx-hub/src/updates/inventory.rs::prefetch One finite prefetch batch. Demand can be rediscovered when its suppression entries expire.
+crates/fastctx-hub/src/updates/receipt_writer.rs::new One package transfer. Finish observes writer failure and Drop aborts it.
+crates/fastctx-net/src/link/session.rs::connected One hub-link generation. Losing the writer signals closure and the session owner redials.
+crates/fastctx-net/src/link/watching/receiving.rs::run One pooled watch stream. The reader joins the writer and stream teardown ends and unregisters its subscriptions.
+crates/fastctx-node/src/account_features.rs::changed One account settings update over a snapshot of matching goal views. Later changes start a fresh pass.
+crates/fastctx-node/src/activity_book/seen.rs::look Best-effort Git observations for one completed job. The semaphore permit releases on unwind.
+crates/fastctx-node/src/assets/objects.rs::by_challenge One object proof. The parent aborts the keepalive after reading and another challenge starts its own.
+crates/fastctx-node/src/codex/watch.rs::requests One Codex watch. Losing the filter closes its dedicated events queue.
+crates/fastctx-node/src/colleagues/live.rs::watch One collaboration viewer. Losing its forwarder closes the viewer queue while the shared keeper remains.
+crates/fastctx-node/src/colleagues.rs::left One departure notification over a finite machine list. Later departures run independently.
+crates/fastctx-node/src/file_read/mod.rs::attachment_for One attachment read. Losing the producer closes the queue and IPC reports a missing result.
+crates/fastctx-node/src/sentinels/records.rs::watch One sentinel-record watch. Sender loss makes watch_scope subscribe and relist again.
+crates/fastctx-node/src/server/watching/documents.rs::open One local or remote composer subscription. Producer loss closes its queue and ends that subscription.
+crates/fastctx-node/src/server/watching.rs::serve One local IPC watch connection. Reader loss closes the command queue and tears it down.
+crates/fastctx-node/src/talk/multiplex.rs::serve One remote multiplexed watch stream. Reader loss closes the command queue and tears it down.
+crates/fastctx-node/src/talk.rs::watch One local or remote conversation watch. Forwarder loss closes that subscription's queue.
+crates/fastctx-platform/src/bounded.rs::read One child output pipe. Receiver closure ends collection within its existing deadline.
+crates/fastctx-platform/src/worker/process.rs::start One worker child's stderr tail. Reader loss disconnects the drain signal and request deadlines still apply.
+crates/fastctx-serve/src/session.rs::watch_tools One MCP tool watch. The owner checks for a finished handle and reopens on a later tools list or call.
+crates/fastctx-serve/src/stdio.rs::input One MCP stdin pipe. Reader loss closes the sole input sender and the owner ends the session.
+crates/fastctx-uninstall/src/privileged.rs::begin One privileged uninstaller command. The loop quotes a finite argument list and the owner observes the join.
+
+# Each item caught on its own: a fault loses that item, and the loop goes on.
+crates/fastctx-hub/src/worked.rs::new Each work-record command is caught and answered individually while the thread keeps its receiver.
+crates/fastctx-hub/src/troubles.rs::open Each trouble's write is caught on its own; the thread goes on to the next.
+crates/fastctx-hub/src/watchdog.rs::start Each look is caught on its own; what stood still and a circle are timed again from the next look.
+crates/fastctx-node/src/codex.rs::listen The Codex report listener guards each event with task::guarded.
+crates/fastctx-node/src/handoff.rs::follow Guardian command handling catches each command in catch_unwind before receiving the next.
+crates/fastctx-node/src/logins/heard.rs::listen Each login report runs in an awaited blocking task and a JoinError leaves the receiver alive.
+crates/fastctx-node/src/logins/limits.rs::listen Each write runs in an awaited blocking task and post-read handling uses task::guarded.
+crates/fastctx-node/src/stuck.rs::start Each look is caught on its own; a circle is timed again from the next look that sees it.
+crates/fastctx-node/src/watchdog.rs::start Each observation is caught on its own; the counting begins again from a fresh window.
+crates/fastctx-platform/src/log_writer.rs::open The log writer catches each line or flush command and keeps draining its receiver.
+crates/fastctx-platform/src/task.rs::watch Each tick's measuring and each telling of a runtime fallen behind are caught on their own.
+
+# Nothing in the loop can fault, or what it serves is bounded.
+crates/fastctx-node/src/codex/hosts.rs::forward Forwards each report as it is to an unbounded channel: nothing in the loop can fault.
+crates/fastctx-node/src/codex.rs::adopt Startup retries for failed adoptions are bounded to 60 attempts a minute apart.
+crates/fastctx-node/src/lib.rs::run_prepared The start's one-shot settling of the logins: the loop runs in an awaited blocking task, and the logins are watched however it went.
+
+# Drills and benchmarks.
+crates/fastctx-bench/src/codex.rs::start Benchmark RSS sampler stopped and joined by grew_mib.
+crates/fastctx-bench/src/imports.rs::grown Benchmark RSS sampler stopped and joined after one work invocation.
+crates/fastctx-hosts/src/codex/drill.rs::spawn Test and benchmark response pump for one app-server. Its RPC calls have deadlines.
+crates/fastctx-node/src/record_payloads/drill.rs::run Payload collection drill writer stopped and joined by its harness.
+crates/fastctx-node/src/records/drill.rs::run Record drill worker runs 32 iterations and is joined by its harness.
+crates/fastctx-node/src/timeline/drill.rs::start Opt-in offline timeline drill probe.
+
+# Not made again on a fault yet: each holds a pipe, a child or a connection whose owner must
+# settle it, and what a fault loses until that owner, or the process, starts anew is said.
+crates/fastctx/src/mcp_relay.rs::run The relay's stdin side ends its connection on a fault; its stdout side does not yet, and a fault there leaves the relay connected with replies dropped until the host reconnects.
+crates/fastctx-hosts/src/codex/server.rs::spawn A fault in forwarding the app-server's exit can leave the dead app-server cached for its login until the node starts anew.
+crates/fastctx-hosts/src/codex/title.rs::make_title A fault in the late title's cleanup leaves one hidden thread's waiter and usage entries behind.
+crates/fastctx-hosts/src/codex/transport.rs::spawn A fault in the transport can skip killing and reaping its app-server child; the exit forwarder still sees the transport gone.
+crates/fastctx-hosts/src/codex/transport.rs::read_log A fault in one app-server's log reader leaves that server's output undrained until it is replaced.
+crates/fastctx-hub/src/updates/obtain.rs::ask A fault in one package question leaves its interest pinned until the asker's 45-minute timeout or disconnect.
+crates/fastctx-install/src/service/windows_guardian/child.rs::watch_messages A fault in the guardian's reader of a child's messages can strand that child's handover until reconciliation retires it.
+crates/fastctx-install/src/service/windows_guardian/output.rs::start A fault in draining a Windows service child's diagnostics leaves that child undrained until it is replaced.
+crates/fastctx-net/src/link/direct/peer.rs::serve The writer's end closes the connection; the heartbeat's end does not yet, so a fault there leaves proactive pings stopped while traffic keeps the link up.
+crates/fastctx-net/src/link/versions.rs::fetch_for_hub A fault in one package fetch for the hub leaves its key in the fetch map until the connection's generation ends.
+crates/fastctx-node/src/handoff.rs::prepare A fault in the guardian pipe's reader leaves the node without its command path until it starts anew.
+crates/fastctx-node/src/mcp/process.rs::start One MCP child's pipes: the stderr reader may end alone; a fault in the stdin writer or the stdout reader strands that child's requests until its connection is made again.
+crates/fastctx-node/src/signals.rs::watch A fault in one signal entry's cleaner leaves its sender in the registry; signals are still delivered.
+crates/fastctx-node/src/timeline/tail.rs::wanted_history A fault in the retry after five failed writes leaves its mark taken, so later triggers retry only their own five.
+crates/fastctx-platform/src/worker/lifecycle.rs::follow_parent A fault in the macOS worker's parent-death watch leaves the worker to end on stdin's end rather than its parent's death.
+crates/fastctx-serve/src/stdio.rs::start A fault in the MCP stdout writer leaves the session dropping replies until its host reconnects.

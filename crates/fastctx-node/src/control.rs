@@ -123,6 +123,8 @@ async fn compact_idle_now(
     }
     let gate = crate::control_queue::gate(node, resident);
     let _action = crate::gate_waits::action(node, resident, &gate).await?;
+    // A control asks its host holding its conversation's actions, by design.
+    let _through = fastctx_platform::doing::held_through("control");
     node.residents.active(resident)?;
     crate::control_queue::drain(node, resident).await?;
     let refused = |said: &str| Ok(Controlled::Refused { said: said.into(), current_model: None });
@@ -177,6 +179,8 @@ async fn control_here_now(node: &Arc<Node>, resident: &ResidentId, control: Cont
     }
     let gate = crate::control_queue::gate(node, resident);
     let _action = crate::gate_waits::action(node, resident, &gate).await?;
+    // A control asks its host holding its conversation's actions, by design.
+    let _through = fastctx_platform::doing::held_through("control");
     node.residents.active(resident)?;
     crate::control_queue::drain(node, resident).await?;
     if let Some(queued) = crate::control_queue::enqueue_if_busy(node, resident, &control).await? {
@@ -234,6 +238,8 @@ pub(crate) async fn execute(node: &Arc<Node>, resident: &ResidentId, control: Co
         return crate::goals::slash::set(node, resident, objective).await;
     }
     let gate = node.residents.management(resident)?;
+    // A control asks its host holding its conversation's gates, by design.
+    let _through = fastctx_platform::doing::held_through("control");
     // Claude commands may wait for user interaction. Stopping their host
     // must remain possible; its bridge reports the interrupted invocation.
     // Answers also pass a queued lifecycle writer so a dialog cannot deadlock it.

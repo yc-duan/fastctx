@@ -79,6 +79,10 @@ fn installed(folder: &Path, name: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// How long PowerShell may take to say where a package is installed.
+#[cfg(windows)]
+const PACKAGE_LISTED: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Asks Windows where the package `name` is installed. A user who is not an
 /// administrator cannot list the folder of all packages, but can ask this.
 #[cfg(windows)]
@@ -91,26 +95,11 @@ fn registered(name: &str) -> Option<Vec<PathBuf>> {
     let query = format!("Get-AppxPackage -Name '{name}' | ForEach-Object {{ $_.InstallLocation }}");
     let mut command = std::process::Command::new("powershell.exe");
     command.args(["-NoProfile", "-NonInteractive", "-Command", &query]).creation_flags(CREATE_NO_WINDOW);
-    let output = if fastctx_platform::read_budget::active() {
-        use std::process::{Output, Stdio};
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let Some(mut pipe) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        };
-        let stdout = match fastctx_platform::read_budget::from_reader(&mut pipe, Path::new("PowerShell package list")) {
-            Ok(stdout) => stdout,
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        };
-        Output { status: child.wait().ok()?, stdout, stderr: Vec::new() }
-    } else {
-        command.output().ok()?
-    };
+    // Asked holding the login's start of its app-server: within a time,
+    // past which the package is taken as not found.
+    command.stdin(std::process::Stdio::null());
+    let within = fastctx_platform::waits::within(PACKAGE_LISTED);
+    let output = fastctx_platform::bounded::output(command, "PowerShell's list of the package", within).ok()?;
     output.status.success().then(|| {
         String::from_utf8_lossy(&output.stdout)
             .lines()

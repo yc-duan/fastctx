@@ -6,10 +6,11 @@
 //! an answer that comes late for one of them keeps no record.
 
 use crate::leases;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{JobId, NoticeId, layout::ConversationDir};
 use std::io;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The jobs letters ended while calls were on their way: the computer each
 /// ran on, and the job.
@@ -39,7 +40,7 @@ impl Flight {
         job: &JobId,
         keep: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        let ended = self.0.lock().expect("never poisoned");
+        let ended = self.0.lock();
         if ended.iter().any(|(ran_on, ended)| ran_on == computer && ended == job) {
             return Ok(());
         }
@@ -56,7 +57,7 @@ pub(super) fn ended(
     remove: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let Some(flight) = FLIGHTS.get(&directory.path().to_path_buf()) else { return remove() };
-    let mut ended = flight.lock().expect("never poisoned");
+    let mut ended = flight.lock();
     remove()?;
     if ended.len() == REMEMBERED {
         ended.remove(0);

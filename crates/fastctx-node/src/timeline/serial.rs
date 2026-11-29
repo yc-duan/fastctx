@@ -3,9 +3,10 @@
 //! running, ends before the next one reads (BB05), so an older reading never
 //! writes over a newer one.
 
+use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 /// The builds of one kind under way, by conversation.
 pub(super) struct Serial(LazyLock<Mutex<HashMap<ResidentId, Arc<tokio::sync::Mutex<()>>>>>);
@@ -19,13 +20,13 @@ impl Serial {
     /// Each piece of blocking work of the build holds it too (`Held`), so a
     /// build whose job gave up on it holds it until that work ends (CC02).
     pub(super) async fn hold(&self, resident: &ResidentId) -> Held {
-        let turn = self.0.lock().expect("timeline builds").entry(resident.clone()).or_default().clone();
+        let turn = self.0.lock().entry(resident.clone()).or_default().clone();
         Arc::new(turn.lock_owned().await)
     }
 
     /// Whether `resident`'s timeline is being built now.
     pub(super) fn busy(&self, resident: &ResidentId) -> bool {
-        self.0.lock().expect("timeline builds").get(resident).is_some_and(|turn| turn.try_lock().is_err())
+        self.0.lock().get(resident).is_some_and(|turn| turn.try_lock().is_err())
     }
 }
 

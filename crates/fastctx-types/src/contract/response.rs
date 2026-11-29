@@ -37,6 +37,7 @@ impl RemoteCall {
             | Self::CommitAttachment { .. }
             | Self::ConversationDebt { .. }
             | Self::Facts
+            | Self::Checks
             | Self::Find { .. }
             | Self::Folders { .. }
             | Self::Inspect { .. }
@@ -151,6 +152,7 @@ impl Call {
             | Self::Collaboration { .. }
             | Self::DoctorCalls { .. }
             | Self::DoctorReadings
+            | Self::DoctorChecks { .. }
             | Self::SyncStatus { .. }
             | Self::AdoptConversation { .. }
             | Self::Features

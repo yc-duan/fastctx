@@ -3,6 +3,7 @@
 mod authority;
 use super::Link;
 use crate::directory::View;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::{
     AccountName, Address,
     access::TownId,
@@ -10,10 +11,7 @@ use fastctx_types::{
     history::{Catalog, Scope},
     owned_records::{Conversation, Request, Response},
 };
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::{OnceCell, watch};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,7 +38,7 @@ impl Entry {
         self.changes.send_modify(|revision| *revision = revision.wrapping_add(1));
     }
     fn check(&self, catalogs: &Catalogs, key: &Key, view: &Arc<View>) -> CatalogCell {
-        let mut state = self.state.lock().expect("history catalog");
+        let mut state = self.state.lock();
         let authority = catalogs.authority(view, key, state.owner.as_ref());
         let changed = authority != state.authority;
         state.authority = authority;
@@ -58,12 +56,11 @@ pub(super) struct Catalogs {
 }
 impl Catalogs {
     fn authority(&self, view: &Arc<View>, key: &Key, owner: Option<&Conversation>) -> authority::Fingerprint {
-        self.authority.lock().expect("catalog authority").get(view, key, owner)
+        self.authority.lock().get(view, key, owner)
     }
     fn entry(&self, key: &Key, view: &Arc<View>) -> Arc<Entry> {
         self.entries
             .lock()
-            .expect("history catalogs")
             .entry(key.clone())
             .or_insert_with(|| {
                 Arc::new(Entry {
@@ -82,9 +79,9 @@ impl Catalogs {
         self.invalidate(|(_, source)| matches!(source, Source::Project(found) if found == town));
     }
     pub(super) fn ownership(&self) {
-        for ((_, source), entry) in self.entries.lock().expect("history catalogs").iter() {
+        for ((_, source), entry) in self.entries.lock().iter() {
             if matches!(source, Source::Conversation(_)) {
-                entry.state.lock().expect("history catalog").ownership = Arc::new(OnceCell::new());
+                entry.state.lock().ownership = Arc::new(OnceCell::new());
                 entry.changes.send_modify(|revision| *revision = revision.wrapping_add(1));
             }
         }
@@ -97,11 +94,11 @@ impl Catalogs {
             _ => None,
         };
         let Some(owner) = owner else { return };
-        for ((_, source), entry) in self.entries.lock().expect("history catalogs").iter() {
+        for ((_, source), entry) in self.entries.lock().iter() {
             if !matches!(source, Source::Conversation(address) if address.resident.as_str() == owner) {
                 continue;
             }
-            let mut state = entry.state.lock().expect("history catalog");
+            let mut state = entry.state.lock();
             if state.owner.as_ref().is_some_and(|owner| owner.account != change.account) {
                 continue;
             }
@@ -112,15 +109,15 @@ impl Catalogs {
         }
     }
     pub(super) fn invalidate(&self, matches: impl Fn(&Key) -> bool) {
-        for (key, entry) in self.entries.lock().expect("history catalogs").iter() {
+        for (key, entry) in self.entries.lock().iter() {
             if matches(key) {
-                let mut state = entry.state.lock().expect("history catalog");
+                let mut state = entry.state.lock();
                 entry.invalidate(&mut state);
             }
         }
     }
     pub(super) fn view(&self, view: &Arc<View>) {
-        for (key, entry) in self.entries.lock().expect("history catalogs").iter() {
+        for (key, entry) in self.entries.lock().iter() {
             entry.check(self, key, view);
         }
     }
@@ -182,7 +179,7 @@ impl Link {
             if !self.view_current() {
                 return Err("the hub's current account view is unavailable".into());
             }
-            let ownership = entry.state.lock().expect("history catalog").ownership.clone();
+            let ownership = entry.state.lock().ownership.clone();
             if let Source::Conversation(address) = &key.1 {
                 let owner = ownership
                     .get_or_try_init(|| async {
@@ -192,7 +189,7 @@ impl Link {
                         }
                     })
                     .await?;
-                let mut state = entry.state.lock().expect("history catalog");
+                let mut state = entry.state.lock();
                 if !Arc::ptr_eq(&ownership, &state.ownership) {
                     continue;
                 }
@@ -216,7 +213,7 @@ impl Link {
                 })
                 .await?;
             let current = entry.check(&self.inner.history_catalogs, &key, &self.view());
-            let owner_current = Arc::ptr_eq(&ownership, &entry.state.lock().expect("history catalog").ownership);
+            let owner_current = Arc::ptr_eq(&ownership, &entry.state.lock().ownership);
             if self.view_current() && owner_current && Arc::ptr_eq(&cell, &current) {
                 return Ok(catalog.clone());
             }

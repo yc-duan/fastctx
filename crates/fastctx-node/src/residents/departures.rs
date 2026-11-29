@@ -1,10 +1,10 @@
 //! Remote requesters' presence survives the resident cache and the receipt
 //! for the letter that changed it. Returning is a durable replacement too.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use fastctx_platform::Permissions;
 use fastctx_types::Address;
@@ -45,7 +45,7 @@ impl Departures {
                 records.insert(path, record);
             }
         }
-        *departures.records.lock().expect("never poisoned") = records;
+        *departures.records.lock() = records;
         Ok(departures)
     }
 
@@ -90,7 +90,7 @@ impl Departures {
     }
 
     pub fn get(&self, asker: &Address) -> bool {
-        self.records.lock().expect("never poisoned").get(&self.path(asker)).is_some_and(|record| record.departed)
+        self.records.lock().get(&self.path(asker)).is_some_and(|record| record.departed)
     }
 
     /// Publishes the effective presence and the letter that established it
@@ -105,8 +105,8 @@ impl Departures {
     ) -> io::Result<bool> {
         let path = self.path(asker);
         let writing = self.writing.get_or_insert_with(&path, || Mutex::new(()));
-        let _written = writing.lock().expect("never poisoned");
-        let mut record = self.records.lock().expect("never poisoned").get(&path).cloned().unwrap_or_default();
+        let _written = writing.lock();
+        let mut record = self.records.lock().get(&path).cloned().unwrap_or_default();
         let repeated =
             letter.is_some_and(|(_, identity)| record.letters.values().any(|last| identity.recognizes(last)));
         if !repeated {
@@ -119,7 +119,7 @@ impl Departures {
         // file but failed its durability barrier.
         publish(&path, &record)?;
         let departed = record.departed;
-        self.records.lock().expect("never poisoned").insert(path, record);
+        self.records.lock().insert(path, record);
         Ok(departed)
     }
 }

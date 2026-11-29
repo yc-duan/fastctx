@@ -16,7 +16,9 @@ What the "model" does is said in the latest user input, by markers:
 
 Without a marker it answers "ok". Every request is kept (`requests`) so a drill can see what a
 session sent: the tools it was given, the inputs it carried; a long drill keeps only its last
-`keep`.
+`keep`. Words a drill marks `#wN` are counted however long it runs (`marked`): how many of the
+user's messages in one request carry the mark, the most seen. A session given the same words twice
+carries them twice in everything it asks afterwards.
 
     python scripts/model_mock.py [PORT]   runs one in the foreground, for trying it by hand
 """
@@ -30,6 +32,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = re.compile(r"\[\[(run|later|slow|hang|fail|tell|note)(?::\s*(.*?))?\]\]", re.S)
+MARKED = re.compile(r"#w\d+\b")
 
 
 class Quiet(ThreadingHTTPServer):
@@ -43,6 +46,7 @@ class Quiet(ThreadingHTTPServer):
 class Mock:
     def __init__(self, port=0, keep=None):
         self.requests = [] if keep is None else collections.deque(maxlen=keep)
+        self.marked = {}
         self.lock = threading.Lock()
         mock = self
 
@@ -72,6 +76,8 @@ class Mock:
                     request = {}
                 with mock.lock:
                     mock.requests.append({"path": self.path, "body": request})
+                    for mark, times in marks(request.get("input") or []).items():
+                        mock.marked[mark] = max(mock.marked.get(mark, 0), times)
                 if not self.path.rstrip("/").endswith("/responses"):
                     self.send_error(404)
                     return
@@ -130,6 +136,19 @@ class Mock:
         if namespace:
             call["namespace"] = namespace
         return stream(handler, [call])
+
+
+def marks(items):
+    """How many of the user's messages among `items` carry each mark."""
+    carried = collections.Counter()
+    for item in items:
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = item.get("content")
+        text = content if isinstance(content, str) else "\n".join(
+            part.get("text", "") for part in content or [] if isinstance(part, dict))
+        carried.update(set(MARKED.findall(text)))
+    return carried
 
 
 def last_user_text(items):

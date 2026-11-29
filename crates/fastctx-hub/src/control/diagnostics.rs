@@ -24,13 +24,8 @@ pub(super) struct Call {
 }
 
 pub(crate) fn snapshot(hub: &crate::Hub) -> serde_json::Value {
-    let calls: Vec<_> = hub
-        .calls
-        .lock()
-        .expect("never poisoned")
-        .values()
-        .map(|pending| (pending.at, Arc::clone(&pending.diagnostic)))
-        .collect();
+    let calls: Vec<_> =
+        hub.calls.lock().values().map(|pending| (pending.at, Arc::clone(&pending.diagnostic))).collect();
     summarize(calls)
 }
 

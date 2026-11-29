@@ -104,7 +104,7 @@ const ENDED_BEFORE: jiff::SignedDuration = jiff::SignedDuration::from_secs(600);
 
 fn log_progress(node: &Node, report: &Report) {
     let mark = serde_json::to_string(report).unwrap_or_default();
-    let mut previous = node.updates.repair_logged.lock().expect("repair progress log");
+    let mut previous = node.updates.repair_logged.lock();
     if *previous == mark {
         return;
     }
@@ -232,7 +232,7 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
                 {
                     let version = app.app.version.clone();
                     {
-                        let mut held = node.updates.held.lock().expect("repaired application");
+                        let mut held = node.updates.held.lock();
                         held.app = Some(app.app);
                         held.program = app.program;
                         held.carried = app.carried;
@@ -274,7 +274,7 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
     }
     if pending.is_none() {
         let attempt = {
-            let held = node.updates.held.lock().expect("update attempt");
+            let held = node.updates.held.lock();
             held.attempt
                 .failed
                 .as_ref()
@@ -319,7 +319,7 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
     if pending.process.as_ref().is_some_and(|p| fastctx_platform::is_alive(p).unwrap_or(true)) {
         return Ok(true);
     }
-    if node.updates.held.lock().expect("update activity").fetching.is_some() || super::application::busy() {
+    if node.updates.held.lock().fetching.is_some() || super::application::busy() {
         return Ok(true);
     }
     let target =
@@ -340,6 +340,17 @@ fn launch(node: &Arc<Node>, pending: Pending) {
     }
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
+        // However the preparing ends: a repair left marked as launching
+        // holds back every later repair and update.
+        let mut launching = fastctx_platform::marked::Marked::new(|| {
+            {
+                let mut held = node.updates.held.lock();
+                held.fetching = None;
+                held.activity = None;
+            }
+            node.topics.changed(fastctx_types::topics::UPDATE);
+            node.updates.repair_launching.store(false, Ordering::Release);
+        });
         let outcome = prepare(&node, &pending).await;
         if let Err(why) = outcome {
             let result = (|| -> anyhow::Result<()> {
@@ -370,13 +381,7 @@ fn launch(node: &Arc<Node>, pending: Pending) {
                 node.log.line(format_args!("saving failed repair: {error:#}"));
             }
         }
-        {
-            let mut held = node.updates.held.lock().expect("update activity");
-            held.fetching = None;
-            held.activity = None;
-        }
-        node.topics.changed(fastctx_types::topics::UPDATE);
-        node.updates.repair_launching.store(false, Ordering::Release);
+        launching.take_off();
         super::report(&node);
     });
 }
@@ -398,7 +403,7 @@ async fn prepare(node: &Arc<Node>, pending: &Pending) -> Result<(), String> {
     let manifest = super::manifest_of(node, &pending.version).await?;
     let _lease = node.updates.packages.retain(&pending.version);
     let mut targets = vec![fastctx_update::kernel::target()];
-    if let Some(app) = &node.updates.held.lock().expect("application identity").app {
+    if let Some(app) = &node.updates.held.lock().app {
         targets.push(app.target.clone());
     }
     let mut archive = None;
@@ -432,7 +437,7 @@ async fn prepare(node: &Arc<Node>, pending: &Pending) -> Result<(), String> {
             }
         }
         {
-            let mut held = node.updates.held.lock().expect("repair package progress");
+            let mut held = node.updates.held.lock();
             held.fetching = Some(Fetching {
                 version: pending.version.clone(),
                 target: target.clone(),

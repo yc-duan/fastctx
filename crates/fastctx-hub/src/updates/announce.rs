@@ -119,13 +119,7 @@ pub(super) fn tell(hub: &Hub, all: bool, initial: &BTreeSet<MachineName>) {
                     rolled: None,
                 };
                 offers.offer_to(indexed.canonical(&name), &mut cut);
-                let previous = hub
-                    .updates
-                    .lock()
-                    .expect("never poisoned")
-                    .told
-                    .get(&name)
-                    .map(|snapshot| snapshot.network().clone());
+                let previous = hub.updates.lock().told.get(&name).map(|snapshot| snapshot.network().clone());
                 match previous {
                     Some(previous) if *previous == cut => previous,
                     _ => Arc::new(cut),
@@ -152,7 +146,7 @@ pub(super) fn tell(hub: &Hub, all: bool, initial: &BTreeSet<MachineName>) {
             takes: rollout.takes(&member.key.to_string()),
         });
         let snapshot = VersionSnapshot::new(base, me.map(|member| member.name.clone()), update, repair, rolled);
-        let mut updates = hub.updates.lock().expect("never poisoned");
+        let mut updates = hub.updates.lock();
         if !initial.contains(&name) && updates.told.get(&name) == Some(&snapshot) {
             continue;
         }

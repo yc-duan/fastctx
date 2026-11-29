@@ -1,7 +1,8 @@
 //! Each invalidated account's skill index is read once for all its conversations.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastctx_types::access::{Acting, HubId};
@@ -36,64 +37,71 @@ impl Pending {
 pub(crate) fn follow(node: &Arc<Node>) {
     let node = node.clone();
     let followed: Arc<Mutex<HashSet<HubId>>> = Arc::default();
-    fastctx_platform::task::spawn(async move {
-        loop {
-            for link in node.links() {
-                let hub = link.hub().clone();
-                if !followed.lock().expect("never poisoned").insert(hub.clone()) {
-                    continue;
-                }
-                let (node, followed) = (node.clone(), followed.clone());
-                let mut changes = link.record_changes();
-                fastctx_platform::task::spawn(async move {
-                    let mut pending = Pending { all: true, ..Default::default() };
-                    let mut again = crate::again::Again::default();
-                    let mut errors = BTreeMap::new();
-                    'following: loop {
-                        if pending.empty() {
-                            match changes.recv().await {
-                                Ok(change) => pending.heard(change),
-                                Err(RecvError::Lagged(_)) => pending.all = true,
-                                Err(RecvError::Closed) => break,
-                            }
-                        }
-                        loop {
-                            match changes.try_recv() {
-                                Ok(change) => pending.heard(change),
-                                Err(TryRecvError::Lagged(_)) => pending.all = true,
-                                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
-                            }
-                        }
-                        if pending.empty() {
-                            continue;
-                        }
-                        pending.accounts = tell(&node, &hub, std::mem::take(&mut pending), &mut errors).await;
-                        if pending.empty() {
-                            again = crate::again::Again::default();
-                            continue;
-                        }
-                        let wait = tokio::time::sleep(again.next());
-                        tokio::pin!(wait);
-                        loop {
-                            tokio::select! {
-                                () = &mut wait => break,
-                                change = changes.recv() => match change {
-                                    Ok(change) => {
-                                        if change.as_ref().is_none_or(|changed| changed.metadata.kind == skills::INDEX_KIND) {
-                                            pending.heard(change);
-                                            break;
-                                        }
-                                    }
-                                    Err(RecvError::Lagged(_)) => { pending.all = true; break; }
-                                    Err(RecvError::Closed) => break 'following,
-                                },
-                            }
-                        }
+    fastctx_platform::lasting::spawn(move || {
+        let (node, followed) = (node.clone(), followed.clone());
+        async move {
+            loop {
+                for link in node.links() {
+                    let hub = link.hub().clone();
+                    if !followed.lock().insert(hub.clone()) {
+                        continue;
                     }
-                    followed.lock().expect("never poisoned").remove(&hub);
-                });
+                    let (node, followed) = (node.clone(), followed.clone());
+                    let changes = link.record_changes();
+                    fastctx_platform::lasting::spawn(move || {
+                        let (mut changes, node, hub, followed) =
+                            (changes.resubscribe(), node.clone(), hub.clone(), followed.clone());
+                        async move {
+                            let mut pending = Pending { all: true, ..Default::default() };
+                            let mut again = crate::again::Again::default();
+                            let mut errors = BTreeMap::new();
+                            'following: loop {
+                                if pending.empty() {
+                                    match changes.recv().await {
+                                        Ok(change) => pending.heard(change),
+                                        Err(RecvError::Lagged(_)) => pending.all = true,
+                                        Err(RecvError::Closed) => break,
+                                    }
+                                }
+                                loop {
+                                    match changes.try_recv() {
+                                        Ok(change) => pending.heard(change),
+                                        Err(TryRecvError::Lagged(_)) => pending.all = true,
+                                        Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                                    }
+                                }
+                                if pending.empty() {
+                                    continue;
+                                }
+                                pending.accounts = tell(&node, &hub, std::mem::take(&mut pending), &mut errors).await;
+                                if pending.empty() {
+                                    again = crate::again::Again::default();
+                                    continue;
+                                }
+                                let wait = tokio::time::sleep(again.next());
+                                tokio::pin!(wait);
+                                loop {
+                                    tokio::select! {
+                                        () = &mut wait => break,
+                                        change = changes.recv() => match change {
+                                            Ok(change) => {
+                                                if change.as_ref().is_none_or(|changed| changed.metadata.kind == skills::INDEX_KIND) {
+                                                    pending.heard(change);
+                                                    break;
+                                                }
+                                            }
+                                            Err(RecvError::Lagged(_)) => { pending.all = true; break; }
+                                            Err(RecvError::Closed) => break 'following,
+                                        },
+                                    }
+                                }
+                            }
+                            followed.lock().remove(&hub);
+                        }
+                    });
+                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
-            tokio::time::sleep(Duration::from_secs(10)).await;
         }
     });
 }

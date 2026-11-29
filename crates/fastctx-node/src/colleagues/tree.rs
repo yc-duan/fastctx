@@ -33,7 +33,7 @@ type Read = Arc<tokio::sync::Mutex<Option<(Instant, Duration, Result<Tree, Failu
 /// from another machine, by conversation and by who asks: asks that come
 /// together share one read.
 #[derive(Default)]
-pub(crate) struct Reads(std::sync::Mutex<std::collections::HashMap<String, Read>>);
+pub(crate) struct Reads(fastctx_platform::sync::Mutex<std::collections::HashMap<String, Read>>);
 
 /// The collaboration of `id` as the user here sees it, shared as `shared`
 /// shares it.
@@ -64,7 +64,7 @@ async fn shared(
     read: impl std::future::Future<Output = Result<Tree, Failure>>,
 ) -> Result<Tree, Failure> {
     let kept = {
-        let mut reads = node.collaboration_reads.0.lock().expect("never poisoned");
+        let mut reads = node.collaboration_reads.0.lock();
         reads.retain(|_, kept| {
             Arc::strong_count(kept) > 1
                 || kept.try_lock().is_ok_and(|held| held.as_ref().is_some_and(|(at, _, _)| at.elapsed() < KEPT))
@@ -305,7 +305,7 @@ type Recorded = (Address, String, Option<HubAccount>);
 
 /// What each conversation's actions said it asked, as last read, by the
 /// version of its actions then.
-type Remembered = std::sync::Mutex<HashMap<std::path::PathBuf, (u64, Vec<Recorded>)>>;
+type Remembered = fastctx_platform::sync::Mutex<HashMap<std::path::PathBuf, (u64, Vec<Recorded>)>>;
 
 static RECORDED: std::sync::LazyLock<Remembered> = std::sync::LazyLock::new(Default::default);
 
@@ -325,8 +325,7 @@ async fn recorded(node: &Arc<Node>, owner: &Address) -> Result<Vec<Recorded>, Fa
         .await
         .map_err(|error| Failure::new(error.to_string()))?
         .map_err(|error| Failure::new(error.to_string()))?;
-    let kept =
-        RECORDED.lock().expect("never poisoned").get(&path).filter(|kept| kept.0 == version).map(|kept| kept.1.clone());
+    let kept = RECORDED.lock().get(&path).filter(|kept| kept.0 == version).map(|kept| kept.1.clone());
     let mut recorded = match kept {
         Some(kept) => kept,
         None => {
@@ -355,7 +354,7 @@ async fn recorded(node: &Arc<Node>, owner: &Address) -> Result<Vec<Recorded>, Fa
             *account = crate::collab::asked_account(node, &owner.resident, address).await?;
         }
     }
-    let mut remembered = RECORDED.lock().expect("never poisoned");
+    let mut remembered = RECORDED.lock();
     if remembered.len() >= RECORDED_MOST && !remembered.contains_key(&path) {
         remembered.clear();
     }

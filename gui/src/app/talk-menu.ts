@@ -61,8 +61,9 @@ export interface MenuOpening {
   panel?: (() => void) | null;
   /** Once its deletion is asked for: a page of it goes. */
   deleted?: () => void;
-  /** Copies the whole conversation as Markdown, from its own page. */
-  copy?: () => void;
+  /** Saves the whole conversation as Markdown where the user picks, from
+   *  its own page. */
+  export?: () => void;
   /** Opens it in its agent's own program on this computer, where it was
    *  begun here from Fastctx. */
   attach?: { agent: string; run(): void };
@@ -254,10 +255,10 @@ export class TalkMenu {
             ? [item("idle", "clock", words.idle, away, `<span class="talk-menu-value">${escape([idleFor(r, words), idleSaid(r, words)].filter(Boolean).join(" · "))}</span>`)]
             : []),
           item("archive", "archive", words.archive, away),
-          ...(this.opened.how.copy || this.opened.how.attach
+          ...(this.opened.how.export || this.opened.how.attach
             ? [
                 rule,
-                ...(this.opened.how.copy ? [item("copy", "copy", words.copyMarkdown, false)] : []),
+                ...(this.opened.how.export ? [item("export", "save", words.exportMarkdown, false)] : []),
                 ...(this.opened.how.attach ? [item("attach", "terminal", words.openOwn(this.opened.how.attach.agent), false)] : []),
               ]
             : []),
@@ -355,10 +356,10 @@ export class TalkMenu {
         this.close();
         this.options.acts.archive(r);
         return;
-      case "copy": {
-        const copy = opened.how.copy;
+      case "export": {
+        const save = opened.how.export;
         this.close();
-        copy?.();
+        save?.();
         return;
       }
       case "attach": {

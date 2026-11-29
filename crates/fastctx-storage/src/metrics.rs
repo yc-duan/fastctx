@@ -112,6 +112,11 @@ impl Metrics {
         self.readings.read_wait.record(took);
     }
 
+    /// Pages a read took from the database's file.
+    pub fn read_pages(&self, pages: u64) {
+        self.readings.read_pages.add(pages);
+    }
+
     /// Operations waiting for the writer, by `delta`.
     pub fn queue(&self, delta: isize) {
         if delta >= 0 {

@@ -6,8 +6,9 @@
 //! to be shown as it last was; on the next session the hub tells all of it
 //! again, machine by machine.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::MachineName;
 use fastctx_types::town::{Afoot, AfootChange, AfootSeen, ResidentNow, RunningJob};
@@ -52,7 +53,7 @@ impl Inner {
     /// session there takes it.
     pub(crate) fn tell_afoot(&self, mut afoot: Afoot) {
         crate::afoot::bounded::state(&mut afoot);
-        let mut here = self.afoots.here.lock().expect("never poisoned");
+        let mut here = self.afoots.here.lock();
         let rejected = crate::afoot::isolation::state(&mut afoot, here.latest.as_deref());
         crate::afoot::isolation::report(&mut here.rejected, rejected, |reason| self.node.log(reason));
         let afoot = Arc::new(afoot);
@@ -67,22 +68,22 @@ impl Inner {
     /// A newer hub acknowledges its initial status snapshot separately.
     pub(super) fn afoot_synced(&self, generation: u64) {
         if self.view().afoot {
-            let mut here = self.afoots.here.lock().expect("never poisoned");
+            let mut here = self.afoots.here.lock();
             here.taking = Some((generation, None));
             self.send_afoot(&mut here);
         }
-        *self.afoots.synced.lock().expect("never poisoned") = Some(generation);
+        *self.afoots.synced.lock() = Some(generation);
         self.node.afoot_changed();
     }
 
     pub(super) fn afoot_started(&self, generation: u64, pending: bool) {
-        *self.afoots.complete.lock().expect("never poisoned") = (!pending).then_some(generation);
+        *self.afoots.complete.lock() = (!pending).then_some(generation);
     }
 
     /// Called on the lines' thread as a pong says so: the node hears of it
     /// on its own runtime.
     pub(super) fn afoot_complete(&self, generation: u64) {
-        *self.afoots.complete.lock().expect("never poisoned") = Some(generation);
+        *self.afoots.complete.lock() = Some(generation);
         self.tell_node(|node| node.afoot_changed());
     }
 
@@ -91,8 +92,8 @@ impl Inner {
     /// session's start and its first telling.
     pub(crate) fn afoot_ready(&self) -> bool {
         let Some(connection) = self.connection() else { return true };
-        *self.afoots.synced.lock().expect("never poisoned") == Some(connection.generation)
-            && *self.afoots.complete.lock().expect("never poisoned") == Some(connection.generation)
+        *self.afoots.synced.lock() == Some(connection.generation)
+            && *self.afoots.complete.lock() == Some(connection.generation)
     }
 
     fn send_afoot(&self, here: &mut Here) {
@@ -105,7 +106,7 @@ impl Inner {
         here.sending = Some(generation);
         fastctx_platform::task::spawn(async move {
             if let Err(reason) = inner.write_afoot(generation).await {
-                let mut here = inner.afoots.here.lock().expect("never poisoned");
+                let mut here = inner.afoots.here.lock();
                 if here.sending == Some(generation) {
                     here.sending = None;
                 }
@@ -117,7 +118,7 @@ impl Inner {
     async fn write_afoot(&self, generation: u64) -> Result<(), String> {
         loop {
             let (before, after) = {
-                let mut here = self.afoots.here.lock().expect("never poisoned");
+                let mut here = self.afoots.here.lock();
                 let Some((taking, before)) = &here.taking else { return Ok(()) };
                 if *taking != generation {
                     return Ok(());
@@ -139,7 +140,7 @@ impl Inner {
             for frame in crate::afoot::Frames::new(before, after.clone()) {
                 connection.up.write(Up::Afoot { change: Box::new(frame?) }).await?;
             }
-            let mut here = self.afoots.here.lock().expect("never poisoned");
+            let mut here = self.afoots.here.lock();
             if here.taking.as_ref().is_none_or(|(taking, _)| *taking != generation) {
                 return Ok(());
             }
@@ -163,11 +164,11 @@ impl Inner {
         {
             // The connection that told it is taken with what it told, under
             // the same lock: none reads the one without the other.
-            let mut elsewhere = self.afoots.elsewhere.lock().expect("never poisoned");
+            let mut elsewhere = self.afoots.elsewhere.lock();
             let afoot = elsewhere.entry(machine.clone()).or_default();
             afoot.seen.apply(change);
             afoot.busy = busy;
-            self.afoots.told.lock().expect("never poisoned").insert(machine, generation);
+            self.afoots.told.lock().insert(machine, generation);
         }
         self.node.afoot_changed();
     }
@@ -175,13 +176,9 @@ impl Inner {
     /// Forgets what was told of machines this machine's view no longer has.
     pub(super) fn prune_afoot(&self) {
         let view = self.view();
-        self.afoots
-            .told
-            .lock()
-            .expect("never poisoned")
-            .retain(|machine, _| view.machines().any(|member| member.name == *machine));
+        self.afoots.told.lock().retain(|machine, _| view.machines().any(|member| member.name == *machine));
         let pruned = {
-            let mut elsewhere = self.afoots.elsewhere.lock().expect("never poisoned");
+            let mut elsewhere = self.afoots.elsewhere.lock();
             let before = elsewhere.len();
             elsewhere.retain(|machine, _| view.machines().any(|member| member.name == *machine));
             elsewhere.len() != before
@@ -192,15 +189,15 @@ impl Inner {
     }
 
     pub(crate) fn afoot_elsewhere(&self) -> BTreeMap<MachineName, Elsewhere> {
-        self.afoots.elsewhere.lock().expect("never poisoned").clone()
+        self.afoots.elsewhere.lock().clone()
     }
 
     /// What the hub told of the machines it told of on the connection up
     /// now; none while none is.
     pub(crate) fn afoot_told_now(&self) -> BTreeMap<MachineName, Elsewhere> {
         let Some(connection) = self.connection() else { return BTreeMap::new() };
-        let elsewhere = self.afoots.elsewhere.lock().expect("never poisoned");
-        let told = self.afoots.told.lock().expect("never poisoned");
+        let elsewhere = self.afoots.elsewhere.lock();
+        let told = self.afoots.told.lock();
         elsewhere
             .iter()
             .filter(|(machine, _)| told.get(*machine) == Some(&connection.generation))

@@ -96,6 +96,8 @@ pub fn fixtures() -> Fixtures {
             reason: "the fastctx block differs from the recorded bytes".into(),
         }),
         workbench: true,
+        ledger: None,
+        mine: None,
     };
     let candidate = Login {
         dir: "/home/me/.claude-work".into(),
@@ -111,8 +113,10 @@ pub fn fixtures() -> Fixtures {
         unattended: Some(false),
         auto_title: false,
         reset_in_place: false,
-        week: None,
-        swing: None,
+        // What the owner set the week to hold, in millionths of a quota
+        // dollar, and how far a week may stray from it.
+        week: Some(fastctx_types::usage::Usd(3_000_000_000)),
+        swing: Some(10),
         launcher: Some(Launcher { path: "/home/me/.local/bin/claude".into(), version: None, desktop_app: false }),
         models: vec![],
         model_edits: Some(fastctx_types::logins::models::ModelEdits {
@@ -131,6 +135,28 @@ pub fn fixtures() -> Fixtures {
         }),
         drift: None,
         workbench: false,
+        // Past the whole login's line: held there.
+        ledger: Some(LedgerWeek {
+            fable: 101,
+            fable_held: true,
+            shares: vec![WeekShare {
+                account: fastctx_types::access::HubAccount {
+                    hub: "w-0123456789abcdef".parse().unwrap(),
+                    account: "friend".parse().unwrap(),
+                },
+                week: 120,
+                fable: 40,
+            }],
+            ends: Some(at),
+        }),
+        mine: None,
+    };
+    // What one the owner's login assists with a part of it is told of it.
+    let assisted = Login {
+        dir: "/home/owner/.claude".into(),
+        ledger: None,
+        mine: Some(MyWeek { week: 120, fable: 40, ends: Some(at) }),
+        ..candidate.clone()
     };
     let never = Login {
         dir: "C:/Users/me/CodexHomes/b".into(),
@@ -163,6 +189,8 @@ pub fn fixtures() -> Fixtures {
             limit: OutputLimit { location: "config.toml".into(), current: 1000, requested: 26000 },
         }),
         workbench: false,
+        ledger: None,
+        mine: None,
     };
     let record = MachineLogins {
         machine: machine.clone(),
@@ -213,7 +241,7 @@ pub fn fixtures() -> Fixtures {
                 }),
                 on_path: false,
             }],
-            listed: vec![],
+            listed: vec![assisted],
             candidates: vec![candidate],
             elsewhere: vec![],
         },
@@ -249,6 +277,8 @@ pub fn fixtures() -> Fixtures {
                     change: None,
                     drift: None,
                     workbench: false,
+                    ledger: None,
+                    mine: None,
                 }],
                 candidates: vec![],
                 elsewhere: vec![],

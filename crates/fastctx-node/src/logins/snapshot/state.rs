@@ -3,6 +3,7 @@ use super::{build, legacy};
 use crate::logins::kept;
 use crate::{Node, passes};
 use fastctx_hosts::inventory::walk;
+use fastctx_platform::sync::Mutex;
 use fastctx_platform::{Permissions, publish};
 use fastctx_types::{
     ipc::Failure,
@@ -12,15 +13,22 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
     sync::atomic::{AtomicBool, Ordering},
-    sync::{Arc, Mutex},
     time::Duration,
 };
 
 const BYTES: u32 = 16 * 1024 * 1024;
 const ROWS: usize = 4096;
-const PASS: passes::Pass =
-    passes::Pass { name: "logins/listing", within: Duration::from_secs(15), rests: Some(Duration::from_secs(60 * 60)) };
+/// A turn tells of what it used with every step, and each telling asks for
+/// the list again: made once a second at the most, however many turns and
+/// subagents are at work.
+const PASS: passes::Pass = passes::Pass {
+    name: "logins/listing",
+    within: Duration::from_secs(15),
+    rests: Some(Duration::from_secs(60 * 60)),
+    apart: Duration::from_secs(1),
+};
 /// How old a projection a read is content with. Past it the read still
 /// answers at once from what is held, and asks for a projection behind it:
 /// what the user changed outside the World, in a login's own files or its
@@ -150,7 +158,7 @@ fn load(node: &Node, held: &mut Held) -> Result<(), Failure> {
 pub(crate) async fn before_reading(node: &Arc<Node>) {
     restore(node).await;
     let (projected, old) = {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         let old = held.looked.is_none_or(|at| at.elapsed() >= CONTENT);
         if old {
             held.looked = Some(std::time::Instant::now());
@@ -173,7 +181,7 @@ async fn first(node: &Arc<Node>) {
     let mut asked = false;
     loop {
         {
-            let mut held = node.logins.listing.held.lock().expect("never poisoned");
+            let mut held = node.logins.listing.held.lock();
             if held.projected && held.failed.is_none() && held.cursor == 0 {
                 return;
             }
@@ -191,7 +199,7 @@ async fn first(node: &Arc<Node>) {
 /// Projects anew and waits for it, for an answer that shows what its call
 /// just changed.
 pub(crate) async fn renew(node: &Arc<Node>) {
-    node.logins.listing.held.lock().expect("never poisoned").full = true;
+    node.logins.listing.held.lock().full = true;
     refresh(node).await;
 }
 
@@ -208,7 +216,7 @@ pub(crate) fn agents(node: &Node) -> Result<fastctx_types::agents::AgentsReply, 
 type Current = (MachineLogins, Option<Arc<fastctx_types::agents::AgentsReply>>);
 fn current(node: &Node) -> Result<Current, Failure> {
     let (value, scan, identities, folders, changes, agents) = {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         if let Err(error) = load(node, &mut held) {
             held.failed = Some(error.message);
         }
@@ -271,7 +279,7 @@ pub(crate) fn register(node: &Arc<Node>) {
 }
 pub(crate) fn ask(node: &Node) {
     {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         held.full = true;
     }
     if node.logins.listing.ready.load(Ordering::Acquire) {
@@ -279,7 +287,7 @@ pub(crate) fn ask(node: &Node) {
     }
 }
 pub(crate) fn progress(node: &Node, agent: &str, dir: &Path, change: fastctx_types::logins::LoginChange) {
-    let value = node.logins.listing.held.lock().expect("never poisoned").value.clone();
+    let value = node.logins.listing.held.lock().value.clone();
     let mut dirs = vec![dir.to_path_buf()];
     if let Some(side) = value.as_ref().and_then(|value| value.of(agent)) {
         dirs.extend(
@@ -290,7 +298,7 @@ pub(crate) fn progress(node: &Node, agent: &str, dir: &Path, change: fastctx_typ
                 .map(|login| login.dir.clone()),
         );
     }
-    let mut held = node.logins.listing.held.lock().expect("never poisoned");
+    let mut held = node.logins.listing.held.lock();
     for dir in dirs {
         let key = (agent.to_string(), walk::key(&dir));
         if !held.changes.contains_key(&key) && held.changes.len() >= ROWS {
@@ -300,14 +308,14 @@ pub(crate) fn progress(node: &Node, agent: &str, dir: &Path, change: fastctx_typ
     }
 }
 pub(crate) fn chosen(node: &Node, added: &kept::Added) {
-    node.logins.listing.held.lock().expect("never poisoned").folders = Some(added.folders.clone());
+    node.logins.listing.held.lock().folders = Some(added.folders.clone());
     ask(node);
 }
 pub(crate) fn quota(node: &Node, agent: &str, dir: &Path) {
     // Usage is read with every step of a turn: a pass is asked for by the
     // first login waiting for one, and takes all that wait by then.
     let first = {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         let first = held.quota.is_empty();
         held.quota.insert((agent.to_string(), dir.to_path_buf()));
         first
@@ -320,7 +328,7 @@ pub(crate) fn quota(node: &Node, agent: &str, dir: &Path) {
 /// Publishes cheap progress and identities before telling readers they changed.
 pub(crate) fn kept(node: &Node, before: &kept::Kept, after: &kept::Kept) {
     {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         held.scan = Some(after.scan.clone());
         held.identities.clear();
         for (agent, record) in [("codex", &after.codex), ("claude", &after.claude)]
@@ -380,7 +388,7 @@ pub(crate) async fn part<T: Send + 'static>(
 }
 
 async fn restore(node: &Arc<Node>) {
-    if node.logins.listing.held.lock().expect("never poisoned").value.is_some() {
+    if node.logins.listing.held.lock().value.is_some() {
         return;
     }
     let reading = node.clone();
@@ -393,7 +401,7 @@ async fn restore(node: &Arc<Node>) {
     .await;
     match restored {
         Ok((value, agents, body, projected)) => {
-            let mut held = node.logins.listing.held.lock().expect("never poisoned");
+            let mut held = node.logins.listing.held.lock();
             if held.value.is_none() {
                 held.loaded = true;
                 held.failed = None;
@@ -411,7 +419,7 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
     let making = node.logins.listing.making.clone().lock_owned().await;
     restore(node).await;
     let (full, quota, prior, cursor, keys, prior_agents) = {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         let quota = std::mem::take(&mut held.quota);
         // A request arriving during a cycle also needs the already-read head
         // refreshed, but must not keep resetting the tail's progress.
@@ -428,7 +436,7 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
         })
     } else {
         if !quota.is_empty() {
-            node.logins.listing.held.lock().expect("never poisoned").quota.extend(quota);
+            node.logins.listing.held.lock().quota.extend(quota);
         }
         build::all(node, prior.as_deref(), cursor, &keys).await
     };
@@ -448,7 +456,7 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
             {
                 Ok(Ok(())) => {
                     let again = {
-                        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+                        let mut held = node.logins.listing.held.lock();
                         held.cursor = next;
                         held.keys = keys;
                         held.projected = true;
@@ -479,6 +487,12 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
     }
 }
 fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::AgentsReply) -> Result<(), Failure> {
+    // What each Claude Code login's ledger comes to this week, rounded to
+    // what the pages show (`crate::usage::ledger_week`).
+    let told = node.earlier.ledger_in_logins();
+    for login in value.claude.listed.iter_mut() {
+        login.ledger = if told { crate::usage::ledger_week(node, &login.dir) } else { None };
+    }
     validate(&value)?;
     for side in [&mut value.codex, &mut value.claude].into_iter().chain(value.others.values_mut()) {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {
@@ -487,7 +501,7 @@ fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::Ag
     }
     let body = serde_json::to_vec(&Saved { version: 1, logins: value.clone(), agents: Some(agents.clone()) })
         .map_err(|error| Failure::new(error.to_string()))?;
-    let same = node.logins.listing.held.lock().expect("never poisoned").body == body;
+    let same = node.logins.listing.held.lock().body == body;
     if same {
         return Ok(());
     }
@@ -497,7 +511,7 @@ fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::Ag
     }
     publish(&path(node), bytes, Permissions::Private).map_err(|error| Failure::new(error.to_string()))?;
     {
-        let mut held = node.logins.listing.held.lock().expect("never poisoned");
+        let mut held = node.logins.listing.held.lock();
         held.loaded = true;
         held.failed = None;
         held.body = body;

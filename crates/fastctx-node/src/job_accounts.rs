@@ -4,9 +4,10 @@
 //! the machine tells who runs how many. The machine's own jobs, its owner's,
 //! are under no account and under no limit.
 
+use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::ipc::Failure;
@@ -38,7 +39,7 @@ impl Starting {
     /// unless it ended already.
     pub(crate) fn started(self, path: &Path) {
         let ended = fastctx_hands::run::record::read(path).is_ok_and(|record| record.end.is_some());
-        let mut running = self.node.job_accounts.0.lock().expect("never poisoned");
+        let mut running = self.node.job_accounts.0.lock();
         if let Some(account) = running.starting.remove(&self.id)
             && !ended
         {
@@ -49,7 +50,7 @@ impl Starting {
 
 impl Drop for Starting {
     fn drop(&mut self) {
-        self.node.job_accounts.0.lock().expect("never poisoned").starting.remove(&self.id);
+        self.node.job_accounts.0.lock().starting.remove(&self.id);
     }
 }
 
@@ -91,7 +92,7 @@ pub(crate) fn start(node: &Arc<Node>, account: Option<HubAccount>) -> Result<Sta
     }
     // The count and the place taken are one step, so two starting at once
     // cannot both see the last place free.
-    let mut running = node.job_accounts.0.lock().expect("never poisoned");
+    let mut running = node.job_accounts.0.lock();
     if let (Some(account), Some(most)) = (&account, most) {
         let count =
             running.jobs.values().chain(running.starting.values()).filter(|one| one.as_ref() == Some(account)).count();
@@ -112,14 +113,14 @@ pub(crate) fn start(node: &Arc<Node>, account: Option<HubAccount>) -> Result<Sta
 /// A job's record as it stands: counted while it runs, no longer once it
 /// ended. A node starting again learns of what runs this way.
 pub(crate) fn seen(node: &Node, path: &Path, record: &JobRecord) {
-    let mut running = node.job_accounts.0.lock().expect("never poisoned");
+    let mut running = node.job_accounts.0.lock();
     if record.end.is_some() {
         running.jobs.remove(path);
     } else if !running.jobs.contains_key(path) {
         drop(running);
         let sent_for = record.on.as_ref().and_then(|on| on.account.as_ref()).or(record.account.as_ref());
         let account = of(node, &record.owner, sent_for);
-        node.job_accounts.0.lock().expect("never poisoned").jobs.insert(path.to_path_buf(), account);
+        node.job_accounts.0.lock().jobs.insert(path.to_path_buf(), account);
     }
 }
 
@@ -165,7 +166,7 @@ fn entries(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// for it; the machine's own under none. Reads the records of what runs.
 pub(crate) fn counts(node: &Node) -> Vec<AccountJobs> {
     prune(node, None);
-    let running = node.job_accounts.0.lock().expect("never poisoned");
+    let running = node.job_accounts.0.lock();
     let mut counts: HashMap<Option<HubAccount>, u32> = HashMap::new();
     for account in running.jobs.values().chain(running.starting.values()) {
         *counts.entry(account.clone()).or_default() += 1;
@@ -199,7 +200,7 @@ fn most(node: &Node, account: &HubAccount) -> Option<u16> {
 /// is found this way before an account is held to its limit.
 fn prune(node: &Node, account: Option<&HubAccount>) {
     let paths: Vec<PathBuf> = {
-        let running = node.job_accounts.0.lock().expect("never poisoned");
+        let running = node.job_accounts.0.lock();
         running
             .jobs
             .iter()
@@ -217,7 +218,7 @@ fn prune(node: &Node, account: Option<&HubAccount>) {
     if ended.is_empty() {
         return;
     }
-    let mut running = node.job_accounts.0.lock().expect("never poisoned");
+    let mut running = node.job_accounts.0.lock();
     for path in ended {
         running.jobs.remove(&path);
     }

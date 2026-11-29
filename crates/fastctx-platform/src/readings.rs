@@ -5,9 +5,10 @@
 //! A measure is registered once by name and lives as long as the process;
 //! a caller on a hot path keeps the reference it got in a static.
 
+use crate::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use fastctx_types::readings::{Count, Level, Readings, Timing as TimingReading, percentile};
@@ -116,7 +117,7 @@ enum Measure {
 static MEASURES: LazyLock<Mutex<BTreeMap<&'static str, Measure>>> = LazyLock::new(Default::default);
 
 fn measures() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, Measure>> {
-    MEASURES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    MEASURES.lock()
 }
 
 /// The counter named `name`. A name registered as another kind of measure
@@ -154,7 +155,7 @@ const KINDS: usize = 256;
 pub fn counter_of(family: &'static str, kind: &str) -> &'static Counter {
     static NAMED: LazyLock<Mutex<HashMap<&'static str, HashMap<String, &'static Counter>>>> =
         LazyLock::new(Default::default);
-    let mut named = NAMED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut named = NAMED.lock();
     let kinds = named.entry(family).or_default();
     if let Some(counter) = kinds.get(kind) {
         return counter;
@@ -173,7 +174,7 @@ pub fn counter_of(family: &'static str, kind: &str) -> &'static Counter {
 pub fn timing_of(family: &'static str, kind: &str) -> &'static Timing {
     static NAMED: LazyLock<Mutex<HashMap<&'static str, HashMap<String, &'static Timing>>>> =
         LazyLock::new(Default::default);
-    let mut named = NAMED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut named = NAMED.lock();
     let kinds = named.entry(family).or_default();
     if let Some(timing) = kinds.get(kind) {
         return timing;

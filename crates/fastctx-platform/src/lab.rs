@@ -10,8 +10,35 @@
 //! nth pass of a fault point gives an error instead of going on — a disk
 //! full, a sync or a rename that failed — once. Unarmed, passing one costs
 //! one load.
+//!
+//! And lab-only panics: with `FASTCTX_LAB_PANIC_AT` set the same way, or a
+//! drill in the process having armed one (`arm_panic`), the nth pass of a
+//! panic point panics, once, as a fault in the code there would: the holder
+//! of a lock while it holds it (`crate::sync`, the point `held`, its detail
+//! the name of the file that takes the lock). With `FASTCTX_LAB_PANIC_IN`
+//! set too, only a process whose first argument it is takes the panic from
+//! the environment: `node`, and not the commands and helpers a node starts
+//! with its environment. Unarmed, passing one costs one load. The locks here
+//! are the standard library's own: those of `crate::sync` pass a panic point
+//! each time they are taken.
+//!
+//! And lab-only losses: with `FASTCTX_LAB_DROP_AT` set to `<point>:<every>`,
+//! or several of them between commas, every `every`-th pass of such a drop
+//! point is told to leave undone what it was to do, for a drill of what must
+//! be found and done again though the asking for it was lost. Unset, passing
+//! one costs one load.
+//!
+//! And lab-only delays: with `FASTCTX_LAB_SLOW_AT` set to
+//! `<point>:<seconds>`, or several between commas, each pass of such a slow
+//! point is told to take that long, as work there does on a slow machine or
+//! a long record; with `FASTCTX_LAB_SLOW_WHILE` naming a file too, only while
+//! that file is there. Unset, passing one costs one load.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+// The lab's own record is the standard library's lock: the World's locks pass
+// its panic points.
+#![allow(clippy::disallowed_types)]
+
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// The code a process ended at a kill point exits with.
@@ -102,8 +129,9 @@ pub fn fail_at(point: &str, detail: &str) -> std::io::Result<()> {
         return Ok(());
     }
     let mut faults = FAULTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(at) =
-        faults.iter().position(|fault| fault.point == point && fault.detail.as_deref().is_none_or(|wanted| wanted == detail))
+    let Some(at) = faults
+        .iter()
+        .position(|fault| fault.point == point && fault.detail.as_deref().is_none_or(|wanted| wanted == detail))
     else {
         return Ok(());
     };
@@ -119,6 +147,78 @@ pub fn fail_at(point: &str, detail: &str) -> std::io::Result<()> {
     Err(std::io::Error::new(kind, format!("a lab fault at {point}")))
 }
 
+static PANICS: Mutex<Vec<Fault>> = Mutex::new(Vec::new());
+/// Whether a panic is armed, or the environment is still to be read for one.
+static PANICS_ARMED: AtomicU8 = AtomicU8::new(UNREAD);
+const UNREAD: u8 = 0;
+const NONE: u8 = 1;
+const SOME: u8 = 2;
+
+/// Arms a panic at `point` for `detail` (any, when none): the `nth` pass
+/// from now panics, once.
+pub fn arm_panic(point: &str, detail: Option<&str>, nth: u64) {
+    let mut panics = PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    panics.push(Fault { point: point.to_string(), detail: detail.map(str::to_string), nth: nth.max(1), passed: 0 });
+    PANICS_ARMED.store(SOME, Ordering::SeqCst);
+}
+
+/// Takes away every panic armed and not yet met.
+pub fn disarm_panics() {
+    PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    PANICS_ARMED.store(NONE, Ordering::SeqCst);
+}
+
+/// Passes the panic point `point`: panics where one is armed there and this
+/// is its pass. `detail` is asked for only while a panic is armed.
+pub fn panic_at(point: &str, detail: impl FnOnce() -> String) {
+    match PANICS_ARMED.load(Ordering::Relaxed) {
+        NONE => return,
+        UNREAD => {
+            static READ: OnceLock<()> = OnceLock::new();
+            READ.get_or_init(|| {
+                let here = std::env::var("FASTCTX_LAB_PANIC_IN")
+                    .map_or(true, |role| std::env::args().nth(1).is_some_and(|first| first == role));
+                let armed = std::env::var("FASTCTX_LAB_PANIC_AT").ok().filter(|_| here).map(|value| {
+                    let (named, nth) = match value.rsplit_once(':') {
+                        Some((named, nth)) => (named.to_string(), nth.parse::<u64>().unwrap_or(1)),
+                        None => (value, 1),
+                    };
+                    match named.split_once('/') {
+                        Some((point, detail)) => arm_panic(point, Some(detail), nth),
+                        None => arm_panic(&named, None, nth),
+                    }
+                });
+                if armed.is_none() {
+                    let _ = PANICS_ARMED.compare_exchange(UNREAD, NONE, Ordering::SeqCst, Ordering::SeqCst);
+                }
+            });
+            if PANICS_ARMED.load(Ordering::Relaxed) != SOME {
+                return;
+            }
+        }
+        _ => {}
+    }
+    let detail = detail();
+    {
+        let mut panics = PANICS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(at) = panics
+            .iter()
+            .position(|armed| armed.point == point && armed.detail.as_deref().is_none_or(|wanted| wanted == detail))
+        else {
+            return;
+        };
+        panics[at].passed += 1;
+        if panics[at].passed < panics[at].nth {
+            return;
+        }
+        panics.remove(at);
+        if panics.is_empty() {
+            PANICS_ARMED.store(NONE, Ordering::SeqCst);
+        }
+    }
+    panic!("a lab panic at {point}/{detail}");
+}
+
 #[cfg(windows)]
 fn end() -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
@@ -131,4 +231,42 @@ fn end() -> ! {
 fn end() -> ! {
     // SAFETY: ends this process without running anything of it.
     unsafe { libc::_exit(DIED as i32) }
+}
+
+/// Passes the drop point `point`: whether what was to be done here is left
+/// undone this time.
+pub fn drop_at(point: &str) -> bool {
+    static ASKED: OnceLock<Vec<(String, u64, AtomicU64)>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_DROP_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, every) = named.rsplit_once(':')?;
+            Some((point.to_string(), every.parse::<u64>().ok()?.max(1), AtomicU64::new(0)))
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    asked
+        .iter()
+        .find(|(named, _, _)| named == point)
+        .is_some_and(|(_, every, passed)| (passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(*every))
+}
+
+/// Passes the slow point `point`: how long the work there is to take this
+/// time, where a drill asks it to take long.
+pub fn slow_at(point: &str) -> Option<std::time::Duration> {
+    static ASKED: OnceLock<Vec<(String, std::time::Duration)>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_SLOW_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, seconds) = named.rsplit_once(':')?;
+            Some((point.to_string(), std::time::Duration::try_from_secs_f64(seconds.parse::<f64>().ok()?).ok()?))
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let took = asked.iter().find(|(named, _)| named == point).map(|(_, took)| *took)?;
+    match WHILE.get_or_init(|| std::env::var_os("FASTCTX_LAB_SLOW_WHILE").map(std::path::PathBuf::from)) {
+        Some(flag) if !flag.exists() => None,
+        _ => Some(took),
+    }
 }

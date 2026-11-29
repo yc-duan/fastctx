@@ -53,7 +53,7 @@ enum Changed {
 pub fn start(node: &Arc<Node>) -> io::Result<()> {
     let towns = node.world.path().join("towns");
     ensure_private_dir(&towns)?;
-    let (changed, mut changes) = mpsc::unbounded_channel::<Changed>();
+    let (changed, changes) = mpsc::unbounded_channel::<Changed>();
     let root = crate::file_events::named(&towns)?;
     let mut watcher = fastctx_watch::Watcher::new(move |event: notify::Result<notify::Event>| match event {
         Ok(event) if !crate::file_events::changes(&event) => {}
@@ -101,35 +101,40 @@ pub fn start(node: &Arc<Node>) -> io::Result<()> {
         })
         .map_err(io::Error::other)?;
     let node = node.clone();
-    fastctx_platform::task::spawn(async move {
-        let _watcher = watcher;
-        let mut kept = HashMap::new();
-        check_all(&node, &mut kept).await;
-        while let Some(first) = changes.recv().await {
-            let mut all = false;
-            let mut whole = HashSet::new();
-            let mut paths: HashMap<TownName, BTreeMap<String, bool>> = HashMap::new();
-            for change in std::iter::once(first).chain(std::iter::from_fn(|| changes.try_recv().ok())) {
-                match change {
-                    Changed::All => all = true,
-                    Changed::Town(town) => {
-                        whole.insert(town);
-                    }
-                    Changed::Path(town, path, deep) => {
-                        *paths.entry(town).or_default().entry(path).or_default() |= deep;
+    let changes = fastctx_platform::lasting::Carried::new(changes);
+    fastctx_platform::lasting::spawn(move || {
+        let _watching = &watcher;
+        let (node, changes) = (node.clone(), changes.clone());
+        async move {
+            let mut changes = changes.hold().await;
+            let mut kept = HashMap::new();
+            check_all(&node, &mut kept).await;
+            while let Some(first) = changes.recv().await {
+                let mut all = false;
+                let mut whole = HashSet::new();
+                let mut paths: HashMap<TownName, BTreeMap<String, bool>> = HashMap::new();
+                for change in std::iter::once(first).chain(std::iter::from_fn(|| changes.try_recv().ok())) {
+                    match change {
+                        Changed::All => all = true,
+                        Changed::Town(town) => {
+                            whole.insert(town);
+                        }
+                        Changed::Path(town, path, deep) => {
+                            *paths.entry(town).or_default().entry(path).or_default() |= deep;
+                        }
                     }
                 }
-            }
-            if all {
-                check_all(&node, &mut kept).await;
-                continue;
-            }
-            for town in &whole {
-                check(&node, &mut kept, town, None).await;
-            }
-            for (town, paths) in paths {
-                if !whole.contains(&town) {
-                    check(&node, &mut kept, &town, Some(paths)).await;
+                if all {
+                    check_all(&node, &mut kept).await;
+                    continue;
+                }
+                for town in &whole {
+                    check(&node, &mut kept, town, None).await;
+                }
+                for (town, paths) in paths {
+                    if !whole.contains(&town) {
+                        check(&node, &mut kept, &town, Some(paths)).await;
+                    }
                 }
             }
         }
