@@ -135,6 +135,9 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
     let gate = crate::control_queue::gate(node, &resident);
     let _action = gate.lock().await;
     let _place = node.places.using(resident.as_str()).await;
+    // The goal is read from its hub and applied holding the conversation's
+    // gates, by design.
+    let _through = fastctx_platform::doing::held_through("goal-view");
     let Some((about, _)) = node.residents.about(&resident) else { return Ok(()) };
     if !node.serves(&about.acting, &account.hub, &account.account)
         || scope::pinned(node, &resident).await?.is_some_and(|pinned| &pinned != account)

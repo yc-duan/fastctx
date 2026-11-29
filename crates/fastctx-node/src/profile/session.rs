@@ -332,6 +332,9 @@ async fn refresh(
         if node.residents.active(&resident.id).is_err() {
             continue;
         }
+        // The profile is brought up to date from its hub sharing the gate,
+        // by design, as the context is.
+        let _through = fastctx_platform::doing::held_through("profile");
         let result = if resident.about.host.agent.as_str() == "claude" {
             load_claude(node, &resident.id, false).await.map(|_| ())
         } else if resident.about.host.agent.as_str() == "codex" {
