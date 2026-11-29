@@ -225,7 +225,8 @@ pub(super) fn start(node: &Arc<Node>) -> io::Result<()> {
     }
     let node = node.clone();
     fastctx_platform::lasting::spawn(move || {
-        let (listener, node) = (listener.try_clone(), node.clone());
+        let listener = runtime_ready(&listener);
+        let node = node.clone();
         async move {
             let listener = match listener.and_then(tokio::net::TcpListener::from_std) {
                 Ok(listener) => listener,
@@ -249,6 +250,16 @@ pub(super) fn start(node: &Arc<Node>) -> io::Result<()> {
         }
     });
     Ok(())
+}
+
+/// A clone of `listener` for the runtime's listener of a task made anew: a
+/// socket's clone on Windows is a blocking one, whatever the original was,
+/// and the runtime's listener over a blocking socket holds a runtime thread
+/// in each accept.
+fn runtime_ready(listener: &std::net::TcpListener) -> io::Result<std::net::TcpListener> {
+    let clone = listener.try_clone()?;
+    clone.set_nonblocking(true)?;
+    Ok(clone)
 }
 
 /// Tells the session in `directory` where the channel is, once each time the
@@ -653,6 +664,34 @@ mod tests {
 
     fn wakes(channel: &Channel) -> usize {
         channel.wakes.lock().len()
+    }
+
+    // A platform check: on a runtime of one thread, the clone a task made
+    // anew listens on, once it has taken a connection, waits for the next
+    // without the thread. The runtime asks a socket that took one again at
+    // once, and a blocking one, as a clone is on Windows, holds the thread.
+    #[test]
+    fn accepting_on_a_clone_leaves_the_runtime_free() {
+        let original = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        original.set_nonblocking(true).unwrap();
+        let port = original.local_addr().unwrap().port();
+        let clone = runtime_ready(&original).unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(clone).unwrap();
+                let _client = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.unwrap();
+                let _first = listener.accept().await.unwrap();
+                tokio::select! {
+                    _ = listener.accept() => {}
+                    () = tokio::time::sleep(Duration::from_millis(50)) => {}
+                }
+            });
+            let _ = done.send(());
+        });
+        assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok(), "an accept held the runtime's only thread");
+        drop(original);
     }
 
     #[tokio::test]
