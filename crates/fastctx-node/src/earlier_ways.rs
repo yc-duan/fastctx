@@ -40,6 +40,8 @@
 //!   uploader's next piece, bash's check of a script, PowerShell's list of a
 //!   package and the end of a turn an archive stopped wait as long as they
 //!   take.
+//! - `plan_read: "earlier"` reads a conversation's plan with its management
+//!   gate held while the hub is asked, as before (`crate::plan`).
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -65,6 +67,7 @@ struct Asked {
     passes_in_table: Option<bool>,
     delivery: Option<String>,
     waits: Option<String>,
+    plan_read: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -119,6 +122,7 @@ impl Ways {
             (ways.passes_in_table(), "passes are jobs in the table of jobs"),
             (ways.delivery_earlier(), "words are kept as before this release"),
             (ways.waits_earlier(), "what this release set a limit to wait for waits as long as it takes"),
+            (ways.plan_read_earlier(), "plans are read with the conversation's gate held while the hub is asked"),
         ] {
             if earlier {
                 log.line(format_args!("{said}, as {FILE} asks"));
@@ -175,6 +179,12 @@ impl Ways {
     /// takes, as before.
     pub(crate) fn waits_earlier(&self) -> bool {
         self.asked.waits.as_deref() == Some("earlier")
+    }
+
+    /// Whether a conversation's plan is read with its management gate held
+    /// while the hub is asked, as before.
+    pub(crate) fn plan_read_earlier(&self) -> bool {
+        self.asked.plan_read.as_deref() == Some("earlier")
     }
 
     /// Whether a Claude Code login's record tells the week its ledger
