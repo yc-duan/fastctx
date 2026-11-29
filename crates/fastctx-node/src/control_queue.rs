@@ -353,7 +353,7 @@ fn after_compaction(node: Arc<Node>, id: ResidentId, row: PendingControl) {
             .await;
             if held && until_written(&node, &id, "telling how its compaction ended", || finish(&node, &id, &row)).await
             {
-                schedule(&node, &id);
+                crate::owners::continue_after(&node, &id, true, false);
             }
         }
     });
@@ -488,9 +488,14 @@ pub(crate) fn drain<'a>(
     node: &'a Arc<Node>,
     id: &'a ResidentId,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send + 'a>> {
-    // The queue goes on to its end if the action that drains it goes away.
+    // The queue goes on to its end if the action that drains it goes away,
+    // and is under way until then.
     let (node, id) = (node.clone(), id.clone());
-    Box::pin(crate::to_end::run(async move { drain_now(&node, &id).await }))
+    let doing = crate::owners::doing(&node, &id, crate::owners::Work::Drain);
+    Box::pin(crate::to_end::run(async move {
+        let _doing = doing;
+        drain_now(&node, &id).await
+    }))
 }
 
 fn drain_now<'a>(

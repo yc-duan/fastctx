@@ -379,7 +379,16 @@ pub async fn hand_over(
     pending: Pending,
 ) -> Result<Landed, Failure> {
     let (node, to, about, directory) = (node.clone(), to.clone(), about.clone(), directory.clone());
-    crate::to_end::run(async move { hand_over_now(&node, &to, &about, &directory, pending).await }).await
+    // Under way until the task doing it ends, whoever waits for it.
+    let doing = crate::owners::doing(&node, &to, crate::owners::Work::HandOver);
+    crate::to_end::run(async move {
+        let _doing = doing;
+        if let Some(took) = fastctx_platform::lab::slow_at("hand-over") {
+            tokio::time::sleep(took).await;
+        }
+        hand_over_now(&node, &to, &about, &directory, pending).await
+    })
+    .await
 }
 
 /// What waits as `id` in `directory`, read where reading may block.

@@ -11,6 +11,7 @@
 use crate::Node;
 use fastctx_platform::readings::{Counter, counter};
 use fastctx_types::ResidentId;
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -24,12 +25,15 @@ const ASKS_AGAIN_AT_MOST: Duration = Duration::from_secs(300);
 
 static WORDS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.hand-over"));
 static CONTROLS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.controls"));
+static STUCK: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.stuck"));
 
 /// The laws of one conversation, as its owner last saw them.
 #[derive(Default)]
 pub(super) struct Laws {
     words: Watch,
     controls: Watch,
+    /// The marks of the work told as stuck (`super::ledger`), each told once.
+    stuck: HashSet<u64>,
 }
 
 /// One piece of work that could be done, watched from when it was first
@@ -85,18 +89,31 @@ impl Laws {
 
     /// Looks at the conversation and asks for what nothing is set to do.
     pub(super) async fn look(&mut self, node: &Arc<Node>, id: &ResidentId) {
+        let ledger = node.earlier.owner_ledger().then_some(&node.owners.ledger);
+        if let Some(ledger) = ledger {
+            self.stuck(node, id, ledger);
+        }
         // One that takes nothing more, or is being deleted, has nothing to
         // hand over and nothing to drain.
         let taking = matches!(node.residents.takes(id), crate::residents::Takes::Now);
         let Some((about, _)) = node.residents.about(id).filter(|_| taking && node.residents.active(id).is_ok()) else {
-            *self = Self::default();
+            (self.words, self.controls) = (Watch::default(), Watch::default());
             return;
         };
+        // Work under way where it is done is set to do what waits, whatever
+        // path set it going (`super::ledger`).
+        let under = |work| ledger.is_some_and(|ledger| ledger.of(id, work));
+        let (handing_now, draining_now) = (under(super::Work::HandOver), under(super::Work::Drain));
         let jobs = &node.durable_jobs;
         // A kind kept in the table has its jobs there, and is not watched.
         let handing = jobs.unkept_set(crate::lifecycle::retry::HANDING, id.as_str());
         if let Some(set) = handing {
             let waits = crate::lifecycle::retry::ready(node, &about).await;
+            // Words that wait by design for what is under way to end are set
+            // to go in by that end: a long control in its host hands them over
+            // as it ends (`control_long`), and a node handing over to its
+            // successor leaves them to the successor's start.
+            let set = set || node.long_controls.of(id) || node.handoff.yielding() || handing_now;
             if let Seen::Ask { first } = self.words.see(waits, set) {
                 asked_again(
                     node,
@@ -112,7 +129,8 @@ impl Laws {
         if let Some(set) = jobs.unkept_set(crate::control_queue::DRAINING, id.as_str()) {
             let waits = crate::control_queue::startable(node, id).await;
             // A control that waits for its host is begun by the handing over.
-            if let Seen::Ask { first } = self.controls.see(waits, set || handing.unwrap_or(true)) {
+            let set = set || handing.unwrap_or(true) || draining_now || handing_now;
+            if let Seen::Ask { first } = self.controls.see(waits, set) {
                 asked_again(
                     node,
                     id,
@@ -123,6 +141,29 @@ impl Laws {
                 CONTROLS.add(1);
                 crate::control_queue::ask(node, id);
             }
+        }
+    }
+
+    /// Tells, once, each piece of the conversation's work under way past the
+    /// longest it may take.
+    fn stuck(&mut self, node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger) {
+        let stuck = ledger.stuck(id);
+        self.stuck.retain(|mark| stuck.iter().any(|one| one.mark == *mark));
+        for one in stuck {
+            if !self.stuck.insert(one.mark) {
+                continue;
+            }
+            let law = match one.work {
+                super::Work::HandOver => "stuck.hand-over",
+                super::Work::Drain => "stuck.drain",
+            };
+            node.log.line(format_args!(
+                "{id}'s owner: {} under way for {} s, longer than it may take",
+                one.work.name(),
+                one.since.elapsed().as_secs()
+            ));
+            STUCK.add(1);
+            super::counted::found(node, id, law);
         }
     }
 }

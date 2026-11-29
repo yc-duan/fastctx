@@ -501,8 +501,22 @@ pub async fn thread_spec(
     acting: &Acting,
     home: Option<&std::path::Path>,
 ) -> Result<(ThreadSpec, Heard), Failure> {
-    let here = node.machine();
     crate::profile::session::ready(node, acting).await?;
+    thread_spec_settled(node, id, origin, town, acting, home).await
+}
+
+/// `thread_spec` once the hubs of `acting` gave their word on it
+/// (`crate::profile::session::ready`): nothing of it waits for a hub, so
+/// one holding the conversation's gate holds it over no wait outside.
+pub(crate) async fn thread_spec_settled(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    origin: &Origin,
+    town: Option<&TownName>,
+    acting: &Acting,
+    home: Option<&std::path::Path>,
+) -> Result<(ThreadSpec, Heard), Failure> {
+    let here = node.machine();
     let (preparing, resident, scope, login, project) =
         (node.clone(), id.clone(), acting.clone(), home.map(std::path::Path::to_path_buf), town.cloned());
     let (assisting, cwd) = fastctx_platform::task::spawn_blocking(move || {

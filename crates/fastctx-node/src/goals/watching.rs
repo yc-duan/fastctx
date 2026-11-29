@@ -132,6 +132,61 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
     {
         return Ok(());
     }
+    if node.earlier.goal_view_held() {
+        return refresh_held(node, account, &resident).await;
+    }
+    // Read from its hub with nothing of the conversation held: holding its
+    // action gate, the words the user says to it would wait for the hub.
+    let Some((about, _)) = node.residents.about(&resident) else { return Ok(()) };
+    if !node.serves(&about.acting, &account.hub, &account.account) {
+        return Ok(());
+    }
+    let address = Address { machine: node.machine(), resident: resident.clone() };
+    let mut view = operations::read(node, &address, account).await?;
+    let gate = crate::control_queue::gate(node, &resident);
+    let _action = gate.lock().await;
+    let _place = node.places.using(resident.as_str()).await;
+    // Applied only where nothing it was read for changed meanwhile: the
+    // conversation still works for the account it is pinned to, and no newer
+    // version of its goal was applied; a stop held here since is taken in.
+    let Some((about, _)) = node.residents.about(&resident) else { return Ok(()) };
+    if !node.serves(&about.acting, &account.hub, &account.account)
+        || scope::pinned(node, &resident).await?.is_some_and(|pinned| &pinned != account)
+        || applied_newer(node, &resident, account, &view)
+    {
+        return Ok(());
+    }
+    let hold = super::lifecycle::hold(node, &resident).await.map_err(|error| Failure::new(error.to_string()))?;
+    view.pending = super::lifecycle::pending(node, &resident, &view, hold.as_ref());
+    if view.goal.is_none() && scope::pinned(node, &resident).await?.is_none() {
+        return Ok(());
+    }
+    scope::keep(node, &resident, account).await.map_err(|error| Failure::new(error.to_string()))?;
+    let previous =
+        node.goals.views.lock().get(&resident).and_then(|view| view.goal.as_ref()).map(|goal| goal.id.clone());
+    if view.goal.is_none() || previous.is_some_and(|previous| view.goal.as_ref().is_none_or(|goal| goal.id != previous))
+    {
+        // The goal that ends is archived at its hub under the gates, by
+        // design: a compare-and-swap of the account's records, not a read.
+        let _through = fastctx_platform::doing::held_through("goal-archive");
+        super::archive::for_resident(node, account, &resident).await?;
+    }
+    operations::apply(node, &resident, &view).await
+}
+
+/// Whether a version of the goal newer than `view`'s was applied to the
+/// conversation already, for the same account. A view without a version,
+/// the record not there, is not held to be older than any.
+fn applied_newer(node: &Node, resident: &ResidentId, account: &HubAccount, view: &fastctx_types::goals::View) -> bool {
+    node.goals.views.lock().get(resident).is_some_and(|applied| {
+        &applied.account == account && matches!((applied.version, view.version), (Some(applied), Some(read)) if applied > read)
+    })
+}
+
+/// The goal read from its hub and applied with the conversation's gates
+/// held throughout, as before (`goal_view_held: true` in `earlier-ways.json`).
+async fn refresh_held(node: &Arc<Node>, account: &HubAccount, resident: &ResidentId) -> Result<(), Failure> {
+    let resident = resident.clone();
     let gate = crate::control_queue::gate(node, &resident);
     let _action = gate.lock().await;
     let _place = node.places.using(resident.as_str()).await;

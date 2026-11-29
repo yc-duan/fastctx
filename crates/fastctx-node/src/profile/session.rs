@@ -322,6 +322,15 @@ async fn refresh(
         if refused(node, &resident.about.acting) {
             continue;
         }
+        let codex = resident.about.host.agent.as_str() == "codex";
+        let held = node.earlier.profile_held();
+        // What a Codex thread is given is waited for from its hubs with
+        // nothing of the conversation held: holding its gate, its tool
+        // answers would wait for the hub too (`profile_held: true` waits
+        // under the gate, as before).
+        if codex && !held {
+            let _ = ready(node, &resident.about.acting).await;
+        }
         let Ok(gate) = node.residents.management(&resident.id) else {
             continue;
         };
@@ -332,12 +341,14 @@ async fn refresh(
         if node.residents.active(&resident.id).is_err() {
             continue;
         }
-        // The profile is brought up to date from its hub sharing the gate,
-        // by design, as the context is.
-        let _through = fastctx_platform::doing::held_through("profile");
+        // As before, brought up to date from its hub sharing the gate; the
+        // new way waits for nothing outside under it, and says nothing.
+        let _through = held.then(|| fastctx_platform::doing::held_through("profile"));
         let result = if resident.about.host.agent.as_str() == "claude" {
             load_claude(node, &resident.id, false).await.map(|_| ())
-        } else if resident.about.host.agent.as_str() == "codex" {
+        } else if codex && !held {
+            crate::codex::refresh_spec_settled(node, &resident.id).await
+        } else if codex {
             crate::codex::refresh_spec(node, &resident.id).await
         } else {
             Ok(())

@@ -51,8 +51,8 @@ pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> C
                 node.log.line(format_args!("telling how {id}'s long control ended: {}", error.message));
             }
             node.long_controls.0.lock().remove(&id);
-            crate::control_queue::schedule(&node, &id);
-            crate::lifecycle::retry::kick(&node, &id);
+            // What waited for it goes on: the queue, then the words.
+            crate::owners::continue_after(&node, &id, true, true);
         }
     });
     Controlled::Reported { said: None, queued: None }

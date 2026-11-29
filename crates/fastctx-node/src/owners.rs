@@ -19,10 +19,18 @@
 //! Each look also holds what the conversation's state says against what its
 //! records say (`shadow`): the owner's shadow of the state it is to keep in
 //! the place of the conversation's locks, counted and never acted on.
+//!
+//! What the conversation has under way is kept where it is done (`ledger`):
+//! the laws count it as set, and work under way past the longest it may take
+//! is told as stuck. What a long control's end leaves to go on with is the
+//! owner's to ask for (`continue_after`), kept until it was asked for.
 
 mod counted;
 mod laws;
+mod ledger;
 mod shadow;
+
+pub(crate) use ledger::{Doing, Work};
 
 use crate::Node;
 use fastctx_platform::readings::{Counter, Gauge, counter, gauge};
@@ -35,6 +43,9 @@ use std::time::{Duration, Instant};
 /// How long a conversation with nothing waiting is not told of before its
 /// owner ends.
 const RESTS: Duration = Duration::from_secs(60);
+/// How long until an owner looks again while work of its conversation is
+/// under way and nothing waits: often enough to tell work that is stuck.
+const UNDER_WAY_LOOKS: Duration = Duration::from_secs(60);
 /// The least time between two looks of one owner, however fast its
 /// conversation changes.
 const APART: Duration = Duration::from_secs(5);
@@ -55,12 +66,93 @@ static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(LOOK_
 pub(crate) struct Owners {
     node: OnceLock<Weak<Node>>,
     live: Mutex<HashMap<ResidentId, Arc<Owner>>>,
+    ledger: Arc<ledger::Ledger>,
 }
 
 struct Owner {
     told: tokio::sync::Notify,
     /// When it was last told.
     last: Mutex<Instant>,
+    /// What a long control's end left to ask for, not asked for yet.
+    owed: Mutex<Owed>,
+}
+
+/// What is owed to a conversation after a long control of it ended.
+#[derive(Clone, Copy, Default)]
+struct Owed {
+    drain: bool,
+    hand_over: bool,
+}
+
+impl Owner {
+    fn owes(&self) -> bool {
+        let owed = *self.owed.lock();
+        owed.drain || owed.hand_over
+    }
+}
+
+/// Marks `work` of `id` under way until what is returned is dropped: held
+/// by the last task that does it. None where `earlier-ways.json` asks the
+/// owners to keep no ledger.
+pub(crate) fn doing(node: &Arc<Node>, id: &ResidentId, work: Work) -> Option<Doing> {
+    if !node.earlier.owner_ledger() {
+        return None;
+    }
+    let doing = node.owners.ledger.begin(node, id, work);
+    // Its owner is there for as long as it is under way.
+    tell(node, id);
+    Some(doing)
+}
+
+/// Goes on with what waited for a long control of `id` now that it ended:
+/// its waiting controls are drained where `drain`, its waiting words handed
+/// over where `hand_over`. The owner asks for both at once and keeps what it
+/// owes until the asking is done, so that one a fault cut short is asked for
+/// at its next look. Where `earlier-ways.json` asks for the earlier way, they
+/// are asked for as before.
+pub(crate) fn continue_after(node: &Arc<Node>, id: &ResidentId, drain: bool, hand_over: bool) {
+    let owner = node.earlier.owner_continues().then(|| owner(node, id)).flatten();
+    let Some(owner) = owner else {
+        if drain {
+            crate::control_queue::schedule(node, id);
+        }
+        if hand_over {
+            crate::lifecycle::retry::kick(node, id);
+        }
+        return;
+    };
+    {
+        let mut owed = owner.owed.lock();
+        owed.drain |= drain;
+        owed.hand_over |= hand_over;
+    }
+    go_on(node, id, &owner);
+    owner.told.notify_one();
+}
+
+/// Asks for what `owner` owes its conversation, and keeps what a fault cut
+/// short for the next time.
+fn go_on(node: &Arc<Node>, id: &ResidentId, owner: &Owner) {
+    let owed = *owner.owed.lock();
+    if !owed.drain && !owed.hand_over {
+        return;
+    }
+    let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if owed.drain {
+            crate::control_queue::ask(node, id);
+        }
+        if owed.hand_over {
+            crate::lifecycle::retry::ask(node, id);
+        }
+    }));
+    match asked {
+        Ok(()) => {
+            let mut left = owner.owed.lock();
+            left.drain &= !owed.drain;
+            left.hand_over &= !owed.hand_over;
+        }
+        Err(_) => FAULTS.add(1),
+    }
 }
 
 /// What the owners counted, for the node's checks (`crate::checks`).
@@ -116,35 +208,46 @@ fn gather(node: &Node, seen: u64) -> u64 {
 /// Tells the conversation's owner that it may have changed; one begins if
 /// it has none. Whatever becomes of the telling, the teller goes on.
 pub(crate) fn tell(node: &Node, id: &ResidentId) {
-    let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let owners = &node.owners;
-        let Some(weak) = owners.node.get() else { return };
-        let owner = {
-            let mut live = owners.live.lock();
-            let owner = live.entry(id.clone()).or_insert_with(|| {
-                let owner = Arc::new(Owner { told: tokio::sync::Notify::new(), last: Mutex::new(Instant::now()) });
-                let (weak, id, kept) = (weak.clone(), id.clone(), owner.clone());
-                fastctx_platform::lasting::spawn(move || keep(weak.clone(), id.clone(), kept.clone()));
-                owner
-            });
-            // Marked while the owners are held, so one about to end sees it.
-            *owner.last.lock() = Instant::now();
-            let owner = owner.clone();
-            LIVE.set(live.len() as i64);
-            owner
-        };
+    if let Some(owner) = owner(node, id) {
         owner.told.notify_one();
-    }));
-    if told.is_err() {
-        FAULTS.add(1);
     }
 }
 
+/// The conversation's owner, marked as told of now; one begins if it has
+/// none. None where the owners have not started, or a fault stopped this.
+fn owner(node: &Node, id: &ResidentId) -> Option<Arc<Owner>> {
+    let owner = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let owners = &node.owners;
+        let weak = owners.node.get()?;
+        let mut live = owners.live.lock();
+        let owner = live.entry(id.clone()).or_insert_with(|| {
+            let owner = Arc::new(Owner {
+                told: tokio::sync::Notify::new(),
+                last: Mutex::new(Instant::now()),
+                owed: Mutex::new(Owed::default()),
+            });
+            let (weak, id, kept) = (weak.clone(), id.clone(), owner.clone());
+            fastctx_platform::lasting::spawn(move || keep(weak.clone(), id.clone(), kept.clone()));
+            owner
+        });
+        // Marked while the owners are held, so one about to end sees it.
+        *owner.last.lock() = Instant::now();
+        let owner = owner.clone();
+        LIVE.set(live.len() as i64);
+        Some(owner)
+    }));
+    owner.unwrap_or_else(|_| {
+        FAULTS.add(1);
+        None
+    })
+}
+
 impl Owners {
-    /// Ends `owner` unless its conversation was told of meanwhile.
+    /// Ends `owner` unless its conversation was told of meanwhile, or has
+    /// work under way, or is owed something still.
     fn retire(&self, id: &ResidentId, owner: &Arc<Owner>) -> bool {
         let mut live = self.live.lock();
-        if owner.last.lock().elapsed() < RESTS {
+        if owner.last.lock().elapsed() < RESTS || self.ledger.any(id) || owner.owes() {
             return false;
         }
         if live.get(id).is_some_and(|kept| Arc::ptr_eq(kept, owner)) {
@@ -178,10 +281,19 @@ async fn life(node: &Weak<Node>, id: &ResidentId, owner: &Arc<Owner>) {
     let shadows = node.upgrade().is_some_and(|node| node.earlier.shadows());
     loop {
         let open = laws.open() || shadow.open();
-        let wait = if open { laws::LOOKS_AGAIN } else { RESTS };
+        let under_way = node.upgrade().is_some_and(|node| node.owners.ledger.any(id)) || owner.owes();
+        let wait = if open {
+            laws::LOOKS_AGAIN
+        } else if under_way {
+            UNDER_WAY_LOOKS
+        } else {
+            RESTS
+        };
         let told = tokio::time::timeout(wait, owner.told.notified()).await.is_ok();
         let Some(node) = node.upgrade() else { return };
-        if !told && !open {
+        // What is owed goes on before anything else is looked at.
+        go_on(&node, id, owner);
+        if !told && !open && !under_way {
             if node.owners.retire(id, owner) {
                 counted::keep(&node);
                 return;
