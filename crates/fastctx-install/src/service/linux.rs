@@ -234,6 +234,12 @@ pub(super) fn main_pid(service: &Service) -> anyhow::Result<u64> {
     pid.as_u64().context("systemd omitted the service's MainPID")
 }
 
+pub(super) fn control_group(service: &Service) -> anyhow::Result<Option<PathBuf>> {
+    let group = Registration::new(service).property("Service", "ControlGroup")?;
+    let group = group.as_str().context("systemd gave the service's ControlGroup as no string")?;
+    Ok((!group.is_empty()).then(|| PathBuf::from(group)))
+}
+
 /// Whether the service's main process runs the program whose SHA-256 is
 /// `digest`, read from the file it was started from, which `/proc` holds on
 /// to after the program at its path was replaced; none while it runs none,
@@ -284,6 +290,7 @@ pub(super) fn install(service: &Service) -> anyhow::Result<Status> {
             reg.watchdog.write(&reg.name, version)?;
             systemctl(&["daemon-reload"])?;
             systemctl(&["enable", &reg.name])?;
+            ready_to_start(service, &reg);
             systemctl(&["start", &reg.name])?;
             reg.watchdog.start()?;
             // Its user restarts it on a new release without a password: the
@@ -454,8 +461,25 @@ pub(super) fn release(service: &Service) -> anyhow::Result<Status> {
     let _lock = FileLock::acquire(&PathBuf::from("/run/lock").join(format!("{}.lock", reg.name)))?;
     anyhow::ensure!(reg.read()?.is_some(), "{} is not installed", reg.name);
     systemctl(&["enable", &reg.name])?;
+    ready_to_start(service, &reg);
     systemctl(&["start", &reg.name])?;
     reg.status(true)
+}
+
+/// Before the node's service is started: lets go of what its cgroups hand
+/// down that would have systemd refuse the start
+/// (`fastctx_platform::cpu_share::before_restart`), as an earlier release
+/// may have left them, so installing or repairing the service frees one
+/// that could not start for it. Whether that was enough the start says.
+fn ready_to_start(service: &Service, reg: &Registration) {
+    if service.kind != super::Kind::Node {
+        return;
+    }
+    let group = control_group(service)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| PathBuf::from("/system.slice").join(&reg.name));
+    let _ = fastctx_platform::cpu_share::before_restart(Some(&group));
 }
 
 pub(super) fn systemctl(args: &[&str]) -> anyhow::Result<String> {

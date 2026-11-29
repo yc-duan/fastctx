@@ -4,9 +4,16 @@
 //!
 //! On Linux, under a service systemd delegated its cgroup to and started in
 //! a leaf of it (`Delegate=yes`, `DelegateSubgroup=node`, systemd 254 and
-//! later), each account's jobs go in a cgroup of their own below the
-//! service's, all of the same weight. The node, and what it starts for its
-//! conversations, share the machine with the jobs as one more.
+//! later), each account's jobs go in a cgroup of their own beside that leaf,
+//! all of the same weight; the node, and what it starts for its
+//! conversations, share the machine with them as one more. The processor
+//! controller is handed down from the service's own cgroup alone, never
+//! further: systemd 258 and later start a service's next process in that
+//! cgroup before moving it to its leaf, which a cgroup handing a controller
+//! down refuses, and the releases that clear the service's controllers
+//! first (258.8, 259.6, 260.2, 261 and later) cannot clear them while a
+//! cgroup below it hands one down. Where the systemd running starts the
+//! next process there without clearing them, nothing is shared.
 //!
 //! On Windows each account's jobs go in a job object of their own, all of
 //! the same weight under the processor's weight-based rate control; the job
@@ -28,7 +35,7 @@ pub const VARIABLE: &str = "FASTCTX_JOB_CGROUP";
 /// accounts' job objects.
 pub struct Shares {
     #[cfg(target_os = "linux")]
-    jobs: PathBuf,
+    accounts: PathBuf,
     #[cfg(windows)]
     jobs: windows::Jobs,
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -40,8 +47,9 @@ impl Shares {
     /// processors in. On Linux it is the cgroup systemd delegated to this
     /// process's service: what else runs at its top (jobs an earlier
     /// version of the service left running there) moves to a leaf of its
-    /// own, and the processors are shared among what is below; none where
-    /// this is no such service.
+    /// own, what an earlier release handed down below it is let go, and the
+    /// processors are shared among what is below; none where this is no
+    /// such service, or its systemd would refuse its next start for it.
     pub fn take_up(world: &Path) -> io::Result<Option<Shares>> {
         #[cfg(target_os = "linux")]
         {
@@ -65,7 +73,7 @@ impl Shares {
     pub fn of(&self, key: &str) -> io::Result<OsString> {
         #[cfg(target_os = "linux")]
         {
-            let dir = self.jobs.join(key);
+            let dir = linux::of(&self.accounts, key);
             match std::fs::create_dir(&dir) {
                 Ok(()) => Ok(dir.into_os_string()),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(dir.into_os_string()),
@@ -81,6 +89,24 @@ impl Shares {
             let _ = key;
             match self.never {}
         }
+    }
+}
+
+/// Before a world's node service starts its node anew, as when a new release
+/// takes over from the node serving: lets go of whatever in the service's
+/// cgroups would have systemd refuse to start it (`Shares::take_up`). The
+/// service's cgroup is `service`, as systemd names it (`/system.slice/<unit>`),
+/// or else the one this process is in. What runs goes on running where it is;
+/// elsewhere nothing is done.
+pub fn before_restart(service: Option<&Path>) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::before_restart(service)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = service;
+        Ok(())
     }
 }
 
@@ -101,31 +127,49 @@ pub fn join(share: &OsStr) -> io::Result<()> {
 mod linux {
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use super::Shares;
 
     const MOUNT: &str = "/sys/fs/cgroup";
+    /// The leaf of the service's cgroup systemd starts the node in.
+    const LEAF: &str = "node";
+    /// Where what an earlier version left at the service's top goes.
+    const EARLIER: &str = "earlier";
+    /// Where releases before 1.0.1-beta.31 put the accounts' jobs, each
+    /// account's below it, handing the processor controller down to them.
+    const NESTED: &str = "jobs";
+    /// An account's jobs go in the cgroup named for it after this.
+    const ACCOUNT: &str = "acct-";
 
     pub(super) fn take_up() -> io::Result<Option<Shares>> {
-        let Some(own) = own_cgroup()? else { return Ok(None) };
-        let leaf = Path::new(MOUNT).join(own.trim_start_matches('/'));
-        // Only a fastctx service's own cgroup, the node in the leaf systemd
-        // started it in, with the processor controller to hand down.
-        let Some(root) = leaf.parent().filter(|_| leaf.file_name().is_some_and(|name| name == "node")) else {
-            return Ok(None);
-        };
-        let service = root.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if !(service.starts_with("fastctx") && service.ends_with(".service")) {
+        let Some((root, leaf)) = service()? else { return Ok(None) };
+        let_go_nested(&root);
+        // Only the node in the leaf systemd started it in, with the
+        // processor controller to hand down; why one in that leaf does not
+        // is told, as the node's log says what it shares.
+        if leaf.file_name().is_none_or(|name| name != LEAF) {
             return Ok(None);
         }
         let controllers = std::fs::read_to_string(root.join("cgroup.controllers")).unwrap_or_default();
-        if !controllers.split_whitespace().any(|controller| controller == "cpu")
-            || std::fs::OpenOptions::new().write(true).open(root.join("cgroup.subtree_control")).is_err()
-        {
-            return Ok(None);
+        if !controllers.split_whitespace().any(|controller| controller == "cpu") {
+            return Err(io::Error::other(format!(
+                "{} is given no processor controller to hand down (it has [{}])",
+                root.display(),
+                controllers.trim()
+            )));
         }
-        let jobs = made(&root.join("jobs"))?;
-        let earlier = made(&jobs.join("earlier"))?;
+        if let Err(error) = std::fs::OpenOptions::new().write(true).open(root.join("cgroup.subtree_control")) {
+            return Err(io::Error::other(format!("{} cannot be written: {error}", root.display())));
+        }
+        if !hands_down_safely() {
+            let_go(&root)?;
+            return Err(io::Error::other(format!(
+                "systemd {} would refuse the node's next start in a cgroup handing a controller down; nothing is shared",
+                manager_version().map_or_else(|| "of a version not read".to_string(), |(major, minor)| format!("{major}.{minor}"))
+            )));
+        }
+        let earlier = made(&root.join(EARLIER))?;
         // What an earlier version left at the top is moved out; something
         // that came meanwhile is moved on the next pass.
         for _ in 0..5 {
@@ -134,11 +178,112 @@ mod linux {
                 let _ = std::fs::write(earlier.join("cgroup.procs"), pid);
             }
             if std::fs::write(root.join("cgroup.subtree_control"), "+cpu").is_ok() {
-                std::fs::write(jobs.join("cgroup.subtree_control"), "+cpu")?;
-                return Ok(Some(Shares { jobs }));
+                return Ok(Some(Shares { accounts: root }));
             }
         }
         Err(io::Error::other(format!("{} still holds processes", root.display())))
+    }
+
+    /// The cgroup of the jobs of the account `key` names, below `accounts`.
+    pub(super) fn of(accounts: &Path, key: &str) -> PathBuf {
+        accounts.join(format!("{ACCOUNT}{key}"))
+    }
+
+    pub(super) fn before_restart(named: Option<&Path>) -> io::Result<()> {
+        let root = match named {
+            Some(group) => Path::new(MOUNT).join(group.strip_prefix("/").unwrap_or(group)),
+            None => match service()? {
+                Some((root, _)) => root,
+                None => return Ok(()),
+            },
+        };
+        if !root.is_dir() {
+            return Ok(());
+        }
+        let_go_nested(&root);
+        if hands_down_safely() { Ok(()) } else { let_go(&root) }
+    }
+
+    /// The cgroup systemd delegated to this process's fastctx service, and
+    /// the leaf of it this process is in; none where it is in no such
+    /// service.
+    fn service() -> io::Result<Option<(PathBuf, PathBuf)>> {
+        let Some(own) = own_cgroup()? else { return Ok(None) };
+        let leaf = Path::new(MOUNT).join(own.trim_start_matches('/'));
+        let Some(root) = leaf.parent() else { return Ok(None) };
+        let service = root.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if !(service.starts_with("fastctx") && service.ends_with(".service")) {
+            return Ok(None);
+        }
+        Ok(Some((root.to_path_buf(), leaf)))
+    }
+
+    /// Hands nothing down below where an earlier release put the accounts'
+    /// jobs, each account's cgroup first; the jobs run on where they are.
+    fn let_go_nested(root: &Path) {
+        let nested = root.join(NESTED);
+        if let Ok(entries) = std::fs::read_dir(&nested) {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    let _ = let_go(&entry.path());
+                }
+            }
+        }
+        let _ = let_go(&nested);
+    }
+
+    /// Hands no controller down from `cgroup`; none where it is gone.
+    fn let_go(cgroup: &Path) -> io::Result<()> {
+        let control = cgroup.join("cgroup.subtree_control");
+        let enabled = match std::fs::read_to_string(&control) {
+            Ok(enabled) => enabled,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for controller in enabled.split_whitespace() {
+            std::fs::write(&control, format!("-{controller}"))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the systemd running starts a service's next process where a
+    /// controller handed down from the service's own cgroup does not have it
+    /// refused: in its leaf straight away (before 258), or in the service's
+    /// cgroup once it has cleared it (258.8, 259.6, 260.2, and 261 on). A
+    /// version not read, or a distribution's build numbered before its fix,
+    /// is taken not to.
+    fn hands_down_safely() -> bool {
+        manager_version().is_some_and(|(major, minor)| {
+            major < 258 || major >= 261 || matches!((major, minor), (258, 8..) | (259, 6..) | (260, 2..))
+        })
+    }
+
+    /// The version of the systemd running, as its manager tells it.
+    fn manager_version() -> Option<(u32, u32)> {
+        let busctl = ["/usr/bin/busctl", "/bin/busctl"].into_iter().map(Path::new).find(|path| path.is_file())?;
+        let mut command = std::process::Command::new(busctl);
+        command.args([
+            "--system",
+            "get-property",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "Version",
+        ]);
+        let output = crate::bounded::output(command, "reading systemd's version", Duration::from_secs(5)).ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        version(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    /// The major and minor version in busctl's string, as `s "259.9-0ubuntu0.1"`.
+    fn version(told: &str) -> Option<(u32, u32)> {
+        let quoted = told.split('"').nth(1)?.trim_start_matches('v');
+        let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).collect::<String>();
+        let major = digits(quoted);
+        let minor = quoted[major.len()..].strip_prefix('.').map(digits).and_then(|minor| minor.parse().ok());
+        Some((major.parse().ok()?, minor.unwrap_or(0)))
     }
 
     /// This process's cgroup in the unified hierarchy, where there is one.
