@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 pub const LATEST: usize = 20;
 /// Of the logins of a machine, how many are told.
 pub const LOGINS: usize = 64;
+/// Of the days a machine measured its work, how many are told.
+pub const DAYS: usize = 7;
 
 /// One machine's checks. A field a node does not tell is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +46,121 @@ pub struct Checks {
     pub owners: OwnerChecks,
     /// Each Claude Code login's ledger here.
     pub logins: Vec<LoginChecks>,
+    /// The upper bounds of the buckets of every `Spread` in `days`, in
+    /// microseconds; the last takes the rest.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounds_us: Vec<u64>,
+    /// What the node measured of its own work, a day at a time, the latest
+    /// last; at most `DAYS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<Day>,
+}
+
+/// What a node measured of its own work over one day in UTC, added up over
+/// every process that ran in it: how long each kind of lock was held, what
+/// each database wrote and read, which work wrote most and how often it
+/// waited for the disk, and how much content it made. Measures, not rules:
+/// a process that ends without warning loses its last ten minutes, and what
+/// came in the ten minutes before midnight may fall in the next day.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Day {
+    /// `YYYY-MM-DD`.
+    pub day: String,
+    /// The holds of each kind of lock, by its name; `shared` is every lock
+    /// over many units together.
+    pub holds: BTreeMap<String, Spread>,
+    /// Waits outside held through a gate by design, by what the code says it
+    /// holds them for.
+    pub held_through: BTreeMap<String, u64>,
+    /// Each database, by the name of its file.
+    pub databases: BTreeMap<String, Database>,
+    /// The kinds of work that wrote the databases most, the most first, and
+    /// the rest together as `other`.
+    pub writers: Vec<Writer>,
+    /// Bytes of content made: frames of the conversations' records, and the
+    /// objects they keep.
+    pub frame_bytes: u64,
+    pub object_bytes: u64,
+    /// The conversations' owners' counts and timings, by name.
+    pub owner_counts: BTreeMap<String, u64>,
+    pub owner_times: BTreeMap<String, Spread>,
+}
+
+/// The times of one thing: how many, their sum, the longest, and how many
+/// fell in each bucket of `Checks::bounds_us`; no buckets where times kept
+/// in buckets of another shape were added in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spread {
+    pub count: u64,
+    pub sum_us: u64,
+    pub max_us: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buckets: Vec<u64>,
+}
+
+impl Spread {
+    /// Adds the times of `other`.
+    pub fn add(&mut self, other: &Spread) {
+        if other.count == 0 {
+            return;
+        }
+        if self.count == 0 {
+            self.buckets.clone_from(&other.buckets);
+        } else if self.buckets.len() == other.buckets.len() {
+            for (mine, more) in self.buckets.iter_mut().zip(&other.buckets) {
+                *mine += more;
+            }
+        } else {
+            self.buckets.clear();
+        }
+        self.count += other.count;
+        self.sum_us += other.sum_us;
+        self.max_us = self.max_us.max(other.max_us);
+    }
+
+    /// The upper bound of the bucket in which `share` of the times falls,
+    /// never past the longest; none where the buckets are not kept.
+    pub fn percentile(&self, bounds_us: &[u64], share: f64) -> Option<u64> {
+        (!self.buckets.is_empty() && self.buckets.len() == bounds_us.len())
+            .then(|| crate::readings::percentile(bounds_us, &self.buckets, self.max_us, share))
+    }
+}
+
+/// One database's work over a day.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Database {
+    /// Operations of SQL on its writer, and the commits they went in.
+    pub writes: u64,
+    pub commits: u64,
+    /// Each commit, its flush to disk included.
+    pub commit: Spread,
+    /// Pages its commits added to its log, and pages its reads and its
+    /// writer took from its files.
+    pub log_pages: u64,
+    pub read_pages: u64,
+    /// The bytes of one of its pages.
+    pub page_bytes: u64,
+    /// Rows changed, by table.
+    pub rows: BTreeMap<String, u64>,
+}
+
+/// One kind of work's writes of the databases over a day.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Writer {
+    /// A kind of call, or where a task that worked for no call began.
+    pub what: String,
+    pub writes: u64,
+    /// Of its writes, those that waited for the disk to have them.
+    pub disk_waits: u64,
+    /// Its time on task threads and blocking, in microseconds, and the bytes
+    /// it read from files.
+    pub task_us: u64,
+    pub blocking_us: u64,
+    pub read_bytes: u64,
 }
 
 /// Faults the node outlived.

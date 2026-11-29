@@ -1,6 +1,9 @@
 //! `fastctx doctor checks`: what each node holds its own work to and how it
 //! came out (`fastctx_types::checks`). One line a machine, `ok` where every
-//! count that must be zero is; a machine named alone is told in full.
+//! count that must be zero is; a machine named alone is told in full, with
+//! what it measured of its work a day at a time (`days`).
+
+mod days;
 
 use fastctx_client::World;
 use fastctx_types::access::Written;
@@ -237,6 +240,7 @@ fn details(checks: &Checks) -> String {
             text.push_str(&format!("  {}\n", tally("accounts' parts told against the ledger", shares, "2‰", "10‰", 1)));
         }
     }
+    text.push_str(&days::told(&checks.days, &checks.bounds_us));
     text
 }
 
