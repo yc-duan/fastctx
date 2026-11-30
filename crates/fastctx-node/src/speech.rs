@@ -383,9 +383,6 @@ pub async fn hand_over(
     let doing = crate::owners::doing(&node, &to, crate::owners::Work::HandOver);
     crate::to_end::run(async move {
         let _doing = doing;
-        if let Some(took) = fastctx_platform::lab::slow_at("hand-over") {
-            tokio::time::sleep(took).await;
-        }
         hand_over_now(&node, &to, &about, &directory, pending).await
     })
     .await
@@ -496,6 +493,10 @@ async fn hand_over_locked(
     // Under way while it hands over, whichever way it was reached: words told
     // here at once, words that ride with a turn, the handing over job.
     let _doing = crate::owners::doing(node, to, crate::owners::Work::HandOver);
+    // A drill makes every handing over take long, to see it told as stuck.
+    if let Some(took) = fastctx_platform::lab::slow_at("hand-over") {
+        tokio::time::sleep(took).await;
+    }
     // Background delivery can load a thread before it submits a turn. Keep
     // that opening and its durable outcome inside the handover boundary too.
     let Some(_answering) = node.handoff.call() else {

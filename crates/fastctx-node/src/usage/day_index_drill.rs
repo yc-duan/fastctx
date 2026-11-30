@@ -214,7 +214,20 @@ pub fn run(source: &Path, scratch: &Path) -> io::Result<String> {
         let _ = writeln!(told, "an index unlike its files under the right stamps: passed over, no past day");
         return if wrong.is_empty() { Ok(told) } else { Err(io::Error::other(format!("{told}differed: {}", wrong.join("; ")))) };
     }
+    let mut made_otherwise = 0;
     for entry in disk::read_dir(ledger.join("days"))?.flatten() {
+        // A day that holds nothing, as one cut within its only row, has
+        // nothing to make otherwise: its index goes, and the day is read from
+        // its file, so that whichever day the self-check holds against its
+        // file was made otherwise.
+        let bytes = disk::read(entry.path())?;
+        let body = bytes.iter().position(|byte| *byte == b'\n').map_or(&bytes[..], |split| &bytes[split + 1..]);
+        let saved: serde_json::Value = serde_json::from_slice(body)?;
+        let empty = |key: &str| saved[key].as_array().is_none_or(Vec::is_empty);
+        if empty("groups") && empty("readings") {
+            disk::remove_file(entry.path())?;
+            continue;
+        }
         // What the day used through its last point, which stays no less than
         // through the one before; or else when its first reading was taken.
         rewrite(&entry.path(), |saved| {
@@ -229,6 +242,11 @@ pub fn run(source: &Path, scratch: &Path) -> io::Result<String> {
                 *reading = "2001-01-01T00:00:00Z".into();
             }
         })?;
+        made_otherwise += 1;
+    }
+    if made_otherwise == 0 {
+        let _ = writeln!(told, "an index unlike its files under the right stamps: passed over, no past day holds anything");
+        return if wrong.is_empty() { Ok(told) } else { Err(io::Error::other(format!("{told}differed: {}", wrong.join("; ")))) };
     }
     let differed = DIFFERED.get();
     let (files_alone, read) = (asked.rows(false, now)?, asked.rows(true, now)?);
