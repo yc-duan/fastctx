@@ -36,6 +36,12 @@ pub(crate) fn paying(id: &impl Display) -> Mutex<()> {
     Mutex::new(Rank::PAYING, "paying", id.to_string(), ())
 }
 
+/// Reading what a conversation's context says for an answer or a turn's
+/// words, and holding it for them.
+pub(crate) fn collecting(id: &impl Display) -> Mutex<()> {
+    Mutex::new(Rank::COLLECTING, "collecting", id.to_string(), ())
+}
+
 /// Refreshing a conversation's context.
 pub(crate) fn refreshing(id: &impl Display) -> Mutex<()> {
     Mutex::new(Rank::REFRESHING, "refreshing", id.to_string(), ())

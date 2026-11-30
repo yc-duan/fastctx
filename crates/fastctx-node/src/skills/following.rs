@@ -144,13 +144,14 @@ async fn tell(
         };
         let (writing, text) = (node.clone(), skills::context(&index));
         let acting = Acting::one(hub.clone(), account.clone());
+        let whose = fastctx_types::access::HubAccount { hub: hub.clone(), account: account.clone() };
         let written = fastctx_platform::task::spawn_blocking(move || {
             let mut failed = Vec::new();
             for id in residents {
                 if !writing.residents.about(&id).is_some_and(|(about, _)| about.acting == acting) {
                     continue;
                 }
-                if let Err(error) = crate::context::sources::set_skills(&writing, &id, &text, &version)
+                if let Err(error) = crate::context::sources::set_skills(&writing, &id, &whose, &text, &version)
                     && writing.residents.active(&id).is_ok()
                 {
                     failed.push(format!("{id}: {}", error.message));

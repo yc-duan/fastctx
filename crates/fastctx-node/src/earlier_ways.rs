@@ -24,9 +24,12 @@
 //!   records (`crate::owners::shadow`).
 //! - `wait_for_disk` names the records whose commits wait for the disk
 //!   again, `"job_facts"` (the facts of jobs whose owner lives here),
-//!   `"own_calls"` (what a conversation's own adapter tells of its calls)
-//!   and `"call_records"` (the scratch places and the action a `run` call
-//!   records before it answers), or is `"all"`.
+//!   `"own_calls"` (what a conversation's own adapter tells of its calls),
+//!   `"call_records"` (the scratch places and the action a `run` call
+//!   records before it answers), `"receipts"` (each record of a host's
+//!   confirmation that it took an answer, rather than all at once) and
+//!   `"tool_times"` (a conversation's `now` written again as each of its
+//!   tools runs, rather than only as the first does), or is `"all"`.
 //! - `remake_tasks: false` has a task that serves as long as the process
 //!   runs end on a fault rather than be made again
 //!   (`fastctx_platform::lasting`).
@@ -58,6 +61,32 @@
 //! - `owner_continues: "earlier"` has a long control's end ask for what
 //!   waited for it itself, as before, rather than leave it to the owner
 //!   (`crate::owners::continue_after`).
+//! - `collect_held` has the answer of a World tool hold its conversation's
+//!   management gate alone and bring every part of its context up to date,
+//!   its hubs waited for (`crate::server`). This is the way by default:
+//!   races were found in the new one, and the conversations' new core is to
+//!   take its place; `collect_held: false` asks for the new one.
+//! - `turn_context_held` has the first words of a Codex turn wait for every
+//!   part of the conversation's context to be read afresh, its plan from its
+//!   hub (`crate::context::turn`); by default, as `collect_held`;
+//!   `turn_context_held: false` asks for the new way.
+//! - `words_came` "earlier" remembers no words that came while no `run`
+//!   call waited: they wait for the next call's command to end
+//!   (`crate::signals`); by default, as `collect_held`; `words_came: "new"`
+//!   asks for the new way.
+//! - `payloads_in_parts: true` stages every projection of a record in three
+//!   writes, as before, a small one included (`crate::record_payloads`).
+//! - `job_facts_queued: true` sends the facts of a job whose owner lives here
+//!   through the queue that carries them to another machine, as before,
+//!   rather than straight into the owner's records (`crate::run_facts`).
+//! - `settings_read: "earlier"` reads what an account opted into from its
+//!   hub at each asking, as before, rather than keep it a while
+//!   (`crate::account_features`).
+//! - `context_refresh` "earlier" has a refresh of a conversation's context in
+//!   the background hold its management gate shared to its end, rather than
+//!   give way between its parts to what waits to hold the gate alone
+//!   (`crate::context`); by default, as `collect_held`;
+//!   `context_refresh: "new"` asks for the new way.
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -89,13 +118,20 @@ struct Asked {
     usage_days: Option<String>,
     owner_ledger: Option<String>,
     owner_continues: Option<String>,
+    collect_held: Option<bool>,
+    turn_context_held: Option<bool>,
+    words_came: Option<String>,
+    payloads_in_parts: Option<bool>,
+    job_facts_queued: Option<bool>,
+    settings_read: Option<String>,
+    context_refresh: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Kinds {
     Named(Vec<String>),
-    /// `"all"`; any other word names nothing.
+    /// `"all"`, or one of them by its name.
     Word(String),
 }
 
@@ -110,7 +146,7 @@ impl Kinds {
     fn names(&self, one: &str) -> bool {
         match self {
             Kinds::Named(names) => names.iter().any(|name| name == one),
-            Kinds::Word(word) => word == "all",
+            Kinds::Word(word) => word == "all" || word == one,
         }
     }
 }
@@ -139,6 +175,7 @@ impl Ways {
             (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
             (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
             (ways.waits_for_disk("call_records"), "what a run call records before it answers waits for the disk"),
+            (ways.waits_for_disk("receipts"), "each record of an answer's confirmation waits for the disk"),
             (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
             (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
             (ways.passes_in_table(), "passes are jobs in the table of jobs"),
@@ -150,8 +187,22 @@ impl Ways {
             (ways.usage_days_earlier(), "usage ledgers' past days are read from their files, and not indexed"),
             (!ways.owner_ledger(), "the owners keep no ledger of the work under way"),
             (!ways.owner_continues(), "a long control's end asks for what waited for it itself"),
+            (ways.payloads_in_parts(), "records' projections are staged in three writes, small ones too"),
+            (ways.job_facts_queued(), "the facts of jobs owned here go through the queue for other machines"),
+            (ways.settings_read_earlier(), "what accounts opted into is read from their hubs at each asking"),
         ] {
             if earlier {
+                log.line(format_args!("{said}, as {FILE} asks"));
+            }
+        }
+        // The ways held back by default: said where the file asks otherwise.
+        for (new, said) in [
+            (!ways.collect_held(), "a tool's answer no longer holds its conversation alone while its context is read"),
+            (!ways.turn_context_held(), "a Codex turn's first words wait for its context at most briefly"),
+            (!ways.words_came_earlier(), "words that came between two run calls end the next one's wait"),
+            (!ways.context_refresh_earlier(), "a context refresh gives way between its parts"),
+        ] {
+            if new {
                 log.line(format_args!("{said}, as {FILE} asks"));
             }
         }
@@ -230,6 +281,49 @@ impl Ways {
     /// conversation's owner as the control ends.
     pub(crate) fn owner_continues(&self) -> bool {
         self.asked.owner_continues.as_deref() != Some("earlier")
+    }
+
+    /// Whether the answer of a World tool holds its conversation's
+    /// management gate alone and brings all of its context up to date, as
+    /// before.
+    pub(crate) fn collect_held(&self) -> bool {
+        self.asked.collect_held != Some(false)
+    }
+
+    /// Whether the first words of a Codex turn wait for every part of its
+    /// context to be read afresh, as before.
+    pub(crate) fn turn_context_held(&self) -> bool {
+        self.asked.turn_context_held != Some(false)
+    }
+
+    /// Whether the facts of a job whose owner lives here go through the
+    /// queue for other machines, as before.
+    pub(crate) fn job_facts_queued(&self) -> bool {
+        self.asked.job_facts_queued == Some(true)
+    }
+
+    /// Whether a refresh of a conversation's context in the background holds
+    /// its management gate to its end, as before.
+    pub(crate) fn context_refresh_earlier(&self) -> bool {
+        self.asked.context_refresh.as_deref() != Some("new")
+    }
+
+    /// Whether what an account opted into is read from its hub at each
+    /// asking, as before.
+    pub(crate) fn settings_read_earlier(&self) -> bool {
+        self.asked.settings_read.as_deref() == Some("earlier")
+    }
+
+    /// Whether every projection of a record is staged in three writes, as
+    /// before.
+    pub(crate) fn payloads_in_parts(&self) -> bool {
+        self.asked.payloads_in_parts == Some(true)
+    }
+
+    /// Whether words that came while no `run` call waited are forgotten, as
+    /// before.
+    pub(crate) fn words_came_earlier(&self) -> bool {
+        self.asked.words_came.as_deref() != Some("new")
     }
 
     /// Whether a usage ledger's past days are read from their files alone,

@@ -44,6 +44,22 @@ pub use records::{
     record_owned_action, record_seen,
 };
 
+/// How often the residents' lock is taken, and of that how often for one
+/// resident's `now` alone: what reading `now` without it would spare.
+static LOCKS: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.locks"));
+static NOW_READS: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.now_reads"));
+/// How often the residents' lock was held by another as it was asked for,
+/// and how long those askings waited, in microseconds.
+static CONTENDED: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.contended"));
+static WAITED_US: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.waited_us"));
+/// Conversations whose `now` could not be read as the node started.
+static NOW_SET_ASIDE: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.now_set_aside"));
+
 pub struct Residents {
     state: Mutex<State>,
     /// Moves whenever a resident may have changed: came, went, or changed
@@ -295,7 +311,9 @@ impl Residents {
         self.lock_for(id).live.get(id).is_some_and(|live| live.host_present || live.connections > 0)
     }
     /// Reads every resident this machine has a record of. A record that
-    /// cannot be read is reported and left as it is.
+    /// cannot be read is reported and left as it is, but for a `now`: that
+    /// one is set aside and its conversation starts from no state, so that
+    /// one conversation's file keeps none of the others from loading.
     pub fn load(world: &WorldDir) -> io::Result<(Self, Vec<(PathBuf, io::Error)>)> {
         let departed = departures::Departures::load(world)?;
         let root = cache::prepare(world.path())?;
@@ -354,7 +372,18 @@ impl Residents {
                     continue;
                 }
             };
-            let now = records::read_now(directory)?;
+            let now = match records::read_now(directory) {
+                Ok(now) => now,
+                Err(error) => {
+                    NOW_SET_ASIDE.add(1);
+                    let told = match records::set_aside_now(directory) {
+                        Ok(aside) => format!("{error}; set aside as {}", aside.display()),
+                        Err(moving) => format!("{error}; setting it aside: {moving}"),
+                    };
+                    problems.push((directory.now(), io::Error::new(error.kind(), told)));
+                    None
+                }
+            };
             if let Some(session) = &about.session {
                 state.threads.insert(session.clone(), about.id.clone());
                 state.record_session(None, session);
@@ -368,7 +397,10 @@ impl Residents {
                 // conversation. Preserve its last activity time during migration.
                 if about.world_started && matches!(about.origin, Origin::User) && now.activity == Activity::Asleep {
                     now.activity = Activity::Idle;
-                    records::write_now(directory, now)?;
+                    // Made again at the next start where it cannot be written.
+                    if let Err(error) = records::write_now(directory, now) {
+                        problems.push((directory.now(), error));
+                    }
                 }
                 // A departure may have been committed before the node stopped
                 // halfway through putting its idle colleagues to sleep.
@@ -378,7 +410,9 @@ impl Residents {
                     && departed.get(asked_by)
                 {
                     now.activity = Activity::Asleep;
-                    records::write_now(directory, now)?;
+                    if let Err(error) = records::write_now(directory, now) {
+                        problems.push((directory.now(), error));
+                    }
                 }
             }
             // Who is owed the turns the node stopped under: they are told how
@@ -522,7 +556,15 @@ impl Residents {
     }
 
     fn lock(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock(), &self.changed)
+        LOCKS.add(1);
+        if let Some(state) = self.state.try_lock() {
+            return StateGuard(state, &self.changed);
+        }
+        CONTENDED.add(1);
+        let began = std::time::Instant::now();
+        let state = self.state.lock();
+        WAITED_US.add(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
+        StateGuard(state, &self.changed)
     }
 
     /// The residents' lock, with `id` in memory: one put aside on disk is
@@ -921,6 +963,7 @@ impl Residents {
     }
 
     pub fn now(&self, id: &ResidentId) -> Option<Now> {
+        NOW_READS.add(1);
         self.lock_for(id).live.get(id).and_then(|live| live.now.clone())
     }
 
@@ -1041,6 +1084,25 @@ impl Residents {
     /// yet starts idle.
     pub fn change_now(&self, world: &WorldDir, id: &ResidentId, change: impl FnOnce(&mut Now)) -> io::Result<()> {
         self.change_live(world, id, |_, now| change(now), false)
+    }
+
+    /// A tool of `id` ran at `at`. That one ran is written at once; a later
+    /// one's time goes to the disk with the next change of its `now`, unless
+    /// `each` asks for every one at once: who lists conversations reads only
+    /// whether one ran (`who`), and losing the latest time to a power cut
+    /// costs nothing.
+    pub fn tool_ran(&self, world: &WorldDir, id: &ResidentId, at: Timestamp, each: bool) -> io::Result<()> {
+        if !each {
+            let mut state = self.lock();
+            if let Some(live) = state.live.get_mut(id)
+                && let Some(now) = live.now.as_mut()
+                && let Some(prior) = now.last_tool_at
+            {
+                now.last_tool_at = Some(prior.max(at));
+                return Ok(());
+            }
+        }
+        self.change_now(world, id, |now| now.last_tool_at = Some(now.last_tool_at.map_or(at, |prior| prior.max(at))))
     }
 
     /// The session runs `turn`: what was told about an earlier one is not

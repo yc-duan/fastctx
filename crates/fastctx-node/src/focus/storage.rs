@@ -94,17 +94,23 @@ pub(super) fn opening(directory: &ConversationDir) -> io::Result<Option<Opening>
     records::read(directory, |rows| value(rows, "opening"))
 }
 
-pub(super) fn text(directory: &ConversationDir) -> io::Result<String> {
-    prepare(directory)?;
-    records::read(directory, |rows| Ok(value(rows, "text")?.unwrap_or_default()))
+fn visible_in(rows: &records::Rows<'_>) -> fastctx_storage::Result<Option<Focus>> {
+    match value(rows, "visible")? {
+        Some(focus) => Ok(Some(focus)),
+        None => Ok(value::<Opening>(rows, "opening")?.map(|opening| opening.focus)),
+    }
 }
 
 pub(super) fn visible(directory: &ConversationDir) -> io::Result<Option<Focus>> {
     prepare(directory)?;
-    records::read(directory, |rows| match value(rows, "visible")? {
-        Some(focus) => Ok(Some(focus)),
-        None => Ok(value::<Opening>(rows, "opening")?.map(|opening| opening.focus)),
-    })
+    records::read(directory, visible_in)
+}
+
+/// The selection the kept words tell of, and the words, as one write left
+/// them.
+pub(super) fn shown(directory: &ConversationDir) -> io::Result<(Option<Focus>, String)> {
+    prepare(directory)?;
+    records::read(directory, |rows| Ok((visible_in(rows)?, value(rows, "text")?.unwrap_or_default())))
 }
 
 pub(super) fn begin(directory: &ConversationDir, focus: &Focus) -> io::Result<u64> {

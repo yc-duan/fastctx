@@ -330,7 +330,10 @@ async fn receive_here_locked(
     // The end of the resident's own job waits for whatever call is waiting
     // now; words for it end the wait (`world-run.md`).
     if !matches!(pending.delivery.notice, Notice::JobEnded { .. }) {
-        node.words.raise(&fastctx_types::Address { machine: node.machine(), resident: to.clone() });
+        node.words.came(
+            &fastctx_types::Address { machine: node.machine(), resident: to.clone() },
+            pending.delivery.id.as_str(),
+        );
     }
     // A drill leaves what would go in at once to the handing over that is
     // asked for, to see it found where that asking is lost as well.
@@ -753,6 +756,8 @@ async fn submit_thread(
             && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn(thread).is_some())
         {
             withdraw(directory, &pending.delivery.id).await?;
+            let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+            node.words.gone_in(&here, [pending.delivery.id.as_str()]);
             return Ok(None);
         }
         if keep(directory, &pending).await? {
@@ -791,6 +796,8 @@ async fn submit_thread(
             || codex.running_turn(thread).is_some())
     {
         withdraw(directory, &pending.delivery.id).await?;
+        let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+        node.words.gone_in(&here, [pending.delivery.id.as_str()]);
         return Ok(None);
     }
     // A node handing the World on starts no turn; the words wait for its
@@ -861,13 +868,11 @@ async fn submit_thread(
     let opening = !along_only
         && node.residents.now(id).is_none_or(|now| now.turn.is_none())
         && codex.running_turn(thread).is_none();
-    let (notes, context) = if opening {
-        let (notes, receipt) = crate::context::turn::prepare(node, id).await?;
-        let receipt = (!notes.is_empty()).then_some(receipt);
-        (notes, receipt)
-    } else {
-        (Vec::new(), None)
-    };
+    // The context a new turn's words carry, read afresh for it, and held for
+    // it until its words went in: an answer of the turn leaves it out
+    // meanwhile, as answers leave out what another holds.
+    let (notes, context, held_opening) =
+        if opening { crate::context::turn::for_turn(node, id).await? } else { (Vec::new(), None, None) };
     let (kept, stamp, held) = (
         batch.clone(),
         crate::context::input::stamp(&notes),
@@ -958,7 +963,10 @@ async fn submit_thread(
         }
         Err(SendError::Unknown(why)) => {
             // Whether they went in is not known, and a turn they went into
-            // ended as the app-server stopped: each reader hears that.
+            // ended as the app-server stopped: each reader hears that. They
+            // make no call answer at once (`signals`).
+            let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+            node.words.gone_in(&here, batch.iter().map(|kept| kept.delivery.id.as_str()));
             crate::turns::unresolved(node, id, directory, &mut handover, TurnHow::Failed, why.clone(), None)
                 .await
                 .map_err(|error| Failure::new(error.to_string()))?;
@@ -974,6 +982,18 @@ async fn submit_thread(
             "{} accepted the words in {}; its durable receipt awaits reconciliation: {error}",
             id, sent.turn
         ));
+    }
+    // What the turn's words held of the context is acknowledged with them;
+    // answers may hold it now (`context::Opening::release`).
+    if let Some(opening) = held_opening {
+        opening.release().await;
+    }
+    // The words that started this turn went in with it; those that went into
+    // one under way go in with its next answer (`signals`).
+    {
+        let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+        let words = batch.iter().map(|kept| kept.delivery.id.as_str());
+        if sent.joined { node.words.steered(&here, words) } else { node.words.gone_in(&here, words) }
     }
     if let Some(missing) = missing {
         let health = Health { kind: HealthKind::ToolsMissing, text: missing };

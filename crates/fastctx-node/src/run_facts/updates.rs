@@ -46,7 +46,9 @@ pub(crate) enum Recovery {
 
 /// Emits only journal rows not already placed in the durable transport.
 /// The pending letter and its cursor are published before delivery, so a crash
-/// can replay the same sequence without skipping any committed row.
+/// can replay the same sequence without skipping any committed row. Those of
+/// an owner here are delivered at once, their cursor written after them
+/// (`direct`).
 pub(crate) fn job(node: &Node, record_path: &Path) -> io::Result<()> {
     let before = fastctx_hands::run::record::read(record_path)?;
     // The facts of a job whose owner lives here go into this machine's own
@@ -119,6 +121,9 @@ fn emit(node: &Node, record_path: &Path, before: JobRecord) -> io::Result<()> {
             return Ok(());
         }
         let owner = record.owner.resident().expect("a resident owns the facts");
+        // Those of an owner here go straight into its records, unless
+        // `earlier-ways.json` asks for the queue as before (`job_facts_queued`).
+        let direct = node.is_me(&owner.machine) && !node.earlier.job_facts_queued();
         let incremental = node.is_me(&owner.machine)
             || crate::facts::cached(node, &owner.machine.clone().into()).is_some_and(|facts| facts.job_fact_deltas);
         let initial = !emitted.metadata_sent || !incremental;
@@ -149,6 +154,11 @@ fn emit(node: &Node, record_path: &Path, before: JobRecord) -> io::Result<()> {
             writes,
             steps,
         };
+        if direct {
+            super::direct::clear_earlier(node, record_path, record.started_at, &metadata)?;
+            super::direct::deliver(node, &metadata, &owner.resident, update, &mut emitted)?;
+            continue;
+        }
         super::frame_queue::publish(&metadata, update, &mut emitted)?;
         super::frame_queue::drain(&metadata, |update| deliver(node, &record, update))?;
     }

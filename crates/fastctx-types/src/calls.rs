@@ -385,6 +385,11 @@ pub enum Call {
         resident: ResidentId,
         request: RunRequest,
         node: Option<Written>,
+        /// Whether the call is one of the conversation's subagents', as its
+        /// session arrived: the conversation's words that came before it
+        /// answer only a call of its own agent at once. Older callers omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<bool>,
     },
     StoreRunFacts {
         resident: ResidentId,

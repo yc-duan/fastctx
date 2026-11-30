@@ -17,6 +17,10 @@ use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
 const FAMILY: &str = "timers";
+/// Where a timer that cannot be read is set aside.
+const UNREADABLE: &str = "timers-unread";
+static SET_ASIDE: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("timers.set_aside"));
 /// The most timers one owner's list gives: a sentinel or a conversation
 /// keeps a few, and one that kept more is shown the first of them.
 const OWNED: usize = 4096;
@@ -26,6 +30,8 @@ pub struct Store {
     pub(super) directory: ConversationDir,
     pub(super) claims: Mutex<Claims>,
     pub changed: Notify,
+    /// Timers that could not be read and were set aside, not told yet.
+    set_aside: Mutex<Vec<String>>,
 }
 impl Store {
     pub fn open(path: &Path) -> io::Result<Self> {
@@ -58,7 +64,7 @@ impl Store {
             }
             Ok(())
         })?;
-        Ok(Self { directory, claims: Mutex::new(Claims::default()), changed: Notify::new() })
+        Ok(Self { directory, claims: Mutex::new(Claims::default()), changed: Notify::new(), set_aside: Mutex::default() })
     }
     pub(super) async fn work<T: Send + 'static>(
         self: &Arc<Self>,
@@ -177,20 +183,41 @@ impl Store {
                 .collect()
         })
     }
+    /// The timers set aside since this was last asked, by id.
+    pub fn take_set_aside(&self) -> Vec<String> {
+        std::mem::take(&mut *self.set_aside.lock())
+    }
     fn candidate(&self) -> io::Result<Option<(Timestamp, Timer)>> {
         let claims = self.claims.lock().clone();
         // Only entries excluded by the small live claim/backoff set need to be
         // skipped. The next unexcluded row bounds every later candidate.
         let limit = claims.active.len() + claims.delayed.len() + 1;
-        let rows = records::read(&self.directory, |rows| {
-            let mut query = rows.connection().prepare_cached(
-                "SELECT body FROM conversation_records r WHERE family='timers' AND NOT EXISTS(SELECT 1 FROM node_conversation_transfers t WHERE t.name=r.conversation AND t.rejected=0) ORDER BY arrival,identity LIMIT ?1",
-            )?;
-            query
-                .query_map([limit as i64], |row| row.get::<_, Vec<u8>>(0))?
-                .map(|row| records::decode::<Timer>(&row?))
-                .collect::<Result<Vec<_>>>()
-        })?;
+        let rows = loop {
+            let read = records::read(&self.directory, |rows| {
+                let mut query = rows.connection().prepare_cached(
+                    "SELECT conversation, identity, body FROM conversation_records r WHERE family='timers' AND NOT EXISTS(SELECT 1 FROM node_conversation_transfers t WHERE t.name=r.conversation AND t.rejected=0) ORDER BY arrival,identity LIMIT ?1",
+                )?;
+                query
+                    .query_map([limit as i64], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Vec<u8>>(2)?))
+                    })?
+                    .map(|row| row.map_err(Into::into))
+                    .collect::<Result<Vec<_>>>()
+            })?;
+            let (mut timers, mut unreadable) = (Vec::new(), Vec::new());
+            for (conversation, identity, body) in read {
+                match records::decode::<Timer>(&body) {
+                    Ok(timer) => timers.push(timer),
+                    Err(_) => unreadable.push((conversation, identity)),
+                }
+            }
+            if unreadable.is_empty() {
+                break timers;
+            }
+            // One timer that cannot be read keeps none of the others from
+            // firing: it is set aside, where it stays for whoever looks.
+            self.set_aside_rows(&unreadable)?;
+        };
         Ok(rows
             .into_iter()
             .filter(|row| !claims.active.contains_key(row.id.as_str()))
@@ -205,6 +232,26 @@ impl Store {
                 (due, row)
             })
             .min_by(|a, b| (&a.0, &a.1.id).cmp(&(&b.0, &b.1.id))))
+    }
+    fn set_aside_rows(&self, unreadable: &[(String, String)]) -> io::Result<()> {
+        let moved = unreadable.to_vec();
+        records::write_at(&self.directory, Priority::Control, 128 * moved.len(), move |rows| {
+            for (conversation, identity) in &moved {
+                rows.connection().execute(
+                    "DELETE FROM conversation_records WHERE conversation=?1 AND family=?2 AND identity=?3",
+                    (conversation, UNREADABLE, identity),
+                )?;
+                rows.connection().execute(
+                    "UPDATE conversation_records SET family=?2 WHERE conversation=?1 AND family='timers' AND identity=?3",
+                    (conversation, UNREADABLE, identity),
+                )?;
+                rows.scoped(conversation).changed(FAMILY)?;
+            }
+            Ok(())
+        })?;
+        SET_ASIDE.add(unreadable.len() as u64);
+        self.set_aside.lock().extend(unreadable.iter().map(|(_, identity)| identity.clone()));
+        Ok(())
     }
     pub async fn next(self: &Arc<Self>) -> io::Result<Option<Timestamp>> {
         self.work(|store| Ok(store.candidate()?.map(|(at, _)| at))).await

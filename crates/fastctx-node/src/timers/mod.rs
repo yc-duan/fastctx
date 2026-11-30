@@ -197,6 +197,11 @@ pub(crate) fn start(node: &Arc<Node>) {
                         }
                     });
                 }
+                for id in store.take_set_aside() {
+                    node.log.line(format_args!(
+                        "timer {id} could not be read and was set aside; the other timers fire as they fall due"
+                    ));
+                }
                 let wait = if running.len() == CONCURRENT {
                     HEARTBEAT
                 } else {

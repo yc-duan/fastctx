@@ -477,6 +477,11 @@ pub(super) fn save_job(
             metadata = previous.clone();
             current = false;
         }
+        // A frame with no state of its own, such as one of a page's members,
+        // keeps the job's recorded end as it keeps its state.
+        if metadata.state.is_none() {
+            metadata.finished_at = metadata.finished_at.or(previous.finished_at);
+        }
         metadata.state = metadata.state.or(previous.state);
         metadata.turn = metadata.turn.or(previous.turn);
         metadata.output = metadata.output.or(previous.output);

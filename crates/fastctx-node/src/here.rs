@@ -248,9 +248,15 @@ pub(crate) async fn run(
     let here = Address { machine: node.machine(), resident: resident.clone() };
     let directory = node.world.conversation(resident);
     // Listening before the call goes, so words that come, or an interrupted
-    // turn, meanwhile are not missed here.
-    let mut words = node.words.watch(&here);
+    // turn, meanwhile are not missed here. Words that came before it and
+    // wait still go with the call, for a call of the conversation's own
+    // agent: nothing listens there yet to be told of them.
+    let mut words = node.words.watch_now(&here);
     let mut interrupted = node.interrupts.watch(&here);
+    let words_waiting = crate::server::from_own_agent() && {
+        crate::inbox::forget_gone(node, &here).await;
+        node.words.waiting(&here)
+    };
     let town = match node.speaking(&acting, to, Purpose::Hands).await {
         Ok((link, _)) => node.town_across(&link, town.as_ref())?,
         Err(_) => town,
@@ -266,6 +272,7 @@ pub(crate) async fn run(
         request,
         answer_receipts: true,
         dispatch: Some(dispatch.clone()),
+        words_waiting,
     };
     let (identifying, target) = (node.clone(), to.clone());
     let source = task::spawn_blocking(move || crate::letters::Identity::at(&identifying, &target, ""))
@@ -334,8 +341,13 @@ pub(crate) async fn run(
             return Err(if never_started(&failure) { Failure::not_run(message) } else { Failure::unanswered(message) });
         }
     };
-    let (working, resident, to) = (node.clone(), resident.clone(), to.clone());
-    task::spawn_blocking(move || {
+    // Answered there for words that came: its host may ask its model of them
+    // once this answer is kept here (`signals`).
+    let words_at = (crate::server::from_own_agent()
+        && matches!(reply.answered, Some(fastctx_types::run::Answered::Words { .. })))
+    .then(tokio::time::Instant::now);
+    let (working, resident, to, kept_for) = (node.clone(), resident.clone(), to.clone(), here.clone());
+    let kept = task::spawn_blocking(move || {
         let node = &working;
         crate::run_receipts::remember(node, &here, &reply).map_err(|error| Failure::new(error.to_string()))?;
         if let Some(consumed) = &reply.consumed {
@@ -397,7 +409,13 @@ pub(crate) async fn run(
         Ok(reply)
     })
     .await
-    .map_err(|error| Failure::new(error.to_string()))?
+    .map_err(|error| Failure::new(error.to_string()))?;
+    if kept.is_ok()
+        && let Some(at) = words_at
+    {
+        node.words.answered_early(&kept_for, at);
+    }
+    kept
 }
 
 /// Whether a run's call failed before it could reach the machine it names.
@@ -481,6 +499,13 @@ pub(crate) async fn forget(node: &Arc<Node>, resident: &ResidentId, job: &JobId)
 
 /// A run here for `resident` of `from`, handed here whole, for `account`.
 #[allow(clippy::too_many_arguments)]
+/// How a run here for a resident of another machine answers.
+pub(crate) struct Served {
+    pub(crate) answer_receipts: bool,
+    pub(crate) dispatch: Option<fastctx_types::NoticeId>,
+    pub(crate) listening: crate::signals::Listening,
+}
+
 pub(crate) async fn serve(
     node: &Arc<Node>,
     from: MachineName,
@@ -488,17 +513,18 @@ pub(crate) async fn serve(
     resident: ResidentId,
     town: Option<TownName>,
     request: RunRequest,
-    answer_receipts: bool,
-    dispatch: Option<fastctx_types::NoticeId>,
+    served: Served,
 ) -> Result<RemoteReply, Failure> {
     let owner = Address { machine: from, resident };
-    let (reply, _) = node.jobs.run(node, owner.into(), town, request, Some(account), answer_receipts, dispatch).await?;
+    let Served { answer_receipts, dispatch, listening } = served;
+    let (reply, _) =
+        node.jobs.run(node, owner.into(), town, request, Some(account), answer_receipts, dispatch, listening).await?;
     Ok(RemoteReply::Run(Box::new(reply)))
 }
 
 /// Words came for `resident` of `from`: its runs waiting here answer.
 pub(crate) fn words_came(node: &Node, from: MachineName, resident: ResidentId) -> RemoteReply {
-    node.words.raise(&Address { machine: from, resident });
+    node.words.nudge(&Address { machine: from, resident });
     RemoteReply::Set
 }
 

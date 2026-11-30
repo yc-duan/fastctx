@@ -77,7 +77,9 @@ pub(super) fn register(node: &Arc<Node>) {
                     if let Some(town) = &resolved.town {
                         crate::town::access::ready(&node, &acting, town).await?;
                     }
-                    crate::logins::workbench::may_start(&node, &acting, "codex", started.callee.login.home.as_deref())?;
+                    // The callee's own kind of agent: a Claude colleague's login need not have Codex's.
+                    let agent = started.callee.login.agent.as_str();
+                    crate::logins::workbench::may_start(&node, &acting, agent, started.callee.login.home.as_deref())?;
                     let requester = crate::colleagues::Requester { address: requester, turn: resolved.turn.clone() };
                     let (resident, waiting) = crate::colleagues::ask_here(
                         &node,
@@ -152,7 +154,8 @@ pub(crate) async fn ask_here(
     if !node.is_me(&started.callee.login.machine) {
         return Err(Failure::not_run("the configured callee lives on another machine"));
     }
-    crate::logins::workbench::may_start(node, &acting, "codex", started.callee.login.home.as_deref())?;
+    let agent = started.callee.login.agent.as_str();
+    crate::logins::workbench::may_start(node, &acting, agent, started.callee.login.home.as_deref())?;
     let asked = Asked::Here {
         requester: requester.address,
         turn: requester.turn,

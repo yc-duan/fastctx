@@ -656,12 +656,17 @@ async fn apply(
                             Ok(ids.iter().any(|id| id == pending.delivery.id.as_str()))
                         })
                         .await?;
+                        // They went in at the boundary the mod handed them over at.
+                        let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+                        node.words.gone_in(&here, ids.iter().map(String::as_str));
                         // A lab kill point (plan 3-6): taken, its receipt not written here.
                         fastctx_platform::lab::die_at("words-receipt", "");
                         exchange::acknowledge_handover(directory, &ids, &turn)?;
                     }
                     exchange::Reported::Replaced { ids } => {
                         // Told again before they went in: they never will.
+                        let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+                        node.words.gone_in(&here, ids.iter().map(String::as_str));
                         let (working, conversation) = (node.clone(), node.world.conversation(resident));
                         let settled = ids.clone();
                         fastctx_platform::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -1233,10 +1238,15 @@ async fn taken(
             pending.working = false;
         }
     }
+    let ids: Vec<String> = kept.iter().map(|pending| pending.delivery.id.as_str().to_string()).collect();
     let mut handover = crate::delivery::begin_held(node, resident, &directory, kept).await?;
     crate::speech::bind(node, resident, &directory, &mut handover, turn)
         .await
-        .map_err(|error| std::io::Error::other(error.message))
+        .map_err(|error| std::io::Error::other(error.message))?;
+    // What the session took into the turn went in with it (`signals`).
+    let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+    node.words.gone_in(&here, ids.iter().map(String::as_str));
+    Ok(())
 }
 
 /// Words entrusted to `session` whose acceptance is unknown now: those

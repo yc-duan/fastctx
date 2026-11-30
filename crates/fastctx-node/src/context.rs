@@ -20,7 +20,7 @@ pub(crate) mod turn;
 mod updates;
 pub(crate) mod words;
 pub(crate) use invalidations::request_plan;
-pub(crate) use updates::{Updates, refresh, start, told};
+pub(crate) use updates::{Updates, refresh, refresh_later, start, told};
 
 use crate::Node;
 use fastctx_types::{Address, ResidentId};
@@ -66,8 +66,22 @@ impl Receipt {
     }
 }
 
+/// The context each answer or turn's words hold, by conversation and epoch
+/// (`reserve`), and the reading of it: one reader of a conversation's
+/// context at a time reads it and holds it, so that what one reads is never
+/// older than what another told and acknowledged meanwhile (`collecting`).
 #[derive(Default)]
-pub(crate) struct Deliveries(fastctx_platform::sync::Mutex<std::collections::BTreeSet<(ResidentId, u64)>>);
+pub(crate) struct Deliveries(
+    fastctx_platform::sync::Mutex<std::collections::BTreeSet<(ResidentId, u64)>>,
+    tokio::sync::Notify,
+    crate::leases::Registry<ResidentId, fastctx_platform::doing::Mutex<()>>,
+);
+
+/// The lock under which a conversation's context is read for an answer or
+/// a turn's words and held for them.
+pub(crate) fn collecting(node: &Node, id: &ResidentId) -> crate::leases::Lease<ResidentId, fastctx_platform::doing::Mutex<()>> {
+    node.context_deliveries.2.get_or_insert_with(id, || crate::ranked::collecting(id))
+}
 
 /// Replaces a named block; empty text removes it. Text is capped at 16 KiB
 /// with an explicit truncation notice. Up to eight blocks fit in one reply.
@@ -155,7 +169,33 @@ pub(crate) fn forked(node: &Node, id: &ResidentId) -> io::Result<()> {
 }
 
 pub(crate) fn collect(node: &Node, id: &ResidentId) -> io::Result<(Vec<String>, Receipt)> {
-    storage::collect(&node.world, &Address { machine: node.machine(), resident: id.clone() }, &node.context_bodies)
+    let withheld = withheld(node, id)?;
+    let me = Address { machine: node.machine(), resident: id.clone() };
+    storage::collect(&node.world, &me, &node.context_bodies, &withheld)
+}
+
+/// The blocks the context read now leaves out, where its refresh goes on in
+/// the background (`refresh_later`): history no longer offered is cleared at
+/// once, as its refresh would clear it, and history whose sources changed
+/// waits for its refresh, so that what may no longer be told is not told
+/// again meanwhile. None where reading holds the conversation alone, after
+/// a refresh of its own (`collect_held`).
+fn withheld(node: &Node, id: &ResidentId) -> io::Result<Vec<&'static str>> {
+    if node.earlier.collect_held() {
+        return Ok(Vec::new());
+    }
+    let Some((about, _)) = node.residents.about(id) else { return Ok(Vec::new()) };
+    if !crate::history::offered::to(node, &about) {
+        if node.context_bodies.has_text(id, "history") {
+            let change = Change { by: None, version: "", fact: "History is off for this conversation.", full: false };
+            set_account(node, id, "history", "", change)?;
+        }
+        // A refresh begun before may write its catalog back after it was
+        // cleared: none of it goes out while history is off, the earlier
+        // releases' map included.
+        return Ok(if node.context_bodies.has_text(id, "history") { vec!["history", "map"] } else { vec!["map"] });
+    }
+    Ok(if updates::stale(node, id, parts::Part::History) { vec!["history", "map"] } else { Vec::new() })
 }
 
 /// Reserve only after every fallible part of reply collection has completed.
@@ -178,12 +218,56 @@ pub(crate) fn reserve(
     None
 }
 
+/// The context the first words of a turn carry, held as an answer holds what
+/// it carries (`reserve`) until this is dropped: an answer of the turn leaves
+/// it out meanwhile, and the turn acknowledges it as its words go in.
+pub(crate) struct Opening {
+    node: std::sync::Arc<Node>,
+    key: (ResidentId, u64),
+}
+
+impl Opening {
+    /// Lets go of what the turn's words held, once they went in, under the
+    /// lock answers read the context under: an answer that read it before
+    /// the turn acknowledged it then holds none of it after.
+    pub(crate) async fn release(self) {
+        let collecting = collecting(&self.node, &self.key.0);
+        let _collecting = collecting.lock().await;
+        drop(self);
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.node.context_deliveries.0.lock().remove(&self.key);
+        self.node.context_deliveries.1.notify_waiters();
+    }
+}
+
+/// Holds `receipt` for the first words of a turn of `id`; None where an
+/// answer holds the context already. Called holding `collecting`.
+pub(crate) fn reserve_opening(node: &std::sync::Arc<Node>, id: &ResidentId, receipt: &Receipt) -> Option<Opening> {
+    let key = (id.clone(), receipt.epoch);
+    node.context_deliveries.0.lock().insert(key.clone()).then(|| Opening { node: node.clone(), key })
+}
+
+/// Waits at most `within` for an answer of `id` to let go of the context
+/// it holds.
+pub(crate) async fn released(node: &Node, id: &ResidentId, within: std::time::Duration) {
+    let released = node.context_deliveries.1.notified();
+    if !node.context_deliveries.0.lock().iter().any(|(held, _)| held == id) {
+        return;
+    }
+    let _ = tokio::time::timeout(within, released).await;
+}
+
 /// A failed transport leaves the revisions unheard and releases its reservation.
 pub(crate) fn release(node: &Node, id: &ResidentId, heard: &crate::residents::Heard) {
     if let Some(receipt) = &heard.context
         && receipt.reserved
     {
         node.context_deliveries.0.lock().remove(&(id.clone(), receipt.epoch));
+        node.context_deliveries.1.notify_waiters();
     }
 }
 

@@ -104,6 +104,9 @@ impl Laws {
         // path set it going (`super::ledger`).
         let under = |work| ledger.is_some_and(|ledger| ledger.of(id, work));
         let (handing_now, draining_now) = (under(super::Work::HandOver), under(super::Work::Drain));
+        // What waits while its life changes waits for that by design: its
+        // end tells the owner to look again (`super::ledger`).
+        let living = ledger.and_then(|ledger| ledger.life(id)).is_some();
         let jobs = &node.durable_jobs;
         // A kind kept in the table has its jobs there, and is not watched.
         let handing = jobs.unkept_set(crate::lifecycle::retry::HANDING, id.as_str());
@@ -113,7 +116,7 @@ impl Laws {
             // to go in by that end: a long control in its host hands them over
             // as it ends (`control_long`), and a node handing over to its
             // successor leaves them to the successor's start.
-            let set = set || node.long_controls.of(id) || node.handoff.yielding() || handing_now;
+            let set = set || node.long_controls.of(id) || node.handoff.yielding() || handing_now || living;
             if let Seen::Ask { first } = self.words.see(waits, set) {
                 asked_again(
                     node,
@@ -130,7 +133,7 @@ impl Laws {
             let waits = crate::control_queue::startable(node, id).await;
             // A control that waits for its host is begun by the handing over
             // job; words that ride with a turn are handed over without it.
-            let set = set || handing.unwrap_or(true) || draining_now;
+            let set = set || handing.unwrap_or(true) || draining_now || living;
             if let Seen::Ask { first } = self.controls.see(waits, set) {
                 asked_again(
                     node,
@@ -159,6 +162,7 @@ fn stuck(node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger, told: &Mu
         let law = match one.work {
             super::Work::HandOver => "stuck.hand-over",
             super::Work::Drain => "stuck.drain",
+            super::Work::Life(_) => "stuck.life",
         };
         node.log.line(format_args!(
             "{id}'s owner: {} under way for {} s, longer than it may take",

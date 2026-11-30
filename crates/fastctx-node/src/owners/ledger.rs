@@ -7,7 +7,10 @@
 //! with the task.
 //!
 //! The owners count work under way as set to do what waits (`super::laws`),
-//! and tell work under way longer than it may take once, as stuck. Its lock
+//! and tell work under way longer than it may take once, as stuck. A change
+//! of the conversation's life is kept so too, from its asking to its end:
+//! what waits meanwhile waits for it by design, and one asking that cannot
+//! wait any longer is told what it waits for (`crate::gate_waits`). Its lock
 //! is never where a drill makes its holder panic (`lock_spared`): a mark a
 //! panic kept from going would tell of work under way for good.
 
@@ -31,6 +34,10 @@ pub(crate) enum Work {
     HandOver,
     /// Running the waiting controls (`crate::control_queue::drain`).
     Drain,
+    /// Changing the conversation's life, holding it alone: deleting,
+    /// archiving or restoring it, putting it to sleep or waking it, moving
+    /// it between projects; said as what it is doing.
+    Life(&'static str),
 }
 
 impl Work {
@@ -38,12 +45,13 @@ impl Work {
         match self {
             Work::HandOver => "hand-over",
             Work::Drain => "drain",
+            Work::Life(doing) => doing,
         }
     }
 
     /// The least of how long each kind may be under way.
     pub(super) fn soonest_stuck() -> Duration {
-        Work::HandOver.longest().min(Work::Drain.longest())
+        Work::HandOver.longest().min(Work::Drain.longest()).min(Work::Life("").longest())
     }
 
     /// How long one may be under way before it is told as stuck: what its
@@ -57,6 +65,7 @@ impl Work {
         match self {
             Work::HandOver => Duration::from_secs(15 * 60),
             Work::Drain => Duration::from_secs(50 * 60),
+            Work::Life(_) => Duration::from_secs(30 * 60),
         }
     }
 }
@@ -102,18 +111,34 @@ impl Ledger {
 
     /// Whether any work of `id` is under way.
     pub(super) fn any(&self, id: &ResidentId) -> bool {
+        self.under.lock_spared().keys().any(|(of, _)| of == id)
+    }
+
+    /// The change of `id`'s life under way, as what it is doing; the one
+    /// begun first where there are more.
+    pub(super) fn life(&self, id: &ResidentId) -> Option<&'static str> {
         let under = self.under.lock_spared();
-        [Work::HandOver, Work::Drain].into_iter().any(|work| under.contains_key(&(id.clone(), work)))
+        under
+            .iter()
+            .filter_map(|((of, work), marks)| match work {
+                Work::Life(doing) if of == id => marks.values().min().map(|since| (*since, *doing)),
+                _ => None,
+            })
+            .min()
+            .map(|(_, doing)| doing)
     }
 
     /// The work of `id` under way past the longest it may take.
     pub(super) fn stuck(&self, id: &ResidentId) -> Vec<Stuck> {
         let under = self.under.lock_spared();
         let mut stuck = Vec::new();
-        for work in [Work::HandOver, Work::Drain] {
-            for (mark, since) in under.get(&(id.clone(), work)).into_iter().flatten() {
+        for ((of, work), marks) in under.iter() {
+            if of != id {
+                continue;
+            }
+            for (mark, since) in marks {
                 if since.elapsed() > work.longest() {
-                    stuck.push(Stuck { work, mark: *mark, since: *since });
+                    stuck.push(Stuck { work: *work, mark: *mark, since: *since });
                 }
             }
         }

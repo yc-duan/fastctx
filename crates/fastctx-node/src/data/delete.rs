@@ -202,6 +202,10 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
         Kind::Home(id) => Some(node.residents.deleting(id)),
         _ => None,
     };
+    let _life = match &kind {
+        Kind::Home(id) => crate::owners::doing(node, id, crate::owners::Work::Life("deleting it")),
+        _ => None,
+    };
     let measured = measure(node, name).await?;
     if let Some(job) = measured.running.first() {
         return Err(Stop::Refused(format!(

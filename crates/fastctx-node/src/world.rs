@@ -934,10 +934,15 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Relay { made } => crate::devices::relay(&node, &asker, made).await,
                     // A resident of the calling machine works here (`world-run.md`,
                     // 这里).
-                    RemoteCall::Run { resident, town, request, answer_receipts, dispatch } => {
+                    RemoteCall::Run { resident, town, request, answer_receipts, dispatch, words_waiting } => {
                         let account = HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::here::serve(&node, from, account, resident, town, request, answer_receipts, dispatch)
-                            .await
+                        let listening = if words_waiting {
+                            crate::signals::Listening::Waiting
+                        } else {
+                            crate::signals::Listening::FromNow
+                        };
+                        let served = crate::here::Served { answer_receipts, dispatch, listening };
+                        crate::here::serve(&node, from, account, resident, town, request, served).await
                     }
                     RemoteCall::WordsCame { resident } => Ok(crate::here::words_came(&node, from, resident)),
                     RemoteCall::TurnInterrupted { resident, dispatch } => match dispatch {

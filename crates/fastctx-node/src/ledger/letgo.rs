@@ -110,6 +110,7 @@ pub(crate) async fn leave_kept(
     node: &Arc<Node>,
     id: &fastctx_types::ResidentId,
 ) -> Result<(), fastctx_types::ipc::Failure> {
+    let _life = crate::owners::doing(node, id, crate::owners::Work::Life("leaving its project"));
     let gate = node.residents.management(id)?;
     let _exclusive = crate::gate_waits::alone(node, id, &gate).await?;
     node.residents

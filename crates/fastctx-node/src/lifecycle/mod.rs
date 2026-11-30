@@ -33,6 +33,7 @@ pub(crate) enum ReleaseReason {
 
 /// Releases a runtime outside an existing management operation.
 pub(crate) async fn release(node: &Arc<Node>, id: &ResidentId, reason: ReleaseReason) -> Result<bool, Failure> {
+    let _life = crate::owners::doing(node, id, crate::owners::Work::Life("letting its host go"));
     let actions = crate::control_queue::gate(node, id);
     let _action = actions.lock().await;
     let gate = node.residents.management(id)?;

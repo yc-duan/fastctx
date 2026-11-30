@@ -30,6 +30,20 @@ pub fn unwaited<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Runs `work` with every blocking write this thread makes in it waiting
+/// for the disk, inside `unwaited` work too: what it writes is told outside
+/// this machine. Its commit takes every earlier one of the database with it.
+pub fn waited<T>(work: impl FnOnce() -> T) -> T {
+    struct Restored(bool);
+    impl Drop for Restored {
+        fn drop(&mut self) {
+            UNWAITED.with(|unwaited| unwaited.set(self.0));
+        }
+    }
+    let _restored = Restored(UNWAITED.with(|unwaited| unwaited.replace(false)));
+    work()
+}
+
 /// Whether this thread's writes do not wait for the disk now.
 pub(crate) fn asked() -> bool {
     UNWAITED.with(Cell::get)

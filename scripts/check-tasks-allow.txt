@@ -75,7 +75,7 @@ crates/fastctx-net/src/link/direct/peer.rs::serve The writer's end closes the co
 crates/fastctx-net/src/link/versions.rs::fetch_for_hub A fault in one package fetch for the hub leaves its key in the fetch map until the connection's generation ends.
 crates/fastctx-node/src/handoff.rs::prepare A fault in the guardian pipe's reader leaves the node without its command path until it starts anew.
 crates/fastctx-node/src/mcp/process.rs::start One MCP child's pipes: the stderr reader may end alone; a fault in the stdin writer or the stdout reader strands that child's requests until its connection is made again.
-crates/fastctx-node/src/signals.rs::watch A fault in one signal entry's cleaner leaves its sender in the registry; signals are still delivered.
+crates/fastctx-node/src/signals.rs::retire_when_idle A fault in one signal entry's cleaner leaves its sender in the registry; signals are still delivered, and words it remembers are let go of as they go in or once ten minutes old.
 crates/fastctx-node/src/timeline/tail.rs::wanted_history A fault in the retry after five failed writes leaves its mark taken, so later triggers retry only their own five.
 crates/fastctx-platform/src/worker/lifecycle.rs::follow_parent A fault in the macOS worker's parent-death watch leaves the worker to end on stdin's end rather than its parent's death.
 crates/fastctx-serve/src/stdio.rs::start A fault in the MCP stdout writer leaves the session dropping replies until its host reconnects.

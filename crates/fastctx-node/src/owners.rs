@@ -103,6 +103,11 @@ impl Owner {
 /// Marks `work` of `id` under way until what is returned is dropped: held
 /// by the last task that does it. None where `earlier-ways.json` asks the
 /// owners to keep no ledger.
+/// The change of `id`'s life under way, as what it is doing (`Work::Life`).
+pub(crate) fn life_under_way(node: &Node, id: &ResidentId) -> Option<&'static str> {
+    node.earlier.owner_ledger().then(|| node.owners.ledger.life(id)).flatten()
+}
+
 pub(crate) fn doing(node: &Arc<Node>, id: &ResidentId, work: Work) -> Option<Doing> {
     if !node.earlier.owner_ledger() {
         return None;

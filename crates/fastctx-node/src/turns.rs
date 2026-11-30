@@ -184,9 +184,8 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
         && matches!(item.what, fastctx_types::session::What::Tool(_))
     {
         let at = item.started_at.unwrap_or(event.at);
-        node.residents.change_now(&node.world, id, |now| {
-            now.last_tool_at = Some(now.last_tool_at.map_or(at, |prior| prior.max(at)))
-        })?;
+        let each = node.earlier.waits_for_disk("tool_times");
+        node.residents.tool_ran(&node.world, id, at, each)?;
     }
     // Its name, for those who list the World rather than watch it.
     if let Happened::Titled { title } = &event.happened {
@@ -223,6 +222,12 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
             })?;
             let speaking = node.residents.speaking(id).ok_or_else(|| deleted(id))?;
             let _speaking = speaking.lock().await;
+            // What went into the turn under way went in with it, words that
+            // went in as it ended among them, under the lock they go in under;
+            // the end of an earlier turn, told late, takes nothing of a later one's.
+            if node.residents.now(id).is_none_or(|now| now.turn.as_deref().is_none_or(|running| running == turn)) {
+                node.words.answered(&Address { machine: node.machine(), resident: id.clone() });
+            }
             finish_at(node, id, &turn, end, &[], Some(event.at)).await
         }
         Happened::Health { turn, health: report } => {

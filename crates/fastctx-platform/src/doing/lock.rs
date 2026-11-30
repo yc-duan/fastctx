@@ -263,6 +263,12 @@ impl<T: ?Sized> RwLock<T> {
         Ok(RwLockWriteGuard { guard, _hold: registry::taken(self.identity.lock_at(Some(Location::caller())), true) })
     }
 
+    /// Whether a writer holds it or waits for it: what reads it at length
+    /// gives way then. Takes nothing.
+    pub fn writer_waits(&self) -> bool {
+        self.inner.try_read().is_err()
+    }
+
     /// Reads at once, or not at all: not while it is held to write or a
     /// writer waits for it.
     #[track_caller]

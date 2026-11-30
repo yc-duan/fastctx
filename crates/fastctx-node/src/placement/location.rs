@@ -60,13 +60,18 @@ pub(crate) fn speaking(node: &Node, id: &ResidentId, machine: &MachineName) -> R
     let room = node.world.conversation(id);
     fastctx_platform::ensure_private_dir(room.path()).map_err(failure)?;
     let path = room.path().join("working-from.json");
-    fastctx_platform::publish_changed(
+    let changed = fastctx_platform::publish_changed(
         &path,
         &serde_json::to_vec(machine).map_err(failure)?,
         fastctx_platform::Permissions::Private,
     )
-    .map(|_| ())
-    .map_err(failure)
+    .map_err(failure)?;
+    // Where the plan is kept may follow: it is placed again, between turns.
+    if changed {
+        node.locations.invalidate(id);
+        crate::context::request_plan(node, id);
+    }
+    Ok(())
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Result<Option<T>, Failure> {
@@ -181,6 +186,10 @@ pub(crate) async fn prepare_for(
             fastctx_types::placement::Resource::Plan,
         )
         .await?;
+        // A turn begun while it was read keeps the plan where it is.
+        if node.residents.now(id).is_some_and(|now| now.turn.is_some()) {
+            return Ok(fastctx_platform::task::blocking(move || read(&receipt)).await?.flatten());
+        }
         let bytes = serde_json::to_vec(&location).map_err(failure)?;
         // Asked again as each turn begins, and the same nearly always.
         fastctx_platform::task::blocking(move || {
@@ -214,6 +223,10 @@ pub(crate) async fn prepare_for(
         return Ok(location);
     }
     let (selected, settled) = usable(node, &link, scope, candidates).await?;
+    // A turn begun while it was read keeps the plan where it is.
+    if node.residents.now(id).is_some_and(|now| now.turn.is_some()) {
+        return Ok(read::<Option<Location>>(&receipt)?.flatten());
+    }
     let mut desired =
         Place { owner: owner.clone(), machine: selected.as_ref().map(|choice| choice.machine.name.clone()) };
     let mut placement = None;
@@ -277,6 +290,9 @@ pub(crate) async fn prepare_for(
     } else {
         None
     };
+    if node.residents.now(id).is_some_and(|now| now.turn.is_some()) {
+        return Ok(read::<Option<Location>>(&receipt)?.flatten());
+    }
     fastctx_platform::publish_changed(
         &receipt,
         &serde_json::to_vec(&location).map_err(failure)?,

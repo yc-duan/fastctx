@@ -492,10 +492,17 @@ pub(crate) fn drain<'a>(
     // and is under way until then.
     let (node, id) = (node.clone(), id.clone());
     let doing = crate::owners::doing(&node, &id, crate::owners::Work::Drain);
-    Box::pin(crate::to_end::run(async move {
+    // Its caller holds the conversation's actions while what waits in the
+    // queue asks its host, by design, as a control given directly does.
+    let through = fastctx_platform::doing::held_through("control");
+    let draining = crate::to_end::run(async move {
         let _doing = doing;
         drain_now(&node, &id).await
-    }))
+    });
+    Box::pin(async move {
+        let _through = through;
+        draining.await
+    })
 }
 
 fn drain_now<'a>(
@@ -572,9 +579,9 @@ fn drain_now<'a>(
                 defer_host(node, id, first, &error.message).await?;
                 return Ok(());
             }
+            // Told as running in the same commit that took it (`ready`).
             let mut row = first.clone();
             row.state = ControlState::Running;
-            event(node, id, &row).await?;
             // A long one runs on its own as one given directly does: the
             // gate let go, words and other controls waiting for it, the rest
             // of the queue taken up as it ends (`crate::control_long`).

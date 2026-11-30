@@ -108,6 +108,37 @@ pub fn waiting_among(directory: &ConversationDir, ids: &[String]) -> io::Result<
         Ok(waiting)
     })
 }
+/// Lets go of the words remembered for `address` (`signals`) that no longer
+/// wait here for a way in, as words a session was woken with: before a call
+/// counts them. Read only where some are remembered.
+pub(crate) async fn forget_gone(node: &Node, address: &fastctx_types::Address) {
+    let ids = node.words.remembered(address);
+    if ids.is_empty() {
+        return;
+    }
+    let directory = node.world.conversation(&address.resident);
+    let looked = fastctx_platform::task::blocking(move || {
+        let waiting = read_rows(&directory, |rows| {
+            let mut waiting = HashSet::new();
+            for id in &ids {
+                let kept = rows.get::<Pending>("pending-inputs", id)?;
+                if kept.is_some_and(|pending| pending.state != PendingState::Waking) {
+                    waiting.insert(id.clone());
+                }
+            }
+            Ok(waiting)
+        })?;
+        Ok::<_, io::Error>((ids, waiting))
+    })
+    .await;
+    match looked {
+        Ok((ids, waiting)) => node
+            .words
+            .forget_unless_steered(address, ids.iter().map(String::as_str).filter(|id| !waiting.contains(*id))),
+        Err(error) => node.log.line(format_args!("reading which words still wait for {}: {error}", address.resident)),
+    }
+}
+
 pub fn reclaim(directory: &ConversationDir, ids: &[String]) -> io::Result<()> {
     for group in ids.chunks(16) {
         let ids = group.to_vec();
@@ -417,6 +448,16 @@ pub async fn tell_if_ended(node: &Arc<Node>, record_path: &Path, record: &JobRec
         crate::job_watch::restore(node, record_path, record).await?;
         return Ok(());
     };
+    // Its facts reach its call before its end is told: a node that stopped
+    // part way through a page of them makes the rest again from the job's
+    // journal (`run_facts`), and one with nothing new costs a read.
+    if record.call_id.is_some() {
+        let (noting, path) = (node.clone(), record_path.to_path_buf());
+        let noted = fastctx_platform::task::spawn_blocking(move || crate::run_facts::update_job(&noting, &path)).await;
+        if let Err(error) = noted.map_err(io::Error::other).and_then(|noted| noted) {
+            node.log.line(format_args!("bringing the facts of job {} up to date: {error}", record.id));
+        }
+    }
     let _delivery = node.job_ends.lock(record_path).await;
     let (checking, path, ended) = (node.clone(), record_path.to_path_buf(), record.clone());
     let Some(notice) = fastctx_platform::task::spawn_blocking(move || prepare_job_end(&checking, &path, &ended))

@@ -127,6 +127,11 @@ pub enum RemoteCall {
         /// Unique to this dispatch, so a delayed stop cannot interrupt a later turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dispatch: Option<crate::NoticeId>,
+        /// Words wait for the resident already: the run answers as soon as
+        /// its job runs, as one where it lives would. Older callers omit it,
+        /// and older receivers answer when the job ends or the wait is over.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        words_waiting: bool,
     },
     /// Words came for a resident of the calling machine: a `Run` of it
     /// waiting there answers now, as one here would.

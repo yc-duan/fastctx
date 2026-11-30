@@ -31,7 +31,7 @@ pub use guard::Guard;
 pub use metrics::Statistics;
 pub use queue::Priority;
 pub use rusqlite;
-pub use unwaited::unwaited;
+pub use unwaited::{unwaited, waited};
 pub type Result<T> = std::result::Result<T, Error>;
 
 use std::cell::Cell;
@@ -828,18 +828,21 @@ impl Database {
         let unsettled = self.0.unsettled.clone();
         // A durable commit syncs the log, and every relaxed commit before
         // it with it; the engine's version, written again as it is, gives it
-        // a page to write.
-        self.commit_now(
-            priority,
-            64,
-            true,
-            |db| {
-                let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-                db.pragma_update(None, "user_version", version)?;
-                Ok(())
-            },
-            move |()| unsettled.store(false, Ordering::Release),
-        )
+        // a page to write. It waits for the disk inside `unwaited` work too:
+        // it is what takes that work there.
+        unwaited::waited(|| {
+            self.commit_now(
+                priority,
+                64,
+                true,
+                |db| {
+                    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+                    db.pragma_update(None, "user_version", version)?;
+                    Ok(())
+                },
+                move |()| unsettled.store(false, Ordering::Release),
+            )
+        })
     }
 
     #[track_caller]

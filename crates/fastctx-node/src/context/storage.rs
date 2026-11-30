@@ -80,8 +80,7 @@ fn with_bodies(
         .into_iter()
         .filter_map(|(name, mut block)| {
             if block.transient {
-                block.text = bodies.get(id, &name, &block.source)?;
-                block.fact = bodies.get(id, &format!("{name}-fact"), &block.source).unwrap_or_default();
+                (block.text, block.fact) = bodies.with_fact(id, &name, &block.source)?;
             }
             Some((name, block))
         })
@@ -172,8 +171,7 @@ fn set_mode(
     })?;
     if written && withdrawn {
         if let Some(bodies) = bodies {
-            bodies.put(id, name, &source, &text);
-            bodies.put(id, &format!("{name}-fact"), &source, &fact);
+            bodies.put_with_fact(id, name, &source, &text, &fact);
         }
         return Ok(());
     }
@@ -184,8 +182,7 @@ fn set_mode(
         super::projection::Selection::Block(key.clone()),
         |_| {
             if let Some(bodies) = bodies {
-                bodies.put(id, name, &source, &text);
-                bodies.put(id, &format!("{name}-fact"), &source, &fact);
+                bodies.put_with_fact(id, name, &source, &text, &fact);
             }
         },
         move |rows| {
@@ -324,6 +321,7 @@ pub(super) fn collect(
     world: &WorldDir,
     me: &Address,
     bodies: &super::memory::Bodies,
+    withheld: &[&str],
 ) -> io::Result<(Vec<String>, Receipt)> {
     exists(world, &me.resident)?;
     super::records::read(world, &me.resident, |state, blocks| {
@@ -331,6 +329,10 @@ pub(super) fn collect(
         let mut revisions = BTreeMap::new();
         let mut versions = BTreeMap::new();
         for (name, block) in with_bodies(&me.resident, blocks, bodies) {
+            // Left out, it is neither told nor taken as heard.
+            if withheld.contains(&name.as_str()) {
+                continue;
+            }
             revisions.insert(name.clone(), block.revision);
             versions.insert(name.clone(), block.version.clone());
             if (block.text.is_empty() && !state.seen.contains_key(&name) && state.compacted.is_none())
@@ -397,8 +399,7 @@ pub(super) fn migrate(node: &crate::Node, id: &ResidentId) -> io::Result<()> {
         super::projection::Selection::All,
         |bodies: &Vec<(String, Block)>| {
             for (name, block) in bodies {
-                node.context_bodies.put(id, name, &block.source, &block.text);
-                node.context_bodies.put(id, &format!("{name}-fact"), &block.source, &block.fact);
+                node.context_bodies.put_with_fact(id, name, &block.source, &block.text, &block.fact);
             }
         },
         |rows| {

@@ -88,7 +88,15 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
     // closes, however it closes; what was collected for them and not taken
     // is free to be handed over again then.
     let mut arrived =
-        Arrived { node, residents: Vec::new(), collected: Vec::new(), notes: Vec::new(), completed: None };
+        Arrived {
+            node,
+            subagent: None,
+            collected_for: None,
+            residents: Vec::new(),
+            collected: Vec::new(),
+            notes: Vec::new(),
+            completed: None,
+        };
     let caller = calling(&hello.peer);
     while let Some(frame) = reader.recv().await? {
         let requested = tokio::time::Instant::now();
@@ -704,6 +712,15 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         if run_resident.is_some() {
             arrived.completed = None;
         }
+        let whose = match &call {
+            Call::Run { subagent, .. } => *subagent,
+            Call::Collect { subagent, .. } => Some(*subagent),
+            Call::Taken { .. } => arrived.collected_for,
+            _ => arrived.subagent,
+        };
+        if let Call::Collect { subagent, .. } = &call {
+            arrived.collected_for = Some(*subagent);
+        }
         let answer = async {
             match call {
                 Call::Collect { resident, answering, subagent } => {
@@ -737,7 +754,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
                 }
             }
         };
-        let answer = fastctx_platform::cost::charged(account, answer);
+        let answer = SUBAGENT.scope(whose, fastctx_platform::cost::charged(account, answer));
         let mut reply = if cancellable {
             tokio::select! { reply = answer => reply, _ = reader.recv() => return Ok(()) }
         } else {
@@ -763,8 +780,11 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
             crate::renewal_legacy::notices(hello.notices, reply);
         }
         crate::renewal_legacy::shapes(hello.shapes, &mut reply);
-        if arriving && let Ok(Reply::Arrived(whereabouts)) = &reply {
-            arrived.residents.push(whereabouts.resident.clone());
+        if let Ok(Reply::Arrived(whereabouts)) = &reply {
+            arrived.subagent = Some(whereabouts.subagent);
+            if arriving {
+                arrived.residents.push(whereabouts.resident.clone());
+            }
         }
         writer.send(&crate::renewal_legacy::frame(hello.protocol, id, &reply)).await?;
         writer.drain().await?;
@@ -815,8 +835,28 @@ fn on_gone(process: Option<&fastctx_types::ProcessIdentity>) -> std::io::Result<
     Ok(process.map(fastctx_platform::has_ended).transpose()?.unwrap_or(true))
 }
 
+tokio::task_local! {
+    /// Whose call is being answered: one of a conversation's own subagents'
+    /// (`Some(true)`), its own agent's (`Some(false)`), or not said, as by an
+    /// older program (`None`). A `run` says so itself; `Taken` is of the
+    /// `Collect` before it on its connection; any other call is as its
+    /// connection arrived.
+    static SUBAGENT: Option<bool>;
+}
+
+/// Whether the call being answered is known to be the conversation's own
+/// agent's: words that came for the conversation go in with its answers.
+pub(crate) fn from_own_agent() -> bool {
+    SUBAGENT.try_with(|subagent| *subagent == Some(false)).unwrap_or(false)
+}
+
 struct Arrived<'a> {
     node: &'a Arc<Node>,
+    /// Whether the connection arrived for one of a conversation's own
+    /// subagents; None until it arrived.
+    subagent: Option<bool>,
+    /// Whether the last `Collect` on the connection was for one of them.
+    collected_for: Option<bool>,
     residents: Vec<ResidentId>,
     collected: Vec<(ResidentId, NoticeId, Option<String>)>,
     notes: Vec<(ResidentId, crate::residents::Heard)>,
@@ -859,24 +899,56 @@ async fn collect(
     if subagent {
         return collect_notes(node, resident, answering, Vec::new(), None).await;
     }
+    collect_own(node, resident, answering, collected, collected_notes).await
+}
+
+/// `collect` for the conversation's own agent.
+async fn collect_own(
+    node: &Arc<Node>,
+    resident: ResidentId,
+    answering: Option<fastctx_types::JobId>,
+    collected: &mut Vec<(ResidentId, NoticeId, Option<String>)>,
+    collected_notes: &mut Vec<(ResidentId, crate::residents::Heard)>,
+) -> Result<Reply, Failure> {
     let gate = node.residents.management(&resident)?;
-    // Alone: what an answer tells of the context is read, reserved and
-    // acknowledged in the order the answers go (`context::reserve`), and a
-    // new turn's context, told with its words, is acknowledged before an
-    // answer in that turn reads it.
-    let _collecting = gate.write().await;
-    // Its context is brought up to date holding the gate, by design.
-    let _through = fastctx_platform::doing::held_through("context");
+    // As before where `earlier-ways.json` asks (`collect_held`), alone: what
+    // an answer tells of the context is read, reserved and acknowledged in
+    // the order the answers go, and a new turn's context, told with its
+    // words, is acknowledged before an answer in that turn reads it. Else
+    // shared, as each use of the conversation is: an answer leaves out what
+    // another answer or a turn's first words hold (`context::reserve`,
+    // `context::reserve_opening`), and waits for nothing a hand-over, a wake
+    // or a refresh of the context waits for.
+    let held = node.earlier.collect_held();
+    let (_alone, _shared) = if held { (Some(gate.write().await), None) } else { (None, Some(gate.read().await)) };
+    // Its context is brought up to date holding the gate alone, by design.
+    let _through = held.then(|| fastctx_platform::doing::held_through("context"));
     // What the host did to its context, and the blocks kept for it, are read
     // from elsewhere; when that fails, the blocks wait for a later answer, and
     // what waits for the conversation still goes with this one.
     if let Err(failure) = crate::codex::native_context::observe(node, &resident).await {
         node.log.line(format_args!("{resident}: reading its host's context: {}", failure.message));
     }
-    let (working, id) = (node.clone(), resident.clone());
-    blocking("reading the host's context receipt", move || crate::context::plugin_heard(&working, &id)).await?;
-    let refreshed = crate::context::refresh(node, &resident).await;
-    crate::context::told(node, &resident, refreshed.as_ref().err().map(|failure| failure.message.as_str()));
+    {
+        // What the host heard of its context is taken in by one answer at a
+        // time, in the order the host told it.
+        let collecting = (!held).then(|| crate::context::collecting(node, &resident));
+        let _collecting = match &collecting {
+            Some(collecting) => Some(collecting.lock().await),
+            None => None,
+        };
+        let (working, id) = (node.clone(), resident.clone());
+        blocking("reading the host's context receipt", move || crate::context::plugin_heard(&working, &id)).await?;
+    }
+    if held {
+        let refreshed = crate::context::refresh(node, &resident).await;
+        crate::context::told(node, &resident, refreshed.as_ref().err().map(|failure| failure.message.as_str()));
+    } else {
+        // What changed is read afresh in the background and goes with a
+        // later answer; the background tells how its reading went, and the
+        // answer goes on whatever comes of asking for it.
+        let _ = crate::context::refresh_later(node, &resident);
+    }
     if native_delivery(node, &resident) {
         return collect_notes(node, resident, answering, Vec::new(), Some(collected_notes)).await;
     }
@@ -973,6 +1045,15 @@ async fn collect_notes(
     collected_notes: Option<&mut Vec<(ResidentId, crate::residents::Heard)>>,
 ) -> Result<Reply, Failure> {
     let (reading, id, own) = (node.clone(), resident.clone(), collected_notes.is_some());
+    // What an answer tells of the context is read and held for it under the
+    // lock each answer and each turn's words read it under, so that none is
+    // told what is older than what another told and acknowledged meanwhile
+    // (needless where answers hold their conversation alone, `collect_held`).
+    let collecting = (own && !node.earlier.collect_held()).then(|| crate::context::collecting(node, &resident));
+    let _collecting = match &collecting {
+        Some(collecting) => Some(collecting.lock().await),
+        None => None,
+    };
     let (mut notes, mut leading_notes, heard) = blocking("reading the town", move || {
         let node = &reading;
         let (mut notes, mut heard) = if own { crate::town::notes::notes(node, &id)? } else { (Vec::new(), None) };
@@ -1028,7 +1109,12 @@ async fn taken(
     let town = town_of(node, &resident)?;
     let directory = node.world.conversation(&resident);
     let speaking = node.residents.speaking(&resident).ok_or_else(|| Failure::new("unknown resident"))?;
-    let _speaking = speaking.lock().await;
+    // Binding the words an answer took to their turn is the speech lock's
+    // work; an answer that took none waits for no turn being started, so
+    // that the host's next answers are not held up behind it (as before
+    // where answers hold their conversation alone, `collect_held`).
+    let _speaking =
+        if ids.is_empty() && !node.earlier.collect_held() { None } else { Some(speaking.lock().await) };
     let mut by_turn: std::collections::BTreeMap<Option<String>, Vec<fastctx_types::residents::Pending>> =
         std::collections::BTreeMap::new();
     for id in &ids {
@@ -1067,11 +1153,23 @@ async fn taken(
             }
         }
     }
+    // What this answer took went in with it.
+    let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+    node.words.gone_in(&here, ids.iter().map(NoticeId::as_str));
     for id in ids {
         collected.retain(|(owner, notice, _)| *owner != resident || *notice != id);
         node.taking.lock().remove(&(resident.clone(), id));
     }
     for (owner, heard) in collected_notes.iter_mut().filter(|(owner, _)| *owner == resident) {
+        // What it held of the context is let go of under the lock answers and
+        // turns' words read it under: one that read it before it was
+        // acknowledged holds none of it after (`context::reserve`).
+        let collecting =
+            (!node.earlier.collect_held()).then(|| crate::context::collecting(node, owner));
+        let _collecting = match &collecting {
+            Some(collecting) => Some(collecting.lock().await),
+            None => None,
+        };
         let (working, owner, mut receipt) = (node.clone(), owner.clone(), heard.clone());
         let (result, updated) = fastctx_platform::task::spawn_blocking(move || {
             let result = (|| -> std::io::Result<()> {
@@ -1090,20 +1188,32 @@ async fn taken(
     collected_notes.retain(|(owner, _)| *owner != resident);
     if let Some(completed) = completed {
         let owner = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
-        let working = node.clone();
+        let (working, directory) = (node.clone(), directory.clone());
+        // Each record of the confirmation is written without waiting for the
+        // disk, and all of them are taken to it at once before it is told
+        // confirmed; what goes to another machine waits as before
+        // (`"wait_for_disk": ["receipts"]` in `earlier-ways.json` has each wait).
+        let at_once = !node.earlier.waits_for_disk("receipts");
         fastctx_platform::task::spawn_blocking(move || {
-            crate::retention::confirmed(
-                &working,
-                owner,
-                completed.machine,
-                fastctx_types::run::JobDelivery {
-                    shown_whole: shown.as_ref() == Some(&completed.job),
-                    job: completed.job,
-                    output: completed.output,
-                    at: jiff::Timestamp::now(),
-                },
-                None,
-            )
+            let confirm = || {
+                crate::retention::confirmed(
+                    &working,
+                    owner,
+                    completed.machine,
+                    fastctx_types::run::JobDelivery {
+                        shown_whole: shown.as_ref() == Some(&completed.job),
+                        job: completed.job,
+                        output: completed.output,
+                        at: jiff::Timestamp::now(),
+                    },
+                    None,
+                )
+            };
+            if !at_once {
+                return confirm();
+            }
+            fastctx_storage::unwaited(confirm)?;
+            crate::records::settle(&directory)
         })
         .await
         .map_err(|error| Failure::new(error.to_string()))?
@@ -1275,7 +1385,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             }
             Ok(Reply::Arrived(whereabouts))
         }
-        Call::Run { resident, request, node: target, call_id } => {
+        Call::Run { resident, request, node: target, call_id, .. } => {
             let town = town_of(node, &resident)?;
             let reply = run(node, resident.clone(), town, request, target, call_id.as_deref()).await?;
             Ok(Reply::Run(reply))
@@ -2365,7 +2475,12 @@ async fn run_started(
             let acting = crate::authorization::resident(node, &resident)?;
             node.judged_afresh(&acting, || node.authorize_here(&acting)).await?;
             let owner = Address { machine: here.clone(), resident: resident.clone() };
-            node.jobs.run(node, owner.into(), town.clone(), request, None, true, None).await?.0
+            let listening = if from_own_agent() {
+                crate::signals::Listening::Remembered
+            } else {
+                crate::signals::Listening::FromNow
+            };
+            node.jobs.run(node, owner.into(), town.clone(), request, None, true, None, listening).await?.0
         }
     };
     if let Some(id) = call_id {

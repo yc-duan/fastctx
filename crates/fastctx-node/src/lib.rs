@@ -905,6 +905,8 @@ pub async fn run_prepared(
             let earlier = earlier_ways::Ways::read(&world, &log);
             fastctx_platform::lasting::remaking(earlier.remakes_tasks());
             fastctx_platform::waits::as_before(earlier.waits_earlier());
+            let words_remembered = !earlier.words_came_earlier();
+            record_payloads::stage_in_parts(earlier.payloads_in_parts());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
@@ -997,7 +999,7 @@ pub async fn run_prepared(
                 job_ends: gates::Gates::new(fastctx_platform::doing::Rank::JOB_END, "job end"),
                 copying: gates::Gates::new(fastctx_platform::doing::Rank::COPYING, "copying"),
                 learned: Default::default(),
-                words: Default::default(),
+                words: signals::Signals::remembering(words_remembered),
                 interrupts: Default::default(),
                 births: Default::default(),
                 on_deliveries: Default::default(),

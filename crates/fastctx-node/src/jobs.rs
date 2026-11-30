@@ -241,6 +241,7 @@ impl Jobs {
         account: Option<fastctx_types::access::HubAccount>,
         answer_receipts: bool,
         dispatch: Option<fastctx_types::NoticeId>,
+        listening: crate::signals::Listening,
     ) -> Result<(RunReply, JobRecord), Failure> {
         let machine = &node.machine();
         let wait = match request.wait {
@@ -274,8 +275,22 @@ impl Jobs {
             node.judged_afresh(acting, || crate::here::check_named(node, acting, &request.script)).await?;
         }
         // Words for a resident of another machine that works here come
-        // from where it lives.
-        let mut words = owner.resident().map(|address| node.words.watch(address));
+        // from where it lives. A call of one of its subagents answers for
+        // words that come as it waits alone: the conversation's words do not
+        // go in with it.
+        let mut words = match (owner.resident(), listening) {
+            (Some(address), crate::signals::Listening::Remembered) => {
+                crate::inbox::forget_gone(node, address).await;
+                Some(node.words.watch(address))
+            }
+            (Some(address), crate::signals::Listening::FromNow) => Some(node.words.watch_now(address)),
+            (Some(address), crate::signals::Listening::Waiting) => {
+                let mut words = node.words.watch_now(address);
+                words.mark_changed();
+                Some(words)
+            }
+            (None, _) => None,
+        };
         // The job stops with the turn of the call that waits for it; one the
         // call left running goes on (`world-run.md`).
         let mut interrupted = owner.resident().map(|address| node.interrupts.watch(address));
@@ -288,8 +303,16 @@ impl Jobs {
             }
             _ => Vec::new(),
         };
+        // Whose words, remembered here, an answer for them lets go of: those
+        // of the conversation whose own agent this call is, not one of its
+        // subagents', whose answer its host does not ask the model with.
+        let answers_for = (listening == crate::signals::Listening::Remembered)
+            .then(|| owner.resident().filter(|address| node.is_me(&address.machine)).cloned())
+            .flatten();
         let launched = self.launch(node, owner, town, request, None, None, account, answer_receipts, dispatch).await?;
         let mut answered = None;
+        // When it answered for words that came, if it did.
+        let mut words_at = None;
         loop {
             let record = read(&launched.record).await?;
             if settled(&record) {
@@ -315,6 +338,7 @@ impl Jobs {
                 }
                 () = came(&mut words) => {
                     answered = Some(Answered::Words { seconds: seconds(started.elapsed()) });
+                    words_at = Some(tokio::time::Instant::now());
                     break;
                 }
             }
@@ -409,7 +433,16 @@ impl Jobs {
             privacy,
             missing,
         };
-        reply::finish(node, launched.record, record, reply).await
+        let finished = reply::finish(node, launched.record, record, reply).await;
+        // Its host may ask its model of the words now, those that went into
+        // the turn under way before it answered among them: once the answer
+        // is made, and not where making it failed.
+        if finished.is_ok()
+            && let (Some(at), Some(address)) = (words_at, &answers_for)
+        {
+            node.words.answered_early(address, at);
+        }
+        finished
     }
 }
 

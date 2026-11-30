@@ -84,6 +84,18 @@ pub fn write_now(directory: &ConversationDir, now: &Now) -> io::Result<()> {
     publish(&directory.now(), &json(now)?, Permissions::Private)
 }
 
+/// Moves a `now` that cannot be read out of the way, beside it as
+/// `now.unread`, where it stays for whoever looks into why: where it was, an
+/// earlier release would stop loading every conversation at it.
+pub fn set_aside_now(directory: &ConversationDir) -> io::Result<std::path::PathBuf> {
+    let now = directory.now();
+    let mut aside = now.clone().into_os_string();
+    aside.push(".unread");
+    let aside = std::path::PathBuf::from(aside);
+    fastctx_platform::disk::rename(&now, &aside)?;
+    Ok(aside)
+}
+
 pub fn append_message(directory: &ConversationDir, message: &MessageLine) -> io::Result<()> {
     super::activity::message(directory, message)
 }
