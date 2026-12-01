@@ -1,21 +1,25 @@
-//! Machines following streams one machine keeps writing, some of them a
-//! release before: what each asks the hub of the streams' successions and
-//! how the hub answers, counted on both sides. What the hub says it answered
-//! unchanged is what the machines of this build say they were so answered,
-//! and every machine, of either release, comes to hold what was written,
-//! each round in its time.
+//! Machines following conversations one machine keeps having, some of them a
+//! release before: what each asks the hub of the conversations' streams'
+//! successions and how the hub answers, counted on both sides. A mock model
+//! answers every turn, so each round writes on every conversation's
+//! streams; every follower's asset library is then read until it holds each
+//! stream as far as the origin's did, and once every machine is stopped,
+//! each library is held against the origin's, stream by stream. What the hub
+//! says it answered unchanged is what the machines of this build say they
+//! were so answered.
 //!
 //! `FASTCTX_DRILL_SUCCESSION` shapes it (`conversations=4,rounds=30,new=3,earlier=2`).
 //! `FASTCTX_DRILL_BASELINE` runs it against a build from before successions
 //! were asked after with marks: only what every build does is held then.
 //! `FASTCTX_DRILL_EARLIER_HUB` runs the hub of the release before.
 use super::*;
-use fastctx_types::{
-    Address, ResidentId,
-    history::{HistoryCall, HistoryReply, Scope},
-};
+use fastctx_storage::rusqlite::{Connection, OpenFlags};
 
 const ORIGIN: &str = "succession-origin";
+
+/// A library's streams by scope and stream: the sequence each one's next
+/// frame takes, and its chain head.
+type Streams = std::collections::BTreeMap<(String, String), (i64, Option<Vec<u8>>)>;
 
 struct Shape {
     conversations: usize,
@@ -32,7 +36,7 @@ impl Shape {
             let (name, value) = part.split_once('=').context("FASTCTX_DRILL_SUCCESSION takes name=value")?;
             let value: usize = value.parse()?;
             match name {
-                "conversations" => shape.conversations = value,
+                "conversations" => shape.conversations = value.max(1),
                 "rounds" => shape.rounds = value.max(2),
                 "new" => shape.new = value,
                 "earlier" => shape.earlier = value,
@@ -57,49 +61,63 @@ struct Follower {
     new: bool,
 }
 
-fn document(index: usize, round: usize) -> String {
-    format!(
-        "---\nname: evidence\ndescription: Succession fixture {index}\n---\nround {round} {}\n",
-        "followed evidence ".repeat(12)
-    )
-}
-fn scope(index: usize) -> Scope {
-    Scope::Conversation { resident: resident(index), machine: machine(ORIGIN) }
-}
-fn resident(index: usize) -> ResidentId {
-    format!("codex-{:08x}", index + 0x20000000).parse().unwrap()
+/// The conversations' streams as the asset library at `root` holds them.
+/// `live` reads a library its node still writes, without writing to it.
+fn streams_of(root: &Path, residents: &[String], live: bool) -> Result<Streams> {
+    let path = WorldDir::under(root).assets().join(fastctx_content::v2::FILE);
+    let db = if live {
+        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?
+    } else {
+        Connection::open(&path)?
+    };
+    db.busy_timeout(Duration::from_secs(5))?;
+    let mut statement =
+        db.prepare("SELECT c.key, s.name, s.next, s.head FROM streams s JOIN scopes c ON c.id = s.scope")?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, Option<Vec<u8>>>(3)?,
+        ))
+    })?;
+    let mut streams = Streams::new();
+    for row in rows {
+        let (scope, stream, next, head) = row?;
+        if residents.iter().any(|resident| scope.ends_with(resident.as_str())) {
+            streams.insert((scope, stream), (next, head));
+        }
+    }
+    Ok(streams)
 }
 
-/// Whether the machine at `root` holds what round `round` wrote of every
-/// conversation.
-fn holding(root: &Path, label: &str, round: usize, conversations: usize) -> bool {
-    let names = fastctx_types::layout::Names { me: machine(label), was: Vec::new(), renamed: Vec::new() };
-    (0..conversations).all(|index| {
-        let address = Address { machine: machine(ORIGIN), resident: resident(index) };
-        let folder = WorldDir::under(root).owner(&names, &address).path().to_path_buf();
-        std::fs::read_to_string(folder.join("history/evidence.md")).ok().as_deref()
-            == Some(document(index, round).as_str())
-    })
-}
-
-/// Waits until the machine at `root` holds round `round`.
-async fn holds(root: &Path, label: &str, round: usize, conversations: usize) -> Result<()> {
-    let began = std::time::Instant::now();
-    while !holding(root, label, round, conversations) {
-        anyhow::ensure!(began.elapsed() < Duration::from_secs(240), "{label} did not come to hold round {round}");
-        pause().await;
+/// Speaks to every conversation once and waits for each turn to end.
+async fn round(world: &World, origin: &Path, residents: &[String], round: usize) -> Result<()> {
+    let before: Vec<_> = residents.iter().map(|resident| last_turn(origin, resident)).collect();
+    for resident in residents {
+        world.talk(resident.parse()?, Some(ORIGIN.parse()?), format!("SUCCESSION_ROUND_{round}")).await?;
+    }
+    for (resident, before) in residents.iter().zip(before) {
+        anyhow::ensure!(idle_after(origin, resident, before).await, "round {round} of {resident} did not end");
     }
     Ok(())
 }
 
-/// Waits until every follower holds round `round`: how long each took, in
-/// seconds.
-async fn all_hold(followers: &[Follower], round: usize, conversations: usize) -> Result<Vec<f64>> {
+/// Waits until every follower's library holds each of the conversations'
+/// streams at least as far as the origin's holds it now: how long each took,
+/// in seconds.
+async fn all_follow(followers: &[Follower], origin: &Path, residents: &[String], round: usize) -> Result<Vec<f64>> {
     let began = std::time::Instant::now();
+    let wanted = streams_of(origin, residents, true)?;
+    anyhow::ensure!(!wanted.is_empty(), "the origin's library holds none of the conversations' streams");
     let mut took: Vec<Option<f64>> = vec![None; followers.len()];
     loop {
         for (index, follower) in followers.iter().enumerate() {
-            if took[index].is_none() && holding(&follower.root, &follower.label, round, conversations) {
+            if took[index].is_some() {
+                continue;
+            }
+            let theirs = streams_of(&follower.root, residents, true).unwrap_or_default();
+            if wanted.iter().all(|(key, (next, _))| theirs.get(key).is_some_and(|(at, _)| at >= next)) {
                 took[index] = Some(began.elapsed().as_secs_f64());
             }
         }
@@ -112,24 +130,49 @@ async fn all_hold(followers: &[Follower], round: usize, conversations: usize) ->
             .filter(|(_, took)| took.is_none())
             .map(|(follower, _)| follower.label.as_str())
             .collect();
-        anyhow::ensure!(
-            began.elapsed() < Duration::from_secs(240),
-            "round {round}: {behind:?} did not come to hold it"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        anyhow::ensure!(began.elapsed() < Duration::from_secs(240), "round {round}: {behind:?} did not follow it");
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
 /// The hub's health, written once a second in this drill; read again where
 /// it was caught being written.
 async fn health(base: &Path) -> Result<Value> {
-    for _ in 0..40 {
-        if let Ok(value) = serde_json::from_slice(&std::fs::read(base.join("hub/health.json"))?) {
+    for _ in 0..100 {
+        if let Some(value) =
+            std::fs::read(base.join("hub/health.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
             return Ok(value);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     anyhow::bail!("the hub's health could not be read whole")
+}
+
+/// Waits until the hub's count of successions asked after and every node's
+/// own counts stand still for three seconds, within a minute: the hub's
+/// health and the nodes' counts as they then stand, and whether they did.
+async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<(u64, u64)>, bool)> {
+    let read = || async {
+        let health = health(base).await?;
+        let mut nodes = Vec::new();
+        for root in ours {
+            nodes.push(asked(root).await?);
+        }
+        Ok::<_, anyhow::Error>((health, nodes))
+    };
+    let began = std::time::Instant::now();
+    let asked_of = |health: &Value| counted(&health["succession"], "assets.succession.asked");
+    let (mut health_was, mut nodes_was) = read().await?;
+    loop {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let (health_now, nodes_now) = read().await?;
+        let still = asked_of(&health_now) == asked_of(&health_was) && nodes_now == nodes_was;
+        if still || began.elapsed() > Duration::from_secs(60) {
+            return Ok((health_now, nodes_now, still));
+        }
+        (health_was, nodes_was) = (health_now, nodes_now);
+    }
 }
 
 /// A count of a list of counts by its name, none where it is not there.
@@ -149,7 +192,10 @@ fn written(health: &Value, kind: Option<&str>) -> u64 {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| kind.is_none_or(|kind| row["kind"] == kind))
+        .filter(|row| match kind {
+            Some(kind) => row["kind"] == kind,
+            None => !row["kind"].as_str().is_some_and(|kind| kind.starts_with("dropped/")),
+        })
         .filter_map(|row| row["bytes"].as_u64())
         .sum()
 }
@@ -175,6 +221,11 @@ fn spread(mut seconds: Vec<f64>) -> Value {
 pub(super) async fn run(base: &Path) -> Result<()> {
     let shape = Shape::asked()?;
     let earlier = std::env::var_os("FASTCTX_DRILL_EARLIER").map(PathBuf::from);
+    anyhow::ensure!(
+        earlier.is_some() || shape.earlier == 0,
+        "{} machines of the release before were asked for, and FASTCTX_DRILL_EARLIER names none",
+        shape.earlier
+    );
     let mode = if std::env::var_os("FASTCTX_DRILL_BASELINE").is_some() {
         Mode::Baseline
     } else if std::env::var_os("FASTCTX_DRILL_EARLIER_HUB").is_some() {
@@ -207,43 +258,15 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         pause().await;
     }
     let (device, world) = device(base, "succession-phone", "owner", listen).await?;
-    world.history_switch_write(None, Some(name("owner")), true).await?;
     let (origin, mut origin_node) = node(base, ORIGIN, "owner", listen).await?;
-    origin_node.kill()?;
-    origin_node.wait()?;
-    for index in 0..shape.conversations {
-        lifecycle::seed(&origin, ORIGIN, &resident(index), None)?;
-    }
-    origin_node = start(&origin)?;
-    anyhow::ensure!(online(&origin).await, "the origin did not start again");
-    let save = |index: usize, round: usize| {
-        let world = &world;
-        async move {
-            let saved = world
-                .history(HistoryCall::Save {
-                    scope: scope(index),
-                    name: "evidence".into(),
-                    text: document(index, round),
-                    expected: (round > 0).then_some(round as u64),
-                })
-                .await?;
-            anyhow::ensure!(matches!(saved, HistoryReply::Saved { .. }), "round {round} of {index} was not kept");
-            Ok(())
-        }
-    };
-    for index in 0..shape.conversations {
-        let mut registered = false;
-        for _ in 0..240 {
-            if world.history(HistoryCall::List { scope: scope(index) }).await.is_ok() {
-                registered = true;
-                break;
-            }
-            pause().await;
-        }
-        anyhow::ensure!(registered, "conversation {index} was not registered");
-        save(index, 0).await?;
-    }
-    holds(&origin, ORIGIN, 0, shape.conversations).await?;
+    // The origin's mock Codex login, which a mock model answers.
+    let home = base.join("codex");
+    let agent: AgentName = "codex".parse()?;
+    world.add_agent_login(ORIGIN.parse()?, agent.clone(), home.clone()).await.context("adding the mock login")?;
+    world
+        .change_agent_login(ORIGIN.parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true))
+        .await
+        .context("enabling the mock login")?;
 
     // The machines that follow: of this build, and of the release before.
     let mut followers = Vec::new();
@@ -259,48 +282,54 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             followers.push(Follower { label, root, child, new: false });
         }
     }
-    for follower in &followers {
-        holds(&follower.root, &follower.label, 0, shape.conversations).await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let choices = fastctx_types::agents::Choices { home: Some(home.clone()), ..Default::default() };
+    let mut residents = Vec::new();
+    for index in 0..shape.conversations {
+        let said = world
+            .open_with(
+                agent.clone(),
+                None,
+                Some(ORIGIN.parse()?),
+                format!("SUCCESSION_OPEN_{index}"),
+                Default::default(),
+                choices.clone(),
+            )
+            .await
+            .with_context(|| format!("opening conversation {index}"))?;
+        residents.push(said.to.resident.to_string());
+    }
+    for resident in &residents {
+        anyhow::ensure!(idle_after(&origin, resident, None).await, "{resident} did not settle after opening");
     }
     // One round first: every machine has asked after every stream, and those
     // of this build hold what they took.
-    for index in 0..shape.conversations {
-        save(index, 1).await?;
-    }
-    all_hold(&followers, 1, shape.conversations).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let hub_before = health(base).await?;
-    // Every node of this build counts its askings, the origin's among them.
+    round(&world, &origin, &residents, 1).await?;
+    all_follow(&followers, &origin, &residents, 1).await?;
+    // Every node of this build counts its askings, the origin's among them;
+    // both sides are read once nothing more is asked.
     let mut ours: Vec<&Path> = vec![origin.as_path()];
     ours.extend(followers.iter().filter(|follower| follower.new).map(|follower| follower.root.as_path()));
-    let mut ours_before = Vec::new();
-    for root in &ours {
-        ours_before.push(asked(root).await?);
-    }
+    let (hub_before, ours_before, quiet_before) = quiet(base, &ours).await?;
 
     let started = std::time::Instant::now();
     let mut took: Vec<Vec<f64>> = vec![Vec::new(); followers.len()];
-    for round in 2..=shape.rounds {
-        for index in 0..shape.conversations {
-            save(index, round).await?;
-        }
-        // Each round followed before the next is written, so each is its
-        // own asking.
-        for (index, seconds) in all_hold(&followers, round, shape.conversations).await?.into_iter().enumerate() {
+    for at in 2..=shape.rounds {
+        round(&world, &origin, &residents, at).await?;
+        for (index, seconds) in all_follow(&followers, &origin, &residents, at).await?.into_iter().enumerate() {
             took[index].push(seconds);
         }
     }
     let seconds = started.elapsed().as_secs_f64();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let hub_after = health(base).await?;
+    let (hub_after, ours_after, quiet_after) = quiet(base, &ours).await?;
+    let quiet = quiet_before && quiet_after;
 
     let told = |name: &str| {
         let name = format!("assets.succession.{name}");
         counted(&hub_after["succession"], &name).saturating_sub(counted(&hub_before["succession"], &name))
     };
     let (mut unchanged, mut whole) = (0, 0);
-    for (root, (unchanged_before, whole_before)) in ours.iter().zip(&ours_before) {
-        let (unchanged_after, whole_after) = asked(root).await?;
+    for ((unchanged_before, whole_before), (unchanged_after, whole_after)) in ours_before.iter().zip(&ours_after) {
         unchanged += unchanged_after - unchanged_before;
         whole += whole_after - whole_before;
     }
@@ -326,11 +355,12 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 .collect(),
         )
     };
-    let report = json!({
+    let mut report = json!({
         "mode": format!("{mode:?}"),
         "conversations": shape.conversations, "rounds": shape.rounds - 1,
         "new": shape.new, "earlier": if earlier.is_some() { shape.earlier } else { 0 },
         "seconds": seconds,
+        "quiet": quiet,
         "hub": {
             "asked": told("asked"), "unchanged": told("unchanged"), "whole": told("whole"),
             "whole_bytes": told("whole_bytes"), "paced": told("paced"), "again": told("again"),
@@ -347,11 +377,40 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         },
         "round_seconds": {"new": latency(true), "earlier": latency(false)},
     });
+
+    // Every node stopped, each follower's library is held against the
+    // origin's, stream by stream.
+    device.disconnect();
+    for follower in &mut followers {
+        let _ = follower.child.kill();
+        let _ = follower.child.wait();
+    }
+    let _ = origin_node.kill();
+    let _ = origin_node.wait();
+    let origin_streams = streams_of(&origin, &residents, false)?;
+    let mut behind = Vec::new();
+    for follower in &followers {
+        let theirs = streams_of(&follower.root, &residents, false)?;
+        for (key, origin_at) in &origin_streams {
+            match theirs.get(key) {
+                Some(at) if at == origin_at => {}
+                Some((next, _)) => behind
+                    .push(format!("{} {} {}: next {next}, the origin's {}", follower.label, key.0, key.1, origin_at.0)),
+                None => behind.push(format!("{} {} {}: not held", follower.label, key.0, key.1)),
+            }
+        }
+    }
+    report["streams"] = json!({"origin": origin_streams.len(), "behind": behind});
     std::fs::write(base.join("succession-results.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("SUCCESSION RESULT {report}");
+    anyhow::ensure!(behind.is_empty(), "streams behind the origin's once all stood still: {behind:?}");
     match mode {
         Mode::Change => {
             anyhow::ensure!(unchanged > 0, "no machine of this build was answered that a succession stands unchanged");
+            anyhow::ensure!(
+                quiet,
+                "the machines kept asking after successions: the two sides' counts are not read at one standing"
+            );
             anyhow::ensure!(
                 told("unchanged") == unchanged,
                 "the hub answered unchanged {} times, the machines of this build took {unchanged} such answers",
@@ -371,15 +430,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         }
         Mode::Baseline => {}
     }
-    println!("PASS {mode:?}: every machine came to hold every round, and the two sides count alike");
-
-    device.disconnect();
-    for follower in &mut followers {
-        let _ = follower.child.kill();
-        let _ = follower.child.wait();
-    }
-    let _ = origin_node.kill();
-    let _ = origin_node.wait();
+    println!(
+        "PASS {mode:?}: every follower's library came to hold every stream as the origin's, and the two sides count alike"
+    );
     let _ = hub.kill();
     let _ = hub.wait();
     Ok(())

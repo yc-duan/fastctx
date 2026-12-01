@@ -5,17 +5,18 @@
 //! so nothing a whole answer does is left out, only its bytes on the line.
 //!
 //! What is kept serves only the holding period it was taken in: asked for
-//! under another, it is let go. An answer asked for before anything kept
-//! was let go on purpose is not kept after it (`Ticket`), so nothing let go
-//! comes back by an answer that was already on its way. Nothing here
-//! outlives the process, and nothing is trusted from it but facts whose
-//! signatures were checked as they came.
+//! under another, it is let go. An answer asked for before its scope's kept
+//! facts, or its hub's, were let go on purpose is not kept after it
+//! (`Ticket`), so nothing let go comes back by an answer that was already on
+//! its way. Nothing here outlives the process, and nothing is trusted from
+//! it but facts whose signatures were checked as they came.
 
 use crate::HubId;
 use fastctx_content::v2::Signed;
 use fastctx_platform::sync::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The most what is kept takes in all, its bookkeeping counted; the least
 /// lately used goes first.
@@ -26,6 +27,8 @@ const PER_STREAM: usize = 256;
 const PER_FACT: usize = 64;
 /// The length of the mark a hub gives.
 pub(crate) const MARK: usize = 32;
+/// How long a letting go is remembered: longer than any asking lasts.
+const REMEMBERED: Duration = Duration::from_secs(600);
 
 type Stream = (HubId, String, String);
 
@@ -41,8 +44,9 @@ struct Kept {
     order: BTreeMap<u64, Stream>,
     bytes: usize,
     uses: u64,
-    /// How many times anything kept was let go on purpose.
-    forgotten: u64,
+    /// When each scope's kept facts, by hub and scope, or each hub's, by hub
+    /// alone, were last let go on purpose.
+    forgotten: HashMap<(HubId, Option<String>), Instant>,
 }
 
 struct Entry {
@@ -60,10 +64,10 @@ pub(crate) struct Proof {
     pub(crate) gaps: Vec<Signed>,
 }
 
-/// Where what is kept stood as an asking began: what the asking brings is
-/// kept only where nothing was let go on purpose since.
+/// When an asking began: what it brings is kept only where its scope's and
+/// its hub's kept facts were not let go on purpose since.
 #[derive(Clone, Copy)]
-pub(crate) struct Ticket(u64);
+pub(crate) struct Ticket(Instant);
 
 impl Kept {
     fn remove(&mut self, key: &Stream) {
@@ -83,8 +87,10 @@ impl Kept {
         }
     }
 
-    fn forget_where(&mut self, gone: impl Fn(&Stream) -> bool) {
-        self.forgotten += 1;
+    fn forget_where(&mut self, what: (HubId, Option<String>), gone: impl Fn(&Stream) -> bool) {
+        let now = Instant::now();
+        self.forgotten.retain(|_, at| now.duration_since(*at) < REMEMBERED);
+        self.forgotten.insert(what, now);
         let keys: Vec<Stream> = self.streams.keys().filter(|key| gone(key)).cloned().collect();
         for key in keys {
             self.remove(&key);
@@ -97,9 +103,9 @@ fn key(hub: &HubId, scope: &str, stream: &str) -> Stream {
 }
 
 impl Proofs {
-    /// Where what is kept stands, for an asking that begins now.
+    /// The ticket of an asking that begins now.
     pub(crate) fn ticket(&self) -> Ticket {
-        Ticket(self.kept.lock().forgotten)
+        Ticket(Instant::now())
     }
 
     /// The mark of what is kept of the stream, to ask after it with in the
@@ -125,8 +131,8 @@ impl Proofs {
         (proof.mark == mark && proof.holding == holding).then(|| proof.clone())
     }
 
-    /// Keeps a whole answer, every fact of it checked and taken, unless
-    /// anything was let go on purpose since `ticket`.
+    /// Keeps a whole answer, every fact of it checked and taken, unless its
+    /// scope's or its hub's kept facts were let go on purpose since `ticket`.
     pub(crate) fn keep(&self, hub: &HubId, scope: &str, stream: &str, ticket: Ticket, proof: Proof) {
         let names = 2 * (hub.as_str().len() + scope.len() + stream.len());
         let facts: usize =
@@ -135,7 +141,8 @@ impl Proofs {
         let mut kept = self.kept.lock();
         let key = key(hub, scope, stream);
         kept.remove(&key);
-        if kept.forgotten != ticket.0 || bytes > KEPT_BYTES {
+        let since = |what: &(HubId, Option<String>)| kept.forgotten.get(what).is_some_and(|at| *at >= ticket.0);
+        if since(&(hub.clone(), Some(scope.to_string()))) || since(&(hub.clone(), None)) || bytes > KEPT_BYTES {
             return;
         }
         kept.uses += 1;
@@ -156,11 +163,13 @@ impl Proofs {
 
     /// Lets go what is kept of every stream of `hub`'s scope `scope`.
     pub(crate) fn forget_scope(&self, hub: &HubId, scope: &str) {
-        self.kept.lock().forget_where(|(of, within, _)| of == hub && within == scope);
+        self.kept
+            .lock()
+            .forget_where((hub.clone(), Some(scope.to_string())), |(of, within, _)| of == hub && within == scope);
     }
 
     /// Lets go what is kept of every scope of `hub`.
     pub(crate) fn forget_hub(&self, hub: &HubId) {
-        self.kept.lock().forget_where(|(of, _, _)| of == hub);
+        self.kept.lock().forget_where((hub.clone(), None), |(of, _, _)| of == hub);
     }
 }

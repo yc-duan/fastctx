@@ -1,7 +1,7 @@
 //! A device's asset request on its control connection: answered once its
 //! turn at the hub's asset work comes; a stream's succession to be given
 //! whole, once its device's turn comes as well (`assets::pace`), what it was
-//! given counted once it is on its way.
+//! given counted once it is queued as it was made.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,11 +12,12 @@ use fastctx_types::assets::{Push, Reply, Request};
 
 use crate::assets::pace;
 use crate::assets::serve::{Room, Whole};
+use crate::assets::work;
 use crate::origin::Origin;
 use crate::outq::Outq;
 use crate::{Hub, Out};
 
-type Answered = (Result<Reply, String>, Vec<(MachineName, Push)>);
+type Answered = (Result<Reply, String>, Vec<(MachineName, Push)>, Option<work::Turn>);
 
 /// Answers the member's asset request `id`, and tells whom the answer gives
 /// something to be told.
@@ -24,9 +25,10 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
     let by = Instant::now() + pace::WITHIN;
     let succession = pace::succession(&request);
     let again = succession.is_some().then(|| request.clone());
-    let Some((answer, pushes)) = asked(hub, out, origin, request, Whole::Waits, by).await else { return };
-    let (answer, turn, pushes) = match (again, succession) {
+    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Waits, by).await else { return };
+    let (answer, turn, pushes, work) = match (again, succession) {
         (Some(request), Some((scope, stream))) if matches!(&answer, Err(why) if why == pace::WHOLE) => {
+            drop(work);
             tell(hub, pushes);
             let waited = tokio::select! {
                 turn = hub.assets.pace.turn(origin.key.as_bytes(), &scope, &stream, by) => turn,
@@ -34,23 +36,30 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
             };
             match waited {
                 Ok(turn) => {
-                    let Some((answer, pushes)) = asked(hub, out, origin, request, Whole::Turned, by).await else {
+                    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Turned, by).await else {
                         return;
                     };
-                    (answer, Some(turn), pushes)
+                    (answer, Some(turn), pushes, work)
                 }
-                Err(why) => (Err(why), None, Vec::new()),
+                Err(why) => (Err(why), None, Vec::new(), None),
             }
         }
-        _ => (answer, None, pushes),
+        _ => (answer, None, pushes, work),
     };
-    let whole = pace::whole(&answer);
+    let (whole, unchanged) = (pace::whole(&answer), pace::unchanged(&answer));
     let answer = answer.map(|reply| Told::Assets { reply });
-    if let Ok(bytes) = out.send_counted(Out::Frame(Down::Told { id, answer }))
-        && let (Some(facts), Some(turn)) = (whole, turn)
+    // The answer's turn at the hub's work is held until it is queued.
+    if let Ok((bytes, as_made)) = out.send_counted(Out::Frame(Down::Told { id, answer }))
+        && as_made
     {
-        turn.gave(facts, bytes);
+        if unchanged {
+            pace::told_unchanged();
+        }
+        if let (Some(facts), Some(turn)) = (whole, turn) {
+            turn.gave(facts, bytes, Instant::now());
+        }
     }
+    drop(work);
     tell(hub, pushes);
 }
 
@@ -70,12 +79,14 @@ async fn asked(
         turn = hub.assets.work.turn_by(&origin.name, by) => turn,
         () = out.closed() => return None,
     };
-    let _turn = match turn {
+    let turn = match turn {
         Ok(turn) => turn,
-        Err(why) => return Some((Err(why), Vec::new())),
+        Err(why) => return Some((Err(why), Vec::new(), None)),
     };
     let origin = origin.clone();
-    Some(hub.blocking(move |hub| crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole)).await)
+    let (answer, pushes) =
+        hub.blocking(move |hub| crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole)).await;
+    Some((answer, pushes, Some(turn)))
 }
 
 /// Tells each machine what an answer gave it to be told.

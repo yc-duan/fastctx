@@ -7,16 +7,20 @@
 //! the hub's asset work meanwhile, so what it is given whole comes at a rate
 //! the line bears.
 //!
-//! A release before asks after a stream twice in a row where it takes the
-//! stream's frames: once to see where it stands, once more as it takes them.
-//! Were the second to wait out the first's bytes, a long succession would
-//! never let it reach the frames. So a device that waited its turn for a
-//! stream's succession may ask after the same stream once more within a
-//! while without waiting; what that answer takes is counted all the same.
+//! No stream of a device waits for good. A release before asks after a
+//! stream twice in a row where it takes the stream's frames: once to see
+//! where it stands, once more as it takes them, after the first answer came
+//! over a line that may be slow and was installed. So a device given a
+//! stream whole after waiting its turn may ask after the same stream once
+//! more without waiting until a minute past the time what it was given takes
+//! at the rate. And a stream refused its turn is let through once it has
+//! been refused for longer than `PATIENCE`, however its device's other
+//! streams keep the turn. What either answer takes is counted all the same.
 //!
-//! What a whole answer takes is counted once it is on its way, in the bytes
-//! it went in: one never sent, too large to send, or answered otherwise once
-//! made holds no device back.
+//! What a whole answer takes is counted once it is on its way as it was
+//! made, in the bytes it went in, from when its sending began: one never
+//! sent, too large to send, or answered otherwise once made holds no device
+//! back.
 
 use fastctx_platform::readings::counter_of;
 use fastctx_platform::sync::Mutex;
@@ -29,9 +33,16 @@ use std::time::{Duration, Instant};
 const RATE: u64 = 32 << 10;
 /// The longest an asking waits its device's turn.
 const WAITS: Duration = Duration::from_secs(25);
-/// How long a device that waited its turn for a stream may ask after the
-/// same stream once more without waiting.
-const AGAIN: Duration = Duration::from_secs(30);
+/// How long past the time what a device was given takes at the rate it may
+/// still ask after the same stream once more without waiting.
+const AGAIN: Duration = Duration::from_secs(60);
+/// How long a stream of a device may be refused its turn before it is let
+/// through.
+const PATIENCE: Duration = Duration::from_secs(90);
+/// How long a refused stream is remembered with no asking of it.
+const REMEMBERED: Duration = Duration::from_secs(600);
+/// The most streams of one device remembered each way.
+const STREAMS: usize = 4096;
 /// Devices kept at least before those that hold nothing back are let go.
 const KEPT: usize = 4096;
 /// How long after it came the hub waits for anything on an asking's way: its
@@ -45,6 +56,8 @@ pub(crate) const PACED: &str =
 /// What answering a succession to be given whole says inside the hub before
 /// its device's turn came (`serve::Whole::Waits`); never sent.
 pub(crate) const WHOLE: &str = "a stream's succession given whole waits its device's turn";
+
+type Stream = (String, String);
 
 #[derive(Default)]
 pub(crate) struct Pace {
@@ -71,13 +84,30 @@ struct State {
     next: Option<Instant>,
     /// The streams the device may ask after once more without waiting, each
     /// until when.
-    again: HashMap<(String, String), Instant>,
+    again: HashMap<Stream, Instant>,
+    /// The streams refused their turn, each since when it was first refused,
+    /// and when it was last asked after.
+    refused: HashMap<Stream, (Instant, Instant)>,
 }
 
 impl State {
+    /// Lets go of what no longer holds anything back.
+    fn prune(&mut self, now: Instant) {
+        self.again.retain(|_, until| *until > now);
+        self.refused.retain(|_, (_, last)| now.duration_since(*last) < REMEMBERED);
+    }
+
     /// Whether anything the device was given still holds it back.
     fn holds(&self, now: Instant) -> bool {
-        self.next.is_some_and(|next| next > now) || self.again.values().any(|until| *until > now)
+        self.next.is_some_and(|next| next > now) || !self.again.is_empty() || !self.refused.is_empty()
+    }
+}
+
+/// Keeps `map` within `STREAMS`, letting go of the one `age` puts first.
+fn bounded<V>(map: &mut HashMap<Stream, V>, age: impl Fn(&V) -> Instant) {
+    while map.len() > STREAMS {
+        let Some(oldest) = map.iter().min_by_key(|(_, value)| age(value)).map(|(key, _)| key.clone()) else { return };
+        map.remove(&oldest);
     }
 }
 
@@ -85,14 +115,14 @@ impl State {
 /// it was given is counted, or unused.
 pub(crate) struct Turn {
     device: Arc<Device>,
-    stream: (String, String),
+    stream: Stream,
     /// The device's order, held until the answer is counted; none for an
-    /// asking again.
+    /// asking let through without waiting.
     order: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 /// The scope and stream `request` asks the succession of, counted as asked.
-pub(crate) fn succession(request: &Request) -> Option<(String, String)> {
+pub(crate) fn succession(request: &Request) -> Option<Stream> {
     let Request::Succession { scope, stream, .. } = request else { return None };
     counter_of("assets.succession", "asked").add(1);
     Some((scope.clone(), stream.clone()))
@@ -106,6 +136,16 @@ pub(crate) fn whole(reply: &Result<Reply, String>) -> Option<usize> {
     }
 }
 
+/// Whether `reply` says a stream's succession stands unchanged.
+pub(crate) fn unchanged(reply: &Result<Reply, String>) -> bool {
+    matches!(reply, Ok(Reply::Succession { unchanged: Some(_), .. }))
+}
+
+/// An answer that a stream's succession stands unchanged went on its way.
+pub(crate) fn told_unchanged() {
+    counter_of("assets.succession", "unchanged").add(1);
+}
+
 impl Pace {
     fn device(&self, key: &[u8; 32]) -> Arc<Device> {
         let mut devices = self.devices.lock();
@@ -113,46 +153,64 @@ impl Pace {
             let now = Instant::now();
             // A device whose turn is held is kept: its next asking keeps the
             // order that turn is in.
-            devices.all.retain(|_, device| Arc::strong_count(device) > 1 || device.state.lock().holds(now));
+            devices.all.retain(|_, device| {
+                Arc::strong_count(device) > 1 || {
+                    let mut state = device.state.lock();
+                    state.prune(now);
+                    state.holds(now)
+                }
+            });
             devices.sweep_at = devices.all.len() * 2;
         }
         devices.all.entry(*key).or_default().clone()
     }
 
     /// The device's turn to be given `scope`'s `stream` whole, asked by
-    /// `by`: right away where it waited its turn for that stream lately and
-    /// asks after it again; else after the askings of it that came before,
-    /// and no sooner than what it was given allows. Refused where that is
-    /// further off than an asker waits, or than `by`.
+    /// `by`: right away where it may ask after that stream again, or the
+    /// stream was refused its turn long enough; else after the askings of it
+    /// that came before, and no sooner than what it was given allows.
+    /// Refused where that is further off than an asker waits, or than `by`.
     pub(crate) async fn turn(&self, key: &[u8; 32], scope: &str, stream: &str, by: Instant) -> Result<Turn, String> {
         let device = self.device(key);
         let stream = (scope.to_string(), stream.to_string());
         let asked = Instant::now();
         {
             let mut state = device.state.lock();
-            state.again.retain(|_, until| *until > asked);
-            if state.again.remove(&stream).is_some() {
+            state.prune(asked);
+            let waited = state.refused.get(&stream).is_some_and(|(since, _)| asked.duration_since(*since) >= PATIENCE);
+            let again = state.again.remove(&stream).is_some();
+            if again || waited {
+                state.refused.remove(&stream);
                 drop(state);
-                counter_of("assets.succession", "again").add(1);
+                counter_of("assets.succession", if again { "again" } else { "waited" }).add(1);
                 return Ok(Turn { device, stream, order: None });
             }
         }
         let latest = by.min(asked + WAITS);
-        let paced = || {
+        let refuse = |device: &Device, stream: &Stream| {
             counter_of("assets.succession", "paced").add(1);
+            let mut state = device.state.lock();
+            let now = Instant::now();
+            state.refused.entry(stream.clone()).and_modify(|(_, last)| *last = now).or_insert((asked, now));
+            bounded(&mut state.refused, |(_, last)| *last);
             PACED.to_string()
         };
         let Ok(order) = tokio::time::timeout_at(latest.into(), device.order.clone().lock_owned()).await else {
-            return Err(paced());
+            return Err(refuse(&device, &stream));
         };
-        let next = device.state.lock().next;
-        if let Some(next) = next
-            && next > Instant::now()
-        {
-            if next > latest {
-                return Err(paced());
+        // What another answer of the device was given while this one slept
+        // moves its time on: read again on waking.
+        loop {
+            let next = device.state.lock().next;
+            match next {
+                Some(next) if next > Instant::now() => {
+                    if next > latest {
+                        return Err(refuse(&device, &stream));
+                    }
+                    tokio::time::sleep_until(next.into()).await;
+                }
+                _ => break,
             }
-            tokio::time::sleep_until(next.into()).await;
         }
         Ok(Turn { device, stream, order: Some(order) })
     }
@@ -160,17 +218,20 @@ impl Pace {
 
 impl Turn {
     /// The device was given the stream's succession whole, `facts` facts in
-    /// `bytes`: what it is given whole next waits these out at the rate, and
-    /// where it waited its turn for this one, it may ask after the stream
-    /// once more without waiting.
-    pub(crate) fn gave(self, facts: usize, bytes: usize) {
+    /// `bytes`, its sending begun at `began`: what it is given whole next
+    /// waits these out at the rate, and where it waited its turn for this
+    /// one, it may ask after the stream once more without waiting.
+    pub(crate) fn gave(self, facts: usize, bytes: usize, began: Instant) {
         let now = Instant::now();
         {
             let mut state = self.device.state.lock();
-            let from = state.next.map_or(now, |next| next.max(now));
-            state.next = Some(from + Duration::from_micros(bytes as u64 * 1_000_000 / RATE));
+            let from = state.next.map_or(began, |next| next.max(began));
+            let next = from + Duration::from_micros(bytes as u64 * 1_000_000 / RATE);
+            state.next = Some(next);
+            state.refused.remove(&self.stream);
             if self.order.is_some() {
-                state.again.insert(self.stream.clone(), now + AGAIN);
+                state.again.insert(self.stream.clone(), next.max(now) + AGAIN);
+                bounded(&mut state.again, |until| *until);
             }
         }
         let count = |kind: &str, by: u64| counter_of("assets.succession", kind).add(by);

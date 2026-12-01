@@ -69,6 +69,9 @@ impl Work {
     /// none came in time.
     pub(crate) async fn turn_by(&self, member: &MachineName, by: std::time::Instant) -> Result<Turn, String> {
         let latest = by.min(std::time::Instant::now() + WAITS);
+        if std::time::Instant::now() >= latest {
+            return Err("the hub has as much asset work as it takes at once; ask again shortly".to_string());
+        }
         tokio::time::timeout_at(latest.into(), self.wait(member))
             .await
             .map_err(|_| "the hub has as much asset work as it takes at once; ask again shortly".to_string())

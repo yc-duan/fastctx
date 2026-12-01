@@ -264,13 +264,17 @@ impl Outq {
         self.send_counted(out).map(|_| ())
     }
 
-    /// `send`, saying how many bytes what was queued goes in.
-    pub(crate) fn send_counted(&self, out: Out) -> Result<usize, ()> {
+    /// `send`, saying how many bytes what was queued goes in, and whether an
+    /// answer goes as it was made, not as an error that it was too large.
+    pub(crate) fn send_counted(&self, out: Out) -> Result<(usize, bool), ()> {
         let mut told = None;
+        let mut as_made = true;
         let frames: Vec<Out> = match out {
             Out::Frame(Down::Told { id, answer }) => {
                 told = Some((id, crate::egress::told(&answer)));
-                answers::frames(id, answer, self.0.parts).into_iter().map(Out::Frame).collect()
+                let (frames, made) = answers::frames(id, answer, self.0.parts);
+                as_made = made;
+                frames.into_iter().map(Out::Frame).collect()
             }
             out => vec![out],
         };
@@ -313,7 +317,7 @@ impl Outq {
             self.0.over.send_replace(Some(why));
         }
         self.0.ready.notify_one();
-        queued.map(|()| total)
+        queued.map(|()| (total, as_made))
     }
 
     /// Publishes the latest version snapshot, one frame per turn in the notice lane.

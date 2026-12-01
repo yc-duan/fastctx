@@ -356,7 +356,7 @@ impl Library {
     ) -> Result<(Signed, Drained)> {
         let (key, name) = (scope.to_string(), stream.to_string());
         let (authorizing, signing) = (authorizer.clone(), signer.clone());
-        let ((signed, mut drained), more, holding) =
+        let ((signed, mut drained), more, holding, empty) =
             self.database().write_now_at(Priority::Normal, 1 << 20, move |db| {
                 let Some((scope_id, state, Some(holding))) = held(db, &key)? else {
                     return Err(invalid("the scope is not held here"));
@@ -393,9 +393,10 @@ impl Library {
                     authorizer.as_ref(),
                     signer.as_ref(),
                 )?;
-                super::counted::handed_on(empty);
-                Ok(((signed, drained), more, holding))
+                Ok(((signed, drained), more, holding, empty))
             })?;
+        // Counted once it stands.
+        super::counted::handed_on(empty);
         if more {
             self.drain_on(scope, stream, holding, &authorizing, &signing, &mut drained)?;
         }

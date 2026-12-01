@@ -2689,7 +2689,8 @@ async fn succession(
         // the hub says it stands, while the holding period it was asked in
         // still stands here. One that gives nothing is asked whole again.
         let mark = mark.and_then(|mark| <[u8; super::proofs::MARK]>::try_from(mark.0.as_slice()).ok());
-        let now = holding_of(assets, scope).await?;
+        // Not read, nothing is kept: what was taken stands either way.
+        let now = holding_of(assets, scope).await.ok().flatten();
         match (mark, holding) {
             (Some(mark), Some(holding)) if now == Some(holding) && !(epochs.is_empty() && gaps.is_empty()) => {
                 let proof = super::proofs::Proof { holding, mark, epochs, gaps };
@@ -2709,11 +2710,15 @@ async fn succession(
         && gaps.is_empty()
         && mark.is_none()
         && word.fact.0 == fastctx_content::v2::same_statement(&same);
-    let kept = said.then(|| assets.proofs.of(hub, scope, stream, &same, holding)).flatten();
+    // Kept for the holding period still in force here, read again now: one
+    // that ended as the hub was asked takes nothing again.
+    let holding_now = holding_of(assets, scope).await.ok().flatten();
+    let kept =
+        (said && holding_now == Some(holding)).then(|| assets.proofs.of(hub, scope, stream, &same, holding)).flatten();
     let Some(proof) = kept else {
         assets.proofs.forget(hub, scope, stream);
         return Err(if said {
-            "what was kept of the stream's succession was let go as the hub was asked"
+            "what was kept of the stream's succession was let go, or its holding ended, as the hub was asked"
         } else {
             "the hub's word on the stream's succession is not of what was asked after"
         }

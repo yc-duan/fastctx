@@ -1280,7 +1280,6 @@ pub(crate) fn ask_in(
             // in a word bound to the head as every fact's is, and takes
             // again what it kept of them.
             if same.is_some_and(|same| same.0 == mark) {
-                fastctx_platform::readings::counter_of("assets.succession", "unchanged").add(1);
                 let statement = fastctx_content::v2::same_statement(&mark);
                 let word = signer.sign(&statement);
                 return Ok(Reply::Succession {

@@ -179,7 +179,9 @@ def shape(rate):
     subprocess.run(["ip", "link", "set", "lo", "mtu", "1500"], check=False)
     shaped = subprocess.run(["tc", "qdisc", "add", "dev", "lo", "root", "tbf", "rate", rate,
                              "burst", "32kb", "latency", "400ms"], capture_output=True, text=True)
-    print("RATE", rate, "held" if shaped.returncode == 0 else "not held: " + shaped.stderr.strip(), flush=True)
+    if shaped.returncode != 0:
+        raise RuntimeError("the rate " + rate + " was not held: " + shaped.stderr.strip())
+    print("RATE", rate, "held", flush=True)
 
 
 def hub_move(args, base, path):

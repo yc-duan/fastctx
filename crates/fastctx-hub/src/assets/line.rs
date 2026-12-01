@@ -379,9 +379,20 @@ async fn answered(
         Ok(turn) => turn,
         Err(why) => return Ok((Err(why), None)),
     };
+    // Its turn at the work is waited for no later than its time, as on the
+    // control connection: the device's turn is held meanwhile.
+    let Some(held) = crate::moving::Moving::enter(hub) else { return Err(MOVING.into()) };
+    let work = match io.working(hub.assets.work.turn_by(&origin.name, by)).await? {
+        Ok(work) => work,
+        Err(why) => return Ok((Err(why), None)),
+    };
     let asker = origin.clone();
-    let (reply, pushes) =
-        blocked(hub, io, origin, None, move |hub| answer(&hub, &asker, request, room, Whole::Turned)).await?;
+    let (reply, pushes) = io
+        .working(hub.blocking(move |hub| {
+            let _kept = (work, held);
+            answer(&hub, &asker, request, room, Whole::Turned)
+        }))
+        .await?;
     tell_pushes(hub, pushes);
     Ok((reply, Some(turn)))
 }
@@ -393,10 +404,28 @@ fn tell_pushes(hub: &Hub, pushes: Vec<(MachineName, fastctx_types::assets::Push)
     }
 }
 
-/// Says what a request was answered, and in how many bytes.
+/// Whether `reply` is a stream's succession a line carries only without the
+/// mark of its facts; read whole only where it is anywhere near that long.
+fn mark_overflows(reply: &Reply) -> bool {
+    let Reply::Succession { epochs, gaps, mark: Some(_), .. } = reply else { return false };
+    let rough: u64 =
+        epochs.iter().chain(gaps).map(|fact| (fact.fact.0.len() + fact.word.0.len()) as u64 * 2 + 32).sum();
+    rough > runs::LONGEST / 2 && serde_json::to_vec(reply).map_or(true, |json| json.len() as u64 + 64 > runs::LONGEST)
+}
+
+/// Says what a request was answered, and in how many bytes. A stream's
+/// succession too long for a line only with the mark of its facts goes
+/// without it, as to an asker of a release before.
 async fn told(io: &mut Io, reply: Result<Reply, String>) -> Result<usize, String> {
     match reply {
-        Ok(reply) => io.tell_counted(&Told::Reply { reply }).await,
+        Ok(mut reply) => {
+            if mark_overflows(&reply)
+                && let Reply::Succession { mark, .. } = &mut reply
+            {
+                *mark = None;
+            }
+            io.tell_counted(&Told::Reply { reply }).await
+        }
         Err(why) => io.tell_counted(&Told::Failed { why }).await,
     }
 }
@@ -455,10 +484,14 @@ async fn run(hub: &Arc<Hub>, io: &mut Io, origin: &Origin) -> Result<(), String>
         match ask {
             Ask::Request { request } => {
                 let (reply, turn) = answered(hub, io, origin, request, Room::Control, None).await?;
-                let whole = pace::whole(&reply);
+                let (whole, unchanged) = (pace::whole(&reply), pace::unchanged(&reply));
+                let began = std::time::Instant::now();
                 let bytes = told(io, reply).await?;
+                if unchanged {
+                    pace::told_unchanged();
+                }
                 if let (Some(facts), Some(turn)) = (whole, turn) {
-                    turn.gave(facts, bytes);
+                    turn.gave(facts, bytes, began);
                 }
             }
             Ask::Frames { scope, stream, from, frames } => {
