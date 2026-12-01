@@ -43,6 +43,7 @@ mod shared_controls;
 mod sharing;
 mod skills;
 mod submissions;
+mod succession;
 mod visitors;
 use anyhow::{Context, Result};
 use fastctx_client::World;
@@ -286,8 +287,12 @@ async fn working(host: &Path, resident: &str) -> bool {
 }
 /// The hub as its own process, as it runs: stopping it ends every connection to it.
 fn serve(base: &Path) -> Result<Child> {
+    serve_with(base, KERNEL.get().expect("kernel path"))
+}
+/// The hub as `kernel` runs it: this build's, or a release before.
+fn serve_with(base: &Path, kernel: &Path) -> Result<Child> {
     let output = std::fs::OpenOptions::new().create(true).append(true).open(base.join("hub.log"))?;
-    let mut command = Command::new(KERNEL.get().expect("kernel path"));
+    let mut command = Command::new(kernel);
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -356,6 +361,9 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--scale") {
         return scale::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--succession") {
+        return succession::run(&base).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
         return hub_move::run(&base).await;

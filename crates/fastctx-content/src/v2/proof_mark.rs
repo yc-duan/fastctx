@@ -30,6 +30,9 @@ impl Library {
     /// the mark of exactly these under `owner`: another reading gives the
     /// same mark only where it finds the same facts in the same library.
     pub fn succession_marked(&self, owner: &[u8], scope: &str, stream: &str) -> Result<MarkedSuccession> {
+        // A library that has none yet is given its generation first, so every
+        // mark is bound to the generation it was read under.
+        self.generation()?;
         let (owner, scope, stream) = (owner.to_vec(), scope.to_string(), stream.to_string());
         Ok(self.database().read_now(move |db| {
             // One snapshot for the three readings: a fact written between

@@ -29,9 +29,9 @@ mod afoot;
 mod versions;
 pub(crate) use versions::Snapshot as VersionSnapshot;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use fastctx_platform::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use fastctx_net::directory::View;
@@ -261,6 +261,11 @@ impl Outq {
     /// Queues `out`; an error once the session's writer is done, or when
     /// the member left so much untaken that it is let go.
     pub(crate) fn send(&self, out: Out) -> Result<(), ()> {
+        self.send_counted(out).map(|_| ())
+    }
+
+    /// `send`, saying how many bytes what was queued goes in.
+    pub(crate) fn send_counted(&self, out: Out) -> Result<usize, ()> {
         let mut told = None;
         let frames: Vec<Out> = match out {
             Out::Frame(Down::Told { id, answer }) => {
@@ -284,6 +289,7 @@ impl Outq {
                 (out, bytes)
             })
             .collect();
+        let total: usize = frames.iter().map(|(_, bytes)| bytes).sum();
         let (queued, overflowed) = {
             let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
@@ -307,7 +313,7 @@ impl Outq {
             self.0.over.send_replace(Some(why));
         }
         self.0.ready.notify_one();
-        queued
+        queued.map(|()| total)
     }
 
     /// Publishes the latest version snapshot, one frame per turn in the notice lane.
@@ -476,10 +482,7 @@ impl Outq {
     /// The session's writer is done: nothing more is taken, and whoever
     /// waits for the session to end hears it.
     pub(crate) fn shut(&self) {
-        let old = std::mem::replace(
-            &mut *self.0.state.lock(),
-            State { shut: true, ..State::default() },
-        );
+        let old = std::mem::replace(&mut *self.0.state.lock(), State { shut: true, ..State::default() });
         drop(old);
         self.0.shut.send_replace(true);
         self.0.ready.notify_waiters();
@@ -538,6 +541,13 @@ impl Outq {
     }
 }
 
+/// Counts a frame of an answer of `kind` let go unsent, and its `bytes`
+/// (`hub.expired.*`, `hub.expired_bytes.*`).
+fn expired(kind: &str, bytes: usize) {
+    fastctx_platform::readings::counter_of("hub.expired", kind).add(1);
+    fastctx_platform::readings::counter_of("hub.expired_bytes", kind).add(bytes as u64);
+}
+
 /// How many whole frames of the first lane go in a row before a waiting part
 /// of a large answer.
 const PROMPT_RUN: usize = 16;
@@ -573,9 +583,15 @@ impl State {
     /// An answer its asker stopped waiting for goes unsent, and the rest of
     /// its parts with it: they are no use without it.
     fn expire(&mut self, gone: Queued) {
+        let kind = match &gone.out {
+            Out::Frame(Down::Part { id, .. }) => self.part_kinds.get(id).copied().unwrap_or("part"),
+            Out::Frame(frame) => crate::egress::kind(frame),
+            Out::End(_) => "end",
+        };
         self.release(gone.bytes);
         self.expired.0 += 1;
         self.expired.1 += gone.bytes as u64;
+        expired(kind, gone.bytes);
         let Out::Frame(Down::Part { id, .. }) = gone.out else { return };
         let mut kept = VecDeque::with_capacity(self.urgent.len());
         for queued in std::mem::take(&mut self.urgent) {
@@ -583,6 +599,7 @@ impl State {
                 self.release(queued.bytes);
                 self.expired.0 += 1;
                 self.expired.1 += queued.bytes as u64;
+                expired(kind, queued.bytes);
             } else {
                 kept.push_back(queued);
             }
@@ -622,7 +639,11 @@ impl State {
         self.charged.0 += bytes;
         self.urgent_bytes += bytes;
         let queued = Queued { out, bytes, stale_at };
-        if whole { self.prompt.push_back(queued) } else { self.urgent.push_back(queued) }
+        if whole {
+            self.prompt.push_back(queued)
+        } else {
+            self.urgent.push_back(queued)
+        }
         Ok(())
     }
 

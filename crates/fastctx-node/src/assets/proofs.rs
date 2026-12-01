@@ -4,16 +4,28 @@
 //! facts kept here are then taken once more exactly as the whole answer was,
 //! so nothing a whole answer does is left out, only its bytes on the line.
 //!
-//! Nothing here outlives the process, and nothing is trusted from it but
-//! facts whose signatures were checked as they came.
+//! What is kept serves only the holding period it was taken in: asked for
+//! under another, it is let go. An answer asked for before anything kept
+//! was let go on purpose is not kept after it (`Ticket`), so nothing let go
+//! comes back by an answer that was already on its way. Nothing here
+//! outlives the process, and nothing is trusted from it but facts whose
+//! signatures were checked as they came.
 
 use crate::HubId;
 use fastctx_content::v2::Signed;
 use fastctx_platform::sync::Mutex;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
-/// The most the kept facts take in all; the least lately used go first.
+/// The most what is kept takes in all, its bookkeeping counted; the least
+/// lately used goes first.
 const KEPT_BYTES: usize = 64 << 20;
+/// What keeping one stream takes besides its facts and its names.
+const PER_STREAM: usize = 256;
+/// What keeping one fact takes besides its bytes.
+const PER_FACT: usize = 64;
+/// The length of the mark a hub gives.
+pub(crate) const MARK: usize = 32;
 
 type Stream = (HubId, String, String);
 
@@ -24,90 +36,131 @@ pub(crate) struct Proofs {
 
 #[derive(Default)]
 struct Kept {
-    streams: HashMap<Stream, Proof>,
+    streams: HashMap<Stream, Entry>,
+    /// The streams by when each was last used, the least lately first.
+    order: BTreeMap<u64, Stream>,
     bytes: usize,
-    /// Counts uses, to tell which was used least lately.
     uses: u64,
+    /// How many times anything kept was let go on purpose.
+    forgotten: u64,
 }
 
-struct Proof {
-    mark: Vec<u8>,
-    epochs: Vec<Signed>,
-    gaps: Vec<Signed>,
-    bytes: usize,
+struct Entry {
+    proof: Arc<Proof>,
     used: u64,
+    bytes: usize,
+}
+
+/// A stream's facts as last taken whole, and the mark the hub gave of them.
+pub(crate) struct Proof {
+    /// The holding period of the scope they were taken in.
+    pub(crate) holding: i64,
+    pub(crate) mark: [u8; MARK],
+    pub(crate) epochs: Vec<Signed>,
+    pub(crate) gaps: Vec<Signed>,
+}
+
+/// Where what is kept stood as an asking began: what the asking brings is
+/// kept only where nothing was let go on purpose since.
+#[derive(Clone, Copy)]
+pub(crate) struct Ticket(u64);
+
+impl Kept {
+    fn remove(&mut self, key: &Stream) {
+        if let Some(gone) = self.streams.remove(key) {
+            self.order.remove(&gone.used);
+            self.bytes -= gone.bytes;
+        }
+    }
+
+    fn touch(&mut self, key: &Stream) {
+        self.uses += 1;
+        let uses = self.uses;
+        if let Some(entry) = self.streams.get_mut(key) {
+            self.order.remove(&entry.used);
+            entry.used = uses;
+            self.order.insert(uses, key.clone());
+        }
+    }
+
+    fn forget_where(&mut self, gone: impl Fn(&Stream) -> bool) {
+        self.forgotten += 1;
+        let keys: Vec<Stream> = self.streams.keys().filter(|key| gone(key)).cloned().collect();
+        for key in keys {
+            self.remove(&key);
+        }
+    }
+}
+
+fn key(hub: &HubId, scope: &str, stream: &str) -> Stream {
+    (hub.clone(), scope.to_string(), stream.to_string())
 }
 
 impl Proofs {
-    /// The mark of what is kept of the stream, to ask after it with.
-    pub(crate) fn mark(&self, hub: &HubId, scope: &str, stream: &str) -> Option<Vec<u8>> {
+    /// Where what is kept stands, for an asking that begins now.
+    pub(crate) fn ticket(&self) -> Ticket {
+        Ticket(self.kept.lock().forgotten)
+    }
+
+    /// The mark of what is kept of the stream, to ask after it with in the
+    /// holding period `holding`; what was kept under another is let go.
+    pub(crate) fn mark(&self, hub: &HubId, scope: &str, stream: &str, holding: i64) -> Option<[u8; MARK]> {
         let mut kept = self.kept.lock();
-        kept.uses += 1;
-        let uses = kept.uses;
-        let proof = kept.streams.get_mut(&(hub.clone(), scope.to_string(), stream.to_string()))?;
-        proof.used = uses;
-        Some(proof.mark.clone())
+        let key = key(hub, scope, stream);
+        let proof = kept.streams.get(&key)?.proof.clone();
+        if proof.holding != holding {
+            kept.remove(&key);
+            return None;
+        }
+        kept.touch(&key);
+        Some(proof.mark)
     }
 
-    /// The facts kept under `mark`, to take again: none where they were let
-    /// go since they were asked after, or another answer was kept meanwhile.
-    pub(crate) fn of(&self, hub: &HubId, scope: &str, stream: &str, mark: &[u8]) -> Option<(Vec<Signed>, Vec<Signed>)> {
+    /// What is kept of the stream under `mark` in the holding period
+    /// `holding`, to take again: none where it was let go since it was asked
+    /// after, or another answer was kept meanwhile.
+    pub(crate) fn of(&self, hub: &HubId, scope: &str, stream: &str, mark: &[u8], holding: i64) -> Option<Arc<Proof>> {
         let kept = self.kept.lock();
-        let proof = kept.streams.get(&(hub.clone(), scope.to_string(), stream.to_string()))?;
-        (proof.mark == mark).then(|| (proof.epochs.clone(), proof.gaps.clone()))
+        let proof = &kept.streams.get(&key(hub, scope, stream))?.proof;
+        (proof.mark == mark && proof.holding == holding).then(|| proof.clone())
     }
 
-    /// Keeps a whole answer, every fact of it checked and taken, under the
-    /// mark the hub gave of it.
-    pub(crate) fn keep(
-        &self,
-        hub: &HubId,
-        scope: &str,
-        stream: &str,
-        mark: Vec<u8>,
-        epochs: Vec<Signed>,
-        gaps: Vec<Signed>,
-    ) {
-        let bytes =
-            mark.len() + epochs.iter().chain(&gaps).map(|fact| fact.fact.len() + fact.signature.len()).sum::<usize>();
-        if bytes > KEPT_BYTES {
-            self.forget(hub, scope, stream);
+    /// Keeps a whole answer, every fact of it checked and taken, unless
+    /// anything was let go on purpose since `ticket`.
+    pub(crate) fn keep(&self, hub: &HubId, scope: &str, stream: &str, ticket: Ticket, proof: Proof) {
+        let names = 2 * (hub.as_str().len() + scope.len() + stream.len());
+        let facts: usize =
+            proof.epochs.iter().chain(&proof.gaps).map(|fact| PER_FACT + fact.fact.len() + fact.signature.len()).sum();
+        let bytes = PER_STREAM + names + MARK + facts;
+        let mut kept = self.kept.lock();
+        let key = key(hub, scope, stream);
+        kept.remove(&key);
+        if kept.forgotten != ticket.0 || bytes > KEPT_BYTES {
             return;
         }
-        let mut kept = self.kept.lock();
         kept.uses += 1;
-        let proof = Proof { mark, epochs, gaps, bytes, used: kept.uses };
-        if let Some(before) = kept.streams.insert((hub.clone(), scope.to_string(), stream.to_string()), proof) {
-            kept.bytes -= before.bytes;
-        }
+        let used = kept.uses;
+        kept.order.insert(used, key.clone());
+        kept.streams.insert(key, Entry { proof: Arc::new(proof), used, bytes });
         kept.bytes += bytes;
         while kept.bytes > KEPT_BYTES {
-            let Some(least) = kept.streams.iter().min_by_key(|(_, proof)| proof.used).map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            if let Some(gone) = kept.streams.remove(&least) {
-                kept.bytes -= gone.bytes;
-            }
+            let Some((_, least)) = kept.order.first_key_value().map(|(used, key)| (*used, key.clone())) else { break };
+            kept.remove(&least);
         }
     }
 
     /// Lets go what is kept of the stream.
     pub(crate) fn forget(&self, hub: &HubId, scope: &str, stream: &str) {
-        let mut kept = self.kept.lock();
-        if let Some(gone) = kept.streams.remove(&(hub.clone(), scope.to_string(), stream.to_string())) {
-            kept.bytes -= gone.bytes;
-        }
+        self.kept.lock().remove(&key(hub, scope, stream));
     }
 
-    /// Lets go what is kept of every stream of the scope.
-    pub(crate) fn forget_scope(&self, scope: &str) {
-        let mut kept = self.kept.lock();
-        let gone: Vec<Stream> = kept.streams.keys().filter(|(_, of, _)| of == scope).cloned().collect();
-        for key in gone {
-            if let Some(gone) = kept.streams.remove(&key) {
-                kept.bytes -= gone.bytes;
-            }
-        }
+    /// Lets go what is kept of every stream of `hub`'s scope `scope`.
+    pub(crate) fn forget_scope(&self, hub: &HubId, scope: &str) {
+        self.kept.lock().forget_where(|(of, within, _)| of == hub && within == scope);
+    }
+
+    /// Lets go what is kept of every scope of `hub`.
+    pub(crate) fn forget_hub(&self, hub: &HubId) {
+        self.kept.lock().forget_where(|(of, _, _)| of == hub);
     }
 }

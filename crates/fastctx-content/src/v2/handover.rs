@@ -22,9 +22,9 @@ use super::facts::{EpochFact, EpochKind, GapFact};
 use super::frame::Header;
 use super::hub::{Authorizer, Drained, HubSigner, Prefix, drain, prefix};
 use super::scopes::held;
+use crate::Result;
 use crate::error::invalid;
 use crate::record::ObjectRef;
-use crate::Result;
 use fastctx_storage::Priority;
 use fastctx_storage::rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
@@ -63,7 +63,15 @@ pub(super) struct Epoch {
 }
 
 /// An epoch's descriptor (§2.2), as signed.
-fn descriptor(scope: &str, stream: &str, epoch: u64, successor: &Successor, start: u64, predecessor: Option<u64>, follows: &[u8; 32]) -> Vec<u8> {
+fn descriptor(
+    scope: &str,
+    stream: &str,
+    epoch: u64,
+    successor: &Successor,
+    start: u64,
+    predecessor: Option<u64>,
+    follows: &[u8; 32],
+) -> Vec<u8> {
     EpochFact {
         scope: scope.to_string(),
         stream: stream.to_string(),
@@ -90,14 +98,30 @@ struct Row {
 /// The epoch of `stream` the column `by` names as `number`.
 fn epoch_by(db: &Connection, by: &str, stream: i64, number: u64) -> fastctx_storage::Result<Option<Epoch>> {
     let row = db
-        .prepare_cached(&format!("SELECT epoch, device, key, start, follows FROM hub_epochs WHERE stream = ?1 AND {by} = ?2"))?
+        .prepare_cached(&format!(
+            "SELECT epoch, device, key, start, follows FROM hub_epochs WHERE stream = ?1 AND {by} = ?2"
+        ))?
         .query_row(params![stream, number as i64], |row| {
-            Ok(Row { epoch: row.get(0)?, device: row.get(1)?, key: row.get(2)?, start: row.get(3)?, follows: row.get(4)? })
+            Ok(Row {
+                epoch: row.get(0)?,
+                device: row.get(1)?,
+                key: row.get(2)?,
+                start: row.get(3)?,
+                follows: row.get(4)?,
+            })
         })
         .optional()?;
     let Some(Row { epoch, device, key, start, follows }) = row else { return Ok(None) };
-    let array = |bytes: Vec<u8>| -> fastctx_storage::Result<[u8; 32]> { bytes.try_into().map_err(|_| invalid("a malformed epoch")) };
-    Ok(Some(Epoch { epoch: epoch as u64, device: array(device)?, key: array(key)?, start: start as u64, follows: array(follows)? }))
+    let array = |bytes: Vec<u8>| -> fastctx_storage::Result<[u8; 32]> {
+        bytes.try_into().map_err(|_| invalid("a malformed epoch"))
+    };
+    Ok(Some(Epoch {
+        epoch: epoch as u64,
+        device: array(device)?,
+        key: array(key)?,
+        start: start as u64,
+        follows: array(follows)?,
+    }))
 }
 
 /// The epoch `epoch` of `stream`, if the hub signed it.
@@ -145,14 +169,24 @@ pub(super) fn sequencer(db: &Connection, stream: Option<i64>, header: &Header) -
 
 /// Makes the stream's first epoch that of the device whose frame came
 /// first.
-pub(super) fn first_epoch(db: &Connection, stream: i64, header: &Header, signer: &dyn HubSigner) -> fastctx_storage::Result<()> {
+pub(super) fn first_epoch(
+    db: &Connection,
+    stream: i64,
+    header: &Header,
+    signer: &dyn HubSigner,
+) -> fastctx_storage::Result<()> {
     let device = Successor { device: header.device, key: header.key, kind: EpochKind::Source };
     sign_first(db, (stream, &header.scope, &header.stream), &device, signer)?;
     Ok(())
 }
 
 /// Signs and keeps the first epoch of a stream, for `device`.
-fn sign_first(db: &Connection, stream: (i64, &str, &str), device: &Successor, signer: &dyn HubSigner) -> fastctx_storage::Result<Signed> {
+fn sign_first(
+    db: &Connection,
+    stream: (i64, &str, &str),
+    device: &Successor,
+    signer: &dyn HubSigner,
+) -> fastctx_storage::Result<Signed> {
     let (id, scope, name) = stream;
     let fact = descriptor(scope, name, 0, device, 0, None, &[0; 32]);
     let signature = signer.sign(&fact);
@@ -160,7 +194,15 @@ fn sign_first(db: &Connection, stream: (i64, &str, &str), device: &Successor, si
         "INSERT INTO hub_epochs (stream, epoch, device, key, start, kind, predecessor, follows, fact, signature)
          VALUES (?1, 0, ?2, ?3, 0, ?4, NULL, ?5, ?6, ?7)",
     )?
-    .execute(params![id, &device.device[..], &device.key[..], device.kind.name(), &[0u8; 32][..], fact, signature])?;
+    .execute(params![
+        id,
+        &device.device[..],
+        &device.key[..],
+        device.kind.name(),
+        &[0u8; 32][..],
+        fact,
+        signature
+    ])?;
     Ok(Signed { fact, signature })
 }
 
@@ -245,7 +287,8 @@ pub(super) fn advance(db: &Connection, at: &mut Prefix) -> fastctx_storage::Resu
         if next.start != at.next || next.follows != at.head {
             break;
         }
-        db.prepare_cached("UPDATE streams SET epoch = ?2 WHERE id = ?1")?.execute(params![at.stream, next.epoch as i64])?;
+        db.prepare_cached("UPDATE streams SET epoch = ?2 WHERE id = ?1")?
+            .execute(params![at.stream, next.epoch as i64])?;
         at.epoch = next.epoch;
     }
     Ok(())
@@ -256,7 +299,13 @@ impl Library {
     /// hub took anything of it: a stream begun where the hub was not (a
     /// provisional scope's, §2.1, §2.2), or handed over before anything of
     /// it came (§8). The same device again gets the same descriptor.
-    pub fn open_epoch(&self, scope: &str, stream: &str, device: Successor, signer: Arc<dyn HubSigner>) -> Result<Signed> {
+    pub fn open_epoch(
+        &self,
+        scope: &str,
+        stream: &str,
+        device: Successor,
+        signer: Arc<dyn HubSigner>,
+    ) -> Result<Signed> {
         let (key, name) = (scope.to_string(), stream.to_string());
         Ok(self.database().write_now_at(Priority::Normal, 1024, move |db| {
             let Some((scope_id, state, Some(holding))) = held(db, &key)? else {
@@ -307,34 +356,46 @@ impl Library {
     ) -> Result<(Signed, Drained)> {
         let (key, name) = (scope.to_string(), stream.to_string());
         let (authorizing, signing) = (authorizer.clone(), signer.clone());
-        let ((signed, mut drained), more, holding) = self.database().write_now_at(Priority::Normal, 1 << 20, move |db| {
-            let Some((scope_id, state, Some(holding))) = held(db, &key)? else {
-                return Err(invalid("the scope is not held here"));
-            };
-            if state != "live" {
-                return Err(invalid("the scope is not live"));
-            }
-            let mut at = prefix(db, scope_id, holding, &name)?;
-            let last: Option<i64> = db
-                .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
-                .query_row([at.stream], |row| row.get(0))?;
-            let Some(last) = last else { return Err(invalid("the stream has no epoch to hand over")) };
-            if expected.is_some_and(|expected| expected != last as u64) {
-                return Err(invalid("the stream was handed over since its epoch was seen"));
-            }
-            let last = epoch_of(db, at.stream, last as u64)?.ok_or_else(|| invalid("a malformed epoch"))?;
-            if cutoff.next < last.start {
-                return Err(invalid("the cutoff falls before its epoch starts"));
-            }
-            if at.epoch == last.epoch && cutoff.next < at.next {
-                return Err(invalid("the cutoff falls inside what is applied"));
-            }
-            if at.epoch == last.epoch && cutoff.next == at.next && cutoff.head != at.head {
-                return Err(invalid("the cutoff does not follow what is applied"));
-            }
-            let (signed, drained, more) = cut_over(db, (&key, &name, scope_id, holding), &mut at, &last, &successor, cutoff, authorizer.as_ref(), signer.as_ref())?;
-            Ok(((signed, drained), more, holding))
-        })?;
+        let ((signed, mut drained), more, holding) =
+            self.database().write_now_at(Priority::Normal, 1 << 20, move |db| {
+                let Some((scope_id, state, Some(holding))) = held(db, &key)? else {
+                    return Err(invalid("the scope is not held here"));
+                };
+                if state != "live" {
+                    return Err(invalid("the scope is not live"));
+                }
+                let mut at = prefix(db, scope_id, holding, &name)?;
+                let last: Option<i64> = db
+                    .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
+                    .query_row([at.stream], |row| row.get(0))?;
+                let Some(last) = last else { return Err(invalid("the stream has no epoch to hand over")) };
+                if expected.is_some_and(|expected| expected != last as u64) {
+                    return Err(invalid("the stream was handed over since its epoch was seen"));
+                }
+                let last = epoch_of(db, at.stream, last as u64)?.ok_or_else(|| invalid("a malformed epoch"))?;
+                if cutoff.next < last.start {
+                    return Err(invalid("the cutoff falls before its epoch starts"));
+                }
+                if at.epoch == last.epoch && cutoff.next < at.next {
+                    return Err(invalid("the cutoff falls inside what is applied"));
+                }
+                if at.epoch == last.epoch && cutoff.next == at.next && cutoff.head != at.head {
+                    return Err(invalid("the cutoff does not follow what is applied"));
+                }
+                let empty = cutoff.next == last.start;
+                let (signed, drained, more) = cut_over(
+                    db,
+                    (&key, &name, scope_id, holding),
+                    &mut at,
+                    &last,
+                    &successor,
+                    cutoff,
+                    authorizer.as_ref(),
+                    signer.as_ref(),
+                )?;
+                super::counted::handed_on(empty);
+                Ok(((signed, drained), more, holding))
+            })?;
         if more {
             self.drain_on(scope, stream, holding, &authorizing, &signing, &mut drained)?;
         }
@@ -443,8 +504,9 @@ impl Library {
             else {
                 return Ok(None);
             };
-            let last: Option<i64> =
-                db.prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?.query_row([stream_id], |row| row.get(0))?;
+            let last: Option<i64> = db
+                .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
+                .query_row([stream_id], |row| row.get(0))?;
             let Some(last) = last else { return Ok(None) };
             Ok(epoch_of(db, stream_id, last as u64)?.map(|epoch| (epoch.epoch, epoch.key)))
         })?)
@@ -462,8 +524,9 @@ impl Library {
             else {
                 return Ok(None);
             };
-            let last: Option<i64> =
-                db.prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?.query_row([stream_id], |row| row.get(0))?;
+            let last: Option<i64> = db
+                .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
+                .query_row([stream_id], |row| row.get(0))?;
             let Some(last) = last else { return Ok(None) };
             Ok(epoch_of(db, stream_id, last as u64)?.map(|epoch| EpochBounds {
                 epoch: epoch.epoch,
@@ -525,8 +588,9 @@ pub(super) fn cut_over(
     // their objects were shown when they were parked. Their headers
     // are read first, and only those cut brought in whole, one by one.
     let parked: Vec<Vec<u8>> = {
-        let mut statement =
-            db.prepare_cached("SELECT header FROM parked WHERE stream = ?1 AND epoch = ?2 AND holding = ?3 ORDER BY first")?;
+        let mut statement = db.prepare_cached(
+            "SELECT header FROM parked WHERE stream = ?1 AND epoch = ?2 AND holding = ?3 ORDER BY first",
+        )?;
         let rows = statement.query_map(params![at.stream, last.epoch as i64, holding], |row| row.get(0))?;
         rows.collect::<std::result::Result<_, _>>()?
     };
@@ -537,7 +601,9 @@ pub(super) fn cut_over(
             continue;
         }
         let (frame_signature, body): (Vec<u8>, Vec<u8>) = db
-            .prepare_cached("SELECT signature, body FROM parked WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4")?
+            .prepare_cached(
+                "SELECT signature, body FROM parked WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4",
+            )?
             .query_row(params![at.stream, header.epoch as i64, header.first as i64, holding], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })?;
@@ -564,8 +630,10 @@ pub(super) fn cut_over(
         keep_evidence(db, (at.stream, holding), &header, &frame, why, &objects, &shown)?;
         let place = params![at.stream, header.epoch as i64, header.first as i64, holding];
         for table in ["parked_objects", "parked"] {
-            db.prepare_cached(&format!("DELETE FROM {table} WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4"))?
-                .execute(place)?;
+            db.prepare_cached(&format!(
+                "DELETE FROM {table} WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4"
+            ))?
+            .execute(place)?;
         }
     }
     advance(db, at)?;

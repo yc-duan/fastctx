@@ -18,6 +18,7 @@ use fastctx_types::{AccountName, AgentName, MachineName};
 use jiff::Timestamp;
 use tokio::sync::mpsc;
 
+mod asset_answers;
 pub(crate) mod diagnostics;
 mod encoding;
 mod sending;
@@ -1121,48 +1122,7 @@ fn handle(
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let (_held, _reservation) = (held, reservation);
-                // A succession asked for with no mark is answered whole: its
-                // device waits its turn for that first, holding none of the
-                // hub's asset work meanwhile (`assets::pace`).
-                let _paced = if matches!(&request, fastctx_types::assets::Request::Succession { same: None, .. }) {
-                    let turn = tokio::select! {
-                        turn = hub.assets.pace.turn(origin.key.as_bytes()) => turn,
-                        () = out.closed() => return,
-                    };
-                    match turn {
-                        Ok(turn) => Some(turn),
-                        Err(why) => {
-                            fastctx_platform::readings::counter_of("assets.succession", "paced").add(1);
-                            let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
-                            return;
-                        }
-                    }
-                } else {
-                    None
-                };
-                // It waits its turn, taking no thread meanwhile; its member
-                // gone by then, nobody hears the answer and none is made.
-                let turn = tokio::select! {
-                    turn = hub.assets.work.turn(&origin.name) => turn,
-                    () = out.closed() => return,
-                };
-                let _turn = match turn {
-                    Ok(turn) => turn,
-                    Err(why) => {
-                        let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
-                        return;
-                    }
-                };
-                let (answer, pushes) = hub
-                    .blocking(move |hub| {
-                        crate::assets::answering::answer(&hub, &origin, request, crate::assets::serve::Room::Control)
-                    })
-                    .await;
-                let answer = answer.map(|reply| Told::Assets { reply });
-                let _ = out.send(Out::Frame(Down::Told { id, answer }));
-                for (machine, push) in pushes {
-                    hub.tell(&machine, Down::Assets { push });
-                }
+                asset_answers::answer(&hub, &out, &origin, id, request).await;
             });
         }
         Up::Ask { id, question: Question::PlanCopies { account, request }, .. } => {

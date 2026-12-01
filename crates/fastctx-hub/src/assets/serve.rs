@@ -613,6 +613,17 @@ pub(crate) enum Room {
     Line,
 }
 
+/// Whether a stream's succession may be given whole as a request is
+/// answered: only once its device's turn came (`pace`). Every other request
+/// is answered alike either way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whole {
+    /// Not yet: what would be given whole is answered `pace::WHOLE`.
+    Waits,
+    /// The device's turn came.
+    Turned,
+}
+
 /// Answers `request` from `machine`, whose key is `key`, against the
 /// directory `directory`, as the control connection brings it. Call on a
 /// thread that may block.
@@ -625,10 +636,12 @@ pub(crate) fn ask(
     key: &PublicKey,
     request: Request,
 ) -> Result<Reply, String> {
-    ask_in(assets, directory, basis, machine, key, request, Room::Control)
+    ask_in(assets, directory, basis, machine, key, request, Room::Control, Whole::Turned)
 }
 
-/// `ask`, of a request that came with `room`.
+/// `ask`, of a request that came with `room`, a succession given whole only
+/// as `whole` lets it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_in(
     assets: &Assets,
     directory: &Indexed<'_>,
@@ -637,6 +650,7 @@ pub(crate) fn ask_in(
     key: &PublicKey,
     request: Request,
     room: Room,
+    whole: Whole,
 ) -> Result<Reply, String> {
     if let Some(why) = assets.sealed() {
         // Sealed for a recovery, a device asks where the hub stands and hands
@@ -1226,24 +1240,47 @@ pub(crate) fn ask_in(
         }
         Request::Succession { scope, stream, same, marks } => {
             let kept = held(assets, directory, machine, &scope, &stream)?;
+            // Only one that asks for marks is told in a word that its facts
+            // stand, and only of a mark it gives.
+            let marks = marks == Some(true);
+            let same = same.filter(|_| marks);
+            // Given whole, it waits its device's turn first: one that gives
+            // no mark, before anything is read (`pace`).
+            if same.is_none() && whole == Whole::Waits {
+                return Err(super::pace::WHOLE.into());
+            }
             let library = scopes::library(assets, &kept)?;
+            let signer = assets.signer();
+            let fact = |signed: fastctx_content::v2::Signed| {
+                let word = signer.sign(&signed.fact);
+                wire::Fact { fact: signed.fact.into(), word: word.into() }
+            };
+            // Each fact is in the hub's chain and outside its directory
+            // before it is handed out, and given with a word bound to that
+            // head. One that asks for no marks is answered as ever.
+            if !marks {
+                let (epochs, gaps) = library.succession(&scope, &stream).map_err(|error| error.to_string())?;
+                assets
+                    .witness_facts(&kept.owner, &scope, &stream, &epochs, &gaps)
+                    .map_err(|error| error.to_string())?;
+                return Ok(Reply::Succession {
+                    epochs: epochs.into_iter().map(fact).collect(),
+                    gaps: gaps.into_iter().map(fact).collect(),
+                    mark: None,
+                    unchanged: None,
+                });
+            }
             // The facts and their mark come of one reading: the mark given
             // is of exactly what is given.
             let fastctx_content::v2::MarkedSuccession { epochs, gaps, mark } = library
                 .succession_marked(kept.owner.key().as_bytes(), &scope, &stream)
                 .map_err(|error| error.to_string())?;
-            // Each in the hub's chain and outside its directory before it is
-            // handed out, and given with a word bound to that head.
             assets.witness_facts(&kept.owner, &scope, &stream, &epochs, &gaps).map_err(|error| error.to_string())?;
-            let signer = assets.signer();
-            let count = |kind: &str, by: u64| fastctx_platform::readings::counter_of("assets.succession", kind).add(by);
-            count("asked", 1);
             // The asker took these very facts whole before: it is told so,
             // in a word bound to the head as every fact's is, and takes
             // again what it kept of them.
-            let marked = same.is_some();
             if same.is_some_and(|same| same.0 == mark) {
-                count("same", 1);
+                fastctx_platform::readings::counter_of("assets.succession", "unchanged").add(1);
                 let statement = fastctx_content::v2::same_statement(&mark);
                 let word = signer.sign(&statement);
                 return Ok(Reply::Succession {
@@ -1253,30 +1290,15 @@ pub(crate) fn ask_in(
                     unchanged: Some(wire::Fact { fact: statement.into(), word: word.into() }),
                 });
             }
-            // One that gave a mark of other facts is given the stream's
-            // whole, at the pace every whole answer to its device keeps:
-            // not yet due, it asks again. One that gave no mark waited its
-            // turn before it came here (`pace`).
-            if marked && !(epochs.is_empty() && gaps.is_empty()) && !assets.pace.free(key.as_bytes()) {
-                count("paced", 1);
-                return Err(super::pace::PACED.into());
+            if whole == Whole::Waits {
+                return Err(super::pace::WHOLE.into());
             }
-            let fact = |signed: fastctx_content::v2::Signed| {
-                let word = signer.sign(&signed.fact);
-                wire::Fact { fact: signed.fact.into(), word: word.into() }
-            };
-            let reply = Reply::Succession {
+            Ok(Reply::Succession {
                 epochs: epochs.into_iter().map(fact).collect(),
                 gaps: gaps.into_iter().map(fact).collect(),
-                mark: marks.unwrap_or(false).then(|| mark.to_vec().into()),
+                mark: Some(mark.to_vec().into()),
                 unchanged: None,
-            };
-            if let Some(bytes) = super::pace::whole(&reply) {
-                count("whole", 1);
-                count("whole_bytes", bytes as u64);
-                assets.pace.gave(key.as_bytes(), bytes);
-            }
-            Ok(reply)
+            })
         }
         Request::Begin { scope, stream } => {
             if fastctx_content::v2::hub_orders(&stream) {

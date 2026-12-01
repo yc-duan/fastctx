@@ -17,6 +17,7 @@ mod checkpoints;
 mod collect;
 mod commit;
 mod copies;
+mod counted;
 mod device;
 mod document;
 mod draft;

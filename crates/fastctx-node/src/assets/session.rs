@@ -123,7 +123,7 @@ pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
         wire::Push::Revoked { scope } => {
             let Some(assets) = node.assets.as_ref() else { return };
             assets.forget_listing(hub);
-            assets.proofs.forget_scope(&scope);
+            assets.proofs.forget_scope(hub, &scope);
             let (library, log, device) = (assets.library.clone(), node.log.clone(), assets.device());
             let root = assets.viewer_root.clone();
             // What this machine keeps of a conversation (`direct`) was never
@@ -460,7 +460,7 @@ pub(super) async fn heard(assets: &Assets, link: &Arc<Link>, reply: Reply) -> Re
             // What may be given back after it is found by listing all again:
             // its description is older than any listing goes on from (BB13).
             assets.forget_listing(&link.membership().id);
-            assets.proofs.forget_scope(&scope);
+            assets.proofs.forget_scope(&link.membership().id, &scope);
             let key = scope.clone();
             let device = assets.device();
             // As where the hub pushed it (`pushed`): nothing of a stream
@@ -2659,13 +2659,16 @@ async fn succession(
     scope: &str,
     stream: &str,
 ) -> Result<(), String> {
-    // Asked after with the mark of what was last taken whole: a hub that
-    // finds the stream's facts unchanged says so, and gives none again.
-    let same = assets.proofs.mark(hub, scope, stream);
+    // Asked after with the mark of what was last taken whole in this
+    // holding period: a hub that finds the stream's facts unchanged says so,
+    // and gives none again.
+    let ticket = assets.proofs.ticket();
+    let holding = holding_of(assets, scope).await?;
+    let same = holding.and_then(|holding| assets.proofs.mark(hub, scope, stream, holding));
     let request = Request::Succession {
         scope: scope.to_string(),
         stream: stream.to_string(),
-        same: same.clone().map(Into::into),
+        same: same.map(|same| same.to_vec().into()),
         marks: Some(true),
     };
     let Reply::Succession { epochs, gaps, mark, unchanged } = ask(assets, link, request).await? else {
@@ -2673,48 +2676,74 @@ async fn succession(
     };
     let signed = |fact: wire::Fact| fastctx_content::v2::Signed { fact: fact.fact.0, signature: fact.word.0 };
     let count = |kind: &str| fastctx_platform::readings::counter_of("sync.succession", kind).add(1);
-    count(if unchanged.is_some() { "same" } else { "whole" });
+    let pinning = Pinning { assets, hub, key: *key };
     let Some(word) = unchanged else {
         let (epochs, gaps): (Vec<_>, Vec<_>) =
             (epochs.into_iter().map(signed).collect(), gaps.into_iter().map(signed).collect());
-        let pinning = Pinning { assets, hub, key: *key };
         if let Err(why) = take_succession(assets, scope, stream, &epochs, &gaps, Some(&pinning)).await {
             assets.proofs.forget(hub, scope, stream);
             return Err(why);
         }
+        count("whole");
         // Every fact of it checked and taken: kept, to be taken again where
-        // the hub says it stands.
-        match mark {
-            Some(mark) => assets.proofs.keep(hub, scope, stream, mark.0, epochs, gaps),
-            None => assets.proofs.forget(hub, scope, stream),
+        // the hub says it stands, while the holding period it was asked in
+        // still stands here. One that gives nothing is asked whole again.
+        let mark = mark.and_then(|mark| <[u8; super::proofs::MARK]>::try_from(mark.0.as_slice()).ok());
+        let now = holding_of(assets, scope).await?;
+        match (mark, holding) {
+            (Some(mark), Some(holding)) if now == Some(holding) && !(epochs.is_empty() && gaps.is_empty()) => {
+                let proof = super::proofs::Proof { holding, mark, epochs, gaps };
+                assets.proofs.keep(hub, scope, stream, ticket, proof);
+            }
+            _ => assets.proofs.forget(hub, scope, stream),
         }
         return Ok(());
     };
     // The hub's word that the facts are those asked after: taken for that
-    // only where it says so of the very mark given, and gives nothing else.
-    let Some(same) = same else {
+    // only where it says so of the very mark given, gives nothing else, and
+    // what that mark is of is still kept for this holding period.
+    let (Some(same), Some(holding)) = (same, holding) else {
         return Err("the hub said a succession stands that was not asked after".into());
     };
-    if !epochs.is_empty() || !gaps.is_empty() || word.fact.0 != fastctx_content::v2::same_statement(&same) {
+    let said = epochs.is_empty()
+        && gaps.is_empty()
+        && mark.is_none()
+        && word.fact.0 == fastctx_content::v2::same_statement(&same);
+    let kept = said.then(|| assets.proofs.of(hub, scope, stream, &same, holding)).flatten();
+    let Some(proof) = kept else {
         assets.proofs.forget(hub, scope, stream);
-        return Err("the hub's word on the stream's succession is not of what was asked after".into());
-    }
-    let pinning = Pinning { assets, hub, key: *key };
+        return Err(if said {
+            "what was kept of the stream's succession was let go as the hub was asked"
+        } else {
+            "the hub's word on the stream's succession is not of what was asked after"
+        }
+        .into());
+    };
     if !fastctx_content::v2::HubVerifier::verify(&pinning, &word.fact.0, &word.word.0) {
+        assets.proofs.forget(hub, scope, stream);
         return Err("the word that the stream's succession stands is not the hub's".into());
     }
-    let Some((epochs, gaps)) = assets.proofs.of(hub, scope, stream, &same) else {
-        return Err("what was kept of the stream's succession was let go as the hub was asked".into());
-    };
     // Taken once more exactly as the whole answer was: whatever taking it
     // does, to where the stream stands and to what this machine orders, it
     // does again.
-    take_succession(assets, scope, stream, &epochs, &gaps, None).await
+    if let Err(why) = take_succession(assets, scope, stream, &proof.epochs, &proof.gaps, None).await {
+        assets.proofs.forget(hub, scope, stream);
+        return Err(why);
+    }
+    count("unchanged");
+    Ok(())
+}
+
+/// The holding period this machine holds `scope` in, if it holds it.
+async fn holding_of(assets: &Assets, scope: &str) -> Result<Option<i64>, String> {
+    let scope = scope.to_string();
+    blocking(&assets.library, move |library| library.holding(&scope)).await
 }
 
 /// Takes a stream's signed epochs and gap facts as the hub gave them: each
 /// checked against the pinned key where `pinning` is given, as it is for
 /// what just came; facts kept from an answer taken before were checked then.
+/// Each is to be of the very stream asked after.
 async fn take_succession(
     assets: &Assets,
     scope: &str,
@@ -2725,6 +2754,7 @@ async fn take_succession(
 ) -> Result<(), String> {
     let library = &assets.library;
     let (device, last) = (assets.device(), epochs.len().saturating_sub(1));
+    let not_asked = |of: &str, within: &str| format!("the hub gave a fact of {within} {of} for {scope} {stream}");
     for (index, signed) in epochs.iter().cloned().enumerate() {
         let scope_text = scope.to_string();
         // The verifier borrows this machine's state: checked here, kept on the library's thread.
@@ -2733,11 +2763,15 @@ async fn take_succession(
         {
             return Err("an epoch's descriptor is not the hub's".into());
         }
+        let fact = EpochFact::decode(&signed.fact)?;
+        if fact.scope != scope || fact.stream != stream {
+            return Err(not_asked(&fact.stream, &fact.scope));
+        }
         // The last epoch, this machine's own — handed over to it, the answer
         // lost — is opened as a takeover opens it, once the stream here
         // reaches where it begins; until then nothing of it is known here,
         // and the stream is followed as a replica's (AP03).
-        if index == last && EpochFact::decode(&signed.fact).is_ok_and(|fact| fact.device == device) {
+        if index == last && fact.device == device {
             match blocking(library, move |library| library.take_over(&scope_text, signed, &Trusted)).await? {
                 fastctx_content::v2::Taken::Opened => assets.taken_over.lock().push(scope.to_string()),
                 fastctx_content::v2::Taken::History | fastctx_content::v2::Taken::Behind => {}
@@ -2754,6 +2788,10 @@ async fn take_succession(
             && !fastctx_content::v2::HubVerifier::verify(verifier, &signed.fact, &signed.signature)
         {
             return Err("a gap fact is not the hub's".into());
+        }
+        let fact = fastctx_content::v2::GapFact::decode(&signed.fact)?;
+        if fact.scope != scope || fact.stream != stream {
+            return Err(not_asked(&fact.stream, &fact.scope));
         }
         let scope_text = scope.to_string();
         blocking(library, move |library| library.accept_gap(&scope_text, signed, &Trusted)).await?;
