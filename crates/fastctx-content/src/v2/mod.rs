@@ -6,7 +6,12 @@
 //! It stands beside the first version's content database until each kind of
 //! asset moves over (§15), in files of its own.
 
+mod activity;
 mod apart;
+mod artifact;
+mod aside;
+mod attachment;
+mod backfill;
 mod changes;
 mod checkpoints;
 mod collect;
@@ -17,6 +22,7 @@ mod document;
 mod draft;
 mod exchange;
 mod facts;
+mod file_changes;
 mod frame;
 mod handback;
 mod handover;
@@ -31,88 +37,85 @@ mod layout;
 mod ledger_entries;
 mod letgo;
 mod logs;
-mod activity;
-mod backfill;
-mod aside;
-mod artifact;
-mod attachment;
-mod file_changes;
 mod meta;
-mod names;
-mod words;
 mod moves;
+mod names;
 mod networks;
 mod objects;
 mod ops;
 mod pending;
 mod produced;
+mod proof_mark;
 mod reads;
 mod receipts;
 mod rejected;
 mod schema;
 mod scopes;
+mod sentinel_run;
 mod snapshot;
 mod stamps;
-mod sentinel_run;
-mod timer;
 mod standing;
 mod succession;
 mod timeline;
+mod timer;
 mod transfers;
 mod unaccepted;
 mod view;
 mod vouch;
 mod window;
+mod words;
 
+pub use activity::{AccountActivity, AccountUsage};
 pub use apart::{database_in, forgo_large, large_held, names_database, whole};
+pub use artifact::{ConversationArtifact, part_name};
+pub use attachment::ConversationAttachment;
+pub use backfill::{Backfill, Backfilled};
+pub use changes::{Changed, Changes, Latest};
 pub use checkpoints::HeldItem;
 pub use collect::{Collected, Started};
 pub use commit::{Commit, Committed};
 pub use copies::{CopySize, Dropped, HeldScope};
-pub use vouch::{Able, Marked, Reclaimed, Settled, VOUCHED_FOR, Voucher, Vouchable, VouchableObject};
+pub use document::{
+    AccountCollaboration, AccountNotice, AccountProfile, AccountSettings, AccountSkill, ConversationGoal,
+    ConversationHistory, ConversationPlan, ConversationSentinel, MachineAudit, ProjectLedger,
+};
+pub use draft::ConversationDraft;
 pub use exchange::{Holder, Imported, RawFrame, Verifier};
-pub use frame::{FORMAT, Header, KindRecord, Signer, open};
 pub use facts::{EpochFact, EpochKind, GapFact};
+pub use file_changes::{ConversationFileChange, FILE_HOWS};
+pub use frame::{FORMAT, Header, KindRecord, Signer, open};
+pub use handback::{HandedBack, Tail, read_handed_back};
 pub use handover::{Cutoff, EpochBounds, Signed, Successor};
 pub use heads::Head;
-pub use kind::{Actor, Deletion, Holding, Import, Kind, Kinds, Write, Writer};
-pub use timeline::{EVENT, OVERSIZED, Timeline};
-pub use activity::{AccountActivity, AccountUsage};
-pub use artifact::{ConversationArtifact, part_name};
-pub use draft::ConversationDraft;
-pub use attachment::ConversationAttachment;
-pub use file_changes::{ConversationFileChange, FILE_HOWS};
-pub use sentinel_run::ConversationSentinelRun;
-pub use timer::ConversationTimer;
-pub use document::{
-    AccountCollaboration, AccountNotice, AccountProfile, AccountSettings, AccountSkill, ConversationGoal, ConversationHistory,
-    ConversationPlan, ConversationSentinel,
-    MachineAudit, ProjectLedger,
+pub use hub::{
+    Authorizer, Drained, FrameKey, HubSigner, Received, Refused, Taking, applied_statement, parked_statement,
 };
-pub use handback::{HandedBack, Tail, read_handed_back};
 pub use hub_ordered::{HUB_ORDERED, hub_orders};
-pub use names::item_of;
-pub use logs::{HubLog, KEPT_MS, MachineLog, McpLog};
 pub use job::{JobFacts, JobOutput, OUTPUT_PARTS};
+pub use kind::{Actor, Deletion, Holding, Import, Kind, Kinds, Write, Writer};
+pub use logs::{HubLog, KEPT_MS, MachineLog, McpLog};
 pub use meta::{ConversationMeta, META_ITEMS};
-pub use words::{ConversationWords, WORDS_STATES};
-pub use hub::{Authorizer, Drained, FrameKey, HubSigner, Received, Refused, Taking, applied_statement, parked_statement};
+pub use moves::{Authority, Begun, KeyCheck, Moved, Releasable, Release, Taken};
+pub use names::item_of;
+pub use networks::{Listing, Network};
+pub use objects::{CHUNK_BYTES, LEASE, Lease, READ_BYTES, ROW_BYTES};
 pub use ops::{Delivery, OP_REUSED, Op};
+pub use proof_mark::{MarkedSuccession, same_statement};
 pub use reads::{Entry, PAGE};
 pub use receipts::{Mark, Receipt, Report, Said};
 pub use rejected::Resubmit;
-pub use window::Pruned;
-pub use changes::{Changed, Changes, Latest};
-pub use backfill::{Backfill, Backfilled};
-pub use snapshot::{Covered, Installed, OLDER_BYTES, Older, OlderTaken, WINDOW_BYTES, WINDOW_ITEMS, Window};
-pub use view::{ViewChange, ViewChanges, ViewPage, view_sequence};
-pub use standing::{Fed, StreamBytes, Totals, running_logs};
-pub use moves::{Authority, Begun, KeyCheck, Moved, Releasable, Release, Taken};
-pub use networks::{Listing, Network};
 pub use scopes::Purged;
+pub use sentinel_run::ConversationSentinelRun;
+pub use snapshot::{Covered, Installed, OLDER_BYTES, Older, OlderTaken, WINDOW_BYTES, WINDOW_ITEMS, Window};
+pub use standing::{Fed, StreamBytes, Totals, running_logs};
 pub use succession::{ENDS_AT_ONCE, HubVerifier, Standing};
-pub use objects::{CHUNK_BYTES, LEASE, Lease, READ_BYTES, ROW_BYTES};
+pub use timeline::{EVENT, OVERSIZED, Timeline};
+pub use timer::ConversationTimer;
 pub use transfers::Transfer;
+pub use view::{ViewChange, ViewChanges, ViewPage, view_sequence};
+pub use vouch::{Able, Marked, Reclaimed, Settled, VOUCHED_FOR, Vouchable, VouchableObject, Voucher};
+pub use window::Pruned;
+pub use words::{ConversationWords, WORDS_STATES};
 
 use crate::Result;
 use fastctx_storage::Database;
@@ -219,7 +222,12 @@ impl Library {
         }
     }
 
-    fn open_shaped(directory: &Path, schema: String, shape: fastctx_storage::Shape, hub: bool) -> Result<(Self, Started)> {
+    fn open_shaped(
+        directory: &Path,
+        schema: String,
+        shape: fastctx_storage::Shape,
+        hub: bool,
+    ) -> Result<(Self, Started)> {
         let library = Self::open_databases(directory, schema, shape, hub)?;
         let started = library.startup()?;
         Ok((library, started))
@@ -227,7 +235,8 @@ impl Library {
 
     fn open_databases(directory: &Path, schema: String, shape: fastctx_storage::Shape, hub: bool) -> Result<Self> {
         let file = directory.join(FILE);
-        let database = Database::open_initialized_shaped(&file, schema::PRELUDE, shape, |db| layout::made(db, &file, &schema))?;
+        let database =
+            Database::open_initialized_shaped(&file, schema::PRELUDE, shape, |db| layout::made(db, &file, &schema))?;
         let bytes = Database::open_shaped(&directory.join(BYTES_FILE), schema::BYTES_SCHEMA, shape)?;
         let library = Self(Arc::new(Inner {
             database,

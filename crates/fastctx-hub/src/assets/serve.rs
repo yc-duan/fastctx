@@ -1224,14 +1224,31 @@ pub(crate) fn ask_in(
                 remade: older.remade,
             })
         }
-        Request::Succession { scope, stream } => {
+        Request::Succession { scope, stream, same, marks } => {
             let kept = held(assets, directory, machine, &scope, &stream)?;
             let library = scopes::library(assets, &kept)?;
-            let (epochs, gaps) = library.succession(&scope, &stream).map_err(|error| error.to_string())?;
+            // The facts and their mark come of one reading: the mark given
+            // is of exactly what is given.
+            let fastctx_content::v2::MarkedSuccession { epochs, gaps, mark } = library
+                .succession_marked(kept.owner.key().as_bytes(), &scope, &stream)
+                .map_err(|error| error.to_string())?;
             // Each in the hub's chain and outside its directory before it is
             // handed out, and given with a word bound to that head.
             assets.witness_facts(&kept.owner, &scope, &stream, &epochs, &gaps).map_err(|error| error.to_string())?;
             let signer = assets.signer();
+            // The asker took these very facts whole before: it is told so,
+            // in a word bound to the head as every fact's is, and takes
+            // again what it kept of them.
+            if same.is_some_and(|same| same.0 == mark) {
+                let statement = fastctx_content::v2::same_statement(&mark);
+                let word = signer.sign(&statement);
+                return Ok(Reply::Succession {
+                    epochs: Vec::new(),
+                    gaps: Vec::new(),
+                    mark: None,
+                    unchanged: Some(wire::Fact { fact: statement.into(), word: word.into() }),
+                });
+            }
             let fact = |signed: fastctx_content::v2::Signed| {
                 let word = signer.sign(&signed.fact);
                 wire::Fact { fact: signed.fact.into(), word: word.into() }
@@ -1239,6 +1256,8 @@ pub(crate) fn ask_in(
             Ok(Reply::Succession {
                 epochs: epochs.into_iter().map(fact).collect(),
                 gaps: gaps.into_iter().map(fact).collect(),
+                mark: marks.unwrap_or(false).then(|| mark.to_vec().into()),
+                unchanged: None,
             })
         }
         Request::Begin { scope, stream } => {
