@@ -38,6 +38,11 @@ pub async fn command(node: &Arc<Node>, resident: &ResidentId) -> Result<HostComm
         .clone()
         .ok_or_else(|| Failure::new(format!("{resident}'s session has not started on its host yet")))?;
     crate::homes::available(node, &about)?;
+    // A paused subject's conversation is not opened in a terminal: the host
+    // would ask its model there past every hold.
+    if let Some(said) = crate::risk::refusal(node, &about) {
+        return Err(Failure::not_run(said));
+    }
     match about.host.agent.as_str() {
         // A background session is attached to by the short id `claude --bg`
         // printed, which is how Claude Code itself names it to the user.

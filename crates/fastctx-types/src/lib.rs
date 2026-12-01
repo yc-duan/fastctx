@@ -79,6 +79,7 @@ pub mod renewal;
 pub mod repair;
 pub mod replicas;
 pub mod residents;
+pub mod risk;
 pub mod run;
 pub mod run_facts;
 mod scheduling;

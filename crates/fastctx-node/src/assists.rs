@@ -212,6 +212,11 @@ impl Still {
 /// seventh look). An error otherwise, the denial of a hub that has not said
 /// again where that is why.
 pub(crate) fn may_still_start(node: &Node, about: &About, isolated: Option<bool>) -> Result<(), Failure> {
+    // A paused subject's conversation starts no host on its login: what is
+    // for it waits until the pause is let go.
+    if let Some(said) = crate::risk::refusal(node, about) {
+        return Err(Failure::not_run(said));
+    }
     let Some(born) = &about.born_as else { return Ok(()) };
     // Nor where an assistance it was born by was closed here for good: what
     // was born by it is being deleted (`purges`).
@@ -323,6 +328,10 @@ impl From<Failure> for TurnRefusal {
 
 /// Only immutable birth properties justify abandoning an unsubmitted input.
 pub(crate) fn check_turn(node: &Node, id: &fastctx_types::ResidentId, about: &About) -> Result<(), TurnRefusal> {
+    // One paused subject it works for holds it: what is for it waits.
+    if let Some(said) = crate::risk::refusal(node, about) {
+        return Err(Failure::not_run(said).into());
+    }
     let Acting::Accounts { accounts } = &about.acting else {
         // The machine's own turns are held by the login's Fable line alone.
         if let Some(line) = crate::usage::fable_line(node, about) {

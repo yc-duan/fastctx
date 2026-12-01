@@ -1583,6 +1583,12 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .await
                 .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
         }
+        Call::RiskPause { machine, agent, dir, by, ask } => {
+            users_voice(node, peer)?;
+            crate::managed::refuse(node)?;
+
+            crate::risk::ask(node, machine, agent, dir, by, ask).await.map(|pauses| Reply::RiskPauses { pauses })
+        }
         Call::ChangeAgentModels { machine, agent, dir, change } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;

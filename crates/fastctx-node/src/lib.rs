@@ -166,6 +166,7 @@ pub mod replacement;
 mod replicas;
 mod residents;
 mod retention;
+mod risk;
 mod run_facts;
 mod run_receipts;
 mod run_stops;
@@ -381,6 +382,8 @@ pub(crate) struct Node {
     stuck: stuck::Stuck,
     /// What the agents' logins here were used for (`usage`).
     usage: usage::Usage,
+    /// The subjects whose use of a login here is paused (`risk`).
+    risk: risk::Risk,
     /// When this machine first saw each account as it is now (`incarnations`).
     incarnations: incarnations::Incarnations,
     /// Held while the projects' ledgers are taken or written, one at a time.
@@ -802,10 +805,14 @@ pub async fn run_prepared(
             }
             let fastctx = world_program::prepare(&fastctx_root).context("preparing the stable World program")?;
 
+            // What is paused here holds from the first moment, before anything
+            // recovered could go to a host (`risk`).
+            let risk = risk::Risk::load(&world, &log);
             // An older World's records go into one directory per conversation before
             // anything reads them.
             recovery::prepare(&world, &log);
             let jobs_reconciled = recovery::reconcile(&world, &log);
+            risk.settle(&world, &log);
 
             let (residents, problems) = residents::Residents::load(&world)?;
             residents.set_here(machine.name.clone());
@@ -991,6 +998,7 @@ pub async fn run_prepared(
                 forget_asks: forget::Asks::default(),
                 stuck: Default::default(),
                 usage: usage::Usage::default(),
+                risk,
                 incarnations: Default::default(),
                 syncing: Default::default(),
                 ledger_updates: Default::default(),

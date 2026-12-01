@@ -28,6 +28,7 @@ def arguments():
     parser.add_argument("--hub-move", action="store_true", help="move the hub to another machine of its super administrator's, alone")
     parser.add_argument("--hub-move-rate", help="with --hub-move, every connection held to this rate (tc, as 10mbit)")
     parser.add_argument("--rate", help="with --succession, every connection on loopback held to this rate (tc, as 11mbit)")
+    parser.add_argument("--risk", action="store_true", help="a holder pauses an account's use of a login and lets it go")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -142,7 +143,7 @@ def inside(args):
                 environment[name] = os.environ[name]
         if args.succession and args.rate:
             shape(args.rate)
-        alone = ["--scale"] if args.scale else ["--succession"] if args.succession else []
+        alone = ["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk else []
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
                        timeout=1800 if alone else 900, env=environment)
         if alone:
@@ -223,6 +224,8 @@ def main():
             command.extend(["--" + name, str(getattr(args, name))])
     if args.scale:
         command.append("--scale")
+    if args.risk:
+        command.append("--risk")
     if args.succession:
         command.append("--succession")
         if args.rate:

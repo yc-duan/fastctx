@@ -1126,6 +1126,9 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Homes { change } => {
                         crate::homes::change(&node, change).await.map(|()| RemoteReply::Set)
                     }
+                    RemoteCall::RiskPause { agent, dir, ask } => {
+                        crate::risk::answer(&node, &asker, agent, dir, ask).await
+                    }
                     call @ (RemoteCall::AgentLogins
                     | RemoteCall::ScanAgents { .. }
                     | RemoteCall::AddAgentLogin { .. }

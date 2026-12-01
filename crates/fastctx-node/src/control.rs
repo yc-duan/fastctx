@@ -214,6 +214,13 @@ fn allowed(
     host: &str,
     control: &Control,
 ) -> Result<(), Failure> {
+    // What makes the host work on its login waits for a paused subject's
+    // pause to be let go; what only reads, names, rewinds or settles goes on.
+    if matches!(control, Control::Command { .. } | Control::Compact | Control::Answer { .. } | Control::Fork { .. })
+        && let Some(said) = crate::risk::refusal(node, about)
+    {
+        return Err(Failure::not_run(said));
+    }
     if crate::assists::assisting_known(node, &about.acting)? {
         crate::assists::host::require(node, resident)?;
         if let Control::Command { name, path, .. } = control {

@@ -295,6 +295,7 @@ impl RemoteCall {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }
@@ -570,6 +571,7 @@ impl Call {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }

@@ -31,8 +31,7 @@ mod told_checks;
 mod week_read;
 
 use crate::Node;
-pub(crate) use allowance::{after_reading, fable_line, used_up};
-pub(crate) use told::week as ledger_week;
+pub(crate) use allowance::{after_reading, fable_line, login as login_dir, recheck, used_up};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
@@ -51,6 +50,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub(crate) use told::week as ledger_week;
 const KEPT_DAYS: i64 = 371;
 const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 

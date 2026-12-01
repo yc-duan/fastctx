@@ -38,6 +38,7 @@ use conversation_piece::Piece;
 fn epoch_ms(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+mod risk;
 mod scale;
 mod shared_controls;
 mod sharing;
@@ -364,6 +365,9 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--succession") {
         return succession::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--risk") {
+        return risk::run(&base).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
         return hub_move::run(&base).await;

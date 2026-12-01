@@ -459,6 +459,11 @@ impl Device {
             Call::ResetAgentUsage { machine, agent, dir, id, to_tenths, week_end, holder } => {
                 (machine, RemoteCall::ResetAgentUsage { agent, dir, id, to_tenths, week_end, holder }, None)
             }
+            // Asked as the holder the user chose, whom the machine judges.
+            Call::RiskPause { machine, agent, dir, by, ask } => {
+                chosen = Some(by);
+                (machine, RemoteCall::RiskPause { agent, dir, ask }, None)
+            }
             Call::ChangeAgentModels { machine, agent, dir, change } => {
                 (machine, RemoteCall::ChangeAgentModels { agent, dir, change }, None)
             }
@@ -485,7 +490,9 @@ impl Device {
             Call::AgentCalls { machine, agent, dir, query } => {
                 (machine, RemoteCall::AgentCalls { agent, dir, query }, None)
             }
-            Call::AgentUsage { machine, agent, dir, lean } => (machine, RemoteCall::AgentUsage { agent, dir, lean }, None),
+            Call::AgentUsage { machine, agent, dir, lean } => {
+                (machine, RemoteCall::AgentUsage { agent, dir, lean }, None)
+            }
             Call::ReadAgentLimits { machine, agent, dir } => {
                 (machine, RemoteCall::ReadAgentLimits { agent, dir }, None)
             }
@@ -827,6 +834,7 @@ impl Device {
             (RemoteCall::PreviewAgentChange { .. }, RemoteReply::AgentChangePreview(preview)) => {
                 Reply::AgentChangePreview(preview)
             }
+            (RemoteCall::RiskPause { .. }, RemoteReply::RiskPauses { pauses }) => Reply::RiskPauses { pauses },
             (RemoteCall::ChangeAgentLogin { .. }, RemoteReply::AgentLoginChanged(change)) => {
                 Reply::AgentLoginChanged(change)
             }

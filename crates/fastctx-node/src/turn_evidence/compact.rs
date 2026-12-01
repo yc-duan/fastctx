@@ -33,6 +33,10 @@ async fn run(
     node.residents.active(resident)?;
     let (about, _) =
         node.residents.about(resident).ok_or_else(|| fastctx_types::ipc::Failure::new("unknown conversation"))?;
+    // A paused subject's goal compacts nothing on its login.
+    if let Some(said) = crate::risk::refusal(node, &about) {
+        return Ok(Compacted::Refused { reason: said });
+    }
     if about.host.agent.as_str() == "claude"
         && let Some(key) = key
     {

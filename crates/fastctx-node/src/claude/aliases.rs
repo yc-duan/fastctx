@@ -40,6 +40,12 @@ struct Kept {
     unlisted: Option<String>,
 }
 
+/// The exchange directories of every Claude session `resident` has had, and
+/// what could not be read of any.
+pub(crate) fn of_resident(node: &crate::Node, resident: &ResidentId) -> (Vec<PathBuf>, Vec<String>) {
+    node.claude.aliases.of(&fastctx_hosts::claude::exchange::sessions(node.world.path()), resident)
+}
+
 impl Aliases {
     /// The directories under `root` that name `resident`, and what could
     /// not be read of any.

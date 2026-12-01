@@ -103,6 +103,7 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::SetAgentResetInPlace { .. }
             | RemoteCall::SetAgentWeek { .. }
             | RemoteCall::ResetAgentUsage { .. }
+            | RemoteCall::RiskPause { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::SetIdleCompaction { .. }
             | RemoteCall::PreviewAgentChange { .. }

@@ -694,6 +694,16 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         holder: Option<String>,
     },
+    /// Pauses an account's use of the login `dir` of `agent` on `machine`, or
+    /// the machine's own use of it, or lets such a pause go. Only a holder of
+    /// that machine, asking as `by`: an account logged in on this one.
+    RiskPause {
+        machine: Written,
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        by: crate::access::HubAccount,
+        ask: crate::risk::PauseAsk,
+    },
     /// Changes the models the World offers in the Claude Code login `dir` on
     /// `machine`; changed by whoever may manage the login, offered to
     /// everyone who uses it, those it assists too (`world-gui.md`, 对话).
@@ -1329,6 +1339,10 @@ pub enum Reply {
     Agents(WorldAgents),
     AgentLogins(crate::logins::WorldLogins),
     MachineAgentLogins(Box<crate::logins::MachineLogins>),
+    /// How each subject's use of a login stands, once a pause was set or let go.
+    RiskPauses {
+        pauses: Vec<crate::risk::PauseState>,
+    },
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -1697,9 +1711,10 @@ impl Call {
             Self::ConversationRetention { .. } => Some(Purpose::ExecutionControl),
             Self::HistoryDelete { .. } => Some(Purpose::ExecutionControl),
             // Sets what a login's assistances and its Fable line are held to.
-            Self::SetAgentWeek { .. } | Self::ResetAgentUsage { .. } | Self::SetIdleCompaction { .. } => {
-                Some(Purpose::ExecutionControl)
-            }
+            Self::SetAgentWeek { .. }
+            | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
+            | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
         }
     }
 }
@@ -1761,6 +1776,7 @@ impl Reply {
             | Self::LoggedIn { .. }
             | Self::Looked { .. }
             | Self::MachineAgentLogins { .. }
+            | Self::RiskPauses { .. }
             | Self::MachineLog { .. }
             | Self::Machines { .. }
             | Self::Managed { .. }

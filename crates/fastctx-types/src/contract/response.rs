@@ -78,6 +78,7 @@ impl RemoteCall {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
             | Self::StopJob { .. }
             | Self::StopOn { .. }
             | Self::Talk { .. }
@@ -225,6 +226,7 @@ impl Call {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
             | Self::StopJob { .. }
             | Self::Talk { .. }
             | Self::UninstallPrepare

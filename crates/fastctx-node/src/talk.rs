@@ -1530,6 +1530,17 @@ pub async fn stop_seen(
     stop_turn_as(node, resident, fastctx_types::turn_evidence::StopSource::User, seen, words).await
 }
 
+/// Stops `resident`'s turn `turn` for `source`, and no other: false where
+/// that turn is not the one running.
+pub(crate) async fn stop_turn_seen_as(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    source: fastctx_types::turn_evidence::StopSource,
+    turn: &str,
+) -> Result<bool, Failure> {
+    stop_turn_as(node, resident, source, Some(turn), None).await
+}
+
 pub(crate) async fn stop_here_as(
     node: &Arc<Node>,
     resident: &ResidentId,

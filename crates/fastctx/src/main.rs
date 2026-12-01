@@ -38,6 +38,7 @@ mod node_probe;
 mod on;
 mod output;
 mod paths;
+mod pauses;
 mod plan;
 mod profile;
 mod program;
@@ -340,6 +341,11 @@ enum Command {
     /// Set the week of one login in US dollars of quota: what an
     /// assistance's share of it comes to. Or the default again.
     Week(weeks::WeekArgs),
+    /// Pause an account's use of one login of a machine you hold, or the
+    /// machine's own use of it: what is for it waits until it is let go.
+    Pause(pauses::PauseArgs),
+    /// Let a pause of a login go, naming its version.
+    Unpause(pauses::PauseArgs),
     /// The agents on a machine of another account, which this account used,
     /// no longer reach this account's machines.
     Disallow(world::DisallowArgs),
@@ -603,6 +609,8 @@ fn main() -> ExitCode {
         Command::Assist(args) => world::assist(args),
         Command::Logins(args) => weeks::logins(args),
         Command::Week(args) => weeks::week(args),
+        Command::Pause(args) => pauses::pause(args),
+        Command::Unpause(args) => pauses::unpause(args),
         Command::Disallow(args) => world::disallow(args),
         Command::Remove(args) => world::remove(args),
         Command::Dissolve(args) => world::dissolve(args),
