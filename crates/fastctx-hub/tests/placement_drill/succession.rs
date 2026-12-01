@@ -16,6 +16,12 @@ use super::*;
 use fastctx_storage::rusqlite::{Connection, OpenFlags};
 
 const ORIGIN: &str = "succession-origin";
+/// How long a round is waited for: past the five minutes a node's driver
+/// looks again by itself when a push was lost on the way.
+const FOLLOWED_WITHIN: Duration = Duration::from_secs(420);
+/// A follower that takes longer than this to follow a round counts as
+/// having stood still in it.
+const STOOD_STILL: f64 = 30.0;
 
 /// A library's streams by scope and stream: the sequence each one's next
 /// frame takes, and its chain head.
@@ -130,7 +136,7 @@ async fn all_follow(followers: &[Follower], origin: &Path, residents: &[String],
             .filter(|(_, took)| took.is_none())
             .map(|(follower, _)| follower.label.as_str())
             .collect();
-        anyhow::ensure!(began.elapsed() < Duration::from_secs(240), "round {round}: {behind:?} did not follow it");
+        anyhow::ensure!(began.elapsed() < FOLLOWED_WITHIN, "round {round}: {behind:?} did not follow it");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -206,6 +212,33 @@ async fn asked(root: &Path) -> Result<(u64, u64)> {
     let reply = ask(root, json!({"call": "doctor_readings"})).await?;
     let counts = &reply["readings"]["counts"];
     Ok((counted(counts, "sync.succession.unchanged"), counted(counts, "sync.succession.whole")))
+}
+
+/// What every node counted of its asset sync, and how far each follower's
+/// library is behind the origin's: told where a round is not followed.
+async fn tell_where(origin: &Path, followers: &[Follower], residents: &[String]) {
+    let origin_streams = streams_of(origin, residents, true).unwrap_or_default();
+    for (label, root) in
+        std::iter::once((ORIGIN, origin)).chain(followers.iter().map(|f| (f.label.as_str(), f.root.as_path())))
+    {
+        let counts: Vec<String> = match ask(root, json!({"call": "doctor_readings"})).await {
+            Ok(reply) => reply["readings"]["counts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|count| count["name"].as_str().is_some_and(|name| name.starts_with("sync.")))
+                .map(|count| format!("{}={}", count["name"].as_str().unwrap_or_default(), count["value"]))
+                .collect(),
+            Err(error) => vec![format!("unread: {error}")],
+        };
+        let theirs = streams_of(root, residents, true).unwrap_or_default();
+        let behind: Vec<String> = origin_streams
+            .iter()
+            .filter(|(key, (next, _))| theirs.get(*key).is_none_or(|(at, _)| at < next))
+            .map(|(key, (next, _))| format!("{} {} {}/{next}", key.0, key.1, theirs.get(key).map_or(-1, |(at, _)| *at)))
+            .collect();
+        println!("WHERE {label}: {} | behind: {}", counts.join(" "), behind.join("; "));
+    }
 }
 
 /// The median, the 90th and the longest of `seconds`.
@@ -316,13 +349,25 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let mut took: Vec<Vec<f64>> = vec![Vec::new(); followers.len()];
     for at in 2..=shape.rounds {
         round(&world, &origin, &residents, at).await?;
-        for (index, seconds) in all_follow(&followers, &origin, &residents, at).await?.into_iter().enumerate() {
+        let followed = match all_follow(&followers, &origin, &residents, at).await {
+            Ok(followed) => followed,
+            Err(error) => {
+                tell_where(&origin, &followers, &residents).await;
+                return Err(error);
+            }
+        };
+        for (index, seconds) in followed.into_iter().enumerate() {
             took[index].push(seconds);
         }
     }
     let seconds = started.elapsed().as_secs_f64();
     let (hub_after, ours_after, quiet_after) = quiet(base, &ours).await?;
     let quiet = quiet_before && quiet_after;
+    // What the hosts write once idle, as each thread is let go, is followed
+    // too before the libraries are held against each other.
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    all_follow(&followers, &origin, &residents, shape.rounds + 1).await?;
+    let settled = streams_of(&origin, &residents, true)?;
 
     let told = |name: &str| {
         let name = format!("assets.succession.{name}");
@@ -345,6 +390,13 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         }
         Value::Object(named)
     };
+    let stood_still: Vec<Value> = followers
+        .iter()
+        .zip(&took)
+        .map(|(follower, seconds)| {
+            json!({"follower": follower.label, "rounds": seconds.iter().filter(|seconds| **seconds > STOOD_STILL).count()})
+        })
+        .collect();
     let latency = |new: bool| {
         spread(
             followers
@@ -376,6 +428,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             "frames": delta(Some("told/assets/frames")),
         },
         "round_seconds": {"new": latency(true), "earlier": latency(false)},
+        "stood_still": stood_still,
     });
 
     // Every node stopped, each follower's library is held against the
@@ -387,20 +440,29 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     }
     let _ = origin_node.kill();
     let _ = origin_node.wait();
+    // Each follower's library holds every stream as far as the origin's did
+    // once all stood still, with the same chain where it stands as far.
     let origin_streams = streams_of(&origin, &residents, false)?;
     let mut behind = Vec::new();
     for follower in &followers {
         let theirs = streams_of(&follower.root, &residents, false)?;
-        for (key, origin_at) in &origin_streams {
+        for (key, (next, head)) in &settled {
             match theirs.get(key) {
-                Some(at) if at == origin_at => {}
-                Some((next, _)) => behind
-                    .push(format!("{} {} {}: next {next}, the origin's {}", follower.label, key.0, key.1, origin_at.0)),
+                Some((at, _)) if at < next => {
+                    behind.push(format!("{} {} {}: next {at}, the origin's {next}", follower.label, key.0, key.1))
+                }
+                Some((at, theirs)) if at == next && theirs != head => {
+                    behind.push(format!("{} {} {}: another chain at {at}", follower.label, key.0, key.1))
+                }
+                Some(_) => {}
                 None => behind.push(format!("{} {} {}: not held", follower.label, key.0, key.1)),
             }
         }
     }
-    report["streams"] = json!({"origin": origin_streams.len(), "behind": behind});
+    let same = followers
+        .iter()
+        .all(|follower| streams_of(&follower.root, &residents, false).is_ok_and(|theirs| theirs == origin_streams));
+    report["streams"] = json!({"origin": origin_streams.len(), "behind": behind, "all_as_origin": same});
     std::fs::write(base.join("succession-results.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("SUCCESSION RESULT {report}");
     anyhow::ensure!(behind.is_empty(), "streams behind the origin's once all stood still: {behind:?}");

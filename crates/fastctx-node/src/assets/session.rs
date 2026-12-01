@@ -2650,7 +2650,9 @@ async fn pull_kept(
     pull_stream(assets, hub, link, key, scope, stream, holding, at, hub_next, None, None).await.map(|()| reached)
 }
 
-/// Takes the hub's signed epochs and gap facts of `stream` of `scope`.
+/// Takes the hub's signed epochs and gap facts of `stream` of `scope`,
+/// counted by how they were taken or why they were not
+/// (`sync.succession.*`).
 async fn succession(
     assets: &Assets,
     hub: &HubId,
@@ -2659,11 +2661,34 @@ async fn succession(
     scope: &str,
     stream: &str,
 ) -> Result<(), String> {
+    let count = |kind: &str| fastctx_platform::readings::counter_of("sync.succession", kind).add(1);
+    match succession_once(assets, hub, link, key, scope, stream).await {
+        Ok(taken) => {
+            count(taken);
+            Ok(())
+        }
+        Err((failed, why)) => {
+            count(failed);
+            Err(why)
+        }
+    }
+}
+
+/// `succession`: how it was taken, `unchanged` or `whole`; or how it failed,
+/// and why.
+async fn succession_once(
+    assets: &Assets,
+    hub: &HubId,
+    link: &Arc<Link>,
+    key: &PublicKey,
+    scope: &str,
+    stream: &str,
+) -> Result<&'static str, (&'static str, String)> {
     // Asked after with the mark of what was last taken whole in this
     // holding period: a hub that finds the stream's facts unchanged says so,
     // and gives none again.
     let ticket = assets.proofs.ticket();
-    let holding = holding_of(assets, scope).await?;
+    let holding = holding_of(assets, scope).await.map_err(|why| ("failed_holding", why))?;
     let same = holding.and_then(|holding| assets.proofs.mark(hub, scope, stream, holding));
     let request = Request::Succession {
         scope: scope.to_string(),
@@ -2671,20 +2696,20 @@ async fn succession(
         same: same.map(|same| same.to_vec().into()),
         marks: Some(true),
     };
-    let Reply::Succession { epochs, gaps, mark, unchanged } = ask(assets, link, request).await? else {
-        return Err("the hub did not give the stream's succession".into());
+    let Reply::Succession { epochs, gaps, mark, unchanged } =
+        ask(assets, link, request).await.map_err(|why| ("failed_ask", why))?
+    else {
+        return Err(("failed_ask", "the hub did not give the stream's succession".into()));
     };
     let signed = |fact: wire::Fact| fastctx_content::v2::Signed { fact: fact.fact.0, signature: fact.word.0 };
-    let count = |kind: &str| fastctx_platform::readings::counter_of("sync.succession", kind).add(1);
     let pinning = Pinning { assets, hub, key: *key };
     let Some(word) = unchanged else {
         let (epochs, gaps): (Vec<_>, Vec<_>) =
             (epochs.into_iter().map(signed).collect(), gaps.into_iter().map(signed).collect());
         if let Err(why) = take_succession(assets, scope, stream, &epochs, &gaps, Some(&pinning)).await {
             assets.proofs.forget(hub, scope, stream);
-            return Err(why);
+            return Err(("failed_whole", why));
         }
-        count("whole");
         // Every fact of it checked and taken: kept, to be taken again where
         // the hub says it stands, while the holding period it was asked in
         // still stands here. One that gives nothing is asked whole again.
@@ -2698,45 +2723,48 @@ async fn succession(
             }
             _ => assets.proofs.forget(hub, scope, stream),
         }
-        return Ok(());
+        return Ok("whole");
     };
     // The hub's word that the facts are those asked after: taken for that
     // only where it says so of the very mark given, gives nothing else, and
     // what that mark is of is still kept for this holding period.
     let (Some(same), Some(holding)) = (same, holding) else {
-        return Err("the hub said a succession stands that was not asked after".into());
+        return Err(("failed_unasked", "the hub said a succession stands that was not asked after".into()));
     };
     let said = epochs.is_empty()
         && gaps.is_empty()
         && mark.is_none()
         && word.fact.0 == fastctx_content::v2::same_statement(&same);
+    if !said {
+        assets.proofs.forget(hub, scope, stream);
+        return Err((
+            "failed_unasked",
+            "the hub's word on the stream's succession is not of what was asked after".into(),
+        ));
+    }
     // Kept for the holding period still in force here, read again now: one
     // that ended as the hub was asked takes nothing again.
     let holding_now = holding_of(assets, scope).await.ok().flatten();
-    let kept =
-        (said && holding_now == Some(holding)).then(|| assets.proofs.of(hub, scope, stream, &same, holding)).flatten();
+    let kept = (holding_now == Some(holding)).then(|| assets.proofs.of(hub, scope, stream, &same, holding)).flatten();
     let Some(proof) = kept else {
         assets.proofs.forget(hub, scope, stream);
-        return Err(if said {
-            "what was kept of the stream's succession was let go, or its holding ended, as the hub was asked"
-        } else {
-            "the hub's word on the stream's succession is not of what was asked after"
-        }
-        .into());
+        return Err((
+            "failed_kept",
+            "what was kept of the stream's succession was let go, or its holding ended, as the hub was asked".into(),
+        ));
     };
     if !fastctx_content::v2::HubVerifier::verify(&pinning, &word.fact.0, &word.word.0) {
         assets.proofs.forget(hub, scope, stream);
-        return Err("the word that the stream's succession stands is not the hub's".into());
+        return Err(("failed_word", "the word that the stream's succession stands is not the hub's".into()));
     }
     // Taken once more exactly as the whole answer was: whatever taking it
     // does, to where the stream stands and to what this machine orders, it
     // does again.
     if let Err(why) = take_succession(assets, scope, stream, &proof.epochs, &proof.gaps, None).await {
         assets.proofs.forget(hub, scope, stream);
-        return Err(why);
+        return Err(("failed_replay", why));
     }
-    count("unchanged");
-    Ok(())
+    Ok("unchanged")
 }
 
 /// The holding period this machine holds `scope` in, if it holds it.
