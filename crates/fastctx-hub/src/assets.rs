@@ -27,6 +27,7 @@ pub(crate) mod ledger_views;
 pub(crate) mod line;
 pub(crate) mod objects;
 mod owners;
+pub(crate) mod pace;
 pub(crate) mod proving;
 mod reclaim;
 pub mod recovery;
@@ -227,6 +228,8 @@ pub(crate) struct Assets {
     pub(crate) lines: line::Lines,
     /// The turns asset requests take (`work`).
     pub(crate) work: work::Work,
+    /// How soon each device is given another whole succession (`pace`).
+    pub(crate) pace: pace::Pace,
     /// The scopes deleted with their conversations (`deleted`).
     deleted: deleted::Deleted,
     /// What several accounts own together, and who they are (design §6.2).
@@ -292,6 +295,7 @@ impl Assets {
             objects: objects::Objects::default(),
             lines: line::Lines::default(),
             work: work::Work::default(),
+            pace: pace::Pace::default(),
             deleted: deleted::Deleted::default(),
             bodies: Arc::new(bodies::Bodies::new(control.clone())),
             standing: standing::Standing::default(),

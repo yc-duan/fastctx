@@ -1236,10 +1236,14 @@ pub(crate) fn ask_in(
             // handed out, and given with a word bound to that head.
             assets.witness_facts(&kept.owner, &scope, &stream, &epochs, &gaps).map_err(|error| error.to_string())?;
             let signer = assets.signer();
+            let count = |kind: &str, by: u64| fastctx_platform::readings::counter_of("assets.succession", kind).add(by);
+            count("asked", 1);
             // The asker took these very facts whole before: it is told so,
             // in a word bound to the head as every fact's is, and takes
             // again what it kept of them.
+            let marked = same.is_some();
             if same.is_some_and(|same| same.0 == mark) {
+                count("same", 1);
                 let statement = fastctx_content::v2::same_statement(&mark);
                 let word = signer.sign(&statement);
                 return Ok(Reply::Succession {
@@ -1249,16 +1253,30 @@ pub(crate) fn ask_in(
                     unchanged: Some(wire::Fact { fact: statement.into(), word: word.into() }),
                 });
             }
+            // One that gave a mark of other facts is given the stream's
+            // whole, at the pace every whole answer to its device keeps:
+            // not yet due, it asks again. One that gave no mark waited its
+            // turn before it came here (`pace`).
+            if marked && !(epochs.is_empty() && gaps.is_empty()) && !assets.pace.free(key.as_bytes()) {
+                count("paced", 1);
+                return Err(super::pace::PACED.into());
+            }
             let fact = |signed: fastctx_content::v2::Signed| {
                 let word = signer.sign(&signed.fact);
                 wire::Fact { fact: signed.fact.into(), word: word.into() }
             };
-            Ok(Reply::Succession {
+            let reply = Reply::Succession {
                 epochs: epochs.into_iter().map(fact).collect(),
                 gaps: gaps.into_iter().map(fact).collect(),
                 mark: marks.unwrap_or(false).then(|| mark.to_vec().into()),
                 unchanged: None,
-            })
+            };
+            if let Some(bytes) = super::pace::whole(&reply) {
+                count("whole", 1);
+                count("whole_bytes", bytes as u64);
+                assets.pace.gave(key.as_bytes(), bytes);
+            }
+            Ok(reply)
         }
         Request::Begin { scope, stream } => {
             if fastctx_content::v2::hub_orders(&stream) {

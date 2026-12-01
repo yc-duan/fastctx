@@ -1121,6 +1121,25 @@ fn handle(
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let (_held, _reservation) = (held, reservation);
+                // A succession asked for with no mark is answered whole: its
+                // device waits its turn for that first, holding none of the
+                // hub's asset work meanwhile (`assets::pace`).
+                let _paced = if matches!(&request, fastctx_types::assets::Request::Succession { same: None, .. }) {
+                    let turn = tokio::select! {
+                        turn = hub.assets.pace.turn(origin.key.as_bytes()) => turn,
+                        () = out.closed() => return,
+                    };
+                    match turn {
+                        Ok(turn) => Some(turn),
+                        Err(why) => {
+                            fastctx_platform::readings::counter_of("assets.succession", "paced").add(1);
+                            let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
                 // It waits its turn, taking no thread meanwhile; its member
                 // gone by then, nobody hears the answer and none is made.
                 let turn = tokio::select! {

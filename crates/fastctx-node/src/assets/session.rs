@@ -2672,6 +2672,8 @@ async fn succession(
         return Err("the hub did not give the stream's succession".into());
     };
     let signed = |fact: wire::Fact| fastctx_content::v2::Signed { fact: fact.fact.0, signature: fact.word.0 };
+    let count = |kind: &str| fastctx_platform::readings::counter_of("sync.succession", kind).add(1);
+    count(if unchanged.is_some() { "same" } else { "whole" });
     let Some(word) = unchanged else {
         let (epochs, gaps): (Vec<_>, Vec<_>) =
             (epochs.into_iter().map(signed).collect(), gaps.into_iter().map(signed).collect());

@@ -336,6 +336,9 @@ fn asks_behind_the_gate() {
     let word = unchanged.expect("the hub's word that the facts stand");
     assert!(given == 0 && none == 0 && again.is_none());
     assert_eq!(word.fact.0, fastctx_content::v2::same_statement(&mark));
+    // One that gives a mark of other facts is given the whole at its
+    // device's pace: once what it was just given has had its time.
+    std::thread::sleep(std::time::Duration::from_millis(200));
     let (given, _, other, unchanged) = succession(Some(vec![7; 32]));
     assert!(given == 1 && unchanged.is_none() && other.is_some_and(|other| other.0 == mark));
 

@@ -354,6 +354,16 @@ async fn answered(
     taken: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<Result<Reply, String>, String> {
     let asker = origin.clone();
+    // A succession asked for with no mark is answered whole: its device
+    // waits its turn for that first, as on the control connection (`pace`).
+    let _paced = if matches!(&request, Request::Succession { same: None, .. }) {
+        match io.working(hub.assets.pace.turn(origin.key.as_bytes())).await? {
+            Ok(turn) => Some(turn),
+            Err(why) => return Ok(Err(why)),
+        }
+    } else {
+        None
+    };
     let (reply, pushes) = blocked(hub, io, origin, taken, move |hub| answer(&hub, &asker, request, room)).await?;
     for (machine, push) in pushes {
         hub.tell(&machine, Down::Assets { push });

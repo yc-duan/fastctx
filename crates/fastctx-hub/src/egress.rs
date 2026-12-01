@@ -213,6 +213,7 @@ fn assets(reply: &Reply) -> &'static str {
         Reply::Frames { .. } => "told/assets/frames",
         Reply::Staged { .. } => "told/assets/staged",
         Reply::Holdings { .. } => "told/assets/holdings",
+        Reply::Succession { unchanged: Some(_), .. } => "told/assets/succession_same",
         Reply::Succession { .. } => "told/assets/succession",
         Reply::Described { .. } => "told/assets/described",
         Reply::Streams { .. } => "told/assets/streams",
