@@ -1127,24 +1127,28 @@ def main():
               f"twice: {twice[:20]}; taken and never asked of the model: {lost[:20]}")
         if args.swap:
             say(f"  the other program was put in place {lab.swaps} times")
-        # What the conversations' owners counted: their looks, and the work they found waiting with
-        # nothing set to do it. A release before owners keeps no such count.
-        try:
-            counted = record(lab.home / "world" / "owner-checks.json")
-        except FileNotFoundError:
-            counted = {}
+        # What the conversations' reconcilers counted: their looks, and the work they found waiting with
+        # nothing set to do it. A release before them keeps no such count, and one before their name changed keeps it as owner-checks.json.
+        counted = {}
+        for name in ("reconciler-checks.json", "owner-checks.json"):
+            try:
+                counted = record(lab.home / "world" / name)
+                break
+            except FileNotFoundError:
+                continue
         found = counted.get("found", {})
-        say(f"  owners looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
+        say(f"  reconcilers looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
             + (f"; the latest: {counted.get('latest', [])[-5:]}" if found else ""))
-        owners = not args.earlier_ways or json.loads(args.earlier_ways).get("owners") != "off"
+        ways = json.loads(args.earlier_ways) if args.earlier_ways else {}
+        owners = "off" not in (ways.get("reconcilers"), ways.get("owners"))
         if not owners:
-            say("  the lab asked for no owners: nothing they would count is held to")
+            say("  the lab asked for no reconcilers: nothing they would count is held to")
         elif args.drops == 1 and not args.restarts:
             # With every asking lost and no node started anew, which asks for everything once more,
-            # nothing but the owners hands over what waits.
+            # nothing but the reconcilers hands over what waits.
             check("work whose asking was lost was found and asked for again", bool(found), counted)
         elif not args.drops and not args.panics:
-            check("the owners found no work left with nothing set to do it", not found, counted)
+            check("the reconcilers found no work left with nothing set to do it", not found, counted)
         check_empty("the node's log has no lock out of order, nothing stuck, no circle, no panic but the drill's",
                     lambda: [line for line in lab.node_log().splitlines()
                              if BAD_LINES.search(line) and not (args.panics and LAB_PANIC.search(line))])

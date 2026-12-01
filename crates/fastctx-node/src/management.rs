@@ -122,7 +122,7 @@ pub async fn here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Resu
 /// not end is left as it is.
 const ARCHIVE_STOPS: std::time::Duration = std::time::Duration::from_secs(180);
 
-/// What changing a conversation this way is, as its owner tells it.
+/// What changing a conversation this way is, as its reconciler tells it.
 fn life_of(action: &Management) -> &'static str {
     match action {
         Management::Archive => "archiving it",
@@ -136,9 +136,9 @@ fn life_of(action: &Management) -> &'static str {
 
 async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Result<Managed, Failure> {
     let _doing = fastctx_platform::doing::doing(format!("{action:?} of {id}"));
-    // Under way from its asking: its owner sees what waits meanwhile wait
-    // for it (`owners::Work::Life`).
-    let _life = crate::owners::doing(node, id, crate::owners::Work::Life(life_of(&action)));
+    // Under way from its asking: its reconciler sees what waits meanwhile wait
+    // for it (`reconciler::Work::Life`).
+    let _life = crate::reconciler::doing(node, id, crate::reconciler::Work::Life(life_of(&action)));
     let actions = crate::control_queue::gate(node, id);
     let _action = if matches!(action, Management::Sleep | Management::Archive) {
         None

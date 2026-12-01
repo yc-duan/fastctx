@@ -143,7 +143,7 @@ fn exceptions(checks: &Checks) -> Vec<String> {
         ("usage indexes unlike their ledgers", faults.usage_index_differed),
         ("gates held over a wait outside", checks.broken.get("held-outside").copied().unwrap_or_default()),
         ("starts faulted", checks.start.faults),
-        ("owners found", checks.owners.found.values().sum()),
+        ("reconcilers found", checks.reconcilers.found.values().sum()),
         ("told apart from the ledger", told),
     ]
     .into_iter()
@@ -215,13 +215,13 @@ fn details(checks: &Checks) -> String {
             at(start.latest)
         ));
     }
-    let owners = &checks.owners;
-    text.push_str(&format!("owners: {} looks since {}", owners.looks, at(owners.since)));
-    if owners.found.is_empty() {
+    let reconcilers = &checks.reconcilers;
+    text.push_str(&format!("reconcilers: {} looks since {}", reconcilers.looks, at(reconcilers.since)));
+    if reconcilers.found.is_empty() {
         text.push_str(", nothing found\n");
     } else {
-        text.push_str(&format!(", found {}\n", counts(&owners.found)));
-        for finding in &owners.latest {
+        text.push_str(&format!(", found {}\n", counts(&reconcilers.found)));
+        for finding in &reconcilers.latest {
             let conversation = if finding.conversation.is_empty() { "a conversation" } else { &finding.conversation };
             text.push_str(&format!("  {} {conversation} {}\n", at(Some(finding.at)), finding.law));
         }

@@ -54,7 +54,7 @@ pub(crate) fn start(node: &Arc<Node>, id: &ResidentId, row: PendingControl) -> C
             }
             node.long_controls.0.lock_spared().remove(&id);
             // What waited for it goes on: the queue, then the words.
-            crate::owners::continue_after(&node, &id, true, true);
+            crate::reconciler::continue_after(&node, &id, true, true);
         }
     });
     Controlled::Reported { said: None, queued: None }

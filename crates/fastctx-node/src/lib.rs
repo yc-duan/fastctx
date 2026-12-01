@@ -132,7 +132,6 @@ mod on_steps;
 mod on_stop;
 mod outbox;
 mod own_collab;
-mod owners;
 mod passes;
 mod placement;
 mod plan;
@@ -145,6 +144,7 @@ mod purges;
 mod ranked;
 mod reach;
 mod received;
+mod reconciler;
 mod record_access;
 mod record_changes;
 mod record_database;
@@ -181,12 +181,12 @@ mod signals;
 mod since;
 mod skills;
 mod speech;
+mod start_faults;
 mod startup;
 mod stats;
 mod step_command;
 mod stop;
 mod stops;
-mod start_faults;
 mod stuck;
 mod submission_fallback;
 mod submitted;
@@ -251,8 +251,8 @@ pub(crate) struct Node {
     earlier: earlier_ways::Ways,
     /// The sorts of passes the node makes over what it keeps.
     passes: passes::Passes,
-    /// The owners of the conversations at work.
-    owners: owners::Owners,
+    /// The reconcilers of the conversations at work.
+    reconcilers: reconciler::Reconcilers,
     submission_kinds: submission_fallback::Started,
     workers: workers::Pools,
     /// The content database: what this machine holds of conversations and
@@ -913,7 +913,7 @@ pub async fn run_prepared(
                 durable_jobs: fastctx_jobs::Jobs::new(database.clone()),
                 earlier,
                 passes: Default::default(),
-                owners: Default::default(),
+                reconcilers: Default::default(),
                 submission_kinds: submission_fallback::Started::default(),
                 workers: Default::default(),
                 database,
@@ -1090,107 +1090,111 @@ pub async fn run_prepared(
     // What follows names the node's kinds of work, recovers each
     // conversation and starts what serves them: a node whose start stopped
     // part way would take in words and never hand them over.
-    fastctx_platform::task::spawn_vital("starting the node's work", async move {
-        let node = recovering;
-        // A drill has the start stop on a fault here, to see the process end
-        // and be started anew.
-        fastctx_platform::lab::panic_at("node-start", String::new);
-        // The queue starts whatever becomes of recovery: controls, answers
-        // and waking a host wait on it, and what runs them waits for its
-        // conversation to be ready itself. What is started with recovered
-        // work below names its own kinds then.
-        timeline::register(&node);
-        attachments::kept_here::clear_left(&node);
-        job_assets::start(&node);
-        assets::logs::start(&node);
-        claude::tool_results::start(&node);
+    fastctx_platform::task::spawn_vital(
+        "starting the node's work",
+        async move {
+            let node = recovering;
+            // A drill has the start stop on a fault here, to see the process end
+            // and be started anew.
+            fastctx_platform::lab::panic_at("node-start", String::new);
+            // The queue starts whatever becomes of recovery: controls, answers
+            // and waking a host wait on it, and what runs them waits for its
+            // conversation to be ready itself. What is started with recovered
+            // work below names its own kinds then.
+            timeline::register(&node);
+            attachments::kept_here::clear_left(&node);
+            job_assets::start(&node);
+            assets::logs::start(&node);
+            claude::tool_results::start(&node);
 
-        sentinels::wakes::start(&node);
-        management::register(&node);
-        record_changes::register(&node);
-        record_writes::register(&node);
-        control::submission::register(&node);
-        talk::submission::register(&node);
-        goals::submission::register(&node);
-        sentinels::submission::register(&node);
-        logins::submitted::register(&node);
-        content_upkeep::register(&node);
-        outbox::register(&node);
-        control_queue::register(&node);
-        composer::compaction::register(&node);
-        lifecycle::retry::register(&node);
-        claude::register(&node);
-        if node.earlier.owners() {
-            owners::start(&node);
-        }
-        let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
-        fastctx_platform::lasting::spawn(move || {
-            let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
-            async move {
-                let (mut again, mut said) = (crate::again::Again::default(), String::new());
-                while let Err(error) = durable_jobs.start().await {
-                    let error = error.to_string();
-                    if error != said {
-                        log.line(format_args!("starting durable jobs; trying again: {error}"));
-                        said = error;
-                    }
-                    tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
-                }
+            sentinels::wakes::start(&node);
+            management::register(&node);
+            record_changes::register(&node);
+            record_writes::register(&node);
+            control::submission::register(&node);
+            talk::submission::register(&node);
+            goals::submission::register(&node);
+            sentinels::submission::register(&node);
+            logins::submitted::register(&node);
+            content_upkeep::register(&node);
+            outbox::register(&node);
+            control_queue::register(&node);
+            composer::compaction::register(&node);
+            lifecycle::retry::register(&node);
+            claude::register(&node);
+            if node.earlier.reconcilers() {
+                reconciler::start(&node);
             }
-        });
-        if let Err(error) = node.record_migration.wait_started().await {
-            node.log.line(format_args!("record recovery remains unavailable: {error}"));
+            let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
+            fastctx_platform::lasting::spawn(move || {
+                let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
+                async move {
+                    let (mut again, mut said) = (crate::again::Again::default(), String::new());
+                    while let Err(error) = durable_jobs.start().await {
+                        let error = error.to_string();
+                        if error != said {
+                            log.line(format_args!("starting durable jobs; trying again: {error}"));
+                            said = error;
+                        }
+                        tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
+                    }
+                }
+            });
+            if let Err(error) = node.record_migration.wait_started().await {
+                node.log.line(format_args!("record recovery remains unavailable: {error}"));
+                node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
+                node.effects_changed.notify_waiters();
+                return;
+            }
+            startup::recover(&node).await;
             node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
             node.effects_changed.notify_waiters();
-            return;
-        }
-        startup::recover(&node).await;
-        node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
-        node.effects_changed.notify_waiters();
-        if node.database.fault().is_some() {
-            node.log.line("record recovery is unavailable; durable work remains pending until storage is repaired");
-            return;
-        }
-        let log = node.log.clone();
-        if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
-            stops::recover(&node);
-            delivery::work::recover(&node);
-            composer::resume(&node);
-            composer::keep(&node);
-            lifecycle::start(&node);
-            idle_compaction::start(&node);
-            conversation_retention::expiry::start(&node);
-            recovery::start(&node, jobs_reconciled);
-            goals::start(&node);
-            sentinels::start(&node);
-            skills::follow(&node);
-            on_delivery::resume(&node);
-            received::resume(&node);
-            control_letters::resume(&node);
-            job_receipts::start(&node);
-            obligations::start(&node);
-            placement::copies::start(&node);
-            skills::copies::start(&node);
-            plan_file::start(&node);
-            profile::session::start(&node);
-            context::start(&node);
-            turn_evidence::submitted::start(&node);
-            network_changes::start(&node);
-            logins::sign_in_refresh::register(&node);
-            updates::start(&node);
-            afoot::start(&node);
-            usage::watch(&node);
-            forget::start(&node);
-        })
-        .await
-        {
-            log.line(format_args!("starting recovered work: {error}"));
-            // Stopped on a fault, it left what comes after it unstarted.
-            if let Ok(fault) = error.try_into_panic() {
-                std::panic::resume_unwind(fault);
+            if node.database.fault().is_some() {
+                node.log.line("record recovery is unavailable; durable work remains pending until storage is repaired");
+                return;
             }
-        }
-    }, stays);
+            let log = node.log.clone();
+            if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
+                stops::recover(&node);
+                delivery::work::recover(&node);
+                composer::resume(&node);
+                composer::keep(&node);
+                lifecycle::start(&node);
+                idle_compaction::start(&node);
+                conversation_retention::expiry::start(&node);
+                recovery::start(&node, jobs_reconciled);
+                goals::start(&node);
+                sentinels::start(&node);
+                skills::follow(&node);
+                on_delivery::resume(&node);
+                received::resume(&node);
+                control_letters::resume(&node);
+                job_receipts::start(&node);
+                obligations::start(&node);
+                placement::copies::start(&node);
+                skills::copies::start(&node);
+                plan_file::start(&node);
+                profile::session::start(&node);
+                context::start(&node);
+                turn_evidence::submitted::start(&node);
+                network_changes::start(&node);
+                logins::sign_in_refresh::register(&node);
+                updates::start(&node);
+                afoot::start(&node);
+                usage::watch(&node);
+                forget::start(&node);
+            })
+            .await
+            {
+                log.line(format_args!("starting recovered work: {error}"));
+                // Stopped on a fault, it left what comes after it unstarted.
+                if let Ok(fault) = error.try_into_panic() {
+                    std::panic::resume_unwind(fault);
+                }
+            }
+        },
+        stays,
+    );
     // The job runners sleep until the earliest job falls due by the clock
     // they slept by: a machine that wakes from sleep, or whose ways changed
     // as it does, has them look again at once (codex-8cc17361).

@@ -251,7 +251,7 @@ pub(crate) async fn waiting_for_host(node: &Arc<Node>, id: &ResidentId) -> Resul
 /// The first control that could begin now, by its id: one waits, none runs,
 /// and the conversation is not at work nor its queue being recovered. None
 /// where there is none or the queue cannot be read. What the conversation's
-/// owner holds against a drain being set (`crate::owners`).
+/// reconciler holds against a drain being set (`crate::reconciler`).
 pub(crate) async fn startable(node: &Arc<Node>, id: &ResidentId) -> Option<String> {
     if RECOVERING.lock().contains(id) || busy(node, id).await.unwrap_or(true) {
         return None;
@@ -353,7 +353,7 @@ fn after_compaction(node: Arc<Node>, id: ResidentId, row: PendingControl) {
             .await;
             if held && until_written(&node, &id, "telling how its compaction ended", || finish(&node, &id, &row)).await
             {
-                crate::owners::continue_after(&node, &id, true, false);
+                crate::reconciler::continue_after(&node, &id, true, false);
             }
         }
     });
@@ -491,7 +491,7 @@ pub(crate) fn drain<'a>(
     // The queue goes on to its end if the action that drains it goes away,
     // and is under way until then.
     let (node, id) = (node.clone(), id.clone());
-    let doing = crate::owners::doing(&node, &id, crate::owners::Work::Drain);
+    let doing = crate::reconciler::doing(&node, &id, crate::reconciler::Work::Drain);
     // Its caller holds the conversation's actions while what waits in the
     // queue asks its host, by design, as a control given directly does.
     let through = fastctx_platform::doing::held_through("control");
@@ -632,15 +632,15 @@ static FAILING: std::sync::LazyLock<
 /// Asked while a drain waits to be tried again, that one is due now; asked
 /// while one runs, another follows it.
 pub(crate) fn schedule(node: &Arc<Node>, id: &ResidentId) {
-    crate::owners::tell(node, id);
+    crate::reconciler::tell(node, id);
     // A drill loses askings, to see the work found and asked for again.
     if !fastctx_platform::lab::drop_at("ask") {
         ask(node, id);
     }
 }
 
-/// Asks for the drain without telling the conversation's owner: what
-/// `schedule` asks with, and the owner itself.
+/// Asks for the drain without telling the conversation's reconciler: what
+/// `schedule` asks with, and the reconciler itself.
 pub(crate) fn ask(node: &Arc<Node>, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: DRAINING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
     if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {

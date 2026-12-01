@@ -2,7 +2,7 @@
 //! `fastctx doctor checks` (`fastctx_types::checks`): what this process
 //! counted of itself, added to what the processes before it on this
 //! machine counted (`self-checks.json`), and the files where the start, the
-//! owners of conversations and each login's ledger count their own.
+//! reconcilers of conversations and each login's ledger count their own.
 //!
 //! Each process writes its counts down under its own key ten seconds after a
 //! fault or a broken rule, and every ten minutes besides; one not written for
@@ -271,7 +271,7 @@ fn here(node: &Node) -> Checks {
         held_outside,
         held_through: counts.held_through,
         start: crate::start_faults::told(&node.world),
-        owners: crate::owners::checks(node),
+        reconcilers: crate::reconciler::checks(node),
         logins: crate::usage::login_checks(node),
         bounds_us: readings.bounds_us,
         days: measured_days,
@@ -279,10 +279,10 @@ fn here(node: &Node) -> Checks {
 }
 
 /// What `checks` tells one who is not this machine's user: which
-/// conversations the owners found work of and what the holders of gates said
+/// conversations the reconcilers found work of and what the holders of gates said
 /// they did are left out, as they may be another account's; the counts stay.
 pub(crate) fn for_others(mut checks: Checks) -> Checks {
-    for finding in &mut checks.owners.latest {
+    for finding in &mut checks.reconcilers.latest {
         finding.conversation.clear();
     }
     for place in &mut checks.held_outside {

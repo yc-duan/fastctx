@@ -145,8 +145,8 @@ fn told(node: &Node, id: &ResidentId, busy: Busy) -> Failure {
     if node.residents.is_deleting(id) {
         return Failure::new(format!("{id} is being deleted"));
     }
-    // What its owner keeps as under way says what it waited for.
-    if let Some(doing) = crate::owners::life_under_way(node, id) {
+    // What its reconciler keeps as under way says what it waited for.
+    if let Some(doing) = crate::reconciler::life_under_way(node, id) {
         return Failure::new(format!("{id} is busy {doing}; try again in a moment"));
     }
     Failure::new(match busy.doing {

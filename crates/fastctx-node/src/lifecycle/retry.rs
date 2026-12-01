@@ -393,15 +393,15 @@ pub(crate) fn clear_now(node: &Node, id: &ResidentId, input: &NoticeId) -> io::R
 /// Asks for the conversation's waiting work to be handed to its host, as a
 /// job (`fastctx_jobs`): one for the conversation however often it is asked.
 pub(crate) fn kick(node: &Node, id: &ResidentId) {
-    crate::owners::tell(node, id);
+    crate::reconciler::tell(node, id);
     // A drill loses askings, to see the work found and asked for again.
     if !fastctx_platform::lab::drop_at("ask") {
         ask(node, id);
     }
 }
 
-/// Asks for the handing over without telling the conversation's owner: what
-/// `kick` asks with, and the owner itself.
+/// Asks for the handing over without telling the conversation's reconciler: what
+/// `kick` asks with, and the reconciler itself.
 pub(crate) fn ask(node: &Node, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: HANDING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
     if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
@@ -553,8 +553,8 @@ async fn first_ready(node: &Arc<Node>, about: &About, directory: &ConversationDi
 
 /// The first of the conversation's waiting words that may go in now, by its
 /// id; none where there is none or what waits cannot be read. What the
-/// conversation's owner holds against a handing over being set
-/// (`crate::owners`).
+/// conversation's reconciler holds against a handing over being set
+/// (`crate::reconciler`).
 pub(crate) async fn ready(node: &Arc<Node>, about: &About) -> Option<String> {
     let directory = node.world.conversation(&about.id);
     first_ready(node, about, &directory).await.ok().flatten().map(|input| input.delivery.id.to_string())

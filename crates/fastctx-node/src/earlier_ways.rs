@@ -18,10 +18,10 @@
 //! - `fable_in_logins: false` leaves the week a Claude Code login's ledger
 //!   reckons out of the login's record (`crate::usage::told`): the pages
 //!   fetch the login's usage and reckon it themselves, as before.
-//! - `owners: "off"` starts no owner of conversations (`crate::owners`):
+//! - `reconcilers: "off"` (earlier `owners`) starts no reconciler of conversations (`crate::reconciler`):
 //!   nothing looks for work that waits with no one to do it.
-//! - `shadow: "off"` has the owners hold no conversation's state against its
-//!   records (`crate::owners::shadow`).
+//! - `shadow: "off"` has the reconcilers hold no conversation's state against its
+//!   records (`crate::reconciler::shadow`).
 //! - `wait_for_disk` names the records whose commits wait for the disk
 //!   again, `"job_facts"` (the facts of jobs whose owner lives here),
 //!   `"own_calls"` (what a conversation's own adapter tells of its calls),
@@ -55,12 +55,12 @@
 //! - `usage_days: "earlier"` reads every past day of a usage ledger from its
 //!   file once in each life of the node, as before, and keeps no index of
 //!   them beside it (`crate::usage::day_index`).
-//! - `owner_ledger: "off"` keeps no ledger of what each conversation has
-//!   under way where it is done (`crate::owners::doing`): the owners' laws
+//! - `reconciler_ledger: "off"` (earlier `owner_ledger`) keeps no ledger of what each conversation has
+//!   under way where it is done (`crate::reconciler::doing`): the reconcilers' laws
 //!   read the jobs alone, and nothing is told as stuck.
-//! - `owner_continues: "earlier"` has a long control's end ask for what
+//! - `reconciler_continues: "earlier"` (earlier `owner_continues`) has a long control's end ask for what
 //!   waited for it itself, as before, rather than leave it to the owner
-//!   (`crate::owners::continue_after`).
+//!   (`crate::reconciler::continue_after`).
 //! - `collect_held` has the answer of a World tool hold its conversation's
 //!   management gate alone and bring every part of its context up to date,
 //!   its hubs waited for (`crate::server`). This is the way by default:
@@ -104,7 +104,8 @@ pub(crate) struct Ways {
 struct Asked {
     jobs_in_table: Kinds,
     fable_in_logins: Option<bool>,
-    owners: Option<String>,
+    #[serde(alias = "owners")]
+    reconcilers: Option<String>,
     shadow: Option<String>,
     wait_for_disk: Kinds,
     remake_tasks: Option<bool>,
@@ -116,8 +117,10 @@ struct Asked {
     profile_held: Option<bool>,
     goal_view_held: Option<bool>,
     usage_days: Option<String>,
-    owner_ledger: Option<String>,
-    owner_continues: Option<String>,
+    #[serde(alias = "owner_ledger")]
+    reconciler_ledger: Option<String>,
+    #[serde(alias = "owner_continues")]
+    reconciler_continues: Option<String>,
     collect_held: Option<bool>,
     turn_context_held: Option<bool>,
     words_came: Option<String>,
@@ -170,8 +173,8 @@ impl Ways {
         let ways = Self { asked };
         for (earlier, said) in [
             (!ways.ledger_in_logins(), "Claude Code logins' records leave out their ledger's week"),
-            (!ways.owners(), "no owner of conversations starts"),
-            (ways.owners() && !ways.shadows(), "the owners hold no conversation's state against its records"),
+            (!ways.reconcilers(), "no reconciler of conversations starts"),
+            (ways.reconcilers() && !ways.shadows(), "the reconcilers hold no conversation's state against its records"),
             (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
             (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
             (ways.waits_for_disk("call_records"), "what a run call records before it answers waits for the disk"),
@@ -185,8 +188,8 @@ impl Ways {
             (ways.profile_held(), "Codex threads' configuration waits for the hubs with the conversation's gate held"),
             (ways.goal_view_held(), "goals are read from their hubs with the conversation's gates held"),
             (ways.usage_days_earlier(), "usage ledgers' past days are read from their files, and not indexed"),
-            (!ways.owner_ledger(), "the owners keep no ledger of the work under way"),
-            (!ways.owner_continues(), "a long control's end asks for what waited for it itself"),
+            (!ways.reconciler_ledger(), "the reconcilers keep no ledger of the work under way"),
+            (!ways.reconciler_continues(), "a long control's end asks for what waited for it itself"),
             (ways.payloads_in_parts(), "records' projections are staged in three writes, small ones too"),
             (ways.job_facts_queued(), "the facts of jobs owned here go through the queue for other machines"),
             (ways.settings_read_earlier(), "what accounts opted into is read from their hubs at each asking"),
@@ -214,12 +217,12 @@ impl Ways {
         self.asked.jobs_in_table.names(kind)
     }
 
-    /// Whether the owners of conversations start.
-    pub(crate) fn owners(&self) -> bool {
-        self.asked.owners.as_deref() != Some("off")
+    /// Whether the reconcilers of conversations start.
+    pub(crate) fn reconcilers(&self) -> bool {
+        self.asked.reconcilers.as_deref() != Some("off")
     }
 
-    /// Whether the owners hold their conversations' state against its
+    /// Whether the reconcilers hold their conversations' state against its
     /// records.
     pub(crate) fn shadows(&self) -> bool {
         self.asked.shadow.as_deref() != Some("off")
@@ -271,16 +274,16 @@ impl Ways {
         self.asked.profile_held == Some(true)
     }
 
-    /// Whether the owners keep a ledger of what each conversation has under
+    /// Whether the reconcilers keep a ledger of what each conversation has under
     /// way where it is done.
-    pub(crate) fn owner_ledger(&self) -> bool {
-        self.asked.owner_ledger.as_deref() != Some("off")
+    pub(crate) fn reconciler_ledger(&self) -> bool {
+        self.asked.reconciler_ledger.as_deref() != Some("off")
     }
 
     /// Whether what waited for a long control is asked for by the
     /// conversation's owner as the control ends.
-    pub(crate) fn owner_continues(&self) -> bool {
-        self.asked.owner_continues.as_deref() != Some("earlier")
+    pub(crate) fn reconciler_continues(&self) -> bool {
+        self.asked.reconciler_continues.as_deref() != Some("earlier")
     }
 
     /// Whether the answer of a World tool holds its conversation's

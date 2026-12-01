@@ -43,7 +43,8 @@ pub struct Checks {
     /// it holds them for (`doing::held_through`).
     pub held_through: BTreeMap<String, u64>,
     pub start: StartChecks,
-    pub owners: OwnerChecks,
+    #[serde(rename = "owners")]
+    pub reconcilers: ReconcilerChecks,
     /// Each Claude Code login's ledger here.
     pub logins: Vec<LoginChecks>,
     /// The upper bounds of the buckets of every `Spread` in `days`, in
@@ -82,7 +83,7 @@ pub struct Day {
     /// objects they keep.
     pub frame_bytes: u64,
     pub object_bytes: u64,
-    /// The conversations' owners' counts and timings, by name.
+    /// The conversations' reconcilers' counts and timings, by name.
     pub owner_counts: BTreeMap<String, u64>,
     pub owner_times: BTreeMap<String, Spread>,
 }
@@ -192,12 +193,12 @@ pub struct StartChecks {
     pub latest: Option<Timestamp>,
 }
 
-/// What the owners of conversations looked at and found
-/// (`owner-checks.json`): each finding is work that waited with nothing set
+/// What the reconcilers of conversations looked at and found
+/// (`reconciler-checks.json`): each finding is work that waited with nothing set
 /// to do it, or state that stood otherwise than it was reckoned.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct OwnerChecks {
+pub struct ReconcilerChecks {
     pub since: Option<Timestamp>,
     pub looks: u64,
     /// Findings, by the law they were of.

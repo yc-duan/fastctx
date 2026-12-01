@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-/// How long until an owner looks again while something waits.
+/// How long until a reconciler looks again while something waits.
 pub(super) const LOOKS_AGAIN: Duration = Duration::from_secs(5);
 /// How long work that could be done waits with nothing set to do it before
 /// it is asked for: longer than any asking takes to be set.
@@ -24,11 +24,11 @@ const UNSET_FOR: Duration = Duration::from_secs(10);
 /// The longest wait between two askings for the same work.
 const ASKS_AGAIN_AT_MOST: Duration = Duration::from_secs(300);
 
-static WORDS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.hand-over"));
-static CONTROLS: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.asked_again.controls"));
-static STUCK: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.stuck"));
+static WORDS: LazyLock<&'static Counter> = LazyLock::new(|| counter("reconciler.asked_again.hand-over"));
+static CONTROLS: LazyLock<&'static Counter> = LazyLock::new(|| counter("reconciler.asked_again.controls"));
+static STUCK: LazyLock<&'static Counter> = LazyLock::new(|| counter("reconciler.stuck"));
 
-/// The laws of one conversation, as its owner last saw them.
+/// The laws of one conversation, as its reconciler last saw them.
 #[derive(Default)]
 pub(super) struct Laws {
     words: Watch,
@@ -81,7 +81,7 @@ impl Watch {
 }
 
 impl Laws {
-    /// Whether something waits that the owner looks at again by itself.
+    /// Whether something waits that the reconciler looks at again by itself.
     pub(super) fn open(&self) -> bool {
         self.words.item.is_some() || self.controls.item.is_some()
     }
@@ -89,7 +89,7 @@ impl Laws {
     /// Looks at the conversation and asks for what nothing is set to do;
     /// `told` holds the marks of the work already told as stuck.
     pub(super) async fn look(&mut self, node: &Arc<Node>, id: &ResidentId, told: &Mutex<HashSet<u64>>) {
-        let ledger = node.earlier.owner_ledger().then_some(&node.owners.ledger);
+        let ledger = node.earlier.reconciler_ledger().then_some(&node.reconcilers.ledger);
         if let Some(ledger) = ledger {
             stuck(node, id, ledger, told);
         }
@@ -105,7 +105,7 @@ impl Laws {
         let under = |work| ledger.is_some_and(|ledger| ledger.of(id, work));
         let (handing_now, draining_now) = (under(super::Work::HandOver), under(super::Work::Drain));
         // What waits while its life changes waits for that by design: its
-        // end tells the owner to look again (`super::ledger`).
+        // end tells the reconciler to look again (`super::ledger`).
         let living = ledger.and_then(|ledger| ledger.life(id)).is_some();
         let jobs = &node.durable_jobs;
         // A kind kept in the table has its jobs there, and is not watched.
@@ -165,7 +165,7 @@ fn stuck(node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger, told: &Mu
             super::Work::Life(_) => "stuck.life",
         };
         node.log.line(format_args!(
-            "{id}'s owner: {} under way for {} s, longer than it may take",
+            "{id}'s reconciler: {} under way for {} s, longer than it may take",
             one.work.name(),
             one.since.elapsed().as_secs()
         ));
@@ -175,7 +175,7 @@ fn stuck(node: &Node, id: &ResidentId, ledger: &super::ledger::Ledger, told: &Mu
 }
 
 fn asked_again(node: &Node, id: &ResidentId, law: &'static str, what: &str, first: bool) {
-    node.log.line(format_args!("{id}'s owner: {what}; asked for{}", if first { "" } else { " again" }));
+    node.log.line(format_args!("{id}'s reconciler: {what}; asked for{}", if first { "" } else { " again" }));
     if first {
         super::counted::found(node, id, law);
     }

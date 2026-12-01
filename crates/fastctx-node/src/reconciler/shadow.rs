@@ -1,11 +1,10 @@
 //! What a conversation's `now` says, held against what its own records say
 //! of the turns that ended (`delivery::terminal`, read apart from the lock
-//! `now` is kept under): the owner's shadow of the state it is to hold in
-//! the place of that lock. A difference that lasts is counted beside the
+//! `now` is kept under). A difference that lasts is counted beside the
 //! laws' findings (`counted`) and told in the log, and changes nothing: the
 //! state under the lock is the one the World acts on. While every change of
-//! `now` follows what was recorded, the differences stay at none; where they
-//! do on the machines that run it, the owner can take the state over.
+//! `now` follows what was recorded, the differences stay at none; one that
+//! lasts is a conversation shown otherwise than it is.
 //!
 //! Two are held: a turn `now` says runs whose end is on record, as a
 //! conversation shown at work after its turn ended; and a turn `now` still
@@ -24,8 +23,8 @@ use std::time::{Duration, Instant};
 /// end takes to reach both its record and `now`.
 const LASTS: Duration = Duration::from_secs(15);
 
-static TURN_ENDED: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.shadow.turn-ended"));
-static OWED_ENDED: LazyLock<&'static Counter> = LazyLock::new(|| counter("owner.shadow.owed-ended"));
+static TURN_ENDED: LazyLock<&'static Counter> = LazyLock::new(|| counter("reconciler.shadow.turn-ended"));
+static OWED_ENDED: LazyLock<&'static Counter> = LazyLock::new(|| counter("reconciler.shadow.owed-ended"));
 
 /// The kinds of difference, as they are counted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,7 +66,7 @@ struct Difference {
     counted: bool,
 }
 
-/// The differences of one conversation, as its owner last saw them.
+/// The differences of one conversation, as its reconciler last saw them.
 #[derive(Default)]
 pub(super) struct Shadow {
     differences: Vec<Difference>,
@@ -123,7 +122,7 @@ impl Shadow {
             difference.counted = true;
             difference.kind.counter().add(1);
             node.log.line(format_args!(
-                "{id}'s owner: {} for {} s",
+                "{id}'s reconciler: {} for {} s",
                 difference.kind.said(&difference.turn),
                 difference.since.elapsed().as_secs()
             ));

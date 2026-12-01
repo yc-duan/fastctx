@@ -383,7 +383,7 @@ pub async fn hand_over(
 ) -> Result<Landed, Failure> {
     let (node, to, about, directory) = (node.clone(), to.clone(), about.clone(), directory.clone());
     // Under way until the task doing it ends, whoever waits for it.
-    let doing = crate::owners::doing(&node, &to, crate::owners::Work::HandOver);
+    let doing = crate::reconciler::doing(&node, &to, crate::reconciler::Work::HandOver);
     crate::to_end::run(async move {
         let _doing = doing;
         hand_over_now(&node, &to, &about, &directory, pending).await
@@ -495,7 +495,7 @@ async fn hand_over_locked(
 ) -> Result<Landed, Failure> {
     // Under way while it hands over, whichever way it was reached: words told
     // here at once, words that ride with a turn, the handing over job.
-    let _doing = crate::owners::doing(node, to, crate::owners::Work::HandOver);
+    let _doing = crate::reconciler::doing(node, to, crate::reconciler::Work::HandOver);
     // A drill makes every handing over take long, to see it told as stuck.
     if let Some(took) = fastctx_platform::lab::slow_at("hand-over") {
         tokio::time::sleep(took).await;

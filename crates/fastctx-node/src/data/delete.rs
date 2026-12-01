@@ -203,7 +203,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
         _ => None,
     };
     let _life = match &kind {
-        Kind::Home(id) => crate::owners::doing(node, id, crate::owners::Work::Life("deleting it")),
+        Kind::Home(id) => crate::reconciler::doing(node, id, crate::reconciler::Work::Life("deleting it")),
         _ => None,
     };
     let measured = measure(node, name).await?;

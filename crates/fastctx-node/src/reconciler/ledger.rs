@@ -6,7 +6,7 @@
 //! end at its deadline while the task it began goes on; the mark goes on
 //! with the task.
 //!
-//! The owners count work under way as set to do what waits (`super::laws`),
+//! The reconcilers count work under way as set to do what waits (`super::laws`),
 //! and tell work under way longer than it may take once, as stuck. A change
 //! of the conversation's life is kept so too, from its asking to its end:
 //! what waits meanwhile waits for it by design, and one asking that cannot
@@ -25,7 +25,7 @@ use fastctx_types::ResidentId;
 
 use crate::Node;
 
-static UNDER_WAY: LazyLock<&'static Gauge> = LazyLock::new(|| gauge("owner.under_way"));
+static UNDER_WAY: LazyLock<&'static Gauge> = LazyLock::new(|| gauge("reconciler.under_way"));
 
 /// The kinds of work kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,9 +57,9 @@ impl Work {
     /// How long one may be under way before it is told as stuck: what its
     /// job allows a run (`crate::lifecycle::retry`, `crate::control_queue`)
     /// and some more. A drill may ask for less (`FASTCTX_LAB_SLOW_AT`,
-    /// `owner-stuck`).
+    /// `reconciler-stuck`).
     fn longest(self) -> Duration {
-        if let Some(asked) = fastctx_platform::lab::slow_at("owner-stuck") {
+        if let Some(asked) = fastctx_platform::lab::slow_at("reconciler-stuck") {
             return asked;
         }
         match self {
