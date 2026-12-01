@@ -421,6 +421,14 @@ pub(crate) fn busy_now(node: &Node, id: &ResidentId) -> Result<bool, Failure> {
     if about.host.agent.as_str() == "codex"
         && let Some(thread) = about.session.as_deref()
     {
+        // A thread the user opened on their own is served by no app-server
+        // of the World's: the World runs no turn in it and controls nothing
+        // there, so nothing of the World's keeps it busy. What comes for it
+        // all the same, the end of a job it started, is kept for its next
+        // call of a World tool.
+        if !about.world_managed() {
+            return Ok(false);
+        }
         return Ok(node.codex.of(node, &about)?.busy(thread));
     }
     Ok(false)
