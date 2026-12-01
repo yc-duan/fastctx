@@ -315,6 +315,17 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             followers.push(Follower { label, root, child, new: false });
         }
     }
+    // A machine without the application takes in no account's copies until
+    // its owner says so (`assets::copies`): the owner says so on each
+    // follower, as a user does on a server they follow conversations on.
+    let accounts = ask(&origin, json!({"call": "accounts"})).await?;
+    let hub_id = accounts["hubs"][0]["hub"].as_str().context("the hub's id")?.to_string();
+    for follower in &followers {
+        let set = json!({"do": "set", "hub": hub_id, "account": "owner", "on": true});
+        ask(&follower.root, json!({"call": "machine_copies", "machine": follower.label, "ask": set}))
+            .await
+            .with_context(|| format!("taking in the owner's copies on {}", follower.label))?;
+    }
     tokio::time::sleep(Duration::from_secs(2)).await;
     let choices = fastctx_types::agents::Choices { home: Some(home.clone()), ..Default::default() };
     let mut residents = Vec::new();
