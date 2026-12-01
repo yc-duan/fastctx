@@ -17,9 +17,10 @@ pub mod migration;
 mod pages;
 mod queue;
 mod readings;
-mod rows;
+mod real;
 pub mod receipts;
 mod recovery;
+mod rows;
 mod settled;
 mod unwaited;
 pub mod versions;
@@ -34,12 +35,12 @@ pub use rusqlite;
 pub use unwaited::{unwaited, waited};
 pub type Result<T> = std::result::Result<T, Error>;
 
+use fastctx_platform::sync::Mutex;
 use std::cell::Cell;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use fastctx_platform::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
@@ -340,7 +341,12 @@ impl Database {
         let policy = guard.as_ref().and_then(|guard| guard::lock(guard).write_policy());
         authorization::install(&mut connection, tables.clone(), true, policy.clone())?;
         let count = READERS;
-        let opening = ReaderOpening { path: path.to_path_buf(), cache_bytes: shape.reader_cache_bytes, tables: tables.clone(), policy: policy.clone() };
+        let opening = ReaderOpening {
+            path: path.to_path_buf(),
+            cache_bytes: shape.reader_cache_bytes,
+            tables: tables.clone(),
+            policy: policy.clone(),
+        };
         // One opened now, so that one that cannot be opened fails the opening.
         let readers = vec![opening.open()?];
         let writes = Arc::new(queue::Queue::new());
@@ -357,7 +363,13 @@ impl Database {
             checkpointer::inside(path, kept.keeper.clone())
         } else {
             let logged = metrics.readings.log_pages;
-            checkpointer::install(&mut connection, path, shape.checkpoint_pages.unwrap_or(1000), logged, kept.keeper.clone())?
+            checkpointer::install(
+                &mut connection,
+                path,
+                shape.checkpoint_pages.unwrap_or(1000),
+                logged,
+                kept.keeper.clone(),
+            )?
         };
         let (queue, measurements, noticed, file, relaxed) =
             (writes.clone(), metrics.clone(), damage.clone(), path.to_path_buf(), unsettled.clone());
@@ -778,19 +790,30 @@ impl Database {
                 let (stands, kept, answered) = (failed.clone(), failed.clone(), failed.clone());
                 let write = move |connection: &rusqlite::Connection| {
                     if stands.load(Ordering::Acquire) {
-                        return Err(Error::with_kind(ErrorKind::Invalid, "not written: a write before it in the run failed"));
+                        return Err(Error::with_kind(
+                            ErrorKind::Invalid,
+                            "not written: a write before it in the run failed",
+                        ));
                     }
                     stands.store(true, Ordering::Release);
                     write(connection)
                 };
                 let stood = move || kept.store(false, Ordering::Release);
                 fastctx_platform::cost::database_write(durable);
-                let job = writer::job_in_run(permit, durable, index + 1 < total, stood, write, |_: &T| {}, move |result: Result<T>| {
-                    if result.is_err() {
-                        answered.store(true, Ordering::Release);
-                    }
-                    let _ = send.send(result);
-                });
+                let job = writer::job_in_run(
+                    permit,
+                    durable,
+                    index + 1 < total,
+                    stood,
+                    write,
+                    |_: &T| {},
+                    move |result: Result<T>| {
+                        if result.is_err() {
+                            answered.store(true, Ordering::Release);
+                        }
+                        let _ = send.send(result);
+                    },
+                );
                 if let Err(error) = self.submit(priority, job) {
                     answers.push(Err(error));
                     break;

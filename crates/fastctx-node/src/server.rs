@@ -28,6 +28,7 @@ pub async fn serve(node: Arc<Node>, connection: Connection) {
 }
 
 async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<()> {
+    let real = crate::real::connection();
     let (mut reader, mut writer) = connection.split();
     // A client that connects and says nothing holds a descriptor for as long
     // as it is let: it has a minute to say who it is.
@@ -87,16 +88,15 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
     // The residents that arrived on this connection are here until it
     // closes, however it closes; what was collected for them and not taken
     // is free to be handed over again then.
-    let mut arrived =
-        Arrived {
-            node,
-            subagent: None,
-            collected_for: None,
-            residents: Vec::new(),
-            collected: Vec::new(),
-            notes: Vec::new(),
-            completed: None,
-        };
+    let mut arrived = Arrived {
+        node,
+        subagent: None,
+        collected_for: None,
+        residents: Vec::new(),
+        collected: Vec::new(),
+        notes: Vec::new(),
+        completed: None,
+    };
     let caller = calling(&hello.peer);
     while let Some(frame) = reader.recv().await? {
         let requested = tokio::time::Instant::now();
@@ -162,6 +162,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
             continue;
         }
         let kind = crate::labels::kind_of(&call);
+        crate::real::asked(real, id, &kind, &call);
         let processing = fastctx_platform::call_timing::ResponseTime::start(call.response());
         let _subscription = crate::local_subscriptions::observe(node.machine(), &caller, &call);
         if let Call::McpRelay { name } = call {
@@ -786,6 +787,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
                 arrived.residents.push(whereabouts.resident.clone());
             }
         }
+        crate::real::answered(real, id, &kind, &reply);
         writer.send(&crate::renewal_legacy::frame(hello.protocol, id, &reply)).await?;
         writer.drain().await?;
         if let Some(processing) = processing {
@@ -1113,8 +1115,7 @@ async fn taken(
     // work; an answer that took none waits for no turn being started, so
     // that the host's next answers are not held up behind it (as before
     // where answers hold their conversation alone, `collect_held`).
-    let _speaking =
-        if ids.is_empty() && !node.earlier.collect_held() { None } else { Some(speaking.lock().await) };
+    let _speaking = if ids.is_empty() && !node.earlier.collect_held() { None } else { Some(speaking.lock().await) };
     let mut by_turn: std::collections::BTreeMap<Option<String>, Vec<fastctx_types::residents::Pending>> =
         std::collections::BTreeMap::new();
     for id in &ids {
@@ -1164,8 +1165,7 @@ async fn taken(
         // What it held of the context is let go of under the lock answers and
         // turns' words read it under: one that read it before it was
         // acknowledged holds none of it after (`context::reserve`).
-        let collecting =
-            (!node.earlier.collect_held()).then(|| crate::context::collecting(node, owner));
+        let collecting = (!node.earlier.collect_held()).then(|| crate::context::collecting(node, owner));
         let _collecting = match &collecting {
             Some(collecting) => Some(collecting.lock().await),
             None => None,

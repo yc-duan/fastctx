@@ -81,7 +81,9 @@ pub fn read_now(directory: &ConversationDir) -> io::Result<Option<Now>> {
 }
 
 pub fn write_now(directory: &ConversationDir, now: &Now) -> io::Result<()> {
-    publish(&directory.now(), &json(now)?, Permissions::Private)
+    publish(&directory.now(), &json(now)?, Permissions::Private)?;
+    crate::real::now(directory, now);
+    Ok(())
 }
 
 /// Moves a `now` that cannot be read out of the way, beside it as

@@ -256,6 +256,9 @@ pub(super) fn run(
                 )
             });
             outcome = Some(result.clone());
+            // Told before any operation of the batch is answered: whoever
+            // acts on a commit acts after it is told.
+            fastctx_platform::real_order::committed(&name, full, result.is_ok());
             crate::rows::ended(&metrics.readings, result.is_ok());
             // What writing the batch read of the database, as its reads count
             // theirs.
@@ -345,6 +348,7 @@ fn commit(
         let job = batch.last_mut().expect("a nonempty batch");
         let mut savepoint = transaction.savepoint()?;
         let operation = Instant::now();
+        let told = fastctx_platform::real_order::mark();
         guard::begin();
         let business = crate::authorization::transaction_control(false);
         let mut success = job.apply(&savepoint);
@@ -371,6 +375,7 @@ fn commit(
                 damage.notice(error);
             }
             savepoint.rollback()?;
+            fastctx_platform::real_order::undo(told);
         }
         crate::rows::stood(success);
         if let Some(guard) = guard {
