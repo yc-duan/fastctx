@@ -135,7 +135,7 @@ pub(crate) struct Asked {
 /// counted as asked.
 pub(crate) fn succession(request: &Request) -> Option<Asked> {
     let Request::Succession { scope, stream, same, marks } = request else { return None };
-    counter_of("assets.succession", "asked").add(1);
+    counter_of("hub.succession", "asked").add(1);
     Some(Asked { scope: scope.clone(), stream: stream.clone(), marked: same.is_some() && *marks == Some(true) })
 }
 
@@ -154,7 +154,7 @@ pub(crate) fn unchanged(reply: &Result<Reply, String>) -> bool {
 
 /// An answer that a stream's succession stands unchanged went on its way.
 pub(crate) fn told_unchanged() {
-    counter_of("assets.succession", "unchanged").add(1);
+    counter_of("hub.succession", "unchanged").add(1);
 }
 
 impl Pace {
@@ -194,13 +194,13 @@ impl Pace {
             if again || waited {
                 state.refused.remove(&stream);
                 drop(state);
-                counter_of("assets.succession", if again { "again" } else { "waited" }).add(1);
+                counter_of("hub.succession", if again { "again" } else { "waited" }).add(1);
                 return Ok(Turn { device, stream, order: None, marked });
             }
         }
         let latest = by.min(asked + WAITS);
         let refuse = |device: &Device, stream: &Stream| {
-            counter_of("assets.succession", "paced").add(1);
+            counter_of("hub.succession", "paced").add(1);
             let mut state = device.state.lock();
             let now = Instant::now();
             state.refused.entry(stream.clone()).and_modify(|(_, last)| *last = now).or_insert((asked, now));
@@ -246,7 +246,7 @@ impl Turn {
                 bounded(&mut state.again, |until| *until);
             }
         }
-        let count = |kind: &str, by: u64| counter_of("assets.succession", kind).add(by);
+        let count = |kind: &str, by: u64| counter_of("hub.succession", kind).add(by);
         count("whole", 1);
         if self.marked {
             count("changed", 1);

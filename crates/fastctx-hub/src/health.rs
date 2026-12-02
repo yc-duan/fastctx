@@ -147,7 +147,7 @@ fn now(hub: &Hub) -> serde_json::Value {
         "runtime": readings.timings.iter().filter(|timing| timing.name.starts_with("runtime.hub")).collect::<Vec<_>>(),
         // Successions asked after, answered as unchanged, given whole and
         // put off by their device's pace (`assets::pace`).
-        "succession": readings.counts.iter().filter(|count| count.name.starts_with("assets.succession.")).collect::<Vec<_>>(),
+        "succession": readings.counts.iter().filter(|count| count.name.starts_with("hub.succession.")).collect::<Vec<_>>(),
         // Answers let go unsent, their askers no longer waiting, by what each was (`outq`).
         "expired": readings.counts.iter().filter(|count| count.name.starts_with("hub.expired")).collect::<Vec<_>>(),
         // Streams handed on from their last epoch, and of those how many were cut

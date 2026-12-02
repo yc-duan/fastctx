@@ -79,6 +79,11 @@ ASSET_OPENERS = {
     # The timeline's writing, in its tests only: each its own library in a
     # temporary folder (sync-v2-impl-design 28.51-28.53).
     "crates/fastctx-node/src/timeline/assets.rs",
+    # The placement drill's succession bench, a test only: it reads each
+    # machine's library, read only, to hold what followers took against
+    # what the origin and the hub keep, its nodes stopped for the last read.
+    "crates/fastctx-hub/tests/placement_drill/succession.rs",
+    "crates/fastctx-hub/tests/placement_drill/succession_facts.rs",
 }
 ASSET_OPENING = re.compile(
     r"\b(?:Content|Objects|Library)\s*>?\s*::\s*open(?:_hub)?\b|\b(?:OBJECTS_DIRECTORY|OBJECTS_FILE|BYTES_FILE)\b"

@@ -470,7 +470,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let settled = streams_of(&origin, &residents, true)?;
 
     let told = |name: &str| {
-        let name = format!("assets.succession.{name}");
+        let name = format!("hub.succession.{name}");
         counted(&hub_after["succession"], &name).saturating_sub(counted(&hub_before["succession"], &name))
     };
     let (mut unchanged, mut changed, mut whole, mut failures) = (0, 0, 0, 0);
@@ -540,7 +540,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             "asked": told("asked"), "unchanged": told("unchanged"), "changed": told("changed"),
             "whole": told("whole"), "whole_bytes": told("whole_bytes"), "paced": told("paced"),
             "again": told("again"), "waited": told("waited"),
-            "counts": since("succession", "assets.succession."),
+            "counts": since("succession", "hub.succession."),
             "expired": since("expired", "hub.expired"),
             "handovers": since("handovers", "content.handover."),
         },

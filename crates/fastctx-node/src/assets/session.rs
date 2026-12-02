@@ -2301,8 +2301,14 @@ pub(super) async fn renew_at_head(
             Ok(library.standing(&scope_text)?.into_iter().find(|(name, _, _)| *name == stream_text))
         })
     };
+    // Renewed only while the drill's gate stands, and only once the stream
+    // stood a while, as a turn's last writes are done: a stream written to
+    // meanwhile is no head to renew at.
+    if !fastctx_platform::lab::often_still() {
+        return Ok(());
+    }
     let first = stands().await?;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let Some(standing) = stands().await?.filter(|now| Some(now) == first.as_ref()) else {
         count("skipped");
         return Ok(());
