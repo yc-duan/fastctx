@@ -285,13 +285,22 @@ pub fn often_at(point: &str) -> u64 {
         value.split(',').filter_map(one).collect()
     });
     let Some(often) = asked.iter().find(|often| often.point == point) else { return 0 };
-    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    if let Some(flag) = WHILE.get_or_init(|| std::env::var_os("FASTCTX_LAB_OFTEN_WHILE").map(std::path::PathBuf::from))
-        && !flag.exists()
-    {
+    if !often_still() {
         return 0;
     }
     if (often.passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(often.every) { often.times } else { 0 }
+}
+
+/// Whether what a drill makes happen often is still to happen: the file
+/// `FASTCTX_LAB_OFTEN_WHILE` names is there, where it names one. Asked
+/// between the times over one pass of a point does it, so taking the file
+/// away stops them.
+pub fn often_still() -> bool {
+    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    WHILE
+        .get_or_init(|| std::env::var_os("FASTCTX_LAB_OFTEN_WHILE").map(std::path::PathBuf::from))
+        .as_ref()
+        .is_none_or(|flag| flag.exists())
 }
 
 /// Passes the slow point `point`: how long the work there is to take this

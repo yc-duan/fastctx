@@ -1,6 +1,8 @@
 //! The successions the hub signed of the conversations' streams, read from
 //! its own libraries, and those a machine took, read from its asset library:
-//! what the succession drill holds every machine's facts against.
+//! what the succession drill holds every machine's facts against. That rule
+//! holds of a plain follower of one owner's scopes, in one holding period,
+//! with no library recovered or removed meanwhile, as the drill's are.
 use super::succession::Streams;
 use super::*;
 use fastctx_storage::rusqlite::{Connection, OpenFlags};
@@ -18,9 +20,11 @@ pub(super) struct Facts {
 /// Every stream's facts by scope and stream.
 pub(super) type Successions = BTreeMap<(String, String), Facts>;
 
-/// Opens a library some process may still be writing, without writing to it.
+/// Opens a library some process may still be writing, without writing to
+/// it; one whose process has stopped, as it was left.
 fn open(path: &Path) -> Result<Connection> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .or_else(|_| Connection::open(path))?;
     db.busy_timeout(Duration::from_secs(5))?;
     Ok(db)
 }
@@ -147,9 +151,12 @@ pub(super) fn fewest(signed: &Successions, residents: &[String]) -> usize {
         .unwrap_or(0)
 }
 
-/// How many streams have more epochs in `now` than in `before`.
-pub(super) fn renewed(before: &Successions, now: &Successions) -> usize {
-    now.iter().filter(|(key, facts)| facts.epochs.len() > before.get(*key).map_or(0, |was| was.epochs.len())).count()
+/// How many epochs `now` has that `before` had not, of streams `before`
+/// had: one begun meanwhile adds none.
+pub(super) fn added(before: &Successions, now: &Successions) -> usize {
+    now.iter()
+        .filter_map(|(key, facts)| before.get(key).map(|was| facts.epochs.len().saturating_sub(was.epochs.len())))
+        .sum()
 }
 
 /// The epochs per stream: the fewest, the median and the most.
@@ -191,6 +198,14 @@ pub(super) fn parted(label: &str, signed: &Successions, taken: &Successions, sta
             if (*start as i64) < *next && theirs.is_none_or(|facts| !facts.epochs.contains_key(epoch)) {
                 parted.push(format!(
                     "{label} {} {}: epoch {epoch}, from {start}, is not held though the stream stands at {next}",
+                    key.0, key.1
+                ));
+            }
+        }
+        for (epoch, from) in hubs.gaps.keys() {
+            if (*from as i64) < *next && theirs.is_none_or(|facts| !facts.gaps.contains_key(&(*epoch, *from))) {
+                parted.push(format!(
+                    "{label} {} {}: the gap of epoch {epoch} from {from} is not held though the stream stands at {next}",
                     key.0, key.1
                 ));
             }

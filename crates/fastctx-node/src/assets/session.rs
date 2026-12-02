@@ -2274,9 +2274,16 @@ async fn refused(
     resubmit(assets, scope, stream).await
 }
 
-/// Opens a new epoch of `stream` for this machine where the stream stands
-/// here, as a refusal at its head would, and commits again what waits of it:
-/// a drill's way to give streams many epochs (lab point `renew`).
+/// Opens `times` new epochs of `stream` for this machine, one after another,
+/// where the stream stands here and has stood a moment, as refusals at its
+/// head would: a drill's way to give streams many epochs (lab point
+/// `renew`). Each is counted as done, or cut where the stream was written to
+/// as the hub was asked, which no machine following it may see without
+/// parting from it (a drill that counts one is not to be read); a stream
+/// written to before or between them is counted skipped and renewed no
+/// further, and so is each once the drill takes its file away
+/// (`lab.renew.*`).
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn renew_at_head(
     assets: &Assets,
     hub: &HubId,
@@ -2284,14 +2291,64 @@ pub(super) async fn renew_at_head(
     key: &PublicKey,
     scope: &str,
     stream: &str,
+    times: u64,
 ) -> Result<(), String> {
-    let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
-    let next = blocking(&assets.library, move |library| library.streams(&scope_text))
-        .await?
-        .into_iter()
-        .find(|(name, _)| *name == stream_text)
-        .map_or(0, |(_, next)| next);
-    renew(assets, hub, link, key, scope, stream, next).await?;
+    let count = |kind: &str| fastctx_platform::readings::counter_of("lab.renew", kind).add(1);
+    // Its last frame and the chain value it ends on, read as one.
+    let stands = || {
+        let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
+        blocking(&assets.library, move |library| {
+            Ok(library.standing(&scope_text)?.into_iter().find(|(name, _, _)| *name == stream_text))
+        })
+    };
+    let first = stands().await?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let Some(standing) = stands().await?.filter(|now| Some(now) == first.as_ref()) else {
+        count("skipped");
+        return Ok(());
+    };
+    let (_, last, head) = standing.clone();
+    let cut = last + 1;
+    for _ in 0..times {
+        if !fastctx_platform::lab::often_still() {
+            break;
+        }
+        let request =
+            Request::Epoch { scope: scope.to_string(), stream: stream.to_string(), next: cut, head: head.into() };
+        let Reply::Epoch { descriptor } = ask(assets, link, request).await? else {
+            return Err("the hub did not open a new epoch".into());
+        };
+        if !assets.heard(hub, key, &descriptor.fact.0, &descriptor.word.0) {
+            return Err("the new epoch's descriptor is not the hub's".into());
+        }
+        let fact = EpochFact::decode(&descriptor.fact.0)?;
+        if fact.scope != scope || fact.stream != stream || fact.start != cut {
+            return Err("the hub opened another epoch than the one asked for".into());
+        }
+        let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
+        let next = blocking(&assets.library, move |library| {
+            let next = library
+                .streams(&scope_text)?
+                .into_iter()
+                .find(|(name, _)| *name == stream_text)
+                .map_or(0, |(_, next)| next);
+            library.new_epoch_following(
+                &scope_text,
+                &stream_text,
+                fact.epoch,
+                descriptor.fact.0,
+                cut,
+                Some(fact.follows),
+            )?;
+            Ok(next)
+        })
+        .await?;
+        count(if next > cut { "cut" } else { "done" });
+        if stands().await?.as_ref() != Some(&standing) {
+            count("skipped");
+            break;
+        }
+    }
     resubmit(assets, scope, stream).await
 }
 

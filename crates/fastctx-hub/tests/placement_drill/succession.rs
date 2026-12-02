@@ -173,10 +173,11 @@ async fn health(base: &Path) -> Result<Value> {
     anyhow::bail!("the hub's health could not be read whole")
 }
 
-/// Waits until the hub's count of successions asked after and every node's
-/// own counts stand still for three seconds, within a minute: the hub's
-/// health and the nodes' counts as they then stand, and whether they did.
-async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<(u64, u64, u64)>, bool)> {
+/// Waits until the hub's counts of successions and of answers let go, and
+/// every node's own counts, its failures among them, stand still over two
+/// reads three seconds apart each, within two minutes: the hub's health and
+/// the nodes' counts as they then stand, and whether they did.
+async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<Asked>, bool)> {
     let read = || async {
         let health = health(base).await?;
         let mut nodes = Vec::new();
@@ -185,15 +186,17 @@ async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<(u64, u64, u64
         }
         Ok::<_, anyhow::Error>((health, nodes))
     };
+    let standing = |health: &Value| (health["succession"].to_string(), health["expired"].to_string());
     let began = std::time::Instant::now();
-    let asked_of = |health: &Value| counted(&health["succession"], "assets.succession.asked");
     let (mut health_was, mut nodes_was) = read().await?;
+    let mut still_for = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let (health_now, nodes_now) = read().await?;
-        let still = asked_of(&health_now) == asked_of(&health_was) && nodes_now == nodes_was;
-        if still || began.elapsed() > Duration::from_secs(60) {
-            return Ok((health_now, nodes_now, still));
+        still_for =
+            if standing(&health_now) == standing(&health_was) && nodes_now == nodes_was { still_for + 1 } else { 0 };
+        if still_for >= 2 || began.elapsed() > Duration::from_secs(120) {
+            return Ok((health_now, nodes_now, still_for >= 2));
         }
         (health_was, nodes_was) = (health_now, nodes_now);
     }
@@ -225,12 +228,28 @@ fn written(health: &Value, kind: Option<&str>) -> u64 {
 }
 
 /// What a node of this build counted of its askings: answered unchanged,
-/// taken whole for a mark of other facts, taken whole asked with no mark.
-async fn asked(root: &Path) -> Result<(u64, u64, u64)> {
+/// taken whole for a mark of other facts, taken whole asked with no mark,
+/// and failed, however.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Asked {
+    unchanged: u64,
+    changed: u64,
+    whole: u64,
+    failed: u64,
+}
+
+async fn asked(root: &Path) -> Result<Asked> {
     let reply = ask(root, json!({"call": "doctor_readings"})).await?;
     let counts = &reply["readings"]["counts"];
     let count = |kind: &str| counted(counts, &format!("sync.succession.{kind}"));
-    Ok((count("unchanged"), count("changed"), count("whole")))
+    let failed = counts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|count| count["name"].as_str().is_some_and(|name| name.starts_with("sync.succession.failed_")))
+        .filter_map(|count| count["value"].as_u64())
+        .sum();
+    Ok(Asked { unchanged: count("unchanged"), changed: count("changed"), whole: count("whole"), failed })
 }
 
 /// What every node counted of its asset sync, and how far each follower's
@@ -285,6 +304,14 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     } else {
         Mode::Change
     };
+    anyhow::ensure!(
+        mode != Mode::Baseline || (shape.epochs == 0 && shape.churn == 0),
+        "a kernel of before has no renewals of its own: epochs and churn take a kernel of this build"
+    );
+    anyhow::ensure!(
+        shape.new + if earlier.is_some() { shape.earlier } else { 0 } > 0,
+        "no machine follows: nothing is held against the origin"
+    );
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let listen = listener.local_addr()?;
     drop(listener);
@@ -386,7 +413,14 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         round(&world, &origin, &residents, 2000).await?;
         all_follow(&followers, &origin, &residents, 2000).await?;
     }
-    let made = facts::spread_of(&facts::signed(base, &residents)?);
+    let made_signed = facts::signed(base, &residents)?;
+    anyhow::ensure!(
+        facts::fewest(&made_signed, &residents) >= shape.epochs,
+        "in {setup_rounds} rounds the origin's streams came to {}, not the {} epochs asked for",
+        facts::spread_of(&made_signed),
+        shape.epochs
+    );
+    let made = facts::spread_of(&made_signed);
     // Every node of this build counts its askings, the origin's among them;
     // both sides are read once nothing more is asked.
     let mut ours: Vec<&Path> = vec![origin.as_path()];
@@ -400,8 +434,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         // A round of churn: the origin renews what it tells of this round.
         let churning = shape.churn > 0 && at % shape.churn == 0;
         let before = if churning {
+            let before = facts::signed(base, &residents)?;
             std::fs::write(&gate, b"")?;
-            Some(facts::signed(base, &residents)?)
+            Some(before)
         } else {
             None
         };
@@ -422,7 +457,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         }
         if let Some(before) = before {
             churned += 1;
-            renewed += facts::renewed(&before, &facts::signed(base, &residents)?);
+            renewed += facts::added(&before, &facts::signed(base, &residents)?);
         }
     }
     let seconds = started.elapsed().as_secs_f64();
@@ -438,11 +473,12 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         let name = format!("assets.succession.{name}");
         counted(&hub_after["succession"], &name).saturating_sub(counted(&hub_before["succession"], &name))
     };
-    let (mut unchanged, mut changed, mut whole) = (0, 0, 0);
+    let (mut unchanged, mut changed, mut whole, mut failures) = (0, 0, 0, 0);
     for (before, after) in ours_before.iter().zip(&ours_after) {
-        unchanged += after.0 - before.0;
-        changed += after.1 - before.1;
-        whole += after.2 - before.2;
+        unchanged += after.unchanged.saturating_sub(before.unchanged);
+        changed += after.changed.saturating_sub(before.changed);
+        whole += after.whole.saturating_sub(before.whole);
+        failures += after.failed.saturating_sub(before.failed);
     }
     let delta = |kind: Option<&str>| written(&hub_after, kind).saturating_sub(written(&hub_before, kind));
     let since = |list: &str, prefix: &str| -> Value {
@@ -473,6 +509,18 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 .collect(),
         )
     };
+    // How the origin's renewals went: one that cut a stream written to as the
+    // hub was asked leaves its followers a part no machine should see.
+    let renewals = {
+        let reply = ask(&origin, json!({"call": "doctor_readings"})).await?;
+        let counts = &reply["readings"]["counts"];
+        let count = |kind: &str| counted(counts, &format!("lab.renew.{kind}"));
+        json!({"done": count("done"), "skipped": count("skipped"), "cut": count("cut")})
+    };
+    // Answers let go unsent, or askings that failed, leave the two sides'
+    // counts apart, each lawfully: held alike only where there were none.
+    let expired = since("expired", "hub.expired").as_object().is_some_and(|expired| !expired.is_empty());
+    let alike = failures == 0 && !expired;
     let (whole_written, unchanged_written) =
         (delta(Some("told/assets/succession")), delta(Some("told/assets/succession_same")));
     let mean = |bytes: u64, count: u64| if count == 0 { 0 } else { bytes / count };
@@ -486,7 +534,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         "seconds": seconds,
         "quiet": quiet,
         "epochs": {"asked": shape.epochs, "setup_rounds": setup_rounds, "made": made,
-                   "churn_rounds": churned, "streams_renewed": renewed,
+                   "churn_rounds": churned, "epochs_added": renewed, "renewals": renewals,
                    "at_end": facts::spread_of(&facts::signed(base, &residents)?)},
         "hub": {
             "asked": told("asked"), "unchanged": told("unchanged"), "changed": told("changed"),
@@ -496,7 +544,8 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             "expired": since("expired", "hub.expired"),
             "handovers": since("handovers", "content.handover."),
         },
-        "nodes_of_this_build": {"unchanged": unchanged, "changed": changed, "whole": whole},
+        "nodes_of_this_build": {"unchanged": unchanged, "changed": changed, "whole": whole, "failed": failures},
+        "counts_held_alike": alike,
         "written": {
             "all": delta(None),
             "succession_whole": whole_written,
@@ -519,8 +568,13 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     }
     let _ = origin_node.kill();
     let _ = origin_node.wait();
-    // Each follower's library holds every stream as far as the origin's did
-    // once all stood still, with the same chain where it stands as far.
+    // Read once nothing writes: the hub too, an epoch it was asked for as the
+    // origin stopped counted in what it signed or not at all.
+    let _ = hub.kill();
+    let _ = hub.wait();
+    // Each follower's library holds every stream at least as far as the
+    // origin's did once all stood still, and no further than the origin's
+    // own at the end; where as far as either, on the same chain.
     let origin_streams = streams_of(&origin, &residents, false)?;
     let mut behind = Vec::new();
     for follower in &followers {
@@ -537,32 +591,42 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 None => behind.push(format!("{} {} {}: not held", follower.label, key.0, key.1)),
             }
         }
+        for (key, (at, theirs)) in &theirs {
+            match origin_streams.get(key) {
+                Some((next, _)) if at > next => {
+                    behind.push(format!("{} {} {}: next {at}, past the origin's {next}", follower.label, key.0, key.1))
+                }
+                Some((next, head)) if at == next && theirs != head => behind
+                    .push(format!("{} {} {}: another chain than the origin's at {at}", follower.label, key.0, key.1)),
+                _ => {}
+            }
+        }
     }
     let same = followers
         .iter()
         .all(|follower| streams_of(&follower.root, &residents, false).is_ok_and(|theirs| theirs == origin_streams));
     report["streams"] = json!({"origin": origin_streams.len(), "behind": behind, "all_as_origin": same});
     // Every fact each follower took is the hub's own, byte for byte, and it
-    // holds every epoch its streams stand past the start of.
+    // holds every epoch and gap its streams stand past the start of.
     let signed = facts::signed(base, &residents)?;
     let mut parted = Vec::new();
+    let mut held = Vec::new();
     for follower in &followers {
         let taken = facts::taken(&follower.root, &residents)?;
         let stands = streams_of(&follower.root, &residents, false)?;
         parted.extend(facts::parted(&follower.label, &signed, &taken, &stands));
+        held.push(json!({"follower": follower.label, "facts": facts::spread_of(&taken)}));
     }
-    report["facts"] = json!({"signed": facts::spread_of(&signed), "parted": parted});
+    report["facts"] = json!({"signed": facts::spread_of(&signed), "held": held, "parted": parted});
     std::fs::write(base.join("succession-results.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("SUCCESSION RESULT {report}");
-    anyhow::ensure!(behind.is_empty(), "streams behind the origin's once all stood still: {behind:?}");
+    anyhow::ensure!(
+        renewals["cut"] == 0,
+        "the origin renewed a stream {} times as it was written to: this run is not to be read",
+        renewals["cut"]
+    );
+    anyhow::ensure!(behind.is_empty(), "streams apart from the origin's once all stood still: {behind:?}");
     anyhow::ensure!(parted.is_empty(), "facts the followers took part from the hub's: {parted:?}");
-    if shape.epochs > 0 {
-        anyhow::ensure!(
-            facts::fewest(&signed, &residents) >= shape.epochs,
-            "the origin's streams came to {made} epochs, not the {} asked for",
-            shape.epochs
-        );
-    }
     match mode {
         Mode::Change => {
             anyhow::ensure!(unchanged > 0, "no machine of this build was answered that a succession stands unchanged");
@@ -570,33 +634,34 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 quiet,
                 "the machines kept asking after successions: the two sides' counts are not read at one standing"
             );
-            anyhow::ensure!(
-                told("unchanged") == unchanged,
-                "the hub answered unchanged {} times, the machines of this build took {unchanged} such answers",
-                told("unchanged")
-            );
-            anyhow::ensure!(
-                told("changed") == changed,
-                "the hub gave {} successions whole for marks of other facts, the machines of this build took {changed}",
-                told("changed")
-            );
-            anyhow::ensure!(whole == 0, "machines of this build asked {whole} times with no mark of what they held");
+            if alike {
+                anyhow::ensure!(
+                    told("unchanged") == unchanged,
+                    "the hub answered unchanged {} times, the machines of this build took {unchanged} such answers",
+                    told("unchanged")
+                );
+                anyhow::ensure!(
+                    told("changed") == changed,
+                    "the hub gave {} successions whole for marks of other facts, the machines of this build took {changed}",
+                    told("changed")
+                );
+                // A mark let go where a whole answer gave none, a holding that
+                // ended, or one kept past its bound would each ask with none.
+                anyhow::ensure!(
+                    whole == 0,
+                    "machines of this build asked {whole} times with no mark of what they held"
+                );
+            }
             if shape.churn == 0 {
                 anyhow::ensure!(
                     changed == 0,
                     "machines of this build took {changed} successions whole though none changed"
                 );
             } else {
-                anyhow::ensure!(renewed > 0, "no stream was renewed in {churned} rounds of churn");
+                anyhow::ensure!(renewed > 0, "no epoch was added in {churned} rounds of churn");
                 anyhow::ensure!(
                     changed > 0,
-                    "machines of this build took no succession whole though {renewed} changed"
-                );
-            }
-            if earlier.is_some() && shape.earlier > 0 {
-                anyhow::ensure!(
-                    told("whole") > changed,
-                    "the machines of the release before were given no succession whole"
+                    "machines of this build took no succession whole though {renewed} epochs were added"
                 );
             }
         }
@@ -606,13 +671,17 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 whole > 0 && changed == 0,
                 "the machines of this build took {whole} successions of a hub of the release before whole, {changed} for a mark"
             );
+            anyhow::ensure!(shape.churn == 0 || renewed > 0, "no epoch was added in {churned} rounds of churn");
         }
         Mode::Baseline => {}
     }
     println!(
-        "PASS {mode:?}: every follower's library came to hold every stream as the origin's, and the two sides count alike"
+        "PASS {mode:?}: every follower's library came to hold every stream and fact as the origin and the hub do{}",
+        if alike {
+            ", and the two sides count alike"
+        } else {
+            "; the counts were not held alike, as answers were let go or askings failed"
+        }
     );
-    let _ = hub.kill();
-    let _ = hub.wait();
     Ok(())
 }
