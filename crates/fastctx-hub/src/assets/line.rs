@@ -371,11 +371,11 @@ async fn answered(
     let (reply, pushes) =
         blocked(hub, io, origin, taken, move |hub| answer(&hub, &asker, request, room, Whole::Waits)).await?;
     tell_pushes(hub, pushes);
-    let (Some(request), Some((scope, stream))) = (again, succession) else { return Ok((reply, None)) };
+    let (Some(request), Some(asked_after)) = (again, succession) else { return Ok((reply, None)) };
     if !matches!(&reply, Err(why) if why == pace::WHOLE) {
         return Ok((reply, None));
     }
-    let turn = match io.working(hub.assets.pace.turn(origin.key.as_bytes(), &scope, &stream, by)).await? {
+    let turn = match io.working(hub.assets.pace.turn(origin.key.as_bytes(), &asked_after, by)).await? {
         Ok(turn) => turn,
         Err(why) => return Ok((Err(why), None)),
     };

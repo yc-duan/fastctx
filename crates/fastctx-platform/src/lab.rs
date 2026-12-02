@@ -33,6 +33,15 @@
 //! point is told to take that long, as work there does on a slow machine or
 //! a long record; with `FASTCTX_LAB_SLOW_WHILE` naming a file too, only while
 //! that file is there. Unset, passing one costs one load.
+//!
+//! And lab-only events made often: with `FASTCTX_LAB_OFTEN_AT` set to
+//! `<point>:<every>[*<times>]`, or several between commas, every `every`-th
+//! pass of such a point is told to do, `times` times over (once by default),
+//! what happens there only rarely, such as a stream's epoch renewed, for a
+//! drill of what the rare event costs once it is common; with
+//! `FASTCTX_LAB_OFTEN_WHILE` naming a file too, only while that file is there,
+//! and passes made while it is not are not counted. Unset, passing one costs
+//! one load.
 
 // The lab's own record is the standard library's lock: the World's locks pass
 // its panic points.
@@ -249,6 +258,40 @@ pub fn drop_at(point: &str) -> bool {
         .iter()
         .find(|(named, _, _)| named == point)
         .is_some_and(|(_, every, passed)| (passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(*every))
+}
+
+/// Passes the point `point` where a drill may have the rare happen often:
+/// how many times over it is to happen this time, none most times.
+pub fn often_at(point: &str) -> u64 {
+    struct Often {
+        point: String,
+        every: u64,
+        times: u64,
+        passed: AtomicU64,
+    }
+    static ASKED: OnceLock<Vec<Often>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_OFTEN_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, every) = named.rsplit_once(':')?;
+            let (every, times) = every.split_once('*').unwrap_or((every, "1"));
+            Some(Often {
+                point: point.to_string(),
+                every: every.parse::<u64>().ok()?.max(1),
+                times: times.parse::<u64>().ok()?,
+                passed: AtomicU64::new(0),
+            })
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    let Some(often) = asked.iter().find(|often| often.point == point) else { return 0 };
+    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    if let Some(flag) = WHILE.get_or_init(|| std::env::var_os("FASTCTX_LAB_OFTEN_WHILE").map(std::path::PathBuf::from))
+        && !flag.exists()
+    {
+        return 0;
+    }
+    if (often.passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(often.every) { often.times } else { 0 }
 }
 
 /// Passes the slow point `point`: how long the work there is to take this

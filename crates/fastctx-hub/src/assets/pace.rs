@@ -119,13 +119,24 @@ pub(crate) struct Turn {
     /// The device's order, held until the answer is counted; none for an
     /// asking let through without waiting.
     order: Option<tokio::sync::OwnedMutexGuard<()>>,
+    /// Whether the asking gave a mark of what its device holds: one given
+    /// whole then holds facts that changed.
+    marked: bool,
 }
 
-/// The scope and stream `request` asks the succession of, counted as asked.
-pub(crate) fn succession(request: &Request) -> Option<Stream> {
-    let Request::Succession { scope, stream, .. } = request else { return None };
+/// A stream's succession asked after.
+pub(crate) struct Asked {
+    scope: String,
+    stream: String,
+    marked: bool,
+}
+
+/// The stream `request` asks the succession of, and whether it gave a mark,
+/// counted as asked.
+pub(crate) fn succession(request: &Request) -> Option<Asked> {
+    let Request::Succession { scope, stream, same, marks } = request else { return None };
     counter_of("assets.succession", "asked").add(1);
-    Some((scope.clone(), stream.clone()))
+    Some(Asked { scope: scope.clone(), stream: stream.clone(), marked: same.is_some() && *marks == Some(true) })
 }
 
 /// How many facts `reply` gives, where it gives a stream's succession whole.
@@ -170,9 +181,10 @@ impl Pace {
     /// stream was refused its turn long enough; else after the askings of it
     /// that came before, and no sooner than what it was given allows.
     /// Refused where that is further off than an asker waits, or than `by`.
-    pub(crate) async fn turn(&self, key: &[u8; 32], scope: &str, stream: &str, by: Instant) -> Result<Turn, String> {
+    pub(crate) async fn turn(&self, key: &[u8; 32], asked_after: &Asked, by: Instant) -> Result<Turn, String> {
         let device = self.device(key);
-        let stream = (scope.to_string(), stream.to_string());
+        let stream = (asked_after.scope.clone(), asked_after.stream.clone());
+        let marked = asked_after.marked;
         let asked = Instant::now();
         {
             let mut state = device.state.lock();
@@ -183,7 +195,7 @@ impl Pace {
                 state.refused.remove(&stream);
                 drop(state);
                 counter_of("assets.succession", if again { "again" } else { "waited" }).add(1);
-                return Ok(Turn { device, stream, order: None });
+                return Ok(Turn { device, stream, order: None, marked });
             }
         }
         let latest = by.min(asked + WAITS);
@@ -212,7 +224,7 @@ impl Pace {
                 _ => break,
             }
         }
-        Ok(Turn { device, stream, order: Some(order) })
+        Ok(Turn { device, stream, order: Some(order), marked })
     }
 }
 
@@ -236,6 +248,9 @@ impl Turn {
         }
         let count = |kind: &str, by: u64| counter_of("assets.succession", kind).add(by);
         count("whole", 1);
+        if self.marked {
+            count("changed", 1);
+        }
         count("whole_bytes", bytes as u64);
         let sizes = [(1 << 10, "bytes_1k"), (16 << 10, "bytes_16k"), (256 << 10, "bytes_256k"), (4 << 20, "bytes_4m")];
         count(bucket(bytes, &sizes, "bytes_more"), 1);

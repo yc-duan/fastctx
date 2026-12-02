@@ -2274,6 +2274,27 @@ async fn refused(
     resubmit(assets, scope, stream).await
 }
 
+/// Opens a new epoch of `stream` for this machine where the stream stands
+/// here, as a refusal at its head would, and commits again what waits of it:
+/// a drill's way to give streams many epochs (lab point `renew`).
+pub(super) async fn renew_at_head(
+    assets: &Assets,
+    hub: &HubId,
+    link: &Arc<Link>,
+    key: &PublicKey,
+    scope: &str,
+    stream: &str,
+) -> Result<(), String> {
+    let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
+    let next = blocking(&assets.library, move |library| library.streams(&scope_text))
+        .await?
+        .into_iter()
+        .find(|(name, _)| *name == stream_text)
+        .map_or(0, |(_, next)| next);
+    renew(assets, hub, link, key, scope, stream, next).await?;
+    resubmit(assets, scope, stream).await
+}
+
 /// The hub opens a new epoch of `stream` for this machine at `cut`, where
 /// the stream was cut back to: what was committed into it since goes with
 /// what the refusal took out.
@@ -2674,8 +2695,9 @@ async fn succession(
     }
 }
 
-/// `succession`: how it was taken, `unchanged` or `whole`; or how it failed,
-/// and why.
+/// `succession`: how it was taken, `unchanged`, `changed` (whole, for a mark
+/// of other facts) or `whole` (asked with no mark); or how it failed, and
+/// why.
 async fn succession_once(
     assets: &Assets,
     hub: &HubId,
@@ -2723,7 +2745,8 @@ async fn succession_once(
             }
             _ => assets.proofs.forget(hub, scope, stream),
         }
-        return Ok("whole");
+        // Given whole for a mark that was given: what it was of changed.
+        return Ok(if same.is_some() { "changed" } else { "whole" });
     };
     // The hub's word that the facts are those asked after: taken for that
     // only where it says so of the very mark given, gives nothing else, and

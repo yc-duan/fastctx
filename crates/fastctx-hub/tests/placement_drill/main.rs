@@ -45,6 +45,7 @@ mod sharing;
 mod skills;
 mod submissions;
 mod succession;
+mod succession_facts;
 mod visitors;
 use anyhow::{Context, Result};
 use fastctx_client::World;
@@ -131,9 +132,17 @@ fn command(root: &Path, bin: &Path) -> Command {
     if base.join("scale-config.json").is_file() {
         c.env("TMPDIR", base.join("tmp"));
     }
+    // What a drill makes happen often happens on a node only while the file
+    // of its own named here is there.
+    if let Some(often) = std::env::var_os("FASTCTX_LAB_OFTEN_AT") {
+        c.env("FASTCTX_LAB_OFTEN_AT", often).env("FASTCTX_LAB_OFTEN_WHILE", root.join(OFTEN));
+    }
     strictly(&mut c);
     c
 }
+/// The file under a node's root while which what a drill makes happen often
+/// happens there (`FASTCTX_LAB_OFTEN_WHILE`).
+const OFTEN: &str = "lab-often";
 /// A kernel run as the drill was: a development one run strictly stops at
 /// the first rule of its threads broken and says how it got there; one
 /// tracing tells the first at each place and runs on.

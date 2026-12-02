@@ -138,14 +138,14 @@ def inside(args):
         # A development kernel run strictly stops at the first rule of its threads broken; one
         # tracing them tells the first at each place and runs on.
         for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES", "FASTCTX_DRILL_SUCCESSION", "FASTCTX_DRILL_BASELINE",
-                     "FASTCTX_DRILL_EARLIER_HUB"):
+                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT"):
             if os.environ.get(name):
                 environment[name] = os.environ[name]
         if args.succession and args.rate:
             shape(args.rate)
         alone = ["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk else []
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
-                       timeout=1800 if alone else 900, env=environment)
+                       timeout=3300 if args.succession else 1800 if alone else 900, env=environment)
         if alone:
             passed = True
             return

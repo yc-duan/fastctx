@@ -8,10 +8,17 @@
 //! says it answered unchanged is what the machines of this build say they
 //! were so answered.
 //!
-//! `FASTCTX_DRILL_SUCCESSION` shapes it (`conversations=4,rounds=30,new=3,earlier=2`).
+//! `FASTCTX_DRILL_SUCCESSION` shapes it (`conversations=4,rounds=30,new=3,earlier=2`,
+//! and `epochs=N`, `churn=M`). With `epochs`, the origin first renews each
+//! stream it tells the hub of until each conversation has a stream of at
+//! least N epochs, as a stream renewed again and again comes to have; with
+//! `churn`, it does so again every Mth round counted. Both take
+//! `FASTCTX_LAB_OFTEN_AT=renew:1*K`, K renewals at each telling. Each
+//! machine's facts are held against the hub's own at the end.
 //! `FASTCTX_DRILL_BASELINE` runs it against a build from before successions
 //! were asked after with marks: only what every build does is held then.
 //! `FASTCTX_DRILL_EARLIER_HUB` runs the hub of the release before.
+use super::succession_facts as facts;
 use super::*;
 use fastctx_storage::rusqlite::{Connection, OpenFlags};
 
@@ -22,21 +29,25 @@ const FOLLOWED_WITHIN: Duration = Duration::from_secs(420);
 /// A follower that takes longer than this to follow a round counts as
 /// having stood still in it.
 const STOOD_STILL: f64 = 30.0;
+/// The most rounds the origin renews its streams in before they are counted.
+const SETUP_ROUNDS: usize = 40;
 
 /// A library's streams by scope and stream: the sequence each one's next
 /// frame takes, and its chain head.
-type Streams = std::collections::BTreeMap<(String, String), (i64, Option<Vec<u8>>)>;
+pub(super) type Streams = std::collections::BTreeMap<(String, String), (i64, Option<Vec<u8>>)>;
 
 struct Shape {
     conversations: usize,
     rounds: usize,
     new: usize,
     earlier: usize,
+    epochs: usize,
+    churn: usize,
 }
 
 impl Shape {
     fn asked() -> Result<Shape> {
-        let mut shape = Shape { conversations: 4, rounds: 30, new: 3, earlier: 2 };
+        let mut shape = Shape { conversations: 4, rounds: 30, new: 3, earlier: 2, epochs: 0, churn: 0 };
         let given = std::env::var("FASTCTX_DRILL_SUCCESSION").unwrap_or_default();
         for part in given.split(',').filter(|part| !part.is_empty()) {
             let (name, value) = part.split_once('=').context("FASTCTX_DRILL_SUCCESSION takes name=value")?;
@@ -46,9 +57,16 @@ impl Shape {
                 "rounds" => shape.rounds = value.max(2),
                 "new" => shape.new = value,
                 "earlier" => shape.earlier = value,
+                "epochs" => shape.epochs = value,
+                "churn" => shape.churn = value,
                 other => anyhow::bail!("FASTCTX_DRILL_SUCCESSION has no {other}"),
             }
         }
+        anyhow::ensure!(
+            (shape.epochs == 0 && shape.churn == 0)
+                || std::env::var("FASTCTX_LAB_OFTEN_AT").is_ok_and(|often| often.contains("renew:")),
+            "epochs and churn are made by the origin renewing its streams: FASTCTX_LAB_OFTEN_AT=renew:1*K is not set"
+        );
         Ok(shape)
     }
 }
@@ -158,7 +176,7 @@ async fn health(base: &Path) -> Result<Value> {
 /// Waits until the hub's count of successions asked after and every node's
 /// own counts stand still for three seconds, within a minute: the hub's
 /// health and the nodes' counts as they then stand, and whether they did.
-async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<(u64, u64)>, bool)> {
+async fn quiet(base: &Path, ours: &[&Path]) -> Result<(Value, Vec<(u64, u64, u64)>, bool)> {
     let read = || async {
         let health = health(base).await?;
         let mut nodes = Vec::new();
@@ -207,11 +225,12 @@ fn written(health: &Value, kind: Option<&str>) -> u64 {
 }
 
 /// What a node of this build counted of its askings: answered unchanged,
-/// taken whole.
-async fn asked(root: &Path) -> Result<(u64, u64)> {
+/// taken whole for a mark of other facts, taken whole asked with no mark.
+async fn asked(root: &Path) -> Result<(u64, u64, u64)> {
     let reply = ask(root, json!({"call": "doctor_readings"})).await?;
     let counts = &reply["readings"]["counts"];
-    Ok((counted(counts, "sync.succession.unchanged"), counted(counts, "sync.succession.whole")))
+    let count = |kind: &str| counted(counts, &format!("sync.succession.{kind}"));
+    Ok((count("unchanged"), count("changed"), count("whole")))
 }
 
 /// What every node counted of its asset sync, and how far each follower's
@@ -350,6 +369,24 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     // of this build hold what they took.
     round(&world, &origin, &residents, 1).await?;
     all_follow(&followers, &origin, &residents, 1).await?;
+    // Streams of many epochs, as streams renewed again and again come to
+    // have: the origin renews each stream it tells the hub of while its gate
+    // is there; then every follower takes the successions as they stand.
+    let gate = origin.join(OFTEN);
+    let mut setup_rounds = 0;
+    if shape.epochs > 0 {
+        std::fs::write(&gate, b"")?;
+        while setup_rounds < SETUP_ROUNDS && facts::fewest(&facts::signed(base, &residents)?, &residents) < shape.epochs
+        {
+            setup_rounds += 1;
+            round(&world, &origin, &residents, 1000 + setup_rounds).await?;
+        }
+        std::fs::remove_file(&gate)?;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        round(&world, &origin, &residents, 2000).await?;
+        all_follow(&followers, &origin, &residents, 2000).await?;
+    }
+    let made = facts::spread_of(&facts::signed(base, &residents)?);
     // Every node of this build counts its askings, the origin's among them;
     // both sides are read once nothing more is asked.
     let mut ours: Vec<&Path> = vec![origin.as_path()];
@@ -358,8 +395,21 @@ pub(super) async fn run(base: &Path) -> Result<()> {
 
     let started = std::time::Instant::now();
     let mut took: Vec<Vec<f64>> = vec![Vec::new(); followers.len()];
+    let (mut renewed, mut churned) = (0, 0);
     for at in 2..=shape.rounds {
+        // A round of churn: the origin renews what it tells of this round.
+        let churning = shape.churn > 0 && at % shape.churn == 0;
+        let before = if churning {
+            std::fs::write(&gate, b"")?;
+            Some(facts::signed(base, &residents)?)
+        } else {
+            None
+        };
         round(&world, &origin, &residents, at).await?;
+        if before.is_some() {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            std::fs::remove_file(&gate)?;
+        }
         let followed = match all_follow(&followers, &origin, &residents, at).await {
             Ok(followed) => followed,
             Err(error) => {
@@ -369,6 +419,10 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         };
         for (index, seconds) in followed.into_iter().enumerate() {
             took[index].push(seconds);
+        }
+        if let Some(before) = before {
+            churned += 1;
+            renewed += facts::renewed(&before, &facts::signed(base, &residents)?);
         }
     }
     let seconds = started.elapsed().as_secs_f64();
@@ -384,10 +438,11 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         let name = format!("assets.succession.{name}");
         counted(&hub_after["succession"], &name).saturating_sub(counted(&hub_before["succession"], &name))
     };
-    let (mut unchanged, mut whole) = (0, 0);
-    for ((unchanged_before, whole_before), (unchanged_after, whole_after)) in ours_before.iter().zip(&ours_after) {
-        unchanged += unchanged_after - unchanged_before;
-        whole += whole_after - whole_before;
+    let (mut unchanged, mut changed, mut whole) = (0, 0, 0);
+    for (before, after) in ours_before.iter().zip(&ours_after) {
+        unchanged += after.0 - before.0;
+        changed += after.1 - before.1;
+        whole += after.2 - before.2;
     }
     let delta = |kind: Option<&str>| written(&hub_after, kind).saturating_sub(written(&hub_before, kind));
     let since = |list: &str, prefix: &str| -> Value {
@@ -418,25 +473,38 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 .collect(),
         )
     };
+    let (whole_written, unchanged_written) =
+        (delta(Some("told/assets/succession")), delta(Some("told/assets/succession_same")));
+    let mean = |bytes: u64, count: u64| if count == 0 { 0 } else { bytes / count };
+    // An unchanged answer against a whole one of the same streams then, the
+    // bytes of each as the hub wrote them.
+    let (whole_mean, unchanged_mean) = (mean(whole_written, told("whole")), mean(unchanged_written, told("unchanged")));
     let mut report = json!({
         "mode": format!("{mode:?}"),
         "conversations": shape.conversations, "rounds": shape.rounds - 1,
         "new": shape.new, "earlier": if earlier.is_some() { shape.earlier } else { 0 },
         "seconds": seconds,
         "quiet": quiet,
+        "epochs": {"asked": shape.epochs, "setup_rounds": setup_rounds, "made": made,
+                   "churn_rounds": churned, "streams_renewed": renewed,
+                   "at_end": facts::spread_of(&facts::signed(base, &residents)?)},
         "hub": {
-            "asked": told("asked"), "unchanged": told("unchanged"), "whole": told("whole"),
-            "whole_bytes": told("whole_bytes"), "paced": told("paced"), "again": told("again"),
+            "asked": told("asked"), "unchanged": told("unchanged"), "changed": told("changed"),
+            "whole": told("whole"), "whole_bytes": told("whole_bytes"), "paced": told("paced"),
+            "again": told("again"), "waited": told("waited"),
             "counts": since("succession", "assets.succession."),
             "expired": since("expired", "hub.expired"),
             "handovers": since("handovers", "content.handover."),
         },
-        "nodes_of_this_build": {"unchanged": unchanged, "whole": whole},
+        "nodes_of_this_build": {"unchanged": unchanged, "changed": changed, "whole": whole},
         "written": {
             "all": delta(None),
-            "succession_whole": delta(Some("told/assets/succession")),
-            "succession_unchanged": delta(Some("told/assets/succession_same")),
+            "succession_whole": whole_written,
+            "succession_unchanged": unchanged_written,
             "frames": delta(Some("told/assets/frames")),
+            "whole_mean": whole_mean,
+            "unchanged_mean": unchanged_mean,
+            "unchanged_of_whole": if whole_mean == 0 { Value::Null } else { json!(unchanged_mean as f64 / whole_mean as f64) },
         },
         "round_seconds": {"new": latency(true), "earlier": latency(false)},
         "stood_still": stood_still,
@@ -474,9 +542,27 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         .iter()
         .all(|follower| streams_of(&follower.root, &residents, false).is_ok_and(|theirs| theirs == origin_streams));
     report["streams"] = json!({"origin": origin_streams.len(), "behind": behind, "all_as_origin": same});
+    // Every fact each follower took is the hub's own, byte for byte, and it
+    // holds every epoch its streams stand past the start of.
+    let signed = facts::signed(base, &residents)?;
+    let mut parted = Vec::new();
+    for follower in &followers {
+        let taken = facts::taken(&follower.root, &residents)?;
+        let stands = streams_of(&follower.root, &residents, false)?;
+        parted.extend(facts::parted(&follower.label, &signed, &taken, &stands));
+    }
+    report["facts"] = json!({"signed": facts::spread_of(&signed), "parted": parted});
     std::fs::write(base.join("succession-results.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("SUCCESSION RESULT {report}");
     anyhow::ensure!(behind.is_empty(), "streams behind the origin's once all stood still: {behind:?}");
+    anyhow::ensure!(parted.is_empty(), "facts the followers took part from the hub's: {parted:?}");
+    if shape.epochs > 0 {
+        anyhow::ensure!(
+            facts::fewest(&signed, &residents) >= shape.epochs,
+            "the origin's streams came to {made} epochs, not the {} asked for",
+            shape.epochs
+        );
+    }
     match mode {
         Mode::Change => {
             anyhow::ensure!(unchanged > 0, "no machine of this build was answered that a succession stands unchanged");
@@ -489,16 +575,36 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 "the hub answered unchanged {} times, the machines of this build took {unchanged} such answers",
                 told("unchanged")
             );
-            anyhow::ensure!(whole == 0, "machines of this build took {whole} successions whole though none changed");
+            anyhow::ensure!(
+                told("changed") == changed,
+                "the hub gave {} successions whole for marks of other facts, the machines of this build took {changed}",
+                told("changed")
+            );
+            anyhow::ensure!(whole == 0, "machines of this build asked {whole} times with no mark of what they held");
+            if shape.churn == 0 {
+                anyhow::ensure!(
+                    changed == 0,
+                    "machines of this build took {changed} successions whole though none changed"
+                );
+            } else {
+                anyhow::ensure!(renewed > 0, "no stream was renewed in {churned} rounds of churn");
+                anyhow::ensure!(
+                    changed > 0,
+                    "machines of this build took no succession whole though {renewed} changed"
+                );
+            }
             if earlier.is_some() && shape.earlier > 0 {
-                anyhow::ensure!(told("whole") > 0, "the machines of the release before were given no succession whole");
+                anyhow::ensure!(
+                    told("whole") > changed,
+                    "the machines of the release before were given no succession whole"
+                );
             }
         }
         Mode::EarlierHub => {
             anyhow::ensure!(unchanged == 0, "a hub of the release before answered {unchanged} successions unchanged");
             anyhow::ensure!(
-                whole > 0,
-                "the machines of this build took no succession whole of a hub of the release before"
+                whole > 0 && changed == 0,
+                "the machines of this build took {whole} successions of a hub of the release before whole, {changed} for a mark"
             );
         }
         Mode::Baseline => {}

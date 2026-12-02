@@ -27,11 +27,11 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
     let again = succession.is_some().then(|| request.clone());
     let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Waits, by).await else { return };
     let (answer, turn, pushes, work) = match (again, succession) {
-        (Some(request), Some((scope, stream))) if matches!(&answer, Err(why) if why == pace::WHOLE) => {
+        (Some(request), Some(asked_after)) if matches!(&answer, Err(why) if why == pace::WHOLE) => {
             drop(work);
             tell(hub, pushes);
             let waited = tokio::select! {
-                turn = hub.assets.pace.turn(origin.key.as_bytes(), &scope, &stream, by) => turn,
+                turn = hub.assets.pace.turn(origin.key.as_bytes(), &asked_after, by) => turn,
                 () = out.closed() => return,
             };
             match waited {
