@@ -4,7 +4,7 @@
 // `inShell` says so.
 
 import type { RetentionAnswer, RetentionAsk } from "./retention";
-import type { ArchiveRead, PauseAsk, PauseState } from "./risk";
+import type { ArchiveRead, PauseAsk, PauseEvent, PauseState } from "./risk";
 import type { UsageCallsQuery, UsageCallsPage } from "./usage-calls";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { closeDelivery, observe, retryDeliveries } from "./delivery";
@@ -512,6 +512,21 @@ export function riskPause(machine: MachineName, agent: string, dir: string, by: 
  *  is asked, kept nowhere. */
 export function riskArchive(machine: MachineName, resident: string, by: HubAccount): Promise<ArchiveRead> {
   return invoke("risk_archive", { machineName: machine, resident, by });
+}
+
+/** Turns the automatic pausing Claude's safety classifier sets off on the
+ *  login `dir` of `agent` on `machine`, or on again, as a holder of the
+ *  machine asking as `by`. */
+export function riskAuto(machine: MachineName, agent: string, dir: string, by: HubAccount, off: boolean): Promise<PauseState[]> {
+  return invoke("risk_auto", { machineName: machine, agentName: agent, dir, by, off });
+}
+
+/** Reads the pauses Claude's safety classifier set on the login `dir` of
+ *  `agent` on `machine`, the newest first, each with the conversations
+ *  sealed in it: as a holder of the machine asking as `by`, read from that
+ *  machine as it is asked. */
+export function riskEvents(machine: MachineName, agent: string, dir: string, by: HubAccount): Promise<PauseEvent[]> {
+  return invoke("risk_events", { machineName: machine, agentName: agent, dir, by });
 }
 
 /** Resets what everyone has used of this week of a login to `toTenths` of

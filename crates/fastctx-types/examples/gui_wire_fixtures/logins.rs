@@ -109,6 +109,7 @@ pub fn fixtures() -> Fixtures {
             since: at,
             cause: fastctx_types::risk::Cause::Event { event: "ev-0123456789abcdef0123".into() },
         }],
+        auto_off: true,
     };
     let candidate = Login {
         dir: "/home/me/.claude-work".into(),
@@ -162,6 +163,7 @@ pub fn fixtures() -> Fixtures {
         }),
         mine: None,
         pauses: Vec::new(),
+        auto_off: false,
     };
     // What one the owner's login assists with a part of it is told of it.
     let assisted = Login {
@@ -169,6 +171,7 @@ pub fn fixtures() -> Fixtures {
         ledger: None,
         mine: Some(MyWeek { week: 120, fable: 40, ends: Some(at) }),
         pauses: Vec::new(),
+        auto_off: false,
         ..candidate.clone()
     };
     let never = Login {
@@ -205,6 +208,7 @@ pub fn fixtures() -> Fixtures {
         ledger: None,
         mine: None,
         pauses: Vec::new(),
+        auto_off: false,
     };
     let record = MachineLogins {
         machine: machine.clone(),
@@ -294,6 +298,7 @@ pub fn fixtures() -> Fixtures {
                     ledger: None,
                     mine: None,
                     pauses: Vec::new(),
+                    auto_off: false,
                 }],
                 candidates: vec![],
                 elsewhere: vec![],

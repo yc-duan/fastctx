@@ -22,6 +22,7 @@ impl RemoteCall {
             | Self::AgentCalls { .. }
             | Self::AgentLogins
             | Self::RiskArchive { .. }
+            | Self::RiskEvents { .. }
             | Self::AgentUsage { .. }
             | Self::Agents
             | Self::AttachmentPlaces { .. }
@@ -80,6 +81,7 @@ impl RemoteCall {
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
             | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
             | Self::StopJob { .. }
             | Self::StopOn { .. }
             | Self::Talk { .. }
@@ -137,6 +139,7 @@ impl Call {
             | Self::AgentCalls { .. }
             | Self::AgentLogins { .. }
             | Self::RiskArchive { .. }
+            | Self::RiskEvents { .. }
             | Self::AgentUsage { .. }
             | Self::Agents { .. }
             | Self::Arrive { .. }
@@ -229,6 +232,7 @@ impl Call {
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
             | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
             | Self::StopJob { .. }
             | Self::Talk { .. }
             | Self::UninstallPrepare

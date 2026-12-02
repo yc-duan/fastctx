@@ -22,6 +22,8 @@ export interface ShellWords {
   someoneAssisting(agent: string, owner: string): string;
   /** A conversation forked from another. */
   forked: string;
+  /** It was sealed for good, as Claude's safety classifier stopped it. */
+  sealed: string;
   /** Another account opened it, on a machine shared with the user. */
   openedBy(account: string): string;
   app: string;
@@ -1671,6 +1673,7 @@ export const zhShell: ShellWords = {
   someone: (agent, machine) => `${machine} 上的 ${agent}`,
   someoneAssisting: (agent, owner) => `${owner} 的 ${agent}`,
   forked: "分叉出来的对话",
+  sealed: "已封存",
   openedBy: (account) => `${account} 开的`,
   colleagueFor: (asker) => `${asker} 调用的模型`,
   busy: (lasted) => `工作中　${lasted}`,
@@ -1735,6 +1738,7 @@ export const enShell: ShellWords = {
   someone: (agent, machine) => `${agent} on ${machine}`,
   someoneAssisting: (agent, owner) => `${owner}'s ${agent}`,
   forked: "Forked from another conversation",
+  sealed: "Sealed",
   openedBy: (account) => `Opened by ${account}`,
   colleagueFor: (asker) => `called by ${asker}`,
   busy: (lasted) => `working, ${lasted}`,

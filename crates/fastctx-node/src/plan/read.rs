@@ -112,7 +112,8 @@ async fn still(
     let selected = match fixed {
         Some(selected) => selected.check(node, id).is_ok().then(|| selected.clone()),
         None => {
-            selection::here(node, id, &about, previous.as_ref().map(|seen| &seen.account), hub, account, requesting).ok()
+            selection::here(node, id, &about, previous.as_ref().map(|seen| &seen.account), hub, account, requesting)
+                .ok()
         }
     };
     Ok(selected.is_some_and(|selected| &selected.account == scope))

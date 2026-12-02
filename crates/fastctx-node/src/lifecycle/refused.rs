@@ -54,36 +54,51 @@ pub(crate) async fn reject(
     input: &NoticeId,
     error: Failure,
 ) -> Result<Landed, Failure> {
-    match refuse(node, id, input, error.clone(), false, false).await? {
+    match refuse(node, id, input, error.clone(), Only::Any, false).await? {
         Some(refused) => Err(marked(refused.failure)),
         None => Err(error),
     }
 }
 
-/// Refuses `input` for good, as `reject` does, only where it still waits:
-/// one gone on toward its host meanwhile is left to its own receipt.
-/// Whether it stands refused.
-pub(crate) async fn reject_waiting(
+/// Refuses `input` for good as the conversation was sealed, or its work
+/// stopped, as it waited: as everything waiting for it then is
+/// (`risk::seals::sweep`), only while it waits and as handed out with no word
+/// back of it, whichever way comes to it first. Answered as `reject` is
+/// where it stands refused; one no longer waiting, taken another way, is
+/// answered by that way's end, not refused here.
+pub(crate) async fn reject_closed(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: Failure,
-) -> Result<bool, Failure> {
-    Ok(refuse(node, id, input, error, true, false).await?.is_some())
+) -> Result<Landed, Failure> {
+    if let Some(refused) = refuse(node, id, input, error, Only::Waiting, true).await? {
+        return Err(marked(refused.failure));
+    }
+    let (reading, recipient, key) = (node.clone(), id.clone(), input.clone());
+    let kept = fastctx_platform::task::spawn_blocking(move || get(&reading, &recipient, &key))
+        .await
+        .map_err(failure)?
+        .map_err(failure)?;
+    match kept {
+        Some(refused) => Err(refused),
+        None => Ok(Landed::Waiting { why: None, answered: true }),
+    }
 }
 
-/// Refuses `input` for good, as `reject` does, only where it still waits:
-/// the refusal as its sender is to take it, where it stands refused.
+/// Refuses `input` for good, as `reject_unsure` does, only where it still
+/// waits: the refusal as its sender is to take it, where it stands refused.
 pub(crate) async fn reject_if_waiting(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: Failure,
 ) -> Result<Option<Failure>, Failure> {
-    Ok(refuse(node, id, input, error, true, false).await?.map(|refused| marked(refused.failure)))
+    Ok(refuse(node, id, input, error, Only::Waiting, true).await?.map(|refused| marked(refused.failure)))
 }
 
-/// Refuses `input` for good where it still waits, as `reject_waiting` does,
+/// Refuses `input` for good, as `reject` does, only where it still waits
+/// (one gone on toward its host meanwhile is left to its own receipt),
 /// saying it was handed out toward its host with no word back of it: it may
 /// have been read, and nothing will come of it. Whether it stands refused.
 pub(crate) async fn reject_unsure(
@@ -92,19 +107,33 @@ pub(crate) async fn reject_unsure(
     input: &NoticeId,
     error: Failure,
 ) -> Result<bool, Failure> {
-    Ok(refuse(node, id, input, error, true, true).await?.is_some())
+    Ok(refuse(node, id, input, error, Only::Waiting, true).await?.is_some())
 }
 
-/// Refuses `input` for good, wherever it is, as handed out toward its host
-/// with no word back of it, as `reject_unsure` says: for what the host was
-/// handed and never told of. Whether it stands refused.
+/// Refuses `input` for good as handed out toward its host with no word back
+/// of it, as `reject_unsure` says, only where it still stands handed as it
+/// was seen, to the session `session` at `since`: for what a host stopped
+/// was handed and never told of. One whose receipt came meanwhile is left to
+/// it. Whether it stands refused.
 pub(crate) async fn reject_handed(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: Failure,
+    session: Option<String>,
+    since: Option<jiff::Timestamp>,
 ) -> Result<bool, Failure> {
-    Ok(refuse(node, id, input, error, false, true).await?.is_some())
+    Ok(refuse(node, id, input, error, Only::HandedTo { session, since }, true).await?.is_some())
+}
+
+/// Which of what is kept a refusal takes.
+enum Only {
+    /// Wherever it stands.
+    Any,
+    /// Only while it waits.
+    Waiting,
+    /// Only while it stands handed to the session `session` at `since`.
+    HandedTo { session: Option<String>, since: Option<jiff::Timestamp> },
 }
 
 /// Whether asking again cannot change `error`: the destination kept a final
@@ -114,9 +143,8 @@ pub(crate) fn settled(error: &Failure) -> bool {
     reported(error) || crate::obligations::permanent(error)
 }
 
-/// Keeps `input` refused with `error`, where it is kept and, with
-/// `waiting_only`, still waits; `unsure`, as handed out with no word back of
-/// it. The refusal kept, as it was where it was kept before; what follows it
+/// Keeps `input` refused with `error`, where it is kept and stands as
+/// `only` says; `unsure`, as handed out with no word back of it. The refusal kept, as it was where it was kept before; what follows it
 /// is done again each time, so a refusal whose following failed is made good
 /// by refusing it again.
 async fn refuse(
@@ -124,7 +152,7 @@ async fn refuse(
     id: &ResidentId,
     input: &NoticeId,
     error: Failure,
-    waiting_only: bool,
+    only: Only,
     unsure: bool,
 ) -> Result<Option<Refused>, Failure> {
     let (saving, recipient, key, offered) = (node.clone(), id.clone(), input.clone(), error);
@@ -138,7 +166,16 @@ async fn refuse(
                 Some(row) => row,
                 None => {
                     let Some(pending) = rows.get::<Pending>("pending-inputs", key.as_str())? else { return Ok(None) };
-                    if waiting_only && pending.state != PendingState::Waiting {
+                    let stands = match &only {
+                        Only::Any => true,
+                        Only::Waiting => pending.state == PendingState::Waiting,
+                        Only::HandedTo { session, since } => {
+                            pending.state == PendingState::Handed
+                                && pending.session == *session
+                                && pending.since == *since
+                        }
+                    };
+                    if !stands {
                         return Ok(None);
                     }
                     Refused { pending, failure: offered, at: jiff::Timestamp::now(), unsure }

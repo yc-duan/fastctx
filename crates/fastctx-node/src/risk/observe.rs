@@ -24,6 +24,11 @@ use fastctx_types::ResidentId;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The conversation the event `id` was done in, where its record says.
+pub(super) fn resident_of(world: &fastctx_types::layout::WorldDir, id: &str) -> std::io::Result<Option<ResidentId>> {
+    Ok(events::event(world, id)?.and_then(|event| event.resident))
+}
+
 /// How often the watched files are looked at.
 const PASS_EVERY: Duration = Duration::from_secs(2);
 
@@ -56,14 +61,15 @@ pub(crate) fn watch(node: &Arc<Node>) {
                 acting::reported_again(&node).await;
                 node.risk.make_good(&node).await;
                 lab_seals(&node).await;
+                lab_autos(&node).await;
             }
         }
     });
 }
 
 /// Seals the conversations a drill asks to be sealed (`lab::seals_asked`),
-/// as an event would, for a drill of what follows a seal: none outside a
-/// drill.
+/// and pauses their subjects on their logins, as an event would, for a
+/// drill of what follows a seal: none outside a drill.
 async fn lab_seals(node: &Arc<Node>) {
     for id in fastctx_platform::lab::seals_asked() {
         let Ok(resident) = id.parse::<ResidentId>() else { continue };
@@ -72,14 +78,47 @@ async fn lab_seals(node: &Arc<Node>) {
         }
         let Some((about, _)) = node.residents.about(&resident) else { continue };
         let Some(dir) = crate::usage::login_dir(node, &about) else { continue };
-        let (working, agent) = (node.clone(), about.host.agent.clone());
-        let login = fastctx_platform::task::blocking(move || crate::logins::ids::of(&working, &agent, &dir)).await;
-        let sealed = match login {
-            Ok(login) => node.risk.seal(node, &resident, &login, &format!("lab-{resident}")).await,
-            Err(error) => Err(fastctx_types::ipc::Failure::new(error.to_string())),
+        let agent = about.host.agent.clone();
+        let (working, kind, place) = (node.clone(), agent.clone(), dir.clone());
+        let login = fastctx_platform::task::blocking(move || crate::logins::ids::of(&working, &kind, &place)).await;
+        let login = match login {
+            Ok(login) => login,
+            Err(error) => {
+                node.log.line(format_args!("sealing {resident} as a drill asked: {error}"));
+                continue;
+            }
         };
-        if let Err(failure) = sealed {
+        let event = format!("lab-{resident}");
+        if let Err(failure) = node.risk.seal(node, &resident, &login, &event).await {
             node.log.line(format_args!("sealing {resident} as a drill asked: {}", failure.message));
+            continue;
+        }
+        for subject in crate::risk::subjects_of(node, &about) {
+            if let Err(failure) = node.risk.trip(node, &agent, &dir, login.clone(), subject, &event).await {
+                node.log.line(format_args!("pausing for the drill's seal of {resident}: {}", failure.message));
+            }
+        }
+    }
+}
+
+/// Sets the classifier's automatic pausing of logins as a drill asks
+/// (`lab::autos_asked`), as a holder would, for a drill with no hub to ask
+/// through: none outside a drill.
+async fn lab_autos(node: &Arc<Node>) {
+    for (login, agent, dir, off) in fastctx_platform::lab::autos_asked() {
+        if node.risk.view().auto.get(&login).is_some_and(|set| set.off) == off {
+            continue;
+        }
+        let by = serde_json::json!({ "hub": "w-0000000000000001", "account": "lab" });
+        let (Ok(id), Ok(agent), Ok(by)) = (
+            fastctx_types::logins::LoginId::try_from(login),
+            agent.parse::<fastctx_types::AgentName>(),
+            serde_json::from_value::<fastctx_types::access::HubAccount>(by),
+        ) else {
+            continue;
+        };
+        if let Err(failure) = node.risk.set_auto(node, &agent, &dir, id, by, off, || Ok(())).await {
+            node.log.line(format_args!("setting automatic pausing as a drill asked: {}", failure.message));
         }
     }
 }

@@ -58,6 +58,7 @@ impl Risk {
                 subject,
                 pause: ask.pause,
                 version: ask.version,
+                at: Some(jiff::Timestamp::now()),
             };
             let cause = Cause::Holder { hub: by.hub.clone(), account: by.account.clone(), op: ask.op.clone() };
             let (answer, let_go) = self.ask_now(node, agent, dir, asking, cause).await;
@@ -83,7 +84,15 @@ impl Risk {
         let answer = {
             let _changing = self.changing.lock().await;
             let name = format!("event:{event}:{}", key(&login, &subject));
-            let asking = Asking { name, by: None, login: login.clone(), subject, pause: true, version: None };
+            let asking = Asking {
+                name,
+                by: None,
+                login: login.clone(),
+                subject,
+                pause: true,
+                version: None,
+                at: Some(jiff::Timestamp::now()),
+            };
             self.ask_now(node, agent, dir, asking, Cause::Event { event: event.to_string() }).await.0
         };
         self.applied(node, agent, dir, &login, None).await;

@@ -87,23 +87,42 @@ impl Risk {
 
     /// A deletion of `resident` goes past its last look: refused, where
     /// `look`, while its originals are kept (`keeps`), and where its archive
-    /// is said to be whole but does not hold what it says, when it is made
-    /// again; else held so, under the change, until what is returned is
-    /// dropped. A deletion begun before is carried on unlooked.
+    /// is said to be whole but does not hold what it says, when its originals
+    /// are kept again and it is made anew; else held so, under the change,
+    /// until what is returned is dropped. The archive is looked at before the
+    /// change is taken, which no reading of it holds up, and the seal held
+    /// to be the one looked at under it. A deletion begun before is carried
+    /// on unlooked.
     pub(crate) async fn deleting<'a>(
         &'a self,
         node: &Arc<Node>,
         resident: &ResidentId,
         look: bool,
     ) -> Result<Deleting<'a>, Failure> {
+        let looked = match self.sealed(resident).filter(|seal| look && seal.archived) {
+            Some(seal) => {
+                let (world, checked) = (node.world.clone(), seal.clone());
+                let holds = fastctx_platform::task::blocking(move || archive::verified(&world, &checked)).await;
+                Some((seal, holds))
+            }
+            None => None,
+        };
         let _changing = self.changing.lock().await;
         if look && let Some(why) = self.keeps(&node.residents, resident) {
             return Err(Failure::not_run(why));
         }
         if look && let Some(seal) = self.sealed(resident).filter(|seal| seal.archived) {
-            let (world, checked) = (node.world.clone(), seal.clone());
-            let holds = fastctx_platform::task::blocking(move || archive::verified(&world, &checked)).await;
+            let holds = match looked {
+                // Looked at as it stands now: of the same event, made as often.
+                Some((checked, holds)) if checked.event == seal.event && checked.remade == seal.remade => holds,
+                _ => {
+                    return Err(Failure::not_run(format!(
+                        "{resident} was sealed anew as it was looked at; it is asked again"
+                    )));
+                }
+            };
             if !holds.as_ref().is_ok_and(|holds| *holds) {
+                let seal = self.unarchived(node, &seal).await;
                 if self.archiving.lock().insert(resident.clone()) {
                     archive::begin(node, seal);
                 }
@@ -118,6 +137,51 @@ impl Risk {
         }
         *self.deleting.lock().entry(resident.clone()).or_default() += 1;
         Ok(Deleting { risk: self, resident: resident.clone() })
+    }
+
+    /// The archive of `resident`, said to be whole, looked at again as a
+    /// reading found it not to hold what it says: where it does not, made
+    /// again as a deletion that finds so makes it.
+    pub(crate) async fn look_again(&self, node: &Arc<Node>, resident: &ResidentId) {
+        let Some(seal) = self.sealed(resident).filter(|seal| seal.archived) else { return };
+        let (world, checked) = (node.world.clone(), seal.clone());
+        let holds = fastctx_platform::task::blocking(move || archive::verified(&world, &checked)).await;
+        if holds.as_ref().is_ok_and(|holds| *holds) {
+            return;
+        }
+        let _changing = self.changing.lock().await;
+        if self.sealed(resident).as_ref() != Some(&seal) {
+            return;
+        }
+        let seal = self.unarchived(node, &seal).await;
+        if self.archiving.lock().insert(resident.clone()) {
+            archive::begin(node, seal);
+        }
+    }
+
+    /// The archive of `seal` does not hold what it says: its originals are
+    /// kept again until it is made anew, kept so in memory, the sidecar and
+    /// the ledger, in that order, counted as made again once more so that a
+    /// way still keeping it as made counts less at a start. The seal as it
+    /// stands now. Called holding the change.
+    async fn unarchived(&self, node: &Arc<Node>, seal: &Seal) -> Seal {
+        let Some(mut kept) = self.sealed(&seal.resident).filter(|kept| kept.event == seal.event && kept.archived)
+        else {
+            return self.sealed(&seal.resident).unwrap_or_else(|| seal.clone());
+        };
+        kept.archived = false;
+        kept.remade += 1;
+        self.apply(|view| {
+            view.sealed.insert(kept.resident.as_str().to_string(), kept.clone());
+        });
+        if let Err(failure) = self.publish(&node.world).await {
+            node.log.line(format_args!("keeping that {}'s archive is made again: {}", kept.resident, failure.message));
+        }
+        let (world, written) = (node.world.clone(), kept.clone());
+        if let Err(error) = fastctx_platform::task::blocking(move || ledger::seal(&world, &written)).await {
+            node.log.line(format_args!("keeping that {}'s archive is made again: {error}", kept.resident));
+        }
+        kept
     }
 
     /// Seals the conversation `resident`, of `login`, for the event `event`:
@@ -140,7 +204,10 @@ impl Risk {
                 event: event.to_string(),
                 at: jiff::Timestamp::now(),
                 archived: false,
+                remade: 0,
                 deleting: self.deleting.lock().contains_key(resident),
+                acting: node.residents.about(resident).map(|(about, _)| about.acting),
+                name: node.residents.now(resident).and_then(|now| now.title.or(now.first_words)),
             });
             node.residents.mark_sealed(resident, &seal.how());
             self.apply(|view| {
@@ -204,6 +271,24 @@ impl Risk {
         for seal in self.view().sealed.values() {
             self.sealed_now(node, seal).await;
         }
+        // A seal whose conversation is gone, its archive made though the
+        // making ended before it was kept as made: kept so now, for a holder
+        // to find it.
+        let (world, held) =
+            (node.world.clone(), self.view().sealed.keys().cloned().collect::<std::collections::HashSet<String>>());
+        let made = fastctx_platform::task::blocking(move || -> std::io::Result<()> {
+            for mut seal in ledger::seals(&world)? {
+                if !seal.archived && !held.contains(seal.resident.as_str()) && archive::finished(&world, &seal)? {
+                    seal.archived = true;
+                    ledger::seal(&world, &seal)?;
+                }
+            }
+            Ok(())
+        })
+        .await;
+        if let Err(error) = made {
+            node.log.line(format_args!("keeping which archives of conversations gone are made: {error}"));
+        }
         stops::resume(node).await;
     }
 
@@ -211,17 +296,6 @@ impl Risk {
     /// again: what took some of it let it go unsent, or refusing it failed.
     pub(crate) fn sweep_again(&self, resident: &ResidentId) {
         self.unswept.lock().entry(resident.clone()).or_insert_with(Again::first);
-    }
-
-    /// The words `id` for the sealed or stopped `resident` were written out
-    /// by a tool's answer with no receipt back: refused as not known to have
-    /// been read, not as not sent.
-    pub(crate) fn unsure(&self, resident: &ResidentId, id: &NoticeId) {
-        self.read_maybe.lock().insert((resident.clone(), id.clone()));
-    }
-
-    fn is_unsure(&self, resident: &ResidentId, id: &NoticeId) -> bool {
-        self.read_maybe.lock().contains(&(resident.clone(), id.clone()))
     }
 
     /// Refusing the words `id` for the sealed or stopped `resident` failed,
@@ -234,9 +308,7 @@ impl Risk {
 
     /// The words `id` for `resident` stand refused, whole.
     fn finished(&self, resident: &ResidentId, id: &NoticeId) {
-        let key = (resident.clone(), id.clone());
-        self.unfinished.lock().remove(&key);
-        self.read_maybe.lock().remove(&key);
+        self.unfinished.lock().remove(&(resident.clone(), id.clone()));
     }
 
     fn unfinished_of(&self, resident: &ResidentId) -> Vec<NoticeId> {
@@ -298,16 +370,33 @@ impl Risk {
     /// The archive of `made`'s conversation was made whole for its event: its
     /// originals may go. Kept in the ledger, then the sidecar, then memory,
     /// as letting go is; one not kept is kept again by the archive's own
-    /// task. Made for an event the seal no longer names, it lets nothing go,
-    /// and the archive of the event it names is begun.
+    /// task. Made for an event the seal no longer names, or before the seal
+    /// was found not to hold what it says, it lets nothing go, and the
+    /// archive of the seal as it stands is begun.
     pub(super) async fn archived(&self, node: &Arc<Node>, made: &Seal) -> Result<(), Failure> {
         let _changing = self.changing.lock().await;
         let resident = &made.resident;
         let Some(mut seal) = self.sealed(resident) else {
+            // Its conversation deleted meanwhile, the seal lives in the ledger
+            // alone: kept there as made, for a holder to find it.
+            let (world, made) = (node.world.clone(), made.clone());
+            let kept = fastctx_platform::task::blocking(move || -> std::io::Result<()> {
+                match ledger::seal_of(&world, &made.resident)? {
+                    Some(mut kept) if !kept.archived && kept.event == made.event && kept.remade == made.remade => {
+                        kept.archived = true;
+                        ledger::seal(&world, &kept)
+                    }
+                    _ => Ok(()),
+                }
+            })
+            .await;
             self.archiving.lock().remove(resident);
-            return Ok(());
+            return kept.map_err(|error| Failure::new(format!("keeping that {resident}'s archive is made: {error}")));
         };
-        if seal.event != made.event {
+        // Sealed for another event, or found not to hold what it says and to
+        // be made again since this making began: what it made counts for
+        // nothing, and the making goes on for the seal as it stands.
+        if seal.event != made.event || seal.remade != made.remade {
             if !seal.archived {
                 archive::begin(node, seal);
             } else {
@@ -356,11 +445,13 @@ impl Risk {
 /// Refuses what waits for the sealed or stopped conversation `resident`,
 /// with `refusal`, as a host's refusal is reported (`lifecycle::refused`), so
 /// those who sent it stop asking; what goes with a next turn is dropped.
-/// What a tool's answer is taking is left to it; what a tool's answer wrote
-/// out with no receipt back is refused as not known to have been read
-/// (`Risk::unsure`); what went on toward its host meanwhile is left to its
-/// own receipt. A refusal whose following failed before is made again, so
-/// it is followed whole. Fails where some could not be refused.
+/// What a tool's answer is taking is left to it; what went on toward its
+/// host meanwhile is left to its own receipt. Each is refused as not known
+/// to have been read rather than as not sent: one waiting may have been
+/// written out to its session before, by an answer whose receipt never
+/// came, here or before this node started. A refusal whose following failed
+/// before is made again, so it is followed whole. Fails where some could
+/// not be refused.
 pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Failure) -> io::Result<()> {
     let directory = node.world.conversation(resident);
     let waiting = fastctx_platform::task::blocking(move || {
@@ -397,13 +488,7 @@ pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Fail
         if node.taking.lock().contains(&(resident.clone(), id.clone())) {
             continue;
         }
-        let unsure = node.risk.is_unsure(resident, &id);
-        let refused = if unsure {
-            crate::lifecycle::refused::reject_unsure(node, resident, &id, refusal.clone()).await
-        } else {
-            crate::lifecycle::refused::reject_waiting(node, resident, &id, refusal.clone()).await
-        };
-        match refused {
+        match crate::lifecycle::refused::reject_unsure(node, resident, &id, refusal.clone()).await {
             Ok(_) => node.risk.finished(resident, &id),
             Err(failure) => {
                 node.risk.unfinished.lock().insert((resident.clone(), id.clone()));

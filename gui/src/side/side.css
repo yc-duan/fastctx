@@ -1326,7 +1326,8 @@ html.sh-carrying * {
 
 /* A conversation nothing more is heard of keeps no goal bar: its acts would
    reach nothing. */
-.conversation-page[data-unheard] .gb-bar {
+.conversation-page[data-unheard] .gb-bar,
+.conversation-page[data-use-paused] .gb-bar {
   display: none;
 }
 

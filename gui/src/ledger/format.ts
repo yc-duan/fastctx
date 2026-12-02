@@ -57,6 +57,12 @@ const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "�
 export function dated(at: Date, weekday = true): string {
   return `${at.getMonth() + 1} 月 ${at.getDate()} 日${weekday ? `　${weekdays[at.getDay()]}` : ""}`;
 }
+/** A moment as a row says it: the month, the day and the time, the year
+ *  before them where it is not this one. */
+export function moment(at: Date, now: Date): string {
+  const year = at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()} 年 `;
+  return `${year}${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
 /** Dollars to the whole dollar, as a quota bar says them. */
 export function whole(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;

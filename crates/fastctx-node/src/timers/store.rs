@@ -64,7 +64,12 @@ impl Store {
             }
             Ok(())
         })?;
-        Ok(Self { directory, claims: Mutex::new(Claims::default()), changed: Notify::new(), set_aside: Mutex::default() })
+        Ok(Self {
+            directory,
+            claims: Mutex::new(Claims::default()),
+            changed: Notify::new(),
+            set_aside: Mutex::default(),
+        })
     }
     pub(super) async fn work<T: Send + 'static>(
         self: &Arc<Self>,

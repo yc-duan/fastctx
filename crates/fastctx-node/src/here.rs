@@ -524,14 +524,18 @@ pub(crate) async fn serve(
 
 /// Words came for `resident` of `from`: its runs waiting here answer.
 pub(crate) fn words_came(node: &Node, from: MachineName, resident: ResidentId) -> RemoteReply {
-    node.words.nudge(&Address { machine: from, resident });
+    // Under every name of the machine: a run of it waiting here listens under
+    // the name it had as it began.
+    for machine in node.every_name(&from) {
+        node.words.nudge(&Address { machine, resident: resident.clone() });
+    }
     RemoteReply::Set
 }
 
 /// A turn of `resident` of `from` was interrupted: a run of it here stops
 /// the job it waits for.
 pub(crate) fn turn_interrupted(node: &Node, from: MachineName, resident: ResidentId) -> RemoteReply {
-    node.interrupts.raise(&Address { machine: from, resident });
+    node.raise_for(&node.interrupts, &from, &resident);
     RemoteReply::Set
 }
 

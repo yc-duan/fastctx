@@ -12,6 +12,7 @@ import { waiting } from "../app/waiting";
 import { converses, daysOf, deeds, FABLE_LINE, familyName, logins, machines, plateOf, unread, usable, type Family, type Login, type Machine } from "./data";
 import { resetsSaid, whole } from "./format";
 import { rule } from "./marks";
+import { pausedCount, pausedMark, pausedSaid, usePaused } from "./risk-tab";
 import { draw, goTo, linkOf, on, say, state } from "./state";
 import { chevron, escape, gauge, machineOf, menu, toggle } from "./ui";
 
@@ -29,7 +30,7 @@ export function fablePart(login: Login): number | undefined {
 }
 /** How much of what Fable may use of a login's week is used. */
 export const fableUsed = (login: Login) => Math.min(100, Math.round(((fablePart(login) ?? 0) / FABLE_LINE) * 100));
-export const fableSaid = "Fable 可用周额度的 50%，官方不提供读数，按账本推算。用尽后暂停 Fable，其他型号不受影响。";
+export const fableSaid = "Fable 可用周额度的 50%，官方不提供读数，按账本推算。用尽后至下次重置前无法使用 Fable，其他型号不受影响。";
 /** So much of so much, in whole dollars. */
 export const money = (percent: number, of: number) => `${whole((percent / 100) * of)} / ${whole(of)}`;
 /** When a window starts over, as its bar says it. */
@@ -71,7 +72,7 @@ export function homePage(): string {
  *  when it starts over. Nothing here is reckoned. */
 export function official(login: Login, tall?: number): [string, string] {
   if (login.unread && !login.five && !login.week) return [`<span class="lg-soft lg-unread" title="${escape(login.unread)}">未读取额度</span>`, ""];
-  const idle = !machineOf(login).online;
+  const idle = stepsBack(login);
   const more = tall ? { tall } : {};
   const drawn = (name: string, reading: Login["five"]) =>
     reading ? gauge(`${login.id}-${name}-${tall ?? 0}`, reading.reset ? 0 : reading.used, { ...more, idle, under: startsOver(reading), said: "官方读数" }) : "";
@@ -105,10 +106,15 @@ function reckonedFable(login: Login, tall?: number): string {
   const fable = fablePart(login);
   if (fable === undefined) return "";
   const plate = plateOf(login);
-  const idle = !machineOf(login).online;
+  const idle = stepsBack(login);
   const more = tall ? { tall } : {};
-  return gauge(`${login.id}-fable-${tall ?? 0}`, fableUsed(login), { ...more, idle, near: fableUsed(login) >= 90, under: `${money(fableUsed(login), plate / 2)}${login.fableHeld ? `　<span class="lg-caution">已暂停</span>` : ""}`, said: fableSaid });
+  // Used up, the bar itself says so: full, in the colour of a line reached.
+  return gauge(`${login.id}-fable-${tall ?? 0}`, fableUsed(login), { ...more, idle, near: fableUsed(login) >= 90, under: money(fableUsed(login), plate / 2), said: fableSaid });
 }
+
+/** Whether a login's windows step back, drawn faint: its machine is away.
+ *  A use paused is not drawn so (`risk-tab.ts`): faint reads as away. */
+const stepsBack = (login: Login) => !machineOf(login).online;
 
 /** A login's three columns on the page of limits: its two windows as the
  *  vendor reads them, then Fable as the ledger reckons it. */
@@ -139,7 +145,7 @@ export function allotted(login: Login, tall?: number): string[] {
   const { week, fable: fableSpent } = lentSpent(login);
   const used = (week / allot) * 100;
   const fable = (fableSpent / (allot / 2)) * 100;
-  const more = tall ? { tall } : {};
+  const more = { ...(tall ? { tall } : {}), idle: stepsBack(login) };
   const starts = weekStartsOver(login);
   return [
     gauge(`${login.id}-mine-${tall ?? 0}`, Math.round(used), { ...more, near: used >= 85, under: `${money(used, allot)}${tall && starts ? `　${starts}` : ""}` }),
@@ -162,10 +168,18 @@ function quotaBody(): string {
       ? [`来自 ${escape(lent.by)}`, lent.until ? `至 ${lent.until}` : "不限期"]
       : [escape(login.machine), ...(login.plan ? [escape(login.plan)] : []), ...(machineOf(login).online ? [] : ["离线"])];
     const under = parts.map((part) => `<span>${part}</span>`).join("　");
-    return `<div class="lg-row lg-cols${state.fresh === login.id ? " fresh" : ""}" role="link" tabindex="0" data-go="${loginPlace(login)}">
+    // The reader's own use paused, the row is washed as a warning and its
+    // end says so where a conversation would begin; to one who holds its
+    // machine, how many uses of it stand paused.
+    const paused = usePaused(login);
+    const others = paused ? null : pausedCount(login);
+    const end = paused
+      ? pausedMark("已暂停", pausedSaid(paused))
+      : `${others?.count ? `<span class="rk-mark rk-count${others.event ? "" : " rk-quiet"}" title="${others.count} 项使用已暂停">${glyph("pause", 16)}<span>${others.count}</span></span>` : ""}<button type="button" class="lg-word" data-act="new-talk" data-id="${escape(login.id)}">新对话</button>`;
+    return `<div class="lg-row lg-cols${state.fresh === login.id ? " fresh" : ""}${paused ? " lg-paused" : ""}" role="link" tabindex="0" data-go="${loginPlace(login)}">
       <span class="lg-who"><b>${escape(login.who)}</b><small>${under}</small></span>
       ${cells.map((drawn, at) => cell(drawn, heads[at] ?? "")).join("")}
-      <span class="lg-row-end"><button type="button" class="lg-word" data-act="new-talk" data-id="${escape(login.id)}">新对话</button></span>
+      <span class="lg-row-end${paused || others?.count ? " rk-stays" : ""}">${end}</span>
     </div>`;
   };
   // Each group names its own columns on its head, right over its rows.

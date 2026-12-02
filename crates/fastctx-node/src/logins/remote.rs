@@ -39,14 +39,19 @@ pub(crate) async fn query(
             // What each sees of compacting idle conversations is what the
             // accounts it works for set, not this computer's own.
             Ok(mut logins) if works_here => {
-                super::idle::fill(node, &super::idle::accounts_of(node, acting), &mut logins);
+                let accounts = super::idle::accounts_of(node, acting);
+                super::idle::fill(node, &accounts, &mut logins);
+                crate::risk::pauses_seen_by(node, acting, &mut logins);
                 MachineLoginsHeard::Answered { observation: None, logins: Box::new(logins) }
             }
             Ok(mut logins) => MachineLoginsHeard::Answered {
                 observation: None,
                 logins: Box::new({
-                    super::idle::fill(node, &super::idle::accounts_of(node, acting), &mut logins);
-                    crate::admission::local::logins(node, acting, logins)
+                    let accounts = super::idle::accounts_of(node, acting);
+                    super::idle::fill(node, &accounts, &mut logins);
+                    let mut logins = crate::admission::local::logins(node, acting, logins);
+                    crate::risk::pauses_seen_by(node, acting, &mut logins);
+                    logins
                 }),
             },
             Err(error) => {
@@ -124,13 +129,6 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
         for login in &mut side.listed {
             login.programs.clear();
             login.change = None;
-            // Of the pauses on it, one it assists sees its own alone.
-            let own = fastctx_types::risk::Subject::Account {
-                hub: asker.hub.clone(),
-                account: asker.account.clone(),
-                opened: None,
-            };
-            login.pauses.retain(|pause| pause.subject.covers(&own));
             // Codex keeps no shares: a Codex login that assists with no limit
             // shows its windows as it did before there were shares.
             let sees = |assist: &fastctx_net::directory::Assist| {
@@ -598,7 +596,11 @@ pub(crate) async fn answer(
     let asking = [HubAccount { hub: asker.hub.clone(), account: asker.account.clone() }];
     let logins = |mut logins: MachineLogins| {
         super::idle::fill(node, &asking, &mut logins);
-        RemoteReply::AgentLogins(Box::new(seen(view, asker, logins)))
+        let mut logins = seen(view, asker, logins);
+        // Of the pauses on each login, only a holder of this machine sees
+        // every one.
+        crate::risk::pauses_seen(node, &asking, &mut logins);
+        RemoteReply::AgentLogins(Box::new(logins))
     };
     match call {
         RemoteCall::AgentLogins => super::here(node).await.map(logins),

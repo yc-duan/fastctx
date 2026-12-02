@@ -5,6 +5,7 @@
 // pages' data the way the World does in the app (`data.ts`, `live.ts`).
 
 import { seeded } from "../pen/shapes";
+import type { PauseEvent } from "../world/risk";
 import { grantsOf, plateOf, timesOf, within, type Call, type CallsPage, type CallsQuery, type Days, type Expect, type Feed, type Grant, type Line, type Login, type Machine, type Net, type Outcome, type Reset, type Sample, type Series, type Source, type Split, type Unit } from "./data";
 
 export const NOW = new Date("2026-11-15T10:04:38+08:00");
@@ -19,15 +20,24 @@ const machines: Machine[] = [
   { id: "bo-pc", kind: "desktop", here: false, online: true, owner: "bo", scanned: true },
 ];
 
+// Looked at as the paused account sees it (`?as=paused`): a login of a machine
+// it does not hold, showing it only its own pause.
+const asPaused = new URLSearchParams(globalThis.location?.search ?? "").get("as") === "paused";
+
 const logins: Login[] = [
   { id: "max", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude", who: "me@example.com", plan: "Max", standing: "in", workbench: true, isDefault: true, five: { used: 38, resets: "2 小时 14 分后" }, week: { used: 72, resets: "3 天 19 小时后" }, fable: 44, program: "claude 2.1.322　npm　在 PATH 中", models: ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], readAt: "4 分钟前",
-    // Paused here: an account by Claude's safety classifier, the machine's
-    // own use by its holder (`agent-pause-risk-control`).
-    holds: true,
+    // What its holder sees of it (`agent-pause-risk-control`): an account
+    // paused by Claude's safety classifier and one by hand, and the
+    // conversations sealed on it; one it assists sees their own pause alone.
+    holds: !asPaused,
+    ...(asPaused ? {} : { me: [{ hub: "home", account: "me" }] }),
     pauses: [
-      { subject: { kind: "account", hub: "home", account: "ada", opened: "2026-09-01T08:00:00Z" }, version: 1, paused: true, since: "2026-10-04T11:42:00Z", cause: { kind: "event", event: "ev-5ea1" } },
-      { subject: { kind: "here" }, version: 2, paused: true, since: "2026-10-04T12:05:00Z", cause: { kind: "holder", hub: "home", account: "me", op: "op-1" } },
-    ] },
+      { subject: { kind: "account", hub: "home", account: "ada", opened: "2026-09-01T08:00:00Z" }, version: 1, paused: true, since: "2026-11-13T14:02:00", cause: { kind: "event", event: "ev-5ea1" } },
+      ...(asPaused
+        ? []
+        : [{ subject: { kind: "account" as const, hub: "home", account: "cy" }, version: 2, paused: true, since: "2026-11-12T09:10:00", cause: { kind: "holder" as const, hub: "home", account: "me", op: "op-1" } }]),
+    ],
+  },
   { id: "review", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude-review", who: ".claude-review", plan: null, standing: "found", workbench: false },
   { id: "cx", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex", who: "me@example.com", plan: "Pro", standing: "in", workbench: true, isDefault: true, five: { used: 27, resets: "3 小时 40 分后" }, week: { used: 55, resets: "4 天 23 小时后" }, autoTitle: true, program: "codex 0.98.0　官方安装　在 PATH 中", readAt: "1 分钟前" },
   { id: "cx-work", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex-work", who: "work@example.com", plan: "Plus", standing: "in", workbench: false },
@@ -317,7 +327,30 @@ function days(login: Login): Days {
   };
 }
 
+/** The pauses Claude's safety classifier set on the specimen's login: one
+ *  that stands, with two conversations sealed in it, and two let go since.
+ *  The one that stands is let go once its account's pause is. */
+function events(login: Login): PauseEvent[] {
+  if (login.id !== "max" || !login.holds) return [];
+  const ada = { kind: "account" as const, hub: "home", account: "ada", opened: "2026-09-01T08:00:00Z" };
+  const stands = (login.pauses ?? []).find((pause) => pause.subject.kind === "account" && pause.subject.account === "ada");
+  return [
+    {
+      subject: ada,
+      at: "2026-11-13T14:02:00",
+      ...(stands?.paused ? {} : { let_go: { at: stands?.since ?? NOW.toISOString(), by: { hub: "home", account: "me" } } }),
+      sealed: [
+        { resident: "claude-5ea1", at: "2026-11-13T14:02:00", name: "周报草稿", archived: true },
+        { resident: "claude-7c1f", at: "2026-11-13T14:05:00", name: "图标导出", archived: false },
+      ],
+    },
+    { subject: ada, at: "2026-11-09T09:41:00", let_go: { at: "2026-11-10T08:30:00", by: { hub: "home", account: "me" } }, sealed: [{ resident: "claude-31b0", at: "2026-11-09T09:41:00", name: "接口限流排查", archived: true, gone: true }] },
+    { subject: { kind: "here" }, at: "2026-10-28T21:17:00", let_go: { at: "2026-10-29T09:00:00", by: { hub: "home", account: "bo" } }, sealed: [{ resident: "claude-0d42", at: "2026-10-28T21:17:00", name: "日志轮转", archived: true }] },
+  ];
+}
+
 export const fakeFeed: Feed = {
   days: (login) => Promise.resolve(days(login)),
   calls: (login, query) => Promise.resolve(calls(login, query)),
+  events: (login) => Promise.resolve(events(login)),
 };

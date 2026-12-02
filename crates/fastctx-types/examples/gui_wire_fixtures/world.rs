@@ -361,6 +361,7 @@ fn nodes() -> Vec<NodesReply> {
         memory_folders: false,
         plan_copies: false,
         replicated_records: false,
+        described: false,
         collaboration_tree: false,
         collaboration_watch: false,
         timeline_reads: false,

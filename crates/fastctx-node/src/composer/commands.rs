@@ -108,6 +108,39 @@ pub async fn next_command(node: &Arc<Node>, id: &ResidentId, waiting: &[String])
     Ok(None)
 }
 
+/// Whether the words `delivery` are on their way from the composer of `id`
+/// ahead of the command `command`, which has a place behind them there: the
+/// composer's order is theirs, so the command waits for them, not they for
+/// it, whenever each was kept.
+pub async fn words_before(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    delivery: &NoticeId,
+    command: &str,
+) -> Result<bool, Failure> {
+    let Some(cell) = storage::existing(node, id).await? else { return Ok(false) };
+    let mut cell = cell.lock().await;
+    load(node, id, &mut cell).await?;
+    let state = cell.as_ref().expect("loaded");
+    let Some(entry) = state
+        .sending
+        .iter()
+        .chain(state.pending.iter())
+        .find(|flight| flight.delivery.id == *delivery)
+        .map(|flight| flight.entry.clone())
+    else {
+        return Ok(false);
+    };
+    let place = |wanted: &str| state.queue.iter().position(|queued| queued.id.as_str() == wanted);
+    Ok(match (place(entry.as_str()), place(command)) {
+        (Some(words), Some(command)) => words < command,
+        // Out of the queue as they went on their way: every place left is
+        // behind them.
+        (None, Some(_)) => true,
+        _ => false,
+    })
+}
+
 /// Drops the places of commands no longer waiting; says whether a waiting
 /// one stands at the head, before every word.
 pub(super) async fn settle(node: &Arc<Node>, id: &ResidentId, cell: &mut Option<Stored>) -> Result<bool, Failure> {

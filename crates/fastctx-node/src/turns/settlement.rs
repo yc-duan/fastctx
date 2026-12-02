@@ -75,9 +75,9 @@ pub(crate) async fn settle_terminal_locked(
             matches!(input.delivery.notice, Notice::Words { from: Speaker::User { .. }, .. } | Notice::Attached { .. })
         });
         if current && matches!(end.how, TurnHow::Interrupted) {
-            working.interrupts.raise(&Address { machine: working.machine(), resident: resident.clone() });
+            working.raise_for(&working.interrupts, &working.machine(), &resident);
         }
-        working.residents.take_owed(&working.world, &resident, &key, &working.machine(), trouble, heard_user)?;
+        working.residents.take_owed(&working.world, &resident, &key, &working.own_names(), trouble, heard_user)?;
         if current {
             crate::turn_slots::ended(&working, &resident, &identity, &end);
         }
@@ -107,9 +107,19 @@ pub(crate) async fn settle_terminal_locked(
         // (`risk`), before what the turn's end lets go on, as its queue: waited
         // for a while, and going on to its end however long it takes.
         if let Some(error) = end.error.as_ref().filter(|error| error["refusal"] == true) {
+            // Of the session the turn ran in, as its own record keeps it: the
+            // conversation may have gone on in another since. Where that
+            // cannot be read now, it is read again as the word is taken in.
+            let mut about = about.clone();
+            let (reading, key) = (directory.clone(), turn.to_string());
+            match fastctx_platform::task::spawn_blocking(move || delivery::session(&reading, &key)).await {
+                Ok(Ok(Some(session))) => about.session = Some(session),
+                Ok(Ok(None)) => {}
+                Ok(Err(_)) | Err(_) => about.session = None,
+            }
             let report = crate::risk::RefusedTurn {
                 resident: id.clone(),
-                about: about.clone(),
+                about,
                 turn: turn.to_string(),
                 category: error["category"].as_str().map(str::to_owned),
                 began,

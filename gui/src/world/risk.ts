@@ -31,6 +31,9 @@ export interface PauseAsk {
   version?: number;
   /** The holder's name for this asking: asked again, it is done once. */
   op: string;
+  /** Letting go: of the subject exactly as named, as the holder saw its
+   *  pause, its name itself where it names no opening. */
+  as_seen?: boolean;
 }
 
 /** A conversation sealed for good. */
@@ -38,6 +41,34 @@ export interface Sealed {
   at: Timestamp;
   event: string;
   login?: string;
+}
+
+/** A conversation sealed in a pause event, as one who holds its machine is
+ *  told of it: its name as it was sealed, when, and whether its archive is
+ *  made. */
+export interface SealedOn {
+  resident: string;
+  at: Timestamp;
+  /** Its name as it was sealed, where it had one. */
+  name?: string;
+  /** Whether its archive is made, and may be read. */
+  archived: boolean;
+  /** Its originals were deleted since: its archive is what is left of it. */
+  gone?: boolean;
+}
+
+/** One pause Claude's safety classifier set on a subject's use of a login,
+ *  from the first conversation it stopped until a holder let the pause go:
+ *  what a holder of the login's machine reads of it. */
+export interface PauseEvent {
+  subject: Subject;
+  /** When the classifier first paused it. */
+  at: Timestamp;
+  /** When a holder let it go, and who where that is known; none while it
+   *  stands. */
+  let_go?: { at: Timestamp; by?: { hub: string; account: string } };
+  /** The conversations sealed in it, the first first. */
+  sealed: SealedOn[];
 }
 
 /** A conversation whose work stopped for good, as the one it worked for was
@@ -56,7 +87,9 @@ export type ArchiveShort =
   | { kind: "no_login" }
   | { kind: "unread"; path: string }
   | { kind: "gone"; path: string }
-  | { kind: "no_sessions" };
+  | { kind: "no_sessions" }
+  | { kind: "not_held"; path: string }
+  | { kind: "altered"; path: string };
 
 /** What a holder reads of a sealed conversation's archive: the turns about
  *  the event that sealed it, what was attached shown as a placeholder. */
@@ -67,10 +100,18 @@ export interface ArchiveRead {
   made_at?: Timestamp;
   whole: boolean;
   short?: ArchiveShort[];
+  /** Whether the event's own record was found; where it was not, nothing is
+   *  shown, and `short` says why. */
   found: boolean;
   events: SessionEvent[];
   earlier: number;
   later: number;
+  /** When the event's own record was written. */
+  trigger_at?: Timestamp;
+  /** Whether the event's turn was cut to the most one reading carries. */
+  cut?: boolean;
+  /** How many of the records shown could not be made out. */
+  unread?: number;
 }
 
 /** Whether a pause of `pause` is of the account `account` of `hub`. */

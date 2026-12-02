@@ -125,6 +125,11 @@ pub struct MachineFacts {
     pub plan_copies: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replicated_records: bool,
+    /// Keeps the description of each project it keeps beside the project,
+    /// and gives a session working elsewhere its place
+    /// (`Resource::Description`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub described: bool,
     /// Reads collaboration trees, including native child-agent histories.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collaboration_tree: bool,

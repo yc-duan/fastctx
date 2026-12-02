@@ -26,6 +26,9 @@ pub(crate) struct Updates {
     pub(crate) reading: super::reading::Reading,
     pub(crate) history_changes: crate::history::watch::Changes,
     pub(crate) history_catalogs: crate::history::context::catalog::Catalogs,
+    /// Where each session not told its project's description where it lives
+    /// was last found to be told it (`town::described`).
+    pub(crate) described: crate::town::described::Places,
     refreshing: crate::leases::Registry<ResidentId, fastctx_platform::doing::Mutex<()>>,
     background: tokio::sync::Semaphore,
     /// The readings afresh of a conversation's context for a turn about to
@@ -45,6 +48,7 @@ impl Default for Updates {
             reading: super::reading::Reading::default(),
             history_changes: crate::history::watch::Changes::default(),
             history_catalogs: crate::history::context::catalog::Catalogs::default(),
+            described: crate::town::described::Places::default(),
             wake: tokio::sync::Notify::new(),
             refreshing: crate::leases::Registry::default(),
             background: tokio::sync::Semaphore::new(BACKGROUND),
@@ -67,6 +71,12 @@ impl Updates {
         }
         self.pending.lock().entry(id.clone()).or_default().invalidate(parts);
         self.wake.notify_one();
+    }
+
+    /// The project block of `id` is written again, finding first where its
+    /// description is (`town::described`).
+    pub(crate) fn request_project(&self, id: &ResidentId) {
+        self.request(id, Parts::of(&[Part::Project]));
     }
 
     /// The plan's guide of `id` is read again once its turn ended: it is read
@@ -113,7 +123,10 @@ pub(super) fn stale(node: &Node, id: &ResidentId, part: Part) -> bool {
 pub(super) fn afresh(
     node: &Arc<Node>,
     id: &ResidentId,
-    read: impl FnOnce(Arc<Node>, ResidentId) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send>>,
+    read: impl FnOnce(
+        Arc<Node>,
+        ResidentId,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send>>,
 ) -> Reading {
     let mut readings = node.contexts.afresh.lock();
     if let Some(reading) = readings.get(id) {
@@ -256,7 +269,11 @@ pub(crate) async fn refresh(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
 
 /// As `refresh`, ending before the next part where `give_way` says so: what
 /// it did not read yet is read by its next pass.
-async fn refresh_giving_way(node: &Arc<Node>, id: &ResidentId, give_way: &(dyn Fn() -> bool + Sync)) -> Result<(), Failure> {
+async fn refresh_giving_way(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    give_way: &(dyn Fn() -> bool + Sync),
+) -> Result<(), Failure> {
     let refreshing = node.contexts.refreshing(id);
     let _refreshing = refreshing.lock().await;
     node.residents.active(id)?;
@@ -299,6 +316,11 @@ async fn refresh_giving_way(node: &Arc<Node>, id: &ResidentId, give_way: &(dyn F
                     .map_err(crate::record_migration::failure)?;
             }
             Part::User | Part::Project => {
+                // Where its project's description is, found before the block
+                // is written, which reads it without waiting.
+                if matches!(part, Part::Project) {
+                    crate::town::described::find(node, id, town.as_ref(), &about.origin, &about.acting).await;
+                }
                 super::blocking::with(node, id, move |node, id| super::sources::refresh_part_now(node, id, part))
                     .await
                     .map_err(crate::record_migration::failure)?;
@@ -438,6 +460,7 @@ fn scan(node: &Arc<Node>) {
     }
 
     node.contexts.routes.retain(&live);
+    node.contexts.described.retain(&live);
     node.contexts.projects.retain(&projects);
     node.contexts.pending.lock().retain(|id, pending| pending.working || live.contains(id));
 }

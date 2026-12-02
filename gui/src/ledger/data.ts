@@ -10,7 +10,7 @@
 // conversation that made it works for an assisted account; a conversation
 // is named only to the one it belongs to.
 
-import type { PauseState } from "../world/risk";
+import type { PauseEvent, PauseState, SealedOn } from "../world/risk";
 import { readerNow } from "../app/usage/kept";
 import type { IdleCompaction } from "../world/logins";
 import type { RetentionAnswer } from "../world/retention";
@@ -65,6 +65,12 @@ export interface Login {
   pauses?: PauseState[];
   /** This device holds its machine: its pauses are set and let go here. */
   holds?: boolean;
+  /** The reader's own accounts, where they hold its machine: a pause of one
+   *  of them is a pause of the reader's own use. */
+  me?: { hub: string; account: string }[];
+  /** Its holder turned off the automatic pausing Claude's safety classifier
+   *  sets on it. */
+  autoOff?: boolean;
   /** The account's email, or the directory's name where none is known. */
   who: string;
   /** The plan as shown: as the agent named it, or as set for a token. */
@@ -301,6 +307,10 @@ export interface CallsPage {
 export interface Feed {
   days(login: Login): Promise<Days>;
   calls(login: Login, query: CallsQuery): Promise<CallsPage>;
+  /** The pauses Claude's safety classifier set on a login, the newest
+   *  first, read by one who holds its machine; absent where none can be
+   *  asked. */
+  events?(login: Login): Promise<PauseEvent[]>;
 }
 
 /** What a press asks of the host. Each answers once the World has, the page
@@ -348,6 +358,10 @@ export interface Deeds {
   pauseSubject?(login: Login, person: string | null): Promise<void>;
   /** Lets a pause on the login go, as it was shown. */
   letGo?(login: Login, pause: PauseState): Promise<void>;
+  /** Opens the archive of a conversation sealed on the login. */
+  openArchive?(login: Login, seal: SealedOn): void;
+  /** Turns the classifier's automatic pausing of the login off, or on. */
+  riskAuto?(login: Login, off: boolean): Promise<void>;
 }
 
 export interface Net {
@@ -569,6 +583,21 @@ export function daysKeptAt(login: Login): number | null {
 }
 /** A page of a login's requests. */
 export const callsOf = (login: Login, query: CallsQuery): Fetched<CallsPage> => fetched(`calls:${login.id}:${JSON.stringify(query)}`, () => feed.calls(login, query));
+/** The pause events of a login, for one who holds its machine: read anew
+ *  whenever a pause on it changed. */
+/** What a login's pause events are read again on: who reads them, and each
+ *  pause as it stands. */
+const subjectKey = (subject: PauseState["subject"]) => (subject.kind === "here" ? "here" : `${subject.hub}/${subject.account}/${subject.opened ?? ""}`);
+const eventsKey = (login: Login) =>
+  `events:${login.id}:${login.holds ? "h" : "-"}:${(login.me ?? []).map((own) => `${own.hub}/${own.account}`).join(";")}:${(login.pauses ?? [])
+    .map((pause) => `${subjectKey(pause.subject)}@${pause.version}${pause.paused ? "p" : "g"}`)
+    .join(",")}`;
+export const eventsOf = (login: Login): Fetched<PauseEvent[]> =>
+  fetched(eventsKey(login), () => (feed.events ? feed.events(login) : Promise.reject(new Error("当前版本不支持读取暂停事件"))));
+/** Lets what was read of a login's pause events go: they changed. */
+export function forgetEvents(login: Login): void {
+  for (const key of [...kept.keys()]) if (key.startsWith(`events:${login.id}:`)) kept.delete(key);
+}
 /** Forgets what was fetched for a login, so it is asked for again. */
 export function forget(login?: Login): void {
   for (const key of [...kept.keys()]) if (!login || key.includes(`:${login.id}`)) kept.delete(key);

@@ -313,7 +313,8 @@ pub fn often_still() -> bool {
 /// not there.
 pub fn seals_asked() -> Vec<String> {
     static FROM: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_SEAL_FROM").map(std::path::PathBuf::from)) else {
+    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_SEAL_FROM").map(std::path::PathBuf::from))
+    else {
         return Vec::new();
     };
     match crate::disk::read(path) {
@@ -325,6 +326,27 @@ pub fn seals_asked() -> Vec<String> {
             .collect(),
         Err(_) => Vec::new(),
     }
+}
+
+/// How a drill asks the classifier's automatic pausing of logins to be set:
+/// each line of the file `FASTCTX_LAB_AUTO_FROM` names a login's id, its
+/// agent, its directory and `off` or `on`, apart by tabs; none where it names
+/// none or that file is not there.
+pub fn autos_asked() -> Vec<(String, String, std::path::PathBuf, bool)> {
+    static FROM: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_AUTO_FROM").map(std::path::PathBuf::from))
+    else {
+        return Vec::new();
+    };
+    let Ok(bytes) = crate::disk::read(path) else { return Vec::new() };
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().split('\t');
+            let (login, agent, dir, set) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            Some((login.to_string(), agent.to_string(), std::path::PathBuf::from(dir), set == "off"))
+        })
+        .collect()
 }
 
 /// Passes the slow point `point`: how long the work there is to take this

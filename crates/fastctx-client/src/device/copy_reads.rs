@@ -102,7 +102,7 @@ impl Device {
             // Asked of a machine: the copy of the conversation that lives
             // there or was born there, of the network that names it.
             if let Some(machine) = machine {
-                if !timeline_copy::lives_on(library, &scope, &machine.name) {
+                if !timeline_copy::lives_on(library, &scope, &machine.name, Some(&view.directory)) {
                     continue;
                 }
                 let of_network = match &machine.hub {

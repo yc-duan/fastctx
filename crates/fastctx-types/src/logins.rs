@@ -262,6 +262,11 @@ pub struct Login {
     /// assists; none from a node that does not tell them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pauses: Vec<crate::risk::PauseState>,
+    /// Whether a holder of the machine turned off the automatic pausing
+    /// Claude's safety classifier sets on it; told to those who hold the
+    /// machine alone, and never by a node that does not tell it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_off: bool,
 }
 
 /// A Claude Code login's week as its ledger reckons it, rounded to what the

@@ -41,7 +41,7 @@ pub(crate) fn of(node: &Node, resident: &ResidentId, machine: Option<&Written>) 
         // or was born there, never another machine's of the same id (AU04),
         // nor one of a machine of that name on another network (AV03).
         if let Some(machine) = machine
-            && !(lives_on(&library, &scope, &machine.name) && of_network(node, &scope, machine))
+            && !(lives_on(node, &library, &scope, &machine.name) && of_network(node, &scope, machine))
         {
             continue;
         }
@@ -79,7 +79,9 @@ pub(crate) fn scope_of_conversation(node: &Node, resident: &ResidentId, machine:
     let library = kept.library.clone();
     let mut found = None;
     for scope in library.scopes_ending(&format!("/{resident}")).ok()? {
-        if !(read_here(node, &scope) && lives_on(&library, &scope, &machine.name) && of_network(node, &scope, machine))
+        if !(read_here(node, &scope)
+            && lives_on(node, &library, &scope, &machine.name)
+            && of_network(node, &scope, machine))
         {
             continue;
         }
@@ -91,8 +93,19 @@ pub(crate) fn scope_of_conversation(node: &Node, resident: &ResidentId, machine:
 }
 
 /// Whether the conversation of `scope` lives on `machine` as its copy here
-/// has it, or was born there.
-pub(crate) use fastctx_client::timeline_copy::lives_on;
+/// has it, or was born there: by any name the machine had or has in the
+/// directory of the scope's network.
+pub(crate) fn lives_on(
+    node: &Node,
+    library: &fastctx_content::v2::Library,
+    scope: &fastctx_content::v2::HeldScope,
+    machine: &fastctx_types::MachineName,
+) -> bool {
+    let link =
+        scope.hub.as_deref().and_then(|hub| node.links().into_iter().find(|link| link.membership().id.as_str() == hub));
+    let view = link.as_ref().map(|link| link.view());
+    fastctx_client::timeline_copy::lives_on(library, scope, machine, view.as_ref().map(|view| &view.directory))
+}
 
 /// Whether `scope` is of the network `machine` is named on: a name given with
 /// its hub's is that hub's machine alone; one without names the machine of

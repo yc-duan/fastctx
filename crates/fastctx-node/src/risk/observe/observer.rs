@@ -145,7 +145,14 @@ impl Observer {
                 }
             }
         }
-        self.held.pending.values().filter(|event| event.resident.is_some() && !event.done()).cloned().collect()
+        // Only events kept as they stand are done for: one whose keeping
+        // failed is done for once it is kept, and judged as it is.
+        self.held
+            .pending
+            .values()
+            .filter(|event| event.resident.is_some() && !event.done() && !self.held.unsaved.contains_key(&event.id))
+            .cloned()
+            .collect()
     }
 
     /// Takes in the events not done yet, and holds again those lately told
@@ -245,17 +252,26 @@ impl Observer {
         }
         let events: Vec<Event> = self.held.unsaved.values().cloned().collect();
         for part in events::in_parts(&events) {
-            if let Err(error) = events::keep_events(world, part) {
-                node.log.line(format_args!("keeping the classifier's events: {error}; kept again next pass"));
-                return;
-            }
+            let kept = match events::keep_events(world, part) {
+                Ok(kept) => kept,
+                Err(error) => {
+                    node.log.line(format_args!("keeping the classifier's events: {error}; kept again next pass"));
+                    return;
+                }
+            };
             for event in part {
                 self.held.unsaved.remove(&event.id);
                 for record in &event.fresh {
                     self.held.taken.remove(record);
                 }
-                if let Some(pending) = self.held.pending.get_mut(&event.id) {
-                    pending.fresh.clear();
+            }
+            // Held on as kept, merged with what another way kept meanwhile
+            // and judged as it was first kept: one done there is done here.
+            for kept in kept {
+                if kept.done() {
+                    self.held.pending.remove(&kept.id);
+                } else if self.held.pending.contains_key(&kept.id) {
+                    self.held.pending.insert(kept.id.clone(), kept);
                 }
             }
         }
@@ -264,17 +280,23 @@ impl Observer {
     /// What was done for `event` is kept; one all was done for is held no
     /// more. One that could not be kept is kept with the next pass.
     pub(super) fn finished(&mut self, world: &WorldDir, event: Event) -> io::Result<()> {
-        let kept = events::keep_events(world, std::slice::from_ref(&event));
-        match &kept {
-            Ok(()) if event.done() => {
-                self.held.pending.remove(&event.id);
+        match events::keep_events(world, std::slice::from_ref(&event)) {
+            Ok(kept) => {
+                // As it stands merged with what another way kept meanwhile:
+                // not done there, it stays to be done here.
+                let merged = kept.into_iter().next().unwrap_or(Event { fresh: Vec::new(), ..event });
+                if merged.done() {
+                    self.held.pending.remove(&merged.id);
+                } else {
+                    self.held.pending.insert(merged.id.clone(), merged);
+                }
+                Ok(())
             }
-            Ok(()) => {
-                self.held.pending.insert(event.id.clone(), Event { fresh: Vec::new(), ..event });
+            Err(error) => {
+                self.held.changed(event);
+                Err(error)
             }
-            Err(_) => self.held.changed(event),
         }
-        kept
     }
 }
 

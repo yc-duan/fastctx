@@ -372,6 +372,8 @@ import {
   renameHere,
   agentActivity,
   riskArchive,
+  riskEvents,
+  riskAuto,
   riskPause,
 } from "./world/bridge";
 import { en, zh } from "./words";
@@ -736,9 +738,35 @@ function agentsPage(next: Place): Page {
         ? (machine, agent, dir, pause) => {
             const by = holderOf(machine);
             if (!by) return Promise.reject(new Error("你不是这台机器的持有者"));
-            return riskPause(machine, agent, dir, by, { subject: pause.subject, pause: false, version: pause.version, op: crypto.randomUUID() });
+            return riskPause(machine, agent, dir, by, { subject: pause.subject, pause: false, version: pause.version, op: crypto.randomUUID(), as_seen: true });
           }
         : undefined,
+      // What a holder reads of the pauses Claude's safety classifier set on
+      // a login, and of each conversation sealed in one.
+      riskEvents: live
+        ? (machine, agent, dir) => {
+            const by = holderOf(machine);
+            return by ? riskEvents(machine, agent, dir, by) : Promise.reject(new Error("你不是这台机器的持有者"));
+          }
+        : undefined,
+      riskAuto: live
+        ? (machine, agent, dir, off) => {
+            const by = holderOf(machine);
+            return by ? riskAuto(machine, agent, dir, by, off) : Promise.reject(new Error("你不是这台机器的持有者"));
+          }
+        : undefined,
+      openArchive: (machine, seal) => {
+        const holder = live ? holderOf(machine) : { hub: "specimen", account: "me" };
+        if (!holder) return;
+        const address = { machine, resident: seal.resident };
+        archiveSheet ??= new ArchiveSheet(riskWords.archive, words, english);
+        void archiveSheet.open({
+          name: seal.name ?? listedTitle(address) ?? seal.resident,
+          machine,
+          here: store.world.peek()?.here ?? machine,
+          read: () => (live ? riskArchive(machine, seal.resident, holder) : Promise.resolve(specimenArchive(address))),
+        });
+      },
     },
     next,
   );
@@ -1267,8 +1295,10 @@ function holderOf(machine: string): { hub: string; account: string } | null {
 /** Reading the archive of a sealed conversation, for a holder of its
  *  machine (`agent-pause-risk-control`). */
 function talkArchive(address: Address) {
-  // A specimen reads one of its own conversations, as a holder would.
-  const by = () => (live ? holderOf(address.machine) : { hub: "specimen", account: "me" });
+  // A specimen reads one of its own conversations, as a holder would; one
+  // looked at as the paused account sees it (`?as=paused`) holds none.
+  const asPaused = !live && new URLSearchParams(location.search).get("as") === "paused";
+  const by = () => (live ? holderOf(address.machine) : asPaused ? null : { hub: "specimen", account: "me" });
   return {
     readable: () => by() !== null,
     read: () => {

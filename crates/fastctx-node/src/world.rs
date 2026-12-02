@@ -718,6 +718,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         memory_folders: false,
         plan_copies: true,
         replicated_records: true,
+        described: true,
         collaboration_tree: true,
         collaboration_watch: true,
         timeline_reads: true,
@@ -1135,7 +1136,13 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::RiskPause { agent, dir, ask } => {
                         crate::risk::answer(&node, &asker, agent, dir, ask).await
                     }
+                    RemoteCall::RiskAuto { agent, dir, off } => {
+                        crate::risk::answer_auto(&node, &asker, agent, dir, off).await
+                    }
                     RemoteCall::RiskArchive { resident } => crate::risk::answer_archive(&node, &asker, resident).await,
+                    RemoteCall::RiskEvents { agent, dir } => {
+                        crate::risk::answer_events(&node, &asker, agent, dir).await
+                    }
                     call @ (RemoteCall::AgentLogins
                     | RemoteCall::ScanAgents { .. }
                     | RemoteCall::AddAgentLogin { .. }
@@ -1513,7 +1520,7 @@ impl fastctx_net::link::Node for Handler {
                             .map(RemoteReply::AttachmentPlaces)
                     }
                     RemoteCall::ReserveAttachment { target, file, operation, composer } => {
-                        crate::attachments::check_project(&node, &acting, &target).await?;
+                        crate::attachments::check_project(&node, &acting, &target, &file).await?;
                         crate::attachments::sent::reserve(
                             &node, &from, &from, &acting, target, file, operation, composer,
                         )
@@ -1534,7 +1541,7 @@ impl fastctx_net::link::Node for Handler {
                             .map(RemoteReply::Uploaded)
                     }
                     RemoteCall::Upload { target, file, composer, resumes } => {
-                        crate::attachments::check_project(&node, &acting, &target).await?;
+                        crate::attachments::check_project(&node, &acting, &target, &file).await?;
                         let stream = stream.ok_or_else(|| Failure::new("an upload requires its data connection"))?;
                         crate::attachments::receive(&node, &from, &acting, target, file, composer, resumes, stream)
                             .await

@@ -38,7 +38,9 @@ use conversation_piece::Piece;
 fn epoch_ms(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+mod rename;
 mod risk;
+mod risk_seal;
 mod scale;
 mod shared_controls;
 mod sharing;
@@ -136,6 +138,10 @@ fn command(root: &Path, bin: &Path) -> Command {
     // of its own named here is there.
     if let Some(often) = std::env::var_os("FASTCTX_LAB_OFTEN_AT") {
         c.env("FASTCTX_LAB_OFTEN_AT", often).env("FASTCTX_LAB_OFTEN_WHILE", root.join(OFTEN));
+    }
+    // The conversations a drill asks to be sealed as an event would seal them.
+    if let Some(seal) = std::env::var_os("FASTCTX_LAB_SEAL_FROM") {
+        c.env("FASTCTX_LAB_SEAL_FROM", seal);
     }
     strictly(&mut c);
     c
@@ -377,6 +383,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--risk") {
         return risk::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--risk-seal") {
+        return risk_seal::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--rename") {
+        return rename::run(&base).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
         return hub_move::run(&base).await;

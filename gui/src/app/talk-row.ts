@@ -33,6 +33,8 @@ export interface TalkRowWords {
   forked: string;
   /** Another account opened it, on a machine shared with the user. */
   openedBy(account: string): string;
+  /** It was sealed for good, as Claude's safety classifier stopped it. */
+  sealed: string;
 }
 
 /** What a row says of the user's own acts on it. */
@@ -89,11 +91,15 @@ export function talkRow(world: WorldNow | null, r: ResidentNow, place: Place, no
   const away = isUnreached(world, r);
   const archived = !!r.removed;
   const deleting = !!acts?.isDeleting;
-  const waiting = !away && !archived && !!r.now?.waiting_for_user;
-  const busy = !away && !archived && r.now?.activity === "busy";
-  const state = deleting ? acts.deleting : away ? words.offline : waiting ? words.waiting : busy ? words.busy(words.span(now.getTime() - Date.parse(r.now!.since))) : "";
-  const kind = deleting ? "deleting" : away ? "mark-away" : waiting ? "mark-ask" : busy ? "mark-busy" : "";
-  const host = r.about.host.agent === "claude" || r.about.host.agent === "codex" ? glyph(r.about.host.agent, 16) : glyph("agents", 16);
+  // Sealed for good (`agent-pause-risk-control`), it stays where it was, a
+  // warning's mark in its agent's place and its name gone quiet: nothing
+  // else of how it stands is said.
+  const sealed = !!r.sealed;
+  const waiting = !away && !archived && !sealed && !!r.now?.waiting_for_user;
+  const busy = !away && !archived && !sealed && r.now?.activity === "busy";
+  const state = deleting ? acts.deleting : sealed ? words.sealed : away ? words.offline : waiting ? words.waiting : busy ? words.busy(words.span(now.getTime() - Date.parse(r.now!.since))) : "";
+  const kind = deleting ? "deleting" : sealed ? "mark-sealed" : away ? "mark-away" : waiting ? "mark-ask" : busy ? "mark-busy" : "";
+  const host = sealed ? glyph("warning", 16) : r.about.host.agent === "claude" || r.about.host.agent === "codex" ? glyph(r.about.host.agent, 16) : glyph("agents", 16);
   const known = facts.get(r.about.machine);
   // A node too old to say what it is runs on a computer more often than not.
   const form = known?.form ?? "desktop";
@@ -124,7 +130,7 @@ export function talkRow(world: WorldNow | null, r: ResidentNow, place: Place, no
         ? `<span class="talk-when">${escape(when)}</span>`
         : `<span class="talk-device" title="${escape(device)}" aria-label="${escape(assisting !== null ? device : `${words.device(form)} ${r.about.machine}`)}">${glyph(assisting !== null ? "colleague" : form, 16)}</span>`
     }
-  </a>${acts && !deleting ? quick(acts, archived, name) : ""}</li>`;
+  </a>${acts && !deleting ? quick(acts, archived, name, sealed) : ""}</li>`;
 }
 
 /** Puts each mark at work under `root` on the page's own clock, once its
@@ -140,10 +146,10 @@ export function keepWriting(root: ParentNode): void {
 }
 
 /** What shows at the row's end on hover: archiving it at once, or bringing
- *  it back, where its machine is there; and its "⋯". */
-function quick(acts: RowActs, archived: boolean, name: string): string {
+ *  it back, where its machine is there and it is not sealed; and its "⋯". */
+function quick(acts: RowActs, archived: boolean, name: string, sealed: boolean): string {
   const now = archived ? acts.restore : acts.archive;
-  const act = acts.reachable
+  const act = acts.reachable && !sealed
     ? `<button class="talk-quick-act" type="button" data-quick="${archived ? "restore" : "archive"}" aria-label="${escape(`${now} ${name}`)}" title="${escape(now)}">${glyph(archived ? "unarchive" : "archive", 16)}</button>`
     : "";
   return `<span class="talk-quick">${act}<button class="talk-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(`${acts.more} ${name}`)}">${glyph("more", 18)}</button></span>`;

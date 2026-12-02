@@ -17,6 +17,7 @@ pub(crate) fn request_plan(node: &Node, id: &ResidentId) {
 
 pub(crate) fn project(node: &Node, town: &TownName) {
     node.contexts.projects.invalidate(town);
+    crate::town::description::refresh(node, town);
     for resident in
         node.residents.everyone().filter(|resident| resident.removed.is_none() && resident.town.as_ref() == Some(town))
     {

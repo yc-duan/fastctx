@@ -1,13 +1,24 @@
 /* Pauses, seals and a sealed conversation's archive (`agent-pause-risk-control`). */
 
-/* A paused subject's words wait: one quiet line above the composer. */
+/* Paused: the note stands where the composer was, as a sealed one's does. */
 .composer-paused {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   max-width: var(--column);
-  margin: 0 auto var(--space-2);
-  padding: 0 var(--space-4);
+  min-height: 52px;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-l);
+  background: var(--fill);
   font-size: var(--size-text);
   line-height: var(--leading-ui);
   color: var(--text-2);
+}
+
+.composer-paused > .glyph {
+  flex: none;
+  color: var(--text-3);
 }
 
 .composer-paused[hidden] {

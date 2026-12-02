@@ -13,8 +13,12 @@ export interface RiskWords {
     /** What is shown of it: the turns about the event, and how many turns
      *  were left out before and after. */
     shown(earlier: number, later: number): string;
-    /** The event's own record was not found: its last turns are shown. */
+    /** The archive is still being made: it is read again by itself. */
+    making: string;
+    /** The event's own record was not found: nothing is shown. */
     notFound: string;
+    /** The event's turn exceeded what one reading carries. */
+    cut: string;
     /** The archive does not hold every record whole, and why. */
     short(reasons: ArchiveShort[]): string;
   };
@@ -47,6 +51,10 @@ const zhShort = (reason: ArchiveShort): string => {
       return `会话 ${reason.path} 的记录已不存在`;
     case "no_sessions":
       return "未找到这段对话的会话记录";
+    case "not_held":
+      return `触发记录所在的 ${reason.path} 不在留档中`;
+    case "altered":
+      return `${reason.path} 与生成留档时的内容不一致`;
   }
 };
 
@@ -70,6 +78,10 @@ const enShort = (reason: ArchiveShort): string => {
       return `the record of session ${reason.path} no longer exists`;
     case "no_sessions":
       return "no session records of the conversation were found";
+    case "not_held":
+      return `${reason.path}, which holds the triggering record, is not in the archive`;
+    case "altered":
+      return `${reason.path} no longer matches what was archived`;
   }
 };
 
@@ -83,7 +95,9 @@ export const zhRisk: RiskWords = {
       const left = [earlier ? `之前省略 ${earlier} 轮` : "", later ? `之后省略 ${later} 轮` : ""].filter(Boolean);
       return `显示触发所在的一轮及其前后若干轮${left.length ? `（${left.join("，")}）` : ""}，附件以占位符显示。`;
     },
-    notFound: "留档中未找到触发记录，以下为最后几轮。",
+    making: "留档正在生成，生成后将在此处显示。",
+    notFound: "留档中未找到触发记录，因此不显示内容。",
+    cut: "触发所在的一轮超出单次读取的上限，仅显示触发记录附近的部分。",
     short: (reasons) => `留档不完整：${reasons.map(zhShort).join("；")}。`,
   },
   notice: (conversation, machine) => ({
@@ -102,7 +116,9 @@ export const enRisk: RiskWords = {
       const left = [earlier ? `${earlier} earlier` : "", later ? `${later} later` : ""].filter(Boolean);
       return `Showing the turn that triggered it and the turns around it${left.length ? ` (${left.join(" and ")} turns omitted)` : ""}. Attachments are shown as placeholders.`;
     },
-    notFound: "The triggering record was not found in the archive. The last turns are shown.",
+    making: "The archive is being made. It will be shown here once it is ready.",
+    notFound: "The triggering record was not found in the archive, so nothing is shown.",
+    cut: "The turn that triggered it exceeds what one reading carries; only the part around the triggering record is shown.",
     short: (reasons) => `The archive is incomplete: ${reasons.map(enShort).join("; ")}.`,
   },
   notice: (conversation, machine) => ({

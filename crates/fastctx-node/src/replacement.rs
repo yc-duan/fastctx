@@ -158,11 +158,8 @@ pub(crate) fn validate(root: &Path, digest: &str, parent: &ProcessIdentity) -> a
 fn service_group(root: &Path) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "linux")]
     {
-        let service = fastctx_install::service::Service::new(
-            fastctx_install::service::Kind::Node,
-            store::installed(root),
-            root,
-        );
+        let service =
+            fastctx_install::service::Service::new(fastctx_install::service::Kind::Node, store::installed(root), root);
         service.group().ok()
     }
     #[cfg(not(target_os = "linux"))]

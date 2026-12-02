@@ -62,20 +62,23 @@ fn local_part(
             )
         }
         Part::Project => {
-            let (text, author, version, by) = match town {
+            let (text, author, version, by, moved) = match town {
                 Some(town) => match crate::town::instructions::current(node, town, acting)? {
                     Some((text, record)) => {
                         let version = format!("{town}:{}", record.version);
                         let writer = fastctx_hands::town::writer(&record.by, record.on.as_ref());
+                        // Its description's place, this session's own: one
+                        // that moved is told as no one's change.
+                        let (text, moved) = crate::town::described::told(node, id, town, &text);
                         let by = match record.by {
-                            Writer::Resident { address } => Some(address),
+                            Writer::Resident { address } if !moved => Some(address),
                             _ => None,
                         };
-                        (text, by, version, writer)
+                        (text, by, version, writer, moved)
                     }
-                    None => (String::new(), None, String::new(), words::USER.into()),
+                    None => (String::new(), None, String::new(), words::USER.into(), false),
                 },
-                None => (String::new(), None, String::new(), words::USER.into()),
+                None => (String::new(), None, String::new(), words::USER.into(), false),
             };
             storage::set(
                 &node.world,
@@ -83,7 +86,11 @@ fn local_part(
                 "project",
                 &text,
                 Change { by: author.as_ref(), version: &version, fact: &words::changed("project", &by), full: true },
-            )
+            )?;
+            if moved {
+                crate::town::described::written(node, id);
+            }
+            Ok(())
         }
         Part::Focus => {
             // Told only of what this conversation may see now.
@@ -119,6 +126,13 @@ pub(crate) async fn prepare(
     if node.residents.about(id).is_some() {
         crate::focus::refresh(node, id).await?;
     }
+    // A place told by a computer slow to answer is told by the background
+    // once found: the start goes on meanwhile.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::town::described::find(node, id, town, origin, acting),
+    )
+    .await;
     let (local_town, local_acting) = (town.cloned(), acting.clone());
     super::blocking::with(node, id, move |node, id| local(node, id, local_town.as_ref(), &local_acting))
         .await
@@ -218,7 +232,12 @@ fn write_skills(
 /// The single working-copy path for this turn. Every conversation the World
 /// holds, a colleague as much as the one that asked it, keeps its own plan.
 /// Read between turns alone: false where a turn runs, and it was not read.
-pub(crate) async fn plan_guide(node: &Arc<Node>, id: &ResidentId, origin: &Origin, acting: &Acting) -> io::Result<bool> {
+pub(crate) async fn plan_guide(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    origin: &Origin,
+    acting: &Acting,
+) -> io::Result<bool> {
     if node.residents.now(id).is_some_and(|now| now.turn.is_some()) {
         return Ok(false);
     }
@@ -311,7 +330,13 @@ pub(crate) async fn plan(
         if older_than_kept(node, id, &version)? {
             return Ok(());
         }
-        super::set_account(node, id, "plan", &text, Change { by: by.as_ref(), version: &version, fact: &fact, full: true })
+        super::set_account(
+            node,
+            id,
+            "plan",
+            &text,
+            Change { by: by.as_ref(), version: &version, fact: &fact, full: true },
+        )
     })
     .await
 }

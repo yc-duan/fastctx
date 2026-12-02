@@ -5,8 +5,8 @@
 // specimen does: into a login from the right, back from the left, between
 // the views under one head from the side the switch moved to.
 
-import type { PauseState } from "../world/risk";
-import "./pauses";
+import type { PauseEvent, PauseState, SealedOn } from "../world/risk";
+import "./risk-tab";
 import { AgentChangeSheet, type AgentChangeTarget } from "../app/agent-change";
 import { pickables } from "../app/agent-machines";
 import { FolderPicker } from "../app/folder-picker";
@@ -80,6 +80,13 @@ export interface AgentsPageOptions {
   pauseSubject?: ((machine: string, agent: string, dir: string, person: string | null) => Promise<unknown>) | undefined;
   /** Lets a pause on a login go, as it was shown. */
   letGo?: ((machine: string, agent: string, dir: string, pause: PauseState) => Promise<unknown>) | undefined;
+  /** The pauses Claude's safety classifier set on a login, read by one who
+   *  holds its machine; absent where none can be asked. */
+  riskEvents?: ((machine: string, agent: string, dir: string) => Promise<PauseEvent[]>) | undefined;
+  /** Opens the archive of a conversation sealed on `machine`. */
+  openArchive?: ((machine: string, seal: SealedOn) => void) | undefined;
+  /** Turns the classifier's automatic pausing of a login off, or on. */
+  riskAuto?: ((machine: string, agent: string, dir: string, off: boolean) => Promise<unknown>) | undefined;
 }
 
 /** The app's place for a place of the pages, and back. */
@@ -96,7 +103,7 @@ export function placeOfApp(place: AppPlace): Place {
 }
 
 /** Where a place stands among the views under its head. */
-const order = (place: Place) => (place.kind === "quota" ? 0 : place.kind === "attach" ? 1 : ["usage", "calls", "assist", "settings"].indexOf(place.tab));
+const order = (place: Place) => (place.kind === "quota" ? 0 : place.kind === "attach" ? 1 : ["usage", "calls", "assist", "risk", "settings"].indexOf(place.tab));
 /** How the page comes, going from one place to another. */
 function way(from: Place, to: Place): How {
   if (to.kind === "login") {
@@ -412,6 +419,14 @@ export class AgentsPage implements Page {
         this.people.people.set(login.id, people);
         return callsFrom(page, query, skip, login, options.store.world.peek(), { models, people }, options.nameOf);
       },
+      ...(options.riskEvents
+        ? {
+            events: (login) => {
+              const { machine, agent, dir } = this.recordOf(login);
+              return options.riskEvents!(machine, agent, dir);
+            },
+          }
+        : {}),
     };
   }
 
@@ -586,6 +601,13 @@ export class AgentsPage implements Page {
         if (!options.letGo) throw new Error("当前页面不支持解除暂停");
         const { machine, agent, dir } = this.recordOf(login);
         await options.letGo(machine, agent, dir, pause);
+      },
+      ...(options.openArchive ? { openArchive: (login, seal) => options.openArchive!(this.recordOf(login).machine, seal) } : {}),
+      // Its machine tells the login list again once it changed.
+      riskAuto: async (login, off) => {
+        if (!options.riskAuto) throw new Error("当前页面不支持此设置");
+        const { machine, agent, dir } = this.recordOf(login);
+        await options.riskAuto(machine, agent, dir, off);
       },
       plan: (login, plan) => {
         const { machine, agent, home } = this.recordOf(login);

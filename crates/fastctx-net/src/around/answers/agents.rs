@@ -111,8 +111,22 @@ fn merge_logins(into: &mut AgentLogins, mut more: AgentLogins) {
             if let Some(held) = held.iter_mut().find(|held| held.dir == login.dir) {
                 let mut programs = std::mem::take(&mut held.programs);
                 union(&mut programs, login.programs.clone());
+                // Each account is answered what it may see of the login's
+                // pauses: one holding the machine every pause, and the
+                // switch, which another's answer leaves out.
+                let mut pauses = std::mem::take(&mut held.pauses);
+                let auto_off = held.auto_off || login.auto_off;
                 *held = login;
+                for pause in std::mem::take(&mut held.pauses) {
+                    match pauses.iter_mut().find(|kept| kept.subject == pause.subject) {
+                        Some(kept) if kept.version < pause.version => *kept = pause,
+                        Some(_) => {}
+                        None => pauses.push(pause),
+                    }
+                }
+                held.pauses = pauses;
                 held.programs = programs;
+                held.auto_off = auto_off;
             } else {
                 held.push(login);
             }

@@ -46,6 +46,15 @@ pub(super) fn selected_unit(
                 .ok_or_else(|| Failure::refused("this account cannot use the project's history"))?;
             super::unit(&("project-history", scope.hub, &project.town))
         }
+        Resource::Description { project } => {
+            let link =
+                node.link_of(&scope.hub).ok_or_else(|| Failure::refused("the working-copy hub is unavailable"))?;
+            let view = crate::authorization::current_view(&link)?;
+            let project = view
+                .project_named(&asker.account, project)
+                .ok_or_else(|| Failure::refused("this account cannot use the project"))?;
+            super::unit(&("project-description", scope.hub, &project.town))
+        }
         _ => super::unit(&("copy", scope, owner)),
     }
 }
@@ -63,7 +72,7 @@ pub(super) fn parameters(node: &Node, asker: &Asker, placement: u64, resource: &
         if !crate::placement::owned(view.member(&node.machine()), &scope.account) {
             return Err(Failure::refused("working copies belong on the account's own computers"));
         }
-        if matches!(resource, Resource::History { .. }) {
+        if matches!(resource, Resource::History { .. } | Resource::Description { .. }) {
             return Err(Failure::not_run("update the hub to use history"));
         }
     }

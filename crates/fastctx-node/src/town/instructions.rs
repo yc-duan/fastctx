@@ -16,6 +16,12 @@ use fastctx_types::{ResidentId, TownName};
 
 use crate::Node;
 
+/// Where the description's place stands, for a session not told it where
+/// it lives: each session's own, put in by `town::described::told`. Made
+/// afresh by each process, so no record's own text holds it.
+pub(crate) static ELSEWHERE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("\u{1}{}\u{1}", crate::speech::new_id("description")));
+
 /// The record of `town` as a session working for `acting` reads it, from
 /// this machine's copy of its ledger, naming only the machines it may work
 /// on; none when this machine has no record of it.
@@ -30,11 +36,17 @@ pub(crate) fn current(
     let result = if !super::access::permits_at(node, acting, town, place.as_ref()).map_err(io::Error::other)? {
         None
     } else if let Some((record, opened)) = super::read::current(&node.world, town)? {
-        if let Err(error) = super::description::keep_copy(&node.world, town, &record) {
-            node.log.line(format_args!("keeping the description of {town}: {error}"));
-        }
-        let at =
-            format!("{} on {}", crate::world::native(&super::description::path(&node.world, town)), node.machine());
+        // Told here only to a session that can work here, where the project
+        // is kept: anyone else is told where it may change it, each session
+        // its own place (`town::described`).
+        let at = if super::description::told_here(node, acting, town) {
+            if let Err(error) = super::description::keep_copy(&node.world, town, &record, &opened) {
+                node.log.line(format_args!("keeping the description of {town}: {error}"));
+            }
+            format!("{} on {}", crate::world::native(&super::description::path(&node.world, town)), node.machine())
+        } else {
+            ELSEWHERE.clone()
+        };
         let usable = crate::ledger::query::usable_at(node, acting, place.as_ref().map(|place| &place.hub));
         let (rendered, names) = render(town, record, opened, usable, &at);
         machines = names;

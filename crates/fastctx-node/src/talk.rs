@@ -1638,7 +1638,7 @@ async fn stop_turn_as(
         }
         // What its run calls wait for stops at once, here and on the machines
         // it works on, not once its host has ended the turn.
-        node.interrupts.raise(&Address { machine: node.machine(), resident: resident.clone() });
+        node.raise_for(&node.interrupts, &node.machine(), resident);
     }
     // What the user sends from now on is for the turn after this one.
     if let Some(turn) = &targeted {

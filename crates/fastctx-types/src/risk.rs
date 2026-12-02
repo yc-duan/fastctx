@@ -55,6 +55,11 @@ pub struct PauseAsk {
     pub version: Option<u64>,
     /// The holder's name for this asking: asked again, it is done once.
     pub op: String,
+    /// Letting go: of the subject exactly as named, as the holder saw its
+    /// pause, its name itself where it names no opening. Otherwise an
+    /// account named with no opening is the one of its name in force now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_seen: bool,
 }
 
 /// How a subject's use of a login stands where the login is.
@@ -81,6 +86,47 @@ pub struct Sealed {
     /// The login it was sealed on, where its record says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<crate::logins::LoginId>,
+}
+
+/// A conversation sealed in a pause event, as a holder of its machine is told
+/// of it: its name as it was sealed, when, and whether its archive is made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedOn {
+    pub resident: crate::ResidentId,
+    pub at: Timestamp,
+    /// Its name as it was sealed, where it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whether its archive is made, and may be read.
+    pub archived: bool,
+    /// Its originals were deleted since: its archive is what is left of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+/// When a pause was let go, and who let it go, where that is known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetGo {
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::access::HubAccount>,
+}
+
+/// One pause Claude's safety classifier set on a subject's use of a login,
+/// from the first conversation it stopped until a holder let the pause go:
+/// what a holder of the login's machine reads of it
+/// (`agent-pause-risk-control`, 风控). Put together where the login is as it
+/// is asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PauseEvent {
+    pub subject: Subject,
+    /// When the classifier first paused it.
+    pub at: Timestamp,
+    /// When a holder let it go, and who; none while it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub let_go: Option<LetGo>,
+    /// The conversations sealed in it, the first first.
+    pub sealed: Vec<SealedOn>,
 }
 
 /// A conversation whose work stopped for good: it was asked for by a
@@ -129,15 +175,27 @@ pub struct ArchiveRead {
     pub whole: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub short: Vec<ArchiveShort>,
-    /// Whether the turn the event was in was found in its records; where it
-    /// was not, the last of its turns are shown.
+    /// Whether the event's own record was found in the record it was read
+    /// in, as archived, and something of its turn could be shown; where not,
+    /// nothing is shown, and `short` says why.
     pub found: bool,
     /// The turns shown, in order: the one the event was in, the five before
-    /// it and the one after.
+    /// it and the one after, read in the record the event was read in.
     pub events: Vec<crate::session::SessionEvent>,
     /// How many turns before and after those shown were left out.
     pub earlier: u32,
     pub later: u32,
+    /// When the event's own record was written: the events shown at that
+    /// moment are the event's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_at: Option<Timestamp>,
+    /// Whether what is shown was cut to the most one reading carries: the
+    /// event's own turn shown in part, about the event's record.
+    #[serde(default)]
+    pub cut: bool,
+    /// How many of the records shown could not be made out.
+    #[serde(default)]
+    pub unread: u32,
 }
 
 /// Why an archive does not hold every record of its conversation whole,
@@ -169,4 +227,10 @@ pub enum ArchiveShort {
     Gone { path: String },
     /// No record of any session of the conversation was found.
     NoSessions,
+    /// The record the event was read in is not in the archive: nothing of
+    /// it is shown.
+    NotHeld { path: String },
+    /// A record of the archive no longer holds what was copied: nothing of
+    /// it is shown.
+    Altered { path: String },
 }

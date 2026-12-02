@@ -3030,6 +3030,8 @@ export class ConversationPage {
   }
 
   private away: Away = null;
+  /** Whether a pause holds it, said where its composer was. */
+  private pausedShown = false;
   /** Says nothing more is heard of it once it stayed out of reach so long. */
   private unheardLater: ReturnType<typeof setTimeout> | null = null;
 
@@ -3046,7 +3048,7 @@ export class ConversationPage {
       void this.session?.close();
       this.session = null;
     }
-    this.element.querySelector<HTMLElement>(".composer")!.hidden = away !== null;
+    this.element.querySelector<HTMLElement>(".composer")!.hidden = away !== null || this.pausedShown;
     // Sealed, or stopped with it, for good: none of its turns is done again
     // or forked from.
     this.element.querySelector(".conversation")?.classList.toggle("taking-nothing", away === "sealed" || away === "ended");
@@ -3101,15 +3103,26 @@ export class ConversationPage {
     this.update();
   }
 
-  /** What is said to it waits, as its node says why (`said`): a subject it
-   *  works for is paused on its login. Said in a line above the composer;
-   *  none once the pause is let go. */
+  /** A subject it works for is paused on its login, as its node says why
+   *  (`said`): nothing more is said to it here, the composer giving way to
+   *  the note as a sealed one's does, and what was said before waits; all of
+   *  it back once the pause is let go. */
   paused(said: string | null): void {
     const line = this.element.querySelector<HTMLElement>(".composer-paused")!;
     const shown = said !== null && this.away === null;
     line.hidden = !shown;
+    if (this.pausedShown !== shown) {
+      this.pausedShown = shown;
+      this.element.querySelector<HTMLElement>(".composer")!.hidden = this.away !== null || shown;
+      // Its goal is paused with it, and the goal's bar, whose acts would
+      // reach nothing, steps aside: the goal is read in the side panel.
+      this.element.toggleAttribute("data-use-paused", shown);
+    }
     if (!shown) return;
-    if (line.textContent !== this.options.words.pausedNote) line.textContent = this.options.words.pausedNote;
+    if (line.dataset.said !== this.options.words.pausedNote) {
+      line.dataset.said = this.options.words.pausedNote;
+      line.innerHTML = `${glyph("pause", 16)}<span>${escape(this.options.words.pausedNote)}</span>`;
+    }
     line.title = said;
   }
 

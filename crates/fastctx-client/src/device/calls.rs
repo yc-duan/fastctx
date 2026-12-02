@@ -469,6 +469,14 @@ impl Device {
                 chosen = Some(by);
                 (machine, RemoteCall::RiskArchive { resident }, None)
             }
+            Call::RiskEvents { machine, agent, dir, by } => {
+                chosen = Some(by);
+                (machine, RemoteCall::RiskEvents { agent, dir }, None)
+            }
+            Call::RiskAuto { machine, agent, dir, by, off } => {
+                chosen = Some(by);
+                (machine, RemoteCall::RiskAuto { agent, dir, off }, None)
+            }
             Call::ChangeAgentModels { machine, agent, dir, change } => {
                 (machine, RemoteCall::ChangeAgentModels { agent, dir, change }, None)
             }
@@ -649,7 +657,22 @@ impl Device {
             Call::Journal(_) => return Err(failed(fastctx_types::memory::LEGACY)),
             _ => return Err(failed("this call belongs to a local node, not a device")),
         };
-        let session = self.reaching(&machine)?;
+        // The machine as written: a hub it names is that hub's, a bare name
+        // one computer however many hubs know it. Asked as an account the
+        // user chose on another of those hubs, the same computer is asked
+        // through that account's hub.
+        let mut session = self.reaching(&machine)?;
+        if let Some(chosen) = &chosen
+            && machine.hub.is_none()
+            && chosen.hub != session.link.membership().id
+            && let Some(key) = session.link.view().member(&machine.name).map(|member| member.key)
+            && let Some(same) = self.sessions().into_iter().find(|other| {
+                other.link.membership().id == chosen.hub
+                    && other.link.view().member(&machine.name).is_some_and(|member| member.key == key)
+            })
+        {
+            session = same;
+        }
         let machine = machine.name;
         let purpose = remote.purpose();
         let account = match chosen {
@@ -839,8 +862,11 @@ impl Device {
             (RemoteCall::PreviewAgentChange { .. }, RemoteReply::AgentChangePreview(preview)) => {
                 Reply::AgentChangePreview(preview)
             }
-            (RemoteCall::RiskPause { .. }, RemoteReply::RiskPauses { pauses }) => Reply::RiskPauses { pauses },
+            (RemoteCall::RiskPause { .. } | RemoteCall::RiskAuto { .. }, RemoteReply::RiskPauses { pauses }) => {
+                Reply::RiskPauses { pauses }
+            }
             (RemoteCall::RiskArchive { .. }, RemoteReply::RiskArchive(read)) => Reply::RiskArchive(read),
+            (RemoteCall::RiskEvents { .. }, RemoteReply::RiskEvents { events }) => Reply::RiskEvents { events },
             (RemoteCall::ChangeAgentLogin { .. }, RemoteReply::AgentLoginChanged(change)) => {
                 Reply::AgentLoginChanged(change)
             }

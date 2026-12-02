@@ -195,13 +195,22 @@ pub(crate) fn started(node: &Node, id: &ResidentId, progress: &Progress) {
     ));
 }
 
+/// The conversation `id` could not be woken for the words `input`, as
+/// `error` says; `waking`, where they were claimed to wake it, and so never
+/// went to its host.
 pub(crate) async fn unavailable(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: super::wake::WakeFailure,
+    waking: bool,
 ) -> Result<Landed, Failure> {
     if error.permanent {
+        // Sealed, or its work stopped, as they waited: settled as all that
+        // waits for it then is, whichever way comes to them first.
+        if !waking && (node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some()) {
+            return super::refused::reject_closed(node, id, input, error.failure).await;
+        }
         super::refused::reject(node, id, input, error.failure).await
     } else if crate::claude::wake_in_flight(node, id, &error.failure) {
         // A wake already on its way is no failure of these words: they wait

@@ -23,9 +23,13 @@
 //! for it is refused, and its records are archived (`archive`), its
 //! originals kept from going until the archive is whole. The work it set
 //! going stops for good, here and on other machines (`stops`).
+//!
+//! A holder of the machine may turn this automatic part off for a login
+//! (`auto`): an event on it is still kept, and nothing is done for it.
 
 mod archive;
 mod asking;
+mod auto;
 mod hands;
 mod ledger;
 mod observe;
@@ -36,13 +40,15 @@ mod settle;
 mod sidecar;
 mod stops;
 mod subjects;
+mod told;
 
-pub(crate) use hands::{answer, ask};
+pub(crate) use hands::{answer, answer_auto, ask, ask_auto, pauses_seen, pauses_seen_by};
 pub(crate) use observe::{Report as RefusedTurn, refused as observed_refusal, watch as observe};
-pub(crate) use reading::{answer as answer_archive, read as read_archive};
+pub(crate) use reading::{answer as answer_archive, clear_readings, read as read_archive};
 pub(crate) use seals::not_moved_sealed;
-pub(crate) use stops::{born_for, told as source_stopped};
+pub(crate) use stops::{born_for, stop_again, told as source_stopped};
 pub(crate) use subjects::{born_refusal, holding, refusal, said, subjects_of};
+pub(crate) use told::{answer as answer_events, read as read_events};
 
 use crate::Node;
 use fastctx_platform::sync::Mutex;
@@ -77,6 +83,10 @@ pub(crate) struct View {
     /// its address (`stops`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) stopped: BTreeMap<String, stops::Stopping>,
+    /// How a holder last set the classifier's automatic pausing of each
+    /// login, by the login: on where none did (`auto`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) auto: BTreeMap<String, auto::AutoSet>,
 }
 
 /// A conversation sealed for good.
@@ -89,15 +99,50 @@ pub(crate) struct Seal {
     /// Its archive was made whole: its originals may go from then on.
     #[serde(default)]
     pub(crate) archived: bool,
+    /// How often its archive, made whole, was found not to hold what it
+    /// says and was to be made again: of two ways that keep it differently,
+    /// the one that counts more stands (`Seal::merged`).
+    #[serde(default, skip_serializing_if = "stops::is_zero")]
+    pub(crate) remade: u32,
     /// Its originals were being deleted as it was sealed, a deletion having
     /// gone past its last look: its archive holds what was left of them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) deleting: bool,
+    /// For whom its conversation worked as it was sealed: the other machines
+    /// are told so that its work stops, though it is deleted since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) acting: Option<fastctx_types::access::Acting>,
+    /// Its name as it was sealed, where it had one: what a holder reads of
+    /// it by (`told`), though it is deleted since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
 }
 
 impl Seal {
     fn how(&self) -> fastctx_types::risk::Sealed {
         fastctx_types::risk::Sealed { at: self.at, event: self.event.clone(), login: Some(self.login.clone()) }
+    }
+
+    /// Of two ways' keeping of one conversation's seal, what stands: the
+    /// event and time of `kept`; of the same event, the keeping made again
+    /// more often, and of two made again as often, an archive either keeps
+    /// as made stays made; for whom it worked and its name, kept by either,
+    /// are kept. A keeping of another event changes nothing.
+    pub(crate) fn merged(kept: &Seal, other: &Seal) -> Seal {
+        if kept.event != other.event {
+            return kept.clone();
+        }
+        let acting = kept.acting.clone().or_else(|| other.acting.clone());
+        let name = kept.name.clone().or_else(|| other.name.clone());
+        match other.remade.cmp(&kept.remade) {
+            std::cmp::Ordering::Greater => {
+                Seal { archived: other.archived, remade: other.remade, acting, name, ..kept.clone() }
+            }
+            std::cmp::Ordering::Equal => {
+                Seal { archived: kept.archived || other.archived, acting, name, ..kept.clone() }
+            }
+            std::cmp::Ordering::Less => Seal { acting, name, ..kept.clone() },
+        }
     }
 }
 
@@ -131,6 +176,104 @@ pub(crate) struct Asking {
     pub(crate) pause: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<u64>,
+    /// When it was asked: where one pause ends and the next begins, as a
+    /// holder reads them (`told`). None of one kept before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) at: Option<jiff::Timestamp>,
+}
+
+/// The conversation `resident` as the archive of its seal on `login` keeps
+/// it: none where it was not sealed here on that login, where its archive
+/// keeps none of it, or where what it keeps is of another conversation or
+/// login. A session of the same id in another login is another's.
+pub(crate) fn archived_about(
+    world: &fastctx_types::layout::WorldDir,
+    resident: &ResidentId,
+    login: &LoginId,
+) -> std::io::Result<Option<fastctx_types::residents::About>> {
+    let Some(seal) = ledger::seal_of(world, resident)?.filter(|seal| seal.login == *login) else { return Ok(None) };
+    let path = archive::of_login(world, &seal.login).join(archive::name(&seal)).join("about.json");
+    let about: fastctx_types::residents::About = match fastctx_platform::disk::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(about) => about,
+            Err(_) => return Ok(None),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if about.id != *resident || about.login.as_ref().is_some_and(|login| *login != seal.login) {
+        return Ok(None);
+    }
+    Ok(Some(about))
+}
+
+/// How long an archive's part left untouched is still taken to be made.
+const MAKING_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How the seal of `resident`, deleted since, stands for an event of
+/// `login`.
+pub(crate) enum SealOfGone {
+    /// Sealed in another login: not that event's conversation.
+    Other,
+    /// Its archive is being made yet: what it keeps is read once it is.
+    Making,
+    /// Neither: what was made, if anything, is read (`archived_about`).
+    Else,
+}
+
+/// How the seal of `resident` stands for an event of `login`, by the ledger
+/// and what is on disk of its archive; `making` where this node is making it.
+pub(crate) fn seal_of_gone(
+    world: &fastctx_types::layout::WorldDir,
+    resident: &ResidentId,
+    login: &LoginId,
+    making: bool,
+) -> std::io::Result<SealOfGone> {
+    let Some(seal) = ledger::seal_of(world, resident)? else { return Ok(SealOfGone::Else) };
+    if seal.login != *login {
+        return Ok(SealOfGone::Other);
+    }
+    let (base, name) = (archive::of_login(world, &seal.login), archive::name(&seal));
+    // Being made, by this node or as something written under its part
+    // lately shows: one a making ended by a restart left is not waited for.
+    if !seal.archived
+        && !fastctx_platform::disk::is_there(base.join(&name))
+        && (making || written_lately(&base.join(format!("{name}.part")), MAKING_AT_MOST))
+    {
+        return Ok(SealOfGone::Making);
+    }
+    Ok(SealOfGone::Else)
+}
+
+/// Whether anything under `dir` was written within `within`: a file written
+/// deep in it leaves the directories above it as they were, so each is
+/// looked at, so many and no more; none of those written lately, it was not.
+fn written_lately(dir: &std::path::Path, within: std::time::Duration) -> bool {
+    const AT_MOST: usize = 10_000;
+    let recent =
+        |metadata: &std::fs::Metadata| metadata.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age < within));
+    let Ok(top) = fastctx_platform::disk::metadata(dir) else { return false };
+    if recent(&top) {
+        return true;
+    }
+    let (mut below, mut looked) = (vec![dir.to_path_buf()], 0);
+    while let Some(dir) = below.pop() {
+        let Ok(entries) = fastctx_platform::disk::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            looked += 1;
+            if looked > AT_MOST {
+                return false;
+            }
+            let Ok(metadata) = entry.metadata() else { continue };
+            if recent(&metadata) {
+                return true;
+            }
+            if metadata.is_dir() {
+                below.push(entry.path());
+            }
+        }
+    }
+    false
 }
 
 /// What a pause is kept under: its login and its subject.
@@ -218,10 +361,7 @@ pub(crate) struct Risk {
     /// Seals not kept in every way yet: kept again (`make_good`).
     unkept: Mutex<HashMap<ResidentId, seals::Again>>,
     /// The conversations whose work is being stopped now, by `stops::key`.
-    running_stops: Mutex<HashSet<String>>,
-    /// Words for a sealed or stopped conversation a tool's answer wrote out
-    /// with no receipt back (`Risk::unsure`).
-    read_maybe: Mutex<HashSet<(ResidentId, fastctx_types::NoticeId)>>,
+    running_stops: Mutex<HashMap<String, bool>>,
     /// Words for a sealed or stopped conversation whose refusal failed, maybe
     /// after it was kept: refused again by the next sweep.
     unfinished: Mutex<HashSet<(ResidentId, fastctx_types::NoticeId)>>,
@@ -249,8 +389,7 @@ impl Risk {
             deleting: Mutex::new(HashMap::new()),
             unswept: Mutex::new(HashMap::new()),
             unkept: Mutex::new(HashMap::new()),
-            running_stops: Mutex::new(HashSet::new()),
-            read_maybe: Mutex::new(HashSet::new()),
+            running_stops: Mutex::new(HashMap::new()),
             unfinished: Mutex::new(HashSet::new()),
         }
     }
@@ -315,10 +454,11 @@ impl Risk {
     /// thread that may block.
     pub(crate) fn follow(&self, node: &Node) {
         let view = self.view();
-        if !view.any() {
+        if !view.any() && view.auto.is_empty() {
             return;
         }
-        let logins: BTreeSet<&LoginId> = view.pauses.values().map(|pause| &pause.login).collect();
+        let logins: BTreeSet<&LoginId> =
+            view.pauses.values().map(|pause| &pause.login).chain(view.auto.values().map(|set| &set.login)).collect();
         let mut moved: BTreeMap<LoginId, PathBuf> = BTreeMap::new();
         for login in logins {
             match crate::logins::ids::dir_of(node, login) {
@@ -326,7 +466,9 @@ impl Risk {
                     if view
                         .pauses
                         .values()
-                        .any(|pause| &pause.login == login && !crate::homes::same_dir(&dir, &pause.dir))
+                        .map(|pause| (&pause.login, &pause.dir))
+                        .chain(view.auto.values().map(|set| (&set.login, &set.dir)))
+                        .any(|(of, kept)| of == login && !crate::homes::same_dir(&dir, kept))
                     {
                         moved.insert(login.clone(), dir);
                     }
@@ -342,6 +484,11 @@ impl Risk {
             for pause in view.pauses.values_mut() {
                 if let Some(dir) = moved.get(&pause.login) {
                     pause.dir = dir.clone();
+                }
+            }
+            for set in view.auto.values_mut() {
+                if let Some(dir) = moved.get(&set.login) {
+                    set.dir = dir.clone();
                 }
             }
         });

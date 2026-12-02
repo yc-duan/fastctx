@@ -39,20 +39,24 @@ impl Risk {
         let view = self.view();
         let mut next = (*view).clone();
         let (mut whole, learned) = self.settle_seals(world, log, residents, &mut next, seals);
-        // Work kept as stopping in either way stops; kept as done in either,
-        // it is done.
+        // Work kept as stopping in either way stops; of the two ways, the one
+        // whose stop was opened again more often stands, and of two opened
+        // again as often, kept as done in either, it is done. The ledger is
+        // written where the sidecar stood.
         let mut in_ledger = BTreeSet::new();
         for kept in stopped {
             let key = stops::key(&kept.address);
-            in_ledger.insert(key.clone());
-            match next.stopped.get_mut(&key) {
-                Some(here) => here.done |= kept.done,
-                None => {
-                    next.stopped.insert(key, kept);
-                }
+            let merged = match next.stopped.get(&key) {
+                Some(here) => stops::Stopping::merged(&kept, here),
+                None => kept.clone(),
+            };
+            // Written below where the sidecar held what the ledger did not.
+            if merged == kept {
+                in_ledger.insert(key.clone());
             }
+            next.stopped.insert(key, merged);
         }
-        for (key, stopping) in &view.stopped {
+        for (key, stopping) in &next.stopped {
             if !in_ledger.contains(key)
                 && let Err(error) = ledger::stopping(world, stopping)
             {
@@ -103,6 +107,7 @@ impl Risk {
                 log.line(format_args!("keeping a pause in the ledger: {error}; it stands as the sidecar holds it"));
             }
         }
+        whole &= super::auto::settle(world, log, &mut next);
         if let Err(error) = sidecar::publish(world, &next) {
             whole = false;
             log.line(format_args!("keeping what is paused here: {error}"));
@@ -139,10 +144,8 @@ impl Risk {
             }
             let key = kept.resident.as_str().to_string();
             let merged = match next.sealed.get(&key) {
-                Some(here) if here.event == kept.event => {
-                    Seal { archived: here.archived || kept.archived, ..kept.clone() }
-                }
-                _ => kept.clone(),
+                Some(here) => Seal::merged(&kept, here),
+                None => kept.clone(),
             };
             next.sealed.insert(key.clone(), merged);
             in_ledger.insert(key, kept);
@@ -164,7 +167,10 @@ impl Risk {
                         event: sealed.event.clone(),
                         at: sealed.at,
                         archived: false,
+                        remade: 0,
                         deleting: false,
+                        acting: Some(record.about.acting.clone()),
+                        name: None,
                     },
                 );
             }
@@ -194,21 +200,26 @@ impl Risk {
     }
 
     /// `settle`, where it could not be done whole at start: holding the
-    /// change, and every hold published again after; a seal known by it
-    /// alone is followed as a seal made now is.
+    /// change, and every hold published again after; every seal is followed
+    /// again, as one known before may have been taken back by the ledger to
+    /// an archive not whole or a stop not done, and work another machine told
+    /// of that the ledger alone kept stops too.
     pub(crate) async fn settle_late(&self, node: &Arc<Node>) {
         if self.settled.load(Ordering::Acquire) {
             return;
         }
-        let learned = {
+        let before = self.view();
+        {
             let _changing = self.changing.lock().await;
             let (world, log, machine) = (node.world.clone(), node.log.clone(), node.machine_names());
             let risk = node.clone();
-            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log, &risk.residents, &machine)).await
-        };
-        self.changed.send_modify(|count| *count += 1);
-        for seal in learned {
-            self.sealed_now(node, &seal).await;
+            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log, &risk.residents, &machine)).await;
         }
+        // The ledger could not be read again: nothing was learned to follow.
+        if Arc::ptr_eq(&before, &self.view()) {
+            return;
+        }
+        self.changed.send_modify(|count| *count += 1);
+        self.resume_seals(node).await;
     }
 }

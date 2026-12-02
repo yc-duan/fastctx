@@ -48,7 +48,10 @@ async fn index(link: &Link, account: &AccountName) -> Result<(Index, String), St
 /// What a conversation working for `acting` is told of its skills, whether
 /// that is the latest known still as it is written, and whose they are;
 /// `None` when its hub cannot be asked now, and it keeps what it was told.
-pub(crate) async fn context(node: &Node, acting: &Acting) -> Option<(String, String, cache::Current, Option<HubAccount>)> {
+pub(crate) async fn context(
+    node: &Node,
+    acting: &Acting,
+) -> Option<(String, String, cache::Current, Option<HubAccount>)> {
     let none = || Some((String::new(), String::new(), cache::Current::always(), None));
     let Some((link, account)) = account_of(node, acting) else { return none() };
     // An account its hub no longer has keeps no skills; its hub is not asked.

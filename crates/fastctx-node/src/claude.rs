@@ -623,7 +623,7 @@ async fn apply(
                     }
                     exchange::Reported::Happened(event, activation) => {
                         if let Happened::TurnStarted { turn } = &event.happened {
-                            taken(node, resident, session, turn, |pending| {
+                            taken(node, resident, session, turn, &[], |pending| {
                                 startup::takes_wake(node, resident, session, event.at, activation.as_deref(), pending)
                             })
                             .await?;
@@ -653,7 +653,7 @@ async fn apply(
                             ));
                         }
                         crate::inbox::reclaim(&node.world.conversation(resident), &ids)?;
-                        taken(node, resident, session, &turn, |pending| {
+                        taken(node, resident, session, &turn, &ids, |pending| {
                             Ok(ids.iter().any(|id| id == pending.delivery.id.as_str()))
                         })
                         .await?;
@@ -862,6 +862,13 @@ pub(crate) async fn receive(
     Ok(applied)
 }
 
+/// Takes what the session `session` reported that is not taken yet, its
+/// receipts among it: before what it was handed is settled otherwise.
+/// Whether it took all of it.
+pub(crate) async fn take_reports(node: &Arc<Node>, session: &str) -> bool {
+    look(node, &exchange::sessions(node.world.path()).join(session)).await
+}
+
 /// Takes what is new in one session's directory; whether it took all of it,
 /// or left something to be tried again.
 async fn look(node: &Arc<Node>, directory: &Path) -> bool {
@@ -1008,8 +1015,10 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
             settled = false;
             whole = false;
         }
-        if let Err(error) =
-            taken(node, &resident, &session, &turn, |pending| Ok(pending.delivery.id.as_str() == id)).await
+        if let Err(error) = taken(node, &resident, &session, &turn, std::slice::from_ref(&id), |pending| {
+            Ok(pending.delivery.id.as_str() == id)
+        })
+        .await
         {
             node.log.line(format_args!("applying the receipt for {id}: {error}"));
             return false;
@@ -1198,6 +1207,7 @@ async fn taken(
     resident: &ResidentId,
     session: &str,
     turn: &str,
+    reclaimed: &[String],
     which: impl Fn(&Pending) -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
     if !node.residents.knows(resident) {
@@ -1206,6 +1216,9 @@ async fn taken(
     let directory = node.world.conversation(resident);
     let Some(speaking) = node.residents.speaking(resident) else { return Ok(()) };
     let _speaking = speaking.lock().await;
+    // Words the receipt names, put in doubt meanwhile, are taken back here,
+    // under the speech lock, where nothing else moves them.
+    crate::inbox::reclaim(&directory, reclaimed)?;
     crate::delivery::remember_session(&directory, turn, session)?;
     let mut kept = Vec::new();
     crate::inbox::pages(&directory, |page| {
@@ -1799,7 +1812,7 @@ pub async fn deliver(
         None => return Some(Err(crate::authorization::no_subject())),
     };
     if let Err(error) = crate::lifecycle::wake::check(node, to, &current).await {
-        return Some(crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await);
+        return Some(crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, false).await);
     }
     let alive = match isolation::prepare(node, to, alive).await {
         Ok(alive) => alive,
@@ -1885,7 +1898,7 @@ pub async fn deliver(
                     {
                         Ok(_) => Ok(Landed::Handed { id: pending.delivery.id.clone() }),
                         Err(error) if !error.attempted => {
-                            crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await
+                            crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, true).await
                         }
                         Err(error) => {
                             startup::unknown(node, to, &pending.delivery.id, error.failure.message);
@@ -1960,15 +1973,15 @@ async fn into_inbox(
 ) -> Result<Landed, Failure> {
     let speaking = node.residents.speaking(resident).ok_or_else(crate::authorization::no_subject)?;
     let _speaking = speaking.lock().await;
-    // Sealed since they were let in: words not handed yet are refused, its
-    // speech let go first, and words handed before are left to their own
-    // receipt, not handed again.
+    // Sealed since they were let in: words not handed yet are refused as all
+    // that waits for it then is, its speech let go first, and words handed
+    // before are left to their own receipt, not handed again.
     if node.residents.sealed(resident).is_some() {
         if pending.state == PendingState::Handed {
             return Ok(Landed::Handed { id: pending.delivery.id.clone() });
         }
         drop(_speaking);
-        return crate::lifecycle::refused::reject(
+        return crate::lifecycle::refused::reject_closed(
             node,
             resident,
             &pending.delivery.id,

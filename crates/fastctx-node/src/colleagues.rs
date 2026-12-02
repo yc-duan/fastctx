@@ -717,7 +717,10 @@ pub async fn message(
     login: Option<&fastctx_types::collab::Caller>,
 ) -> Result<(Address, Landed), Failure> {
     if let Some((asker, _)) = crate::voice::asker_of(node, &from) {
-        if to != asker.resident || to_machine.as_ref().is_some_and(|machine| machine.name != asker.machine) {
+        // Its asker's machine under any name it had or has: renamed since the
+        // colleague was asked for, it is named as it is now.
+        let elsewhere = |machine: &Written| !node.every_name(&asker.machine).contains(&machine.name);
+        if to != asker.resident || to_machine.as_ref().is_some_and(elsewhere) {
             return Err(Failure::not_run(fastctx_types::collab_prompt::only_asker(&asker.resident)));
         }
         let at = Timestamp::now();
@@ -876,8 +879,12 @@ pub fn left(node: &Arc<Node>, resident: ResidentId) {
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
         let address = Address { machine: node.machine(), resident: resident.clone() };
-        if let Err(error) = node.residents.sleep_colleagues(&node.world, &address) {
-            node.log.line(format_args!("putting {address}'s idle colleagues to sleep: {error}"));
+        // Its colleagues were asked for under the name this machine had then.
+        for machine in node.every_name(&address.machine) {
+            let named = Address { machine, resident: resident.clone() };
+            if let Err(error) = node.residents.sleep_colleagues(&node.world, &named) {
+                node.log.line(format_args!("putting {named}'s idle colleagues to sleep: {error}"));
+            }
         }
         let Some((about, _)) = node.residents.about(&resident) else { return };
         let acting = about.acting;

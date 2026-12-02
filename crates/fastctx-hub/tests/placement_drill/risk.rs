@@ -140,7 +140,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         agent: agent.clone(),
         dir: home.clone(),
         by: by.clone(),
-        ask: PauseAsk { subject: alice.clone(), pause, version, op: op.into() },
+        ask: PauseAsk { subject: alice.clone(), pause, version, op: op.into(), as_seen: false },
     };
     let pauses = |reply: (Reply, MachineName)| match reply.0 {
         Reply::RiskPauses { pauses } => Ok(pauses),

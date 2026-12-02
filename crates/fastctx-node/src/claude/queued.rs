@@ -65,6 +65,9 @@ async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types:
                     && !crate::lifecycle::refused::reported(&failure)
                 {
                     node.log.line(format_args!("refusing {id}'s first words: {}", failure.message));
+                    // Kept refused and no longer waiting, what follows a
+                    // refusal may be undone still: made good by a sweep.
+                    node.risk.refuse_again(id, &input.delivery.id);
                     whole = false;
                 }
             }

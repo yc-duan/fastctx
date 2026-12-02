@@ -80,6 +80,7 @@ pub(super) async fn exercise(
             && !host_folder.path().join("history").join("placement-contract.md").exists(),
         json!(null),
     );
+    described(world, host, working, id, &town).await?;
     let scope = Scope::Project { project: town.clone() };
     let mut large = "---\nname: large-history\ndescription: Full transport boundary\n---\n".to_string();
     large.push_str(&"x".repeat(fastctx_types::history::MAX_DOCUMENT_BYTES - large.len()));
@@ -147,6 +148,81 @@ pub(super) async fn exercise(
     anyhow::ensure!(compacted, "the real host did not complete compaction");
     turn(world, host, id, "HISTORY_AFTER_COMPACT".into()).await?;
     record("the real host completed compaction before the next history-bearing turn", true, json!(null));
+    Ok(())
+}
+
+/// The project's description, for a session assisted on the host, which
+/// cannot work there: it is told the description beside the project's
+/// history on the computer it works on, never on the host; that computer
+/// keeps it as the record says; written there, it is the record's next
+/// version (an assisted account could not change its own project's
+/// description, 2026-12-02).
+async fn described(world: &World, host: &Path, working: &Path, id: &ResidentId, town: &TownName) -> Result<()> {
+    let file = WorldDir::under(working).town(town).path().join(fastctx_types::project::DESCRIPTION_FILE);
+    let on_host = WorldDir::under(host).town(town).path().join(fastctx_types::project::DESCRIPTION_FILE);
+    let told = format!("{} on alice-two", file.display());
+    let mut project = String::new();
+    for _ in 0..240 {
+        project = block(host, id.as_str(), "project");
+        if project.contains(&told) {
+            break;
+        }
+        pause().await;
+    }
+    record(
+        "an assisted session is told its project's description on a computer it works on that keeps the project",
+        project.contains(&told) && !project.contains(&on_host.display().to_string()),
+        json!({ "project": project }),
+    );
+    // What the model is told is checked in what reached it (`placement.py`).
+    if let Some(base) = host.parent() {
+        std::fs::write(
+            base.join("described.json"),
+            serde_json::to_vec(&json!({ "told": told, "host": on_host.display().to_string() }))?,
+        )?;
+    }
+    // Changed from the phone, it reaches that computer's file.
+    let phone = "ALICE_DESCRIPTION_FROM_PHONE";
+    world.edit_town(Some(town.clone()), RecordFields { description: Some(phone.into()), ..Default::default() }).await?;
+    record(
+        "the computer that keeps the project's history keeps its description as the record says",
+        file_is(&file, phone).await,
+        json!(std::fs::read_to_string(&file).ok()),
+    );
+    // Seen there and replaced whole by the session, through `run`.
+    let command = format!(
+        "ALICE_DESCRIBE [[run: on alice-two <<'DESCRIBE'\nfastctx view '{}'\nwrite '{}' <<'TEXT'\nALICE_DESCRIPTION_CANARY\nTEXT\nDESCRIBE]]",
+        file.display(),
+        file.display()
+    );
+    let record_before = world.town(Some(town.clone())).await?.record;
+    let before = last_turn(host, id.as_str());
+    world.talk(id.clone(), Some("host".parse()?), command).await?;
+    anyhow::ensure!(idle_after(host, id.as_str(), before).await, "the description turn did not settle");
+    let mut written = String::new();
+    for _ in 0..240 {
+        written = world.town(Some(town.clone())).await?.record.description;
+        if written.contains("ALICE_DESCRIPTION_CANARY") {
+            break;
+        }
+        pause().await;
+    }
+    record(
+        "an assisted session changes its project's description where it was told, as the record's next version",
+        written.contains("ALICE_DESCRIPTION_CANARY") && !written.contains(phone),
+        json!(written),
+    );
+    let record_after = world.town(Some(town.clone())).await?.record;
+    record(
+        "changing the description leaves the rest of the record as it was",
+        record_after.name == record_before.name
+            && record_after.what == record_before.what
+            && record_after.machines == record_before.machines
+            && record_after.places == record_before.places
+            && record_after.canon == record_before.canon,
+        json!({ "before": format!("{record_before:?}"), "after": format!("{record_after:?}") }),
+    );
+    record("the assisting host keeps no copy of the assisted project's description", !on_host.exists(), json!(null));
     Ok(())
 }
 

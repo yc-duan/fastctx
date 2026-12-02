@@ -108,7 +108,8 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
     // A projection of a few pieces is staged in one write: its pin, its
     // manifest and its pieces appear together, the manifest complete.
     if bytes.len() <= PIECE * WHOLE && !IN_PARTS.load(std::sync::atomic::Ordering::Relaxed) {
-        let pieces: Vec<_> = bytes.chunks(PIECE).zip(&manifest).map(|(body, digest)| (digest.clone(), body.to_vec())).collect();
+        let pieces: Vec<_> =
+            bytes.chunks(PIECE).zip(&manifest).map(|(body, digest)| (digest.clone(), body.to_vec())).collect();
         let (scope, kept) = (scope.to_string(), staged.clone());
         database.write_now_at(priority, body.len() + bytes.len() + 512, move |db| {
             let kept = kept;
@@ -168,9 +169,8 @@ fn put_pieces(db: &Connection, scope: &str, pin: &Staged, pieces: Vec<(String, V
         db.prepare_cached("INSERT OR IGNORE INTO record_payload_chunks(conversation,hash,body) VALUES(?1,?2,?3)")?;
     let mut verify =
         db.prepare_cached("SELECT CASE WHEN length(body)<=32768 THEN body=?3 ELSE 0 END FROM record_payload_chunks WHERE conversation=?1 AND hash=?2")?;
-    let mut member = db.prepare_cached(
-        "INSERT OR IGNORE INTO record_payload_members(conversation,manifest,chunk) VALUES(?1,?2,?3)",
-    )?;
+    let mut member = db
+        .prepare_cached("INSERT OR IGNORE INTO record_payload_members(conversation,manifest,chunk) VALUES(?1,?2,?3)")?;
     for (digest, body) in pieces {
         // Recheck and reuse in the same transaction as the dependency.
         // A preflight read alone can race with an orphan chunk sweep.

@@ -79,7 +79,10 @@ pub(crate) struct Deliveries(
 
 /// The lock under which a conversation's context is read for an answer or
 /// a turn's words and held for them.
-pub(crate) fn collecting(node: &Node, id: &ResidentId) -> crate::leases::Lease<ResidentId, fastctx_platform::doing::Mutex<()>> {
+pub(crate) fn collecting(
+    node: &Node,
+    id: &ResidentId,
+) -> crate::leases::Lease<ResidentId, fastctx_platform::doing::Mutex<()>> {
     node.context_deliveries.2.get_or_insert_with(id, || crate::ranked::collecting(id))
 }
 

@@ -68,6 +68,9 @@ pub(crate) fn start(node: &Arc<Node>) {
             let mut residents = node.residents.changes();
             let mut views = node.views.subscribe();
             let mut goals = node.goals.changed.subscribe();
+            // A pause set or let go holds, or frees, every conversation of a
+            // subject at once.
+            let mut pauses = node.risk.changes();
             let mut every = tokio::time::interval(Duration::from_secs(30));
             // As the goals' engine does (`engine::start`): a goal's lifecycle is
             // looked at when its own conversation changes, and with every other
@@ -118,6 +121,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                     result = residents.changed() => { if result.is_err() { return; } false },
                     result = views.changed() => { if result.is_err() { return; } true },
                     result = goals.changed() => { if result.is_err() { return; } true },
+                    result = pauses.changed() => { if result.is_err() { return; } true },
                     _ = every.tick() => true,
                     () = rest => true,
                 };
@@ -180,30 +184,43 @@ async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     } else if node.residents.removed(id).is_some() {
         ("archived", words::ARCHIVED.to_string())
     } else {
-        if !goal.active() {
+        // One waiting for its quota would take itself up again once it
+        // comes back, a pause of its login or not.
+        let waiting =
+            goal.status == Status::Paused && goal.stop.as_ref().is_some_and(|stop| stop.kind == StopKind::Quota);
+        if !goal.active() && !waiting {
             return Ok(());
         }
         let Some((about, _)) = node.residents.about(id) else { return Ok(()) };
-        if !crate::assists::assisting(node, &about.acting) {
-            return Ok(());
-        }
-        match crate::assists::permitted(node, &about, &view.account) {
-            Ok(()) => return Ok(()),
-            Err(error)
-                if matches!(
-                    error.denial,
-                    Some(
-                        DenialReason::LoginNotAssisting
-                            | DenialReason::MachineNotShared
-                            | DenialReason::AccountMissing
-                            | DenialReason::AccountLocked
-                            | DenialReason::CannotAct
-                    )
-                ) =>
-            {
-                ("assistance_ended", error.message)
+        // A pause of the use of its login (`risk`) holds every turn of the
+        // conversation until a holder of the machine lets it go: its goal is
+        // paused with it, and is the user's to take up again once the pause
+        // is gone, as one whose assistance ended is. What it says names no
+        // one: a conversation of several accounts is held by another's pause.
+        if crate::risk::refusal(node, &about).is_some() {
+            ("use_paused", words::USE_PAUSED.to_string())
+        } else {
+            if waiting || !crate::assists::assisting(node, &about.acting) {
+                return Ok(());
             }
-            Err(_) => return Ok(()),
+            match crate::assists::permitted(node, &about, &view.account) {
+                Ok(()) => return Ok(()),
+                Err(error)
+                    if matches!(
+                        error.denial,
+                        Some(
+                            DenialReason::LoginNotAssisting
+                                | DenialReason::MachineNotShared
+                                | DenialReason::AccountMissing
+                                | DenialReason::AccountLocked
+                                | DenialReason::CannotAct
+                        )
+                    ) =>
+                {
+                    ("assistance_ended", error.message)
+                }
+                Err(_) => return Ok(()),
+            }
         }
     };
     let operation = format!("lifecycle:{}:{}:{kind}", goal.id, view.version.unwrap_or(0));

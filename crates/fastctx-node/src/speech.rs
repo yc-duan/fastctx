@@ -343,6 +343,10 @@ async fn receive_here_locked(
             &fastctx_types::Address { machine: node.machine(), resident: to.clone() },
             pending.delivery.id.as_str(),
         );
+        // A call of it begun under a name this machine had listens under it.
+        for was in node.machine_names().was {
+            node.words.nudge(&fastctx_types::Address { machine: was, resident: to.clone() });
+        }
     }
     // A drill leaves what would go in at once to the handing over that is
     // asked for, to see it found where that asking is lost as well.
@@ -549,15 +553,37 @@ async fn hand_over_locked(
     if let Some(error) = refusal {
         return crate::lifecycle::refused::reject(node, to, &pending.delivery.id, error).await;
     }
-    if let Err(error) = crate::lifecycle::wake::check(node, to, about).await {
-        return crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await;
+    // A Codex session of the user's own is never woken: what reaches it
+    // waits for its next call of a World tool, whether or not its login is
+    // one the World could wake.
+    let woken = about.world_managed() || about.host.agent.as_str() == "claude";
+    if woken && let Err(error) = crate::lifecycle::wake::check(node, to, about).await {
+        return crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, false).await;
+    }
+    // How waking it went, as a version before kept it, is nothing to look at
+    // again: kept, it would have the words looked at every few seconds.
+    if !woken && matches!(crate::lifecycle::retry::progress(node, to, &pending.delivery.id).await, Ok(Some(_))) {
+        crate::lifecycle::retry::clear(node, to, &pending.delivery.id)
+            .await
+            .map_err(|error| Failure::new(format!("letting go of how waking it went: {error}")))?;
     }
     if pending.delivery.notice.along().is_none() {
-        if node.residents.now(to).is_none_or(|now| now.turn.is_none())
-            && crate::control_queue::pending(node, to).await?.iter().any(|row| {
-                row.state == fastctx_types::session::control::ControlState::Waiting && row.at < pending.delivery.at
-            })
-        {
+        // A command kept before these words goes first, where nothing runs;
+        // but words the composer sends ahead of a command it placed behind
+        // them go first, as it ordered them, whenever each was kept.
+        let mut behind = false;
+        if node.residents.now(to).is_none_or(|now| now.turn.is_none()) {
+            for row in crate::control_queue::pending(node, to).await? {
+                if row.state == fastctx_types::session::control::ControlState::Waiting
+                    && row.at < pending.delivery.at
+                    && !crate::composer::words_before(node, to, &pending.delivery.id, &row.id).await?
+                {
+                    behind = true;
+                    break;
+                }
+            }
+        }
+        if behind {
             crate::lifecycle::retry::kick(node, to);
             return Ok(Landed::Waiting { why: None, answered: answered(node, to, about) });
         }
@@ -674,10 +700,11 @@ async fn known_before(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Re
 }
 
 /// Refuses `input`, just kept for `to`, where `to` was sealed or its work
-/// stopped meanwhile and it still waits, as what waits for it is refused:
-/// the seal's sweep and this keep each see the other. One a tool's answer
-/// took meanwhile is that answer's to settle; one gone on otherwise is left
-/// to its own receipt; a refusal that failed is made again by the sweep.
+/// stopped meanwhile and it still waits, as what waits for it is refused
+/// (`seals::sweep`): the seal's sweep and this keep each see the other. One
+/// a tool's answer took meanwhile is that answer's to settle; one gone on
+/// otherwise is left to its own receipt; a refusal that failed is made again
+/// by the sweep.
 async fn closed_since_kept(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Option<Result<Landed, Failure>> {
     let refusal = node.residents.active(to).err().filter(Failure::is_refused)?;
     if node.taking.lock().contains(&(to.clone(), input.clone())) {
@@ -817,7 +844,7 @@ async fn submit_thread(
     // A paused subject's words wait before they take any room in the login.
     if let Some(said) = crate::risk::refusal(node, &about) {
         let refused = crate::lifecycle::wake::WakeFailure::from(Failure::not_run(said));
-        return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, refused).await.map(Some);
+        return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, refused, false).await.map(Some);
     }
     // A turn these words would start waits for room in its login
     // (`turn_slots`); words for a running turn go in with it.
@@ -839,7 +866,7 @@ async fn submit_thread(
     {
         Ok(missing) => missing,
         Err(error) => {
-            return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, error).await.map(Some);
+            return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, error, false).await.map(Some);
         }
     };
     let speaking = node.residents.speaking(id).ok_or_else(|| Failure::new(format!("{id} has no record here")))?;

@@ -107,6 +107,19 @@ pub(crate) fn of_login(world: &fastctx_types::layout::WorldDir, login: &LoginId)
     world.path().join("risk-archive").join(login.as_str())
 }
 
+/// Whether the archive of `seal` is made and whole where it is kept, though
+/// its making may have ended before it was kept as made.
+pub(super) fn finished(world: &fastctx_types::layout::WorldDir, seal: &Seal) -> io::Result<bool> {
+    let done = of_login(world, &seal.login).join(name(seal));
+    if !fastctx_platform::disk::is_dir(&done) {
+        return Ok(false);
+    }
+    match holds(&done, seal) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        held => held,
+    }
+}
+
 /// The name of the archive of `seal`.
 pub(super) fn name(seal: &Seal) -> String {
     if seal.event.is_empty() { format!("sealed-{}", seal.resident) } else { seal.event.clone() }
@@ -185,6 +198,53 @@ pub(super) fn verified(world: &fastctx_types::layout::WorldDir, seal: &Seal) -> 
     holds(&of_login(world, &seal.login).join(name(seal)), seal)
 }
 
+/// One record an archive lists, as a reading opens it: its path under the
+/// archive's `projects`, and what it held as it was copied.
+pub(super) struct Listed {
+    pub(super) path: String,
+    pub(super) bytes: u64,
+    pub(super) sha256: String,
+}
+
+/// What a reading takes of an archive's manifest.
+pub(super) struct Listing {
+    pub(super) made_at: jiff::Timestamp,
+    pub(super) whole: bool,
+    pub(super) short: Vec<ArchiveShort>,
+    pub(super) records: Vec<Listed>,
+}
+
+/// The manifest of the archive of `seal` at `done`, where it is the archive
+/// of `seal` itself, its conversation, event and login, and lists no path
+/// outside it: none while the archive is being made; an error of the kind
+/// `InvalidData` where its manifest does not read, is of something else, or
+/// names a path outside.
+pub(super) fn listing(done: &Path, seal: &Seal) -> io::Result<Option<Listing>> {
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
+    let manifest: Manifest = match fastctx_platform::disk::read(done.join("manifest.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| invalid(&error.to_string()))?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if manifest.resident != seal.resident || manifest.event != seal.event || manifest.login != seal.login {
+        return Err(invalid("the archive's manifest is of another conversation, event or login"));
+    }
+    if manifest
+        .files
+        .iter()
+        .any(|entry| Path::new(&entry.path).components().any(|part| !matches!(part, Component::Normal(_))))
+    {
+        return Err(invalid("the archive's manifest names a path outside it"));
+    }
+    let records = manifest
+        .files
+        .into_iter()
+        .filter(|entry| entry.kind == "record")
+        .map(|entry| Listed { path: entry.path, bytes: entry.bytes, sha256: entry.sha256 })
+        .collect();
+    Ok(Some(Listing { made_at: manifest.made_at, whole: manifest.whole, short: manifest.short, records }))
+}
+
 /// What the archive of a conversation is made from.
 #[derive(Default)]
 struct Sources {
@@ -195,6 +255,9 @@ struct Sources {
     projects: Option<PathBuf>,
     /// What is confirmed gone.
     gone: Vec<ArchiveShort>,
+    /// Records reached through a link out of the login's `projects`: named,
+    /// not followed.
+    outside: Vec<ArchiveShort>,
     /// What of it could not be read, waited for.
     unread: Vec<ArchiveShort>,
     /// Session directories whose conversation could not be read.
@@ -239,7 +302,32 @@ fn sources(node: &Node, seal: &Seal) -> Sources {
                 sources.gone.push(ArchiveShort::Gone { path: session.clone() });
             }
             Ok(records) => {
+                let real_projects = fastctx_platform::disk::canonicalize(&projects);
                 for record in records {
+                    // A project that is a link out of the login's projects
+                    // is named and not followed, with all beside it; one
+                    // whose real place could not be read now is waited for.
+                    let real = match (&real_projects, fastctx_platform::disk::canonicalize(&record)) {
+                        (Ok(real_projects), Ok(real)) => Ok(real.starts_with(real_projects)),
+                        (Err(error), _) => Err(error.to_string()),
+                        (_, Err(error)) => Err(error.to_string()),
+                    };
+                    match real {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            sources.outside.push(ArchiveShort::Link { path: shown(&record, &projects) });
+                            continue;
+                        }
+                        Err(error) => {
+                            node.log.line(format_args!(
+                                "archiving sealed {}: where {} is: {error}",
+                                seal.resident,
+                                record.display()
+                            ));
+                            sources.unread.push(ArchiveShort::Unread { path: shown(&record, &projects) });
+                            continue;
+                        }
+                    }
                     let beside = record.with_extension("");
                     sources.paths.push(record);
                     // Its subagents and its large outputs, beside it; one that
@@ -316,9 +404,13 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
     let root = of_login(&node.world, &seal.login);
     let name = name(seal);
     let done = root.join(&name);
-    if fastctx_platform::disk::exists(done.join("manifest.json"))? {
-        if holds(&done, seal)? {
-            return Ok(Made::Done);
+    if fastctx_platform::disk::exists(&done)? {
+        match holds(&done, seal) {
+            Ok(true) => return Ok(Made::Done),
+            Ok(false) => {}
+            // Its manifest gone, it holds nothing it can say.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
         // Made before and not holding what it says, as a loss of power
         // before its rename lasted may leave it: kept aside, made again.
@@ -342,6 +434,7 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
         short.push(ArchiveShort::Deleting);
     }
     short.extend(sources.gone.iter().cloned());
+    short.extend(sources.outside.iter().cloned());
     short.extend(sources.unread.iter().cloned());
     if let Some(projects) = &sources.projects {
         for path in &sources.paths {
@@ -391,8 +484,12 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
         &serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?,
         fastctx_platform::Permissions::Private,
     )?;
-    // Every directory made lasts before the whole is renamed into place.
+    // Every directory made lasts before the whole is renamed into place, the
+    // login's and the archives' own among them.
     sync_tree(&part)?;
+    for ancestor in root.ancestors().skip(1).take(2) {
+        fastctx_platform::durable_file::sync_directory(ancestor)?;
+    }
     fastctx_platform::durable_file::rename_durably(&part, &done)?;
     Ok(Made::Done)
 }
@@ -409,19 +506,21 @@ fn sync_tree(directory: &Path) -> io::Result<()> {
     fastctx_platform::durable_file::sync_directory(directory)
 }
 
-/// The event's own records, and whether the archive at `part` holds each:
-/// a record with an id of its own is found where a copied line's own `uuid`
-/// is that id, and one without where a copied line is that line of that
-/// file; the event's own file is looked in first. None where the seal is of
-/// no event the observer kept, as a drill's is: there is nothing to look for.
+/// The event's own records, and whether the archive at `part` holds each in
+/// the copy of the record the event was read in, the one a reading shows: a
+/// record with an id of its own is found where a copied line's own `uuid` is
+/// that id, and one without where a copied line is that line of that file;
+/// the same id in another record is not the event's. None where the seal is
+/// a drill's (`lab::seals_asked`), of no event: there is nothing to look
+/// for. Any other seal whose event is not kept, or not read in a record, has
+/// none of its records found.
 fn trigger(node: &Node, seal: &Seal, part: &Path, files: &[Entry]) -> io::Result<Option<Vec<Found>>> {
     let Some((file, records)) = super::observe::evidence_of(&node.world, &seal.event)? else {
-        return Ok(None);
+        return Ok(if seal.event.starts_with("lab-") { None } else { Some(Vec::new()) });
     };
-    let mut paths: Vec<&Entry> = files.iter().filter(|entry| entry.kind == "record").collect();
-    if let Some(file) = &file {
-        paths.sort_by_key(|entry| format!("projects/{}", entry.path) != *file);
-    }
+    let paths = files
+        .iter()
+        .filter(|entry| entry.kind == "record" && file.as_deref() == Some(format!("projects/{}", entry.path).as_str()));
     let mut found: Vec<Found> = records.into_iter().map(|record| Found { record, found: false }).collect();
     for entry in paths {
         if found.iter().all(|found| found.found) {
@@ -465,13 +564,27 @@ fn holds(done: &Path, seal: &Seal) -> io::Result<bool> {
     if manifest.resident != seal.resident || manifest.event != seal.event || manifest.login != seal.login {
         return Ok(false);
     }
+    // Every path it lists, a link's named too, is one of its own under it, as
+    // a reading holds it to.
+    if manifest
+        .files
+        .iter()
+        .any(|entry| Path::new(&entry.path).components().any(|part| !matches!(part, Component::Normal(_))))
+    {
+        return Ok(false);
+    }
     let mut listed = HashSet::new();
     for entry in manifest.files.iter().filter(|entry| entry.kind != "link") {
         let rel = Path::new(&entry.path);
-        if rel.components().any(|part| !matches!(part, Component::Normal(_))) {
-            return Ok(false);
-        }
         let path = done.join("projects").join(rel);
+        // A file it lists is a file of its own, as a reading takes it, not a
+        // link to one.
+        match fastctx_platform::disk::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_file() => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
         let mut file = match fastctx_platform::disk::open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),

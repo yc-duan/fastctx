@@ -22,7 +22,10 @@
 // `drawer` is the front page with the sidebar pulled out as a drawer;
 // `about` is a conversation with its head's "⋯" open; `sealed`,
 // `sealed-archive`, `stopped-good` and `paused` a conversation sealed for
-// good (its archive open), stopped with it, and held by a pause; a name
+// good (its archive open), stopped with it, and held by a pause;
+// `quota-pauses`, `login-assist` and `login-pauses` the agents' pages where
+// uses of a login stand paused: its row, those it assists, and the events
+// (`--query as=paused` shows them as the paused account sees them); a name
 // ending in `-2` is its page logged in to two accounts on two hubs.
 
 import { spawn } from "node:child_process";
@@ -163,11 +166,11 @@ for (const session of sessions) {
       // or tried again after failed starts.
       const starts = { "start-launching": "&starting=launching", "start-connecting": "&starting=connecting", "start-queued": "&turnline=2", "start-retry": "&starting=retrying,2" };
       const ask = (starts[named] ?? "") + (named.startsWith("machine-manage") || named.startsWith("copies-") || named.startsWith("move-login") ? "&m=server" : "") + (named === "machine-net" ? "&m=desktop" : "") + (named.startsWith("strain") ? `&strain${named === "strain-machine" ? "&m=server" : ""}` : "") + (named === "alerts-none" ? "&troubles=0" : "") + (named === "health" ? "&health=strained" : "") + (named === "rollout" || named === "rollout-page" ? "&rollout=stopped" : "") + (session.startsWith("asks-") ? `&ask=${session.slice(5)}` : "") + (named === "late" || named === "late-straight" ? "&slow=200,6000,999999&late=1500" : "") + (two ? "&accounts=2" : "") + (alone ? "&accounts=0" : "") + (named.startsWith("team") || named === "panel-agent" ? "&start=agents" : "") + (named.startsWith("repair-") ? `&repair=${named === "repair-broken" ? "broken" : "failed"}` : "") + (named.startsWith("panel-goal-") ? `&goal=${named.slice("panel-goal-".length)}` : "") + (named.startsWith("panel-goalpage-") ? `&goal=${named.slice("panel-goalpage-".length).replace(/-typed$/, "")}` : "") + (named.startsWith("panel-plan-") ? `&plan=${named.slice("panel-plan-".length)}` : "") + (named === "feature-history" ? "&history=off" : "");
-      const specimen = named === "mapcanvas" ? "mapcanvas-specimen.html" : named === "longview" ? "longview-specimen.html" : named === "login-pauses" ? "agents-specimen.html" : null;
+      const specimen = named === "mapcanvas" ? "mapcanvas-specimen.html" : named === "longview" ? "longview-specimen.html" : named === "login-pauses" || named === "login-assist" || named === "quota-pauses" ? "agents-specimen.html" : null;
       // `startup-failed` and the like are the page shown until Fastctx opens.
       const startup = named.startsWith("startup-") ? named.slice("startup-".length) : null;
       const url = specimen
-        ? `${base}/${specimen}?theme=${theme}${extra ? `&${extra}` : ""}${named === "login-pauses" ? "#/login/max/settings" : ""}`
+        ? `${base}/${specimen}?theme=${theme}${extra ? `&${extra}` : ""}${named === "login-pauses" ? "#/login/max/risk" : named === "login-assist" ? "#/login/max/assist" : ""}`
         : startup
           ? `${base}/?startup=${startup}&theme=${theme}${extra ? `&${extra}` : ""}`
           : `${base}/?s=${shown}${ask}&theme=${theme}${extra ? `&${extra}` : ""}`;
@@ -178,7 +181,7 @@ for (const session of sessions) {
         awaitPromise: true,
         expression: startup
             ? "new Promise((r) => { const look = () => (document.querySelector('.su-page') ? setTimeout(r, 600) : setTimeout(look, 30)); look(); })"
-            : named === "login-pauses"
+            : specimen === "agents-specimen.html"
             ? "new Promise((r) => { const look = () => (document.querySelector('.lg-main > *') ? setTimeout(r, 800) : setTimeout(look, 30)); look(); })"
             : "new Promise((r) => { const look = () => (document.querySelector('.shell') ? r(true) : setTimeout(look, 30)); look(); })",
       });
@@ -186,6 +189,11 @@ for (const session of sessions) {
       // holder of its machine reads it.
       if (session === "sealed-archive") {
         await send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise((r) => { document.querySelector('.composer-archive')?.click(); setTimeout(r, 1500); })" });
+      }
+      // `login-assist` is a login's 「协助」 with the row of one whose use is
+      // paused opened.
+      if (session === "login-assist") {
+        await send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise((r) => { document.querySelector('[data-act=\\'edit-grant\\'][data-person=\\'ada\\']')?.click(); setTimeout(r, 700); })" });
       }
       if (session === "drawer") {
         await send("Runtime.evaluate", { expression: "document.querySelector('.menu-button')?.click()" });

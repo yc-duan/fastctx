@@ -59,11 +59,12 @@ impl Scan {
         });
         let guide_route = node.contexts.routes.signature(node, about, town, Part::Guide, &mut self.routes);
         let history_route = node.contexts.routes.signature(node, about, town, Part::History, &mut self.routes);
+        let description_route = node.contexts.routes.signature(node, about, town, Part::Project, &mut self.routes);
         let authors = node.contexts.routes.authors(node, &about.id, &about.acting);
         let mut inputs = [0; COUNT];
         inputs[Part::Focus as usize] = focus;
         inputs[Part::User as usize] = hash(&account.user.prompt_for(about.host.agent.as_str()));
-        inputs[Part::Project as usize] = hash(&project);
+        inputs[Part::Project as usize] = hash(&(project, description_route));
         inputs[Part::Guide as usize] = if about.world_managed() {
             hash(&(identity, account.plan, guide_route.unwrap_or_else(|| hash(&(account.authority, account.presence)))))
         } else {

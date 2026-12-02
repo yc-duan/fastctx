@@ -156,5 +156,6 @@ pub(super) async fn one(
         ledger: None,
         mine: None,
         pauses: Vec::new(),
+        auto_off: false,
     })
 }

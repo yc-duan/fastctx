@@ -796,6 +796,17 @@ html.gripping-y * {
   color: var(--text-3);
 }
 
+/* A conversation sealed for good stays where it was: a warning's mark in
+   the colour of one where its agent's stood, its name gone quiet. */
+.talk-row.mark-sealed .talk-host,
+.talk-row.mark-sealed.current .talk-host {
+  color: var(--wrong);
+}
+.talk-row.mark-sealed .talk-name,
+.talk-row.mark-sealed .talk-device {
+  color: var(--text-3);
+}
+
 /* Being deleted is said where the device's mark stands. */
 .talk-state {
   color: var(--text-3);

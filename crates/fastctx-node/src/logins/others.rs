@@ -142,6 +142,7 @@ pub(super) fn side(
             ledger: None,
             mine: None,
             pauses: Vec::new(),
+            auto_off: false,
             dir,
         };
         if connected {

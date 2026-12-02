@@ -2,6 +2,7 @@
 //! go, and each asking made, as rows of the node's records under `@node`.
 //! Read and written a row at a time; each write waits for the disk.
 
+use super::auto::AutoSet;
 use super::stops::{Outcome, Stopping};
 use super::{Asking, Pause, Seal, key};
 use crate::records;
@@ -20,6 +21,8 @@ pub(super) const SEALS: &str = "risk-seals";
 const STOPPED: &str = "risk-stopped";
 /// What came of stopping each conversation's work, by its address.
 const STOPS: &str = "risk-stops";
+/// How a holder last set each login's automatic pausing, by the login.
+const AUTO: &str = "risk-auto";
 
 pub(super) fn scope(world: &WorldDir) -> ConversationDir {
     ConversationDir::at(&world.conversations().join("@node"))
@@ -65,19 +68,33 @@ pub(super) fn write(world: &WorldDir, pause: &Pause) -> io::Result<()> {
     })
 }
 
+/// Every asking kept, every pause as it last stood and every conversation
+/// sealed here, read as one: what a holder is told of a login's pauses is
+/// put together from them (`told`).
+pub(super) fn told(world: &WorldDir) -> io::Result<(Vec<Asking>, Vec<Pause>, Vec<Seal>)> {
+    records::read(&scope(world), |rows| Ok((rows.all(ASKINGS)?, rows.all(PAUSES)?, rows.all(SEALS)?)))
+}
+
 /// Every conversation sealed here, its archive made or not.
 pub(super) fn seals(world: &WorldDir) -> io::Result<Vec<Seal>> {
     records::read(&scope(world), |rows| rows.all(SEALS))
 }
 
-/// Keeps `seal`: the event and time of one kept already stay, and an
-/// archive kept as made stays made.
+/// The seal of `resident` kept here, its archive made or not.
+pub(super) fn seal_of(world: &WorldDir, resident: &fastctx_types::ResidentId) -> io::Result<Option<Seal>> {
+    let key = resident.as_str().to_string();
+    records::read(&scope(world), move |rows| rows.get(SEALS, &key))
+}
+
+/// Keeps `seal`, as `Seal::merged` has it with one kept already: the event
+/// and time of that one stay, and of the same event, the keeping made again
+/// more often stands.
 pub(super) fn seal(world: &WorldDir, seal: &Seal) -> io::Result<()> {
     let seal = seal.clone();
     records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| {
         let key = seal.resident.as_str().to_string();
         let kept = match rows.get::<Seal>(SEALS, &key)? {
-            Some(kept) => Seal { archived: kept.archived || seal.archived, ..kept },
+            Some(kept) => Seal::merged(&kept, &seal),
             None => seal,
         };
         rows.put(SEALS, &key, &kept)
@@ -89,14 +106,16 @@ pub(super) fn stopped(world: &WorldDir) -> io::Result<Vec<Stopping>> {
     records::read(&scope(world), |rows| rows.all(STOPPED))
 }
 
-/// Keeps `stopping`: one kept already keeps its source and time, and one
-/// kept as done stays done.
+/// Keeps `stopping`: one kept already keeps its source and time; of the
+/// two, the one opened again more often stands, and of two opened again as
+/// often, one kept as done stays done; for whom it worked, kept by either,
+/// is kept.
 pub(super) fn stopping(world: &WorldDir, stopping: &Stopping) -> io::Result<()> {
     let stopping = stopping.clone();
     records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| {
         let key = super::stops::key(&stopping.address);
         let kept = match rows.get::<Stopping>(STOPPED, &key)? {
-            Some(kept) => Stopping { done: kept.done || stopping.done, ..kept },
+            Some(kept) => Stopping::merged(&kept, &stopping),
             None => stopping,
         };
         rows.put(STOPPED, &key, &kept)
@@ -119,4 +138,28 @@ pub(super) fn asked_done(world: &WorldDir, asking: &Asking) -> io::Result<()> {
         }
         Ok(())
     })
+}
+
+/// How a holder last set each login's automatic pausing.
+pub(super) fn auto(world: &WorldDir) -> io::Result<Vec<AutoSet>> {
+    records::read(&scope(world), |rows| rows.all(AUTO))
+}
+
+/// Keeps `set` as how its login's automatic pausing was last set, the
+/// spans it was off carried on from the one kept before: as it is kept.
+pub(super) fn write_auto(world: &WorldDir, set: AutoSet) -> io::Result<AutoSet> {
+    records::write_at(&scope(world), Priority::Interactive, 2048, move |rows| {
+        let key = String::from(set.login.clone());
+        let next = AutoSet::after(rows.get::<AutoSet>(AUTO, &key)?.as_ref(), set);
+        rows.put(AUTO, &key, &next)?;
+        Ok(next)
+    })
+}
+
+/// How the automatic pausing of `login` was last set, read within a write.
+pub(in crate::risk) fn auto_in(
+    rows: &records::Rows<'_>,
+    login: &fastctx_types::logins::LoginId,
+) -> fastctx_storage::Result<Option<AutoSet>> {
+    rows.get(AUTO, login.as_str())
 }

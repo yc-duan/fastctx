@@ -436,6 +436,38 @@ impl World {
         }
     }
 
+    /// Turns the automatic pausing Claude's safety classifier sets off on the
+    /// login `dir` of `agent` on `machine`, or on again, as `by`, a holder of
+    /// that machine: how each subject's use of the login stands then.
+    pub async fn risk_auto(
+        &self,
+        machine: Written,
+        agent: fastctx_types::AgentName,
+        dir: std::path::PathBuf,
+        by: fastctx_types::access::HubAccount,
+        off: bool,
+    ) -> Result<Vec<fastctx_types::risk::PauseState>, Error> {
+        match self.ask(Call::RiskAuto { machine, agent, dir, by, off }).await? {
+            Reply::RiskPauses { pauses } => Ok(pauses),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Reads the pauses Claude's safety classifier set on the login `dir` of
+    /// `agent` on `machine`, as `by`, a holder of that machine.
+    pub async fn risk_events(
+        &self,
+        machine: Written,
+        agent: fastctx_types::AgentName,
+        dir: std::path::PathBuf,
+        by: fastctx_types::access::HubAccount,
+    ) -> Result<Vec<fastctx_types::risk::PauseEvent>, Error> {
+        match self.ask(Call::RiskEvents { machine, agent, dir, by }).await? {
+            Reply::RiskEvents { events } => Ok(events),
+            other => Err(unexpected(other)),
+        }
+    }
+
     /// Reads the archive of the conversation `resident`, sealed on
     /// `machine`, as `by`, a holder of that machine.
     pub async fn risk_archive(

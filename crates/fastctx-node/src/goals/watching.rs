@@ -186,9 +186,11 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
 /// What is applied of the conversation's goal now: for which account, its
 /// version, and which goal.
 fn applied(node: &Node, resident: &ResidentId) -> Option<(HubAccount, Option<u64>, Option<String>)> {
-    node.goals.views.lock().get(resident).map(|view| {
-        (view.account.clone(), view.version, view.goal.as_ref().map(|goal| goal.id.to_string()))
-    })
+    node.goals
+        .views
+        .lock()
+        .get(resident)
+        .map(|view| (view.account.clone(), view.version, view.goal.as_ref().map(|goal| goal.id.to_string())))
 }
 
 /// Whether a version of the goal newer than `view`'s was applied to the
@@ -196,7 +198,8 @@ fn applied(node: &Node, resident: &ResidentId) -> Option<(HubAccount, Option<u64
 /// the record not there, is not held to be older than any.
 fn applied_newer(node: &Node, resident: &ResidentId, account: &HubAccount, view: &fastctx_types::goals::View) -> bool {
     node.goals.views.lock().get(resident).is_some_and(|applied| {
-        &applied.account == account && matches!((applied.version, view.version), (Some(applied), Some(read)) if applied > read)
+        &applied.account == account
+            && matches!((applied.version, view.version), (Some(applied), Some(read)) if applied > read)
     })
 }
 

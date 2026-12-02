@@ -71,7 +71,15 @@ pub(crate) struct Direct {
     reported: Mutex<Vec<SocketAddr>>,
     /// The ports this machine's firewall is to let in.
     firewall: Arc<Firewall>,
+    /// Machines whose links held this machine to a name it had and refused
+    /// its calls for it, each until when calls to it go through the hub:
+    /// what they know of its name catches up meanwhile.
+    stale: Mutex<HashMap<MachineName, std::time::Instant>>,
 }
+
+/// How long calls to a machine that refused one for a name this machine had
+/// go through the hub.
+const STALE_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct Firewall {
@@ -142,6 +150,20 @@ impl Direct {
                 conn.close("the link to the hub was stopped".to_string());
             }
         }
+    }
+
+    /// `peer` refused a call for the name this machine had, as its link held
+    /// it: calls to it go through the hub for a while.
+    pub(crate) fn note_stale(&self, peer: &MachineName) {
+        let now = std::time::Instant::now();
+        let mut stale = self.stale.lock();
+        stale.retain(|_, until| *until > now);
+        stale.insert(peer.clone(), now + STALE_FOR);
+    }
+
+    /// Whether calls to `peer` go through the hub, as `note_stale` says.
+    fn stale(&self, peer: &MachineName) -> bool {
+        self.stale.lock().get(peer).is_some_and(|until| *until > std::time::Instant::now())
     }
 
     /// The live link to `peer`: the one this machine dialed, else the one it
@@ -383,6 +405,11 @@ impl Inner {
         for conn in conns {
             if view.member(&conn.name).is_none_or(|member| member.key != conn.key) {
                 conn.close(format!("{} is no longer a member this machine knows", conn.name));
+            } else if let Some(member) = view.member(&conn.name).filter(|member| member.name != conn.name) {
+                // Renamed since the link was made: its calls say the name it
+                // has now, which the link holds to the one it had. It is let
+                // go, and made again under its name as links are kept.
+                conn.close(format!("{} is named {} now", conn.name, member.name));
             } else if view
                 .me()
                 .zip(view.member(&conn.name))
@@ -394,6 +421,23 @@ impl Inner {
             }
         }
         self.cut_lapsed(view);
+    }
+
+    /// Ends every direct link of this machine, as its own name changed: the
+    /// other ends hold to the name it had. Each is made again under the new
+    /// one as links are kept.
+    pub(crate) fn close_direct(&self, why: &str) {
+        let conns: Vec<Arc<PeerConn>> = self
+            .direct
+            .links
+            .lock()
+            .values()
+            .flat_map(|ends| [ends.dialed.clone(), ends.taken.clone()])
+            .flatten()
+            .collect();
+        for conn in conns {
+            conn.close(why.to_string());
+        }
     }
 
     /// Notes that a phone has a call in flight to `peer`, linking with it
@@ -429,7 +473,9 @@ impl Inner {
             fastctx_types::remote::RemoteCall::EnterProject { .. }
                 | fastctx_types::remote::RemoteCall::Plan { .. }
                 | fastctx_types::remote::RemoteCall::RiskPause { .. }
-        ) {
+                | fastctx_types::remote::RemoteCall::RiskAuto { .. }
+        ) || self.direct.stale(to)
+        {
             return None;
         }
         let conn = self.direct.link(to)?;

@@ -498,6 +498,7 @@ fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::Ag
     for (agent, side) in [("codex", &mut value.codex), ("claude", &mut value.claude)] {
         for login in side.listed.iter_mut() {
             login.pauses = node.risk.pauses_at(agent, &login.dir);
+            login.auto_off = node.risk.auto_off_at(agent, &login.dir);
         }
     }
     validate(&value)?;

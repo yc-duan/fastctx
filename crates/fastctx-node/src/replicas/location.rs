@@ -34,7 +34,9 @@ pub(crate) async fn prepare(
         _ => Address { resident: id.clone(), machine: node.machine() },
     };
     let ownership = match &resource {
-        Resource::History { scope: fastctx_types::history::Scope::Project { .. } } => None,
+        Resource::History { scope: fastctx_types::history::Scope::Project { .. } } | Resource::Description { .. } => {
+            None
+        }
         _ => match link
             .owned_records(
                 &account.account,
@@ -75,6 +77,10 @@ pub(crate) async fn prepare(
     };
     remember(None);
     let subject = Acting::one(account.hub.clone(), account.account.clone());
+    // A description is given only where it is kept as the record says: a
+    // computer of a release before keeps none, and one that cannot give it
+    // now gives way to the next.
+    let described = matches!(resource, Resource::Description { .. });
     let mut outdated = false;
     for machine in ranked {
         if node.is_here(&machine) {
@@ -90,12 +96,12 @@ pub(crate) async fn prepare(
                     remember(Some(machine.name.clone()));
                     return Ok(Some(location));
                 }
-                Err(error) if error.message == crate::history::switch::COPIES_OFF => continue,
+                Err(error) if error.message == crate::history::switch::COPIES_OFF || described => continue,
                 Err(error) => return Err(error),
             }
         }
         match node.call(&subject, &machine, Purpose::Look, RemoteCall::Facts).await {
-            Ok(Ok(RemoteReply::Facts(facts))) if facts.replicated_records => {}
+            Ok(Ok(RemoteReply::Facts(facts))) if facts.replicated_records && (facts.described || !described) => {}
             Ok(Ok(RemoteReply::Facts(_))) => {
                 outdated = true;
                 continue;
@@ -115,13 +121,13 @@ pub(crate) async fn prepare(
                 remember(Some(machine.name.clone()));
                 return Ok(Some(location));
             }
-            Err(error) if error.message == crate::history::switch::COPIES_OFF => continue,
+            Err(error) if error.message == crate::history::switch::COPIES_OFF || described => continue,
             Err(error) => return Err(error),
             _ => return Err(failure("the computer did not return the replica location")),
         }
     }
     let _ = acting;
-    if outdated {
+    if outdated && !described {
         Err(Failure::not_run("update an eligible computer to use replicated plans and history"))
     } else {
         Ok(None)
@@ -175,6 +181,26 @@ pub(crate) async fn prepare_here(
                 super::sync::project(node, &link, &project.town).await.map_err(failure)?;
             }
             path
+        }
+        Resource::Description { project } => {
+            let project = view
+                .project_named(&asker.account, project)
+                .ok_or_else(|| Failure::refused("this account cannot use the project"))?;
+            if !view.member_keeps_project(&view.me, &project.town) {
+                return Err(Failure::refused("this computer does not keep that project's records"));
+            }
+            let local = crate::ledger::local_name(node, &link, &project.town).map_err(failure)?;
+            // Given only once this computer holds the project's records and
+            // its description is written from them.
+            if !crate::town::description::kept_here(&node.world, &local) {
+                return Err(Failure::not_run("this computer has not taken the project's records yet"));
+            }
+            crate::town::description::refresh_now(node, &local).await.map_err(failure)?;
+            let file = crate::town::description::path(&node.world, &local);
+            if !fastctx_platform::disk::is_file(&file) {
+                return Err(Failure::not_run("the project's description is not kept here yet"));
+            }
+            file
         }
         _ => {
             let response = link

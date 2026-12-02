@@ -23,8 +23,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-/// How often a watched login's record files are listed again.
-const LIST_EVERY: Duration = Duration::from_secs(30);
+/// How often a watched login's record files are listed again: a file not
+/// written to lately is found grown, and a new one found, at most this long
+/// after. Listing costs as many looks as the login has files (some 0.23 s of
+/// a core for 30,000), so it is not done more often than the classifier's
+/// traces need: a file written to lately is looked at every pass, and the
+/// host's word that a turn ended in a refusal comes at once.
+const LIST_EVERY: Duration = Duration::from_secs(120);
 /// How long a file written to is looked at every pass.
 const HOT_FOR: Duration = Duration::from_secs(10 * 60);
 /// How often how far the files were read is kept, where nothing was found.

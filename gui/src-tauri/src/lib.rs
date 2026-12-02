@@ -1352,6 +1352,8 @@ pub fn run() {
             logins::reset_agent_usage,
             risk::risk_pause,
             risk::risk_archive,
+            risk::risk_events,
+            risk::risk_auto,
             logins::agent_usage,
             logins::agent_calls,
             topics::world_topics,

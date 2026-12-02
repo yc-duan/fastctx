@@ -648,14 +648,15 @@ impl Residents {
         if let Some(resident) = hints.resident {
             return match state.live.get_mut(&resident) {
                 Some(live) => {
-                    if live.removed.is_some() {
-                        return Err(removal::refused(&resident));
-                    }
+                    // Refused for good before for now, as `Residents::active` does.
                     if live.sealed.is_some() {
                         return Err(removal::sealed_refusal(&resident));
                     }
                     if live.stopped.is_some() {
                         return Err(removal::stopped_refusal(&resident));
+                    }
+                    if live.removed.is_some() {
+                        return Err(removal::refused(&resident));
                     }
                     live.connections += 1;
                     // A thread of its own that is not the conversation's is
@@ -675,14 +676,15 @@ impl Residents {
             && let Some(resident) = state.threads.get::<ResidentId>(thread)
             && let Some(live) = state.live.get_mut(&resident)
         {
-            if live.removed.is_some() {
-                return Err(removal::refused(&resident));
-            }
+            // Refused for good before for now, as `Residents::active` does.
             if live.sealed.is_some() {
                 return Err(removal::sealed_refusal(&resident));
             }
             if live.stopped.is_some() {
                 return Err(removal::stopped_refusal(&resident));
+            }
+            if live.removed.is_some() {
+                return Err(removal::refused(&resident));
             }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
@@ -694,14 +696,15 @@ impl Residents {
                     "the session's previous resident is not registered",
                 )
             })?;
-            if live.removed.is_some() {
-                return Err(removal::refused(&resident));
-            }
+            // Refused for good before for now, as `Residents::active` does.
             if live.sealed.is_some() {
                 return Err(removal::sealed_refusal(&resident));
             }
             if live.stopped.is_some() {
                 return Err(removal::stopped_refusal(&resident));
+            }
+            if live.removed.is_some() {
+                return Err(removal::refused(&resident));
             }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
@@ -1218,7 +1221,7 @@ impl Residents {
         world: &WorldDir,
         id: &ResidentId,
         turn: &str,
-        here_machine: &MachineName,
+        names: &fastctx_types::layout::Names,
         trouble: Option<Trouble>,
         heard_user: bool,
     ) -> io::Result<Vec<Address>> {
@@ -1234,7 +1237,8 @@ impl Residents {
         // this resident's writing, as a departure puts its colleagues to
         // sleep under theirs (`sleep_colleagues`).
         let requester_here = |state: &mut State| match &origin {
-            Origin::Colleague { asked_by, .. } if asked_by.machine == *here_machine => {
+            // Asked for by one of this machine under any name it had.
+            Origin::Colleague { asked_by, .. } if fastctx_types::layout::Here::is_here(names, &asked_by.machine) => {
                 state.live.get(&asked_by.resident).is_some_and(here)
             }
             Origin::Colleague { asked_by, .. } => !self.departed.get(asked_by),

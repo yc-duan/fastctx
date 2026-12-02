@@ -29,7 +29,8 @@ pub(super) fn project(
     // what its session reads stands as it was, and what was to change in it
     // is let go.
     let conversation = world.conversation(id);
-    if crate::residents::read_sealed(&conversation)?.is_some() || crate::residents::read_stopped(&conversation)?.is_some()
+    if crate::residents::read_sealed(&conversation)?.is_some()
+        || crate::residents::read_stopped(&conversation)?.is_some()
     {
         return families::write_at(directory, fastctx_storage::Priority::Background, 64, |rows| {
             rows.connection()

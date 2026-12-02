@@ -149,7 +149,8 @@ impl Jobs {
         let share = crate::job_accounts::share_key(counted.as_ref());
         let started_for = owner.resident().cloned();
         let registering = node.clone();
-        let launched = fastctx_platform::task::spawn_blocking(move || -> Result<run::Launched, Failure> {
+        type Started = (run::Launched, Result<(), Failure>);
+        let launched = fastctx_platform::task::spawn_blocking(move || -> Result<Started, Failure> {
             let starting = crate::job_accounts::start(&registering, counted)?;
             let home = user_home().map_err(|error| before_start("finding the home directory", error))?;
             let mut environment =
@@ -197,7 +198,9 @@ impl Jobs {
             let dispatch_gate = dispatch
                 .as_ref()
                 .zip(owner.resident())
-                .map(|(dispatch, owner)| crate::run_stops::starting(&registering, owner, dispatch));
+                .map(|(dispatch, owner)| crate::run_stops::starting(&registering, owner, dispatch))
+                .transpose()
+                .map_err(|error| Failure::not_run(format!("finding where the run's stop would be kept: {error}")))?;
             let _dispatch = dispatch_gate.as_ref().map(|gate| gate.lock());
             let (launched, files) = checked.launch_with_io_reserved(
                 mode,
@@ -224,26 +227,53 @@ impl Jobs {
             drop(_dispatch);
             starting.started(&launched.record);
             crate::job_watch::start(&registering, &launched.record, launched.supervisor.clone());
-            crate::run_facts::update_job(&registering, &launched.record)
-                .map_err(|error| failure("updating call facts", error))?;
+            // Its call's facts not kept, the command runs all the same: what
+            // follows its start is done before that is answered.
+            let facts = crate::run_facts::update_job(&registering, &launched.record)
+                .map_err(|error| failure("updating call facts", error));
             drop(files);
-            Ok(launched)
+            Ok((launched, facts))
         })
         .await
-        .map_err(|error| Failure::new(format!("starting the job: {error}")))??;
+        .map_err(|error| Failure::new(format!("starting the job: {error}")))?;
+        let (launched, facts) = match launched {
+            Ok(started) => started,
+            Err(failure) => {
+                // Failed as it started, it may run all the same, its
+                // supervisor made before what followed failed: its owner's
+                // work stopped meanwhile is stopped once more, which finds it
+                // by its record.
+                if let Some(address) = &started_for
+                    && node.risk.stopped_source(node, address)
+                {
+                    crate::risk::stop_again(node, address).await;
+                }
+                return Err(failure);
+            }
+        };
         // Its owner's work stopped for good as it was being started: a stop
         // that looked for its commands before its record was kept found none
-        // of it, so it is stopped here, its record saying why.
+        // of it. That its owner's work stops once more is kept first, so a
+        // node stopped meanwhile stops it too; then it is stopped here, its
+        // record saying why, for no longer than one command is waited for.
         if let Some(address) = &started_for
             && node.risk.stopped_source(node, address)
-            && let Err(failure) =
-                stop(node, &launched.record, "Fastctx", "the conversation it works for was sealed").await
         {
-            node.log.line(format_args!(
-                "stopping a command {address} started as its work stopped: {}; its stop finds it",
-                failure.message
-            ));
+            crate::risk::stop_again(node, address).await;
+            let stopping = stop_started(node, &launched, "Fastctx", "the conversation it works for was sealed");
+            match tokio::time::timeout(LATE_STOP, stopping).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(failure)) => node.log.line(format_args!(
+                    "stopping a command {address} started as its work stopped: {}; its work is stopped again",
+                    failure.message
+                )),
+                Err(_) => node.log.line(format_args!(
+                    "a command {address} started as its work stopped did not stop within {} s; its work is stopped again",
+                    LATE_STOP.as_secs()
+                )),
+            }
         }
+        facts?;
         Ok(launched)
     }
 
@@ -471,13 +501,16 @@ impl Jobs {
 /// 输出). Only `owner`'s own finished jobs go, never one owed word of its
 /// end or sent here by another machine's `on`.
 pub async fn forget(node: &Arc<Node>, town: Option<TownName>, owner: fastctx_types::Address, job: JobId) {
-    let path = node.world.job_record(&node.names(), town.as_ref(), &owner.clone().into(), &job);
+    let names = node.names();
+    let path = node.world.job_record(&names, town.as_ref(), &owner.clone().into(), &job);
     let checked = {
         let path = path.clone();
         fastctx_platform::task::spawn_blocking(move || -> std::io::Result<Option<JobRecord>> {
             let record = record::read(&path)?;
             let finished = matches!(record.end, Some(Ended { how: EndedHow::Finished, .. }));
-            Ok((record.owner == owner
+            // Its owner under any name its machine had: renamed since it began.
+            let owned = record.owner.resident().is_some_and(|recorded| names.same_address(recorded, &owner));
+            Ok((owned
                 && finished
                 && record.on.is_none()
                 && !crate::job_metadata::exists(&path.with_extension("owed"))?)
@@ -765,10 +798,6 @@ pub fn still_running(
     answering: Option<&JobId>,
     elsewhere: Vec<(String, Timestamp, String)>,
 ) -> std::io::Result<Option<String>> {
-    let owner = fastctx_types::run::JobOwner::Resident(fastctx_types::Address {
-        machine: here.me.clone(),
-        resident: resident.clone(),
-    });
     let address = fastctx_types::Address { machine: here.me.clone(), resident: resident.clone() };
     let mut running = Vec::new();
     for jobs in world.job_directories(here, &address)? {
@@ -782,7 +811,9 @@ pub fn still_running(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            if job.end.is_none() && job.owner == owner && Some(&job.id) != answering {
+            // Begun under any name this machine had: renamed since.
+            let owned = job.owner.resident().is_some_and(|recorded| here.same_address(recorded, &address));
+            if job.end.is_none() && owned && Some(&job.id) != answering {
                 running.push((job.id.to_string(), job.started_at, first_line(&job.script)));
             }
         }
@@ -812,7 +843,6 @@ pub(crate) fn running_for(
     owner: &fastctx_types::Address,
 ) -> Vec<fastctx_types::access::HubAccount> {
     let directories = world.job_directories(here, owner).unwrap_or_default();
-    let owner = fastctx_types::run::JobOwner::Resident(owner.clone());
     let mut accounts = Vec::new();
     for jobs in directories {
         let Ok(entries) = fastctx_platform::disk::read_dir(jobs) else { continue };
@@ -821,7 +851,10 @@ pub(crate) fn running_for(
                 continue;
             }
             let Ok(record) = record::read(&path) else { continue };
-            if record.end.is_some() || record.owner != owner {
+            // Sent for its owner under any name its machine had: renamed since.
+            if record.end.is_some()
+                || !record.owner.resident().is_some_and(|recorded| here.same_address(recorded, owner))
+            {
                 continue;
             }
             if let Some(account) = record.on.and_then(|on| on.account).or(record.account)
@@ -946,4 +979,20 @@ fn before_start(what: &str, error: std::io::Error) -> Failure {
 pub async fn stop(node: &Arc<Node>, record_path: &Path, by: &str, reason: &str) -> Result<JobRecord, Failure> {
     let request = fastctx_types::run::StopRequest { by: by.to_string(), reason: reason.to_string() };
     run::stop(&node.world, record_path, None, request).await
+}
+
+/// How long a command started as its owner's work stopped is waited for to
+/// stop at once; its owner's stop, kept before, stops it all the same.
+const LATE_STOP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Stops the job just `launched`, as `stop` does, its supervisor known by
+/// what started it though it has not said who it is yet.
+async fn stop_started(
+    node: &Arc<Node>,
+    launched: &run::Launched,
+    by: &str,
+    reason: &str,
+) -> Result<JobRecord, Failure> {
+    let request = fastctx_types::run::StopRequest { by: by.to_string(), reason: reason.to_string() };
+    run::stop(&node.world, &launched.record, launched.supervisor.as_ref(), request).await
 }

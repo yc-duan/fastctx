@@ -37,20 +37,58 @@ pub(crate) struct Report {
 pub(crate) async fn act_on(node: &Arc<Node>, observer: &mut Observer, events: Vec<Event>) {
     for mut event in events {
         let Some(resident) = event.resident.clone() else { continue };
+        // Done for only as kept, which settled whether anything is done for
+        // it: one not kept yet is done for once it is.
+        let (world, id) = (node.world.clone(), event.id.clone());
+        match fastctx_platform::task::blocking(move || events::event(&world, &id)).await {
+            Ok(Some(kept)) if kept.off => {
+                event.off = true;
+                event.left = kept.left;
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => continue,
+            Err(error) => {
+                node.log.line(format_args!("reading the classifier's event {}: {error}", event.id));
+                continue;
+            }
+        }
         match node.residents.about(&resident) {
             None => {
                 // Its conversation is gone: the subjects it had as it was
-                // first acted on are paused all the same, where they are
-                // known, and nothing more can be done once they are.
+                // first acted on are paused all the same, named as its
+                // archive keeps it where they were not kept before, and
+                // nothing more can be done once they are.
                 count("gone");
-                if !event.paused
+                let off = event.off;
+                if !off && event.subjects.is_none() && !event.paused {
+                    match named_after(node, &event, &resident).await {
+                        Ok(Named::Subjects(subjects)) => event.subjects = Some(subjects),
+                        // Sealed in another login, it was not this event's
+                        // conversation, which may come yet.
+                        Ok(Named::Other) => {
+                            count("mismatched");
+                            event.not_of.insert(resident.clone());
+                            event.resident = None;
+                        }
+                        Ok(Named::Later) => {}
+                        Ok(Named::Unknown) => {
+                            event.left = Some(format!("{resident} is no longer here, and whom it paused was not kept"));
+                        }
+                        Err(error) => node.log.line(format_args!(
+                            "reading whom the classifier's event {} pauses from its archive: {error}",
+                            event.id
+                        )),
+                    }
+                }
+                if !off
+                    && !event.paused
                     && let Some(subjects) = event.subjects.clone()
                     && let Ok(claude) = "claude".parse::<AgentName>()
                     && trip_all(node, &claude, &event, &subjects).await
                 {
                     event.paused = true;
                 }
-                if event.paused || event.subjects.is_none() {
+                if event.paused {
                     event.left = Some(format!("{resident} is no longer here"));
                 }
             }
@@ -99,6 +137,26 @@ fn of_login(node: &Node, about: &About, event: &Event) -> Option<bool> {
 /// far as each goes: from the seal on the conversation takes nothing new,
 /// however long pausing its subjects takes.
 async fn act(node: &Arc<Node>, event: &mut Event, about: &About, resident: &ResidentId) {
+    // Judged as it was first kept: its login's automatic pausing was off.
+    if event.off {
+        count("unwatched");
+        return;
+    }
+    // Whom it pauses is kept before anything is done for it, so a node
+    // stopped after the seal, or a conversation deleted meanwhile, pauses
+    // those it named and no other; one not kept is named again next pass,
+    // and none is paused before it is.
+    if event.subjects.is_none() && !event.paused {
+        match keep_subjects(node, event, crate::risk::subjects_of(node, about)).await {
+            Some(kept) if kept.off => {
+                event.off = true;
+                event.left = kept.left;
+                return;
+            }
+            Some(kept) => event.subjects = kept.subjects,
+            None => {}
+        }
+    }
     if !event.sealed {
         match node.risk.seal(node, resident, &event.login, &event.id).await {
             Ok(()) => {
@@ -110,24 +168,75 @@ async fn act(node: &Arc<Node>, event: &mut Event, about: &About, resident: &Resi
                 .line(format_args!("sealing {resident} for the classifier's event {}: {}", event.id, failure.message)),
         }
     }
-    if !event.paused {
-        let named = event.subjects.is_none();
-        let subjects = event.subjects.get_or_insert_with(|| crate::risk::subjects_of(node, about)).clone();
-        // Whom it pauses is kept before any is paused, so a node stopped
-        // between two pauses pauses no other; paused all the same where it
-        // could not be kept.
-        if named {
-            let (world, kept) = (node.world.clone(), event.clone());
-            if let Err(error) =
-                fastctx_platform::task::blocking(move || events::keep_events(&world, std::slice::from_ref(&kept))).await
-            {
-                node.log.line(format_args!("keeping whom the classifier's event {} pauses: {error}", event.id));
-            }
+    if !event.paused
+        && let Some(subjects) = event.subjects.clone()
+        && trip_all(node, &about.host.agent, event, &subjects).await
+    {
+        count("paused");
+        event.paused = true;
+    }
+}
+
+/// Keeps `named` as whom `event` pauses, unless a keeping before named them
+/// first: whom it pauses as kept, which every pass and the host's word then
+/// pause alike; none where that could not be kept.
+async fn keep_subjects(node: &Arc<Node>, event: &Event, named: Vec<Subject>) -> Option<Event> {
+    let world = node.world.clone();
+    let mut kept = event.clone();
+    kept.subjects = Some(named);
+    let stored =
+        fastctx_platform::task::blocking(move || events::keep_events(&world, std::slice::from_ref(&kept))).await;
+    match stored {
+        Ok(stored) => stored.into_iter().next(),
+        Err(error) => {
+            node.log.line(format_args!("keeping whom the classifier's event {} pauses: {error}", event.id));
+            None
         }
-        if trip_all(node, &about.host.agent, event, &subjects).await {
-            count("paused");
-            event.paused = true;
-        }
+    }
+}
+
+/// Whom an event of a conversation gone since pauses, as far as can be told.
+enum Named {
+    Subjects(Vec<Subject>),
+    /// The conversation was sealed in another login.
+    Other,
+    /// Its archive is being made yet: named once it is.
+    Later,
+    /// Nothing keeps it.
+    Unknown,
+}
+
+/// Whom `event`, of the conversation `resident` gone since, pauses: as kept
+/// with it, though reading that back failed as it was kept; else as the
+/// archive of the conversation's seal keeps the conversation, the one
+/// archive it has whichever event it was made for, kept with the event
+/// first. A conversation sealed in another login is not the event's; one
+/// whose archive is being made is named once it is; an error where it could
+/// not be read or kept, so it is named again next pass.
+async fn named_after(node: &Arc<Node>, event: &Event, resident: &ResidentId) -> std::io::Result<Named> {
+    let (world, id) = (node.world.clone(), event.id.clone());
+    let kept = fastctx_platform::task::blocking(move || events::event(&world, &id)).await?;
+    if let Some(subjects) = kept.and_then(|kept| kept.subjects) {
+        return Ok(Named::Subjects(subjects));
+    }
+    let (world, gone, login) = (node.world.clone(), resident.clone(), event.login.clone());
+    let making = node.risk.archiving.lock().contains(resident);
+    let (seal, about) = fastctx_platform::task::blocking(move || -> std::io::Result<_> {
+        Ok((
+            crate::risk::seal_of_gone(&world, &gone, &login, making)?,
+            crate::risk::archived_about(&world, &gone, &login)?,
+        ))
+    })
+    .await?;
+    let about = match (seal, about) {
+        (crate::risk::SealOfGone::Other, _) => return Ok(Named::Other),
+        (_, Some(about)) => about,
+        (crate::risk::SealOfGone::Making, None) => return Ok(Named::Later),
+        (crate::risk::SealOfGone::Else, None) => return Ok(Named::Unknown),
+    };
+    match keep_subjects(node, event, crate::risk::subjects_of(node, &about)).await.and_then(|kept| kept.subjects) {
+        Some(subjects) => Ok(Named::Subjects(subjects)),
+        None => Err(std::io::Error::other("whom it pauses could not be kept")),
     }
 }
 
@@ -176,11 +285,22 @@ pub(crate) async fn reported_again(node: &Arc<Node>) {
 
 /// Takes in the host's word `report`: a turn that ended before its login
 /// was watched is history; the same turn told again is of the event it was
-/// of. The event is kept before anything is done for it, and done for
-/// whether or not it could be kept.
+/// of. The event is kept before anything is done for it, which settles
+/// whether anything is; one that could not be kept is told again later.
 async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
+    // The session its turn ran in: as the host's word named it, or as the
+    // turn's own record keeps it where the word named none.
     let about = &report.about;
-    let Some(session) = about.session.clone() else { return Err("its session is not known yet".into()) };
+    let session = match about.session.clone() {
+        Some(session) => session,
+        None => {
+            let (directory, turn) = (node.world.conversation(&report.resident), report.turn.clone());
+            fastctx_platform::task::blocking(move || crate::delivery::session(&directory, &turn))
+                .await
+                .map_err(|error| format!("reading the session of its turn: {error}"))?
+                .ok_or("its session is not known yet")?
+        }
+    };
     let Some(dir) = crate::usage::login_dir(node, about) else { return Err("its login is not known here yet".into()) };
     let login = match about.login.clone() {
         Some(login) => login,
@@ -260,18 +380,24 @@ async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
         event.began = report.began;
         event.took("refused", report.category.clone(), None);
     }
-    // Kept before anything is done for it, so what it does names an event
-    // kept; done for all the same where it could not be.
-    let first = {
+    // Kept before anything is done for it, which settles whether anything
+    // is (`events::keep_events`): one that could not be kept is told again,
+    // and nothing is done for it before.
+    let kept = {
         let (world, event) = (world.clone(), event.clone());
-        fastctx_platform::task::blocking(move || events::keep_events(&world, std::slice::from_ref(&event))).await
+        fastctx_platform::task::blocking(move || events::keep_events(&world, std::slice::from_ref(&event)))
+            .await
+            .map_err(|error| format!("keeping its event: {error}"))?
     };
+    let mut event = kept.into_iter().next().unwrap_or(event);
     if event.resident.as_ref() == Some(&report.resident) && !event.done() {
         act(node, &mut event, about, &report.resident).await;
     }
     if !event.done() {
         node.risk.redo.lock().insert(event.id.clone());
     }
-    let after = fastctx_platform::task::blocking(move || events::keep_events(&world, &[event])).await;
-    first.and(after).map_err(|error| format!("keeping its event: {error}"))
+    fastctx_platform::task::blocking(move || events::keep_events(&world, &[event]))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("keeping its event: {error}"))
 }

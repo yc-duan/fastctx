@@ -213,9 +213,8 @@ pub async fn fork(
         if let Err(refusal) = node.residents.active(resident) {
             // Sealed meanwhile: nothing of it goes into the fork.
             if let Some(snapshot) = &snapshot {
-                let removed = fastctx_platform::disk::remove_file(snapshot).and_then(|()| {
-                    snapshot.parent().map_or(Ok(()), fastctx_platform::disk::remove_dir)
-                });
+                let removed = fastctx_platform::disk::remove_file(snapshot)
+                    .and_then(|()| snapshot.parent().map_or(Ok(()), fastctx_platform::disk::remove_dir));
                 if let Err(error) = removed {
                     node.log.line(format_args!("removing the copy {} of {resident}: {error}", snapshot.display()));
                 }

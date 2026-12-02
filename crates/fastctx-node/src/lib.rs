@@ -513,19 +513,82 @@ impl Node {
 
     /// The names machines answer to, as this computer knows them: its own,
     /// and the names the machines on its hubs had (`world-network.md`, 机器的
-    /// 名字).
+    /// 名字). Another machine is known by its key, one machine however many
+    /// hubs it is on, by every name it has or had on any of them but this
+    /// computer's own: one renamed on one hub that another hub knows by
+    /// another name alone, its former names not kept there, is one machine
+    /// all the same. A name two machines had may name either
+    /// (`Names::names_of`): an address written by name alone, which no hub
+    /// disambiguates here, is looked for under both rather than missed under
+    /// the one it was written for.
     pub(crate) fn names(&self) -> fastctx_types::layout::Names {
         let own = self.machine.read().clone();
-        let mut renamed: Vec<Vec<MachineName>> = Vec::new();
-        for link in self.links() {
-            for member in link.view().members.iter().filter(|member| !member.was.is_empty()) {
-                if own.is(&member.name) || renamed.iter().any(|names| names.contains(&member.name)) {
-                    continue;
+        let views: Vec<_> = self.links().iter().map(|link| (link.view(), link.public())).collect();
+        // Each other machine's first name and any further ones, borrowed from
+        // the views: most have one, and only those with more are made a group.
+        let mut keys: Vec<fastctx_net::sign::PublicKey> = Vec::new();
+        let mut by_key: std::collections::HashMap<fastctx_net::sign::PublicKey, (&MachineName, Vec<&MachineName>)> =
+            std::collections::HashMap::new();
+        for (view, mine) in &views {
+            for member in view.members.iter().filter(|member| member.key != *mine) {
+                let (first, more) = by_key.entry(member.key).or_insert_with(|| {
+                    keys.push(member.key);
+                    (&member.name, Vec::new())
+                });
+                for name in std::iter::once(&member.name).chain(member.was.iter()) {
+                    if name != *first && !more.contains(&name) {
+                        more.push(name);
+                    }
                 }
-                renamed.push(std::iter::once(member.name.clone()).chain(member.was.iter().cloned()).collect());
             }
         }
+        let renamed = keys
+            .iter()
+            .filter_map(|key| {
+                let (first, more) = &by_key[key];
+                if more.is_empty() {
+                    return None;
+                }
+                let names: Vec<MachineName> =
+                    std::iter::once(*first).chain(more.iter().copied()).filter(|name| !own.is(name)).cloned().collect();
+                (names.len() > 1).then_some(names)
+            })
+            .collect();
         fastctx_types::layout::Names { me: own.name, was: own.was, renamed }
+    }
+
+    /// This computer's own names alone, now and before: what tells whether
+    /// a name is this machine's (`Here::is_here`), no other machine's looked
+    /// up.
+    pub(crate) fn own_names(&self) -> fastctx_types::layout::Names {
+        let own = self.machine.read().clone();
+        fastctx_types::layout::Names { me: own.name, was: own.was, renamed: Vec::new() }
+    }
+
+    /// Every name `machine` goes by here, `machine` itself among them: this
+    /// machine's own names, or another's names now and before.
+    pub(crate) fn every_name(&self, machine: &MachineName) -> Vec<MachineName> {
+        use fastctx_types::layout::Here as _;
+        let own = self.own_names();
+        let mut names = if own.is_here(machine) { own.names_of(machine) } else { self.names().names_of(machine) };
+        if !names.contains(machine) {
+            names.push(machine.clone());
+        }
+        names
+    }
+
+    /// Raises the signal of `signals` for `resident` of `machine` under every
+    /// name the machine goes by: a call of it waiting here listens under the
+    /// name it had as it began, which a rename since leaves behind.
+    pub(crate) fn raise_for(
+        &self,
+        signals: &signals::Signals,
+        machine: &MachineName,
+        resident: &fastctx_types::ResidentId,
+    ) {
+        for name in self.every_name(machine) {
+            signals.raise(&fastctx_types::Address { machine: name, resident: resident.clone() });
+        }
     }
 }
 
@@ -898,6 +961,7 @@ pub async fn run_prepared(
             record_migration.report_to(log.clone());
             // What the ledger holds is taken in once it can be read, before
             // any conversation is recovered (`risk`).
+            crate::risk::clear_readings(&world, &log);
             risk.settle(&world, &log, &residents, &machine);
             if let Err(error) = residents.seal(&database) {
                 log.line(format_args!("reading the conversations deleted before: {error}"));
@@ -1060,6 +1124,7 @@ pub async fn run_prepared(
             node.log.line(format_args!("could not finish a ledger entry: {problem}"));
         }
         town::guard::start(&node).context("watching the towns' ledgers")?;
+        town::description::start(&node);
         // The asset library is on the networks whose memberships stand and
         // off every other before any link writes for one: what a network
         // this computer left, and stopped before it was let go, goes now.

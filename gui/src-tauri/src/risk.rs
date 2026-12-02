@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use fastctx_types::access::HubAccount;
-use fastctx_types::risk::{ArchiveRead, PauseAsk, PauseState};
+use fastctx_types::risk::{ArchiveRead, PauseAsk, PauseEvent, PauseState};
 
 use crate::Shell;
 
@@ -37,4 +37,36 @@ pub(crate) async fn risk_archive(
     let machine = machine_name.parse().map_err(|error| format!("{error}"))?;
     let resident = resident.parse().map_err(|error| format!("{error}"))?;
     shell.world().risk_archive(machine, resident, by).await.map_err(|error| error.to_string())
+}
+
+/// Reads the pauses Claude's safety classifier set on a login of a machine,
+/// each with the conversations sealed in it, as `by`.
+#[fastctx_gui_command::command]
+pub(crate) async fn risk_events(
+    shell: tauri::State<'_, Shell>,
+    machine_name: String,
+    agent_name: String,
+    dir: PathBuf,
+    by: HubAccount,
+) -> Result<Vec<PauseEvent>, String> {
+    let machine = machine_name.parse().map_err(|error| format!("{error}"))?;
+    let agent = fastctx_types::AgentName::try_from(agent_name).map_err(|error| error.to_string())?;
+    shell.world().risk_events(machine, agent, dir, by).await.map_err(|error| error.to_string())
+}
+
+/// Turns the automatic pausing Claude's safety classifier sets off on a login
+/// of a machine, or on again, as `by`: how each subject's use of the login
+/// stands then.
+#[fastctx_gui_command::command]
+pub(crate) async fn risk_auto(
+    shell: tauri::State<'_, Shell>,
+    machine_name: String,
+    agent_name: String,
+    dir: PathBuf,
+    by: HubAccount,
+    off: bool,
+) -> Result<Vec<PauseState>, String> {
+    let machine = machine_name.parse().map_err(|error| format!("{error}"))?;
+    let agent = fastctx_types::AgentName::try_from(agent_name).map_err(|error| error.to_string())?;
+    shell.world().risk_auto(machine, agent, dir, by, off).await.map_err(|error| error.to_string())
 }

@@ -20642,7 +20642,8 @@
                           "event": "ev-0123456789abcdef0123"
                         }
                       }
-                    ]
+                    ],
+                    "auto_off": true
                   }
                 ],
                 "candidates": [
@@ -21119,7 +21120,8 @@
                     "event": "ev-0123456789abcdef0123"
                   }
                 }
-              ]
+              ],
+              "auto_off": true
             }
           ],
           "candidates": [
@@ -21740,7 +21742,8 @@
                     "event": "ev-0123456789abcdef0123"
                   }
                 }
-              ]
+              ],
+              "auto_off": true
             }
           ],
           "candidates": [

@@ -2,8 +2,9 @@
 //! records of the same refusal into one event: one of each, of the same
 //! login and session, the run's first trace written while the turn ran, or,
 //! where when the turn began is not known, within two minutes of its end.
-//! Of several that could join, the earliest told joins first, so two
-//! refusals told each way in their own order join as they happened. A turn
+//! Of several that could join, the earliest told joins first, whether held
+//! or kept, so two refusals told each way in their own order join as they
+//! happened, before a start and after it alike. A turn
 //! told of again is of the event it was of. What was told one way is held a
 //! while for the other, by when it was written; past that, and after a
 //! start, the events kept of the session are looked in, as the caller read
@@ -88,20 +89,28 @@ pub(super) fn file(
 ) -> (String, Found) {
     let list = joining.entry((login.clone(), session.to_string())).or_default();
     tidy(list, jiff::Timestamp::now());
-    let found = list
-        .iter_mut()
+    // The earliest of those held and those kept, so what is held a while
+    // and what a start leaves kept join alike.
+    let held = list
+        .iter()
         .filter(|lately| lately.host && !lately.joined && ran_in(lately.began, lately.written, written))
-        .min_by_key(|lately| lately.written);
-    if let Some(turn) = found {
-        turn.joined = true;
-        return (turn.id.clone(), Found::Held);
-    }
+        .min_by_key(|lately| lately.written)
+        .map(|lately| (lately.written, lately.id.clone()));
     let joined_here = |id: &str| list.iter().any(|lately| lately.id == id && lately.joined);
     let earliest = kept
         .iter()
         .filter(|event| event.turn.is_some() && event.file.is_none() && !joined_here(&event.id))
         .filter(|event| ran_in(event.began, event.written.unwrap_or(event.first), written))
-        .min_by_key(|event| event.written.unwrap_or(event.first));
+        .min_by_key(|event| event.written.unwrap_or(event.first))
+        .filter(|event| {
+            held.as_ref().is_none_or(|(at, id)| event.written.unwrap_or(event.first) < *at && event.id != *id)
+        });
+    if let Some((_, id)) = held.filter(|_| earliest.is_none()) {
+        if let Some(turn) = list.iter_mut().find(|lately| lately.id == id) {
+            turn.joined = true;
+        }
+        return (id, Found::Held);
+    }
     if let Some(event) = earliest {
         let id = event.id.clone();
         list.retain(|lately| lately.id != id);
@@ -141,21 +150,28 @@ pub(super) fn host(
     if let Some(told) = list.iter().find(|lately| lately.turn.as_deref() == Some(turn)) {
         return (told.id.clone(), Found::Held);
     }
-    let found = list
-        .iter_mut()
+    // The earliest of those held and those kept, as `file` takes them.
+    let held = list
+        .iter()
         .filter(|lately| !lately.host && !lately.joined && ran_in(began, ended, lately.written))
-        .min_by_key(|lately| lately.written);
-    if let Some(run) = found {
-        run.joined = true;
-        run.turn = Some(turn.to_string());
-        return (run.id.clone(), Found::Held);
-    }
+        .min_by_key(|lately| lately.written)
+        .map(|lately| (lately.written, lately.id.clone()));
     let joined_here = |id: &str| list.iter().any(|lately| lately.id == id && lately.joined);
     let earliest = kept
         .iter()
         .filter(|event| event.file.is_some() && event.turn.is_none() && !joined_here(&event.id))
         .filter(|event| ran_in(began, ended, event.written.unwrap_or(event.first)))
-        .min_by_key(|event| event.written.unwrap_or(event.first));
+        .min_by_key(|event| event.written.unwrap_or(event.first))
+        .filter(|event| {
+            held.as_ref().is_none_or(|(at, id)| event.written.unwrap_or(event.first) < *at && event.id != *id)
+        });
+    if let Some((_, id)) = held.filter(|_| earliest.is_none()) {
+        if let Some(run) = list.iter_mut().find(|lately| lately.id == id) {
+            run.joined = true;
+            run.turn = Some(turn.to_string());
+        }
+        return (id, Found::Held);
+    }
     if let Some(event) = earliest {
         let id = event.id.clone();
         list.retain(|lately| lately.id != id);

@@ -123,6 +123,10 @@ pub(crate) struct Event {
     /// Why nothing more is done for it, where nothing can be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) left: Option<String>,
+    /// Nothing is done for it: its login's automatic pausing was off as it
+    /// was first kept, or as its first trace was written (`auto`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) off: bool,
     /// The record ids of its traces, as many as `EVIDENCE_KEPT`.
     #[serde(default)]
     pub(crate) evidence: BTreeSet<String>,
@@ -154,14 +158,18 @@ impl Event {
             paused: false,
             sealed: false,
             left: None,
+            off: false,
             evidence: BTreeSet::new(),
             fresh: Vec::new(),
         }
     }
 
-    /// Whether all it does was done, or nothing more can be.
+    /// Whether nothing is left to do for it: nothing is to be done for it,
+    /// or it is sealed and its subjects paused, or its conversation is gone
+    /// and every subject it names paused, or none named; whom another pass
+    /// named meanwhile is paused yet.
     pub(crate) fn done(&self) -> bool {
-        (self.paused && self.sealed) || self.left.is_some()
+        self.off || (self.paused && self.sealed) || (self.left.is_some() && (self.paused || self.subjects.is_none()))
     }
 
     /// Takes in a trace, of the record `record` where it has one: the caller
@@ -202,6 +210,7 @@ impl Event {
         };
         self.paused |= other.paused;
         self.sealed |= other.sealed;
+        self.off |= other.off;
         if self.file.is_none() {
             self.file = other.file.clone();
         }
@@ -343,22 +352,41 @@ pub(super) fn in_parts(events: &[Event]) -> Vec<&[Event]> {
     parts
 }
 
+/// Why nothing is done for an event first kept while its login's automatic
+/// pausing was off.
+const LET_BE: &str = "the classifier's automatic pausing was off on its login";
+
 /// Keeps `events` in one write, which the caller keeps within a part
 /// (`in_parts`): each taken into what is kept of it, so nothing another
 /// reading kept meanwhile is let go; each record it took since it was last
 /// kept, the turn it is of and its session, indexed to it where nothing was
-/// before; and whether it is done.
-pub(super) fn keep_events(world: &WorldDir, events: &[Event]) -> io::Result<()> {
+/// before; and whether it is done. One kept for the first time is judged
+/// then, for good, by how its login's automatic pausing is set (`auto`).
+/// Each as it is kept, in the order given.
+pub(super) fn keep_events(world: &WorldDir, events: &[Event]) -> io::Result<Vec<Event>> {
     let events = events.to_vec();
     let bytes = events.iter().map(Event::bytes).sum::<usize>().max(1024);
-    records::write_at(&scope(world), Priority::Background, bytes, move |rows| {
+    let (kept, let_be) = records::write_at(&scope(world), Priority::Background, bytes, move |rows| {
+        let (mut all, mut let_be) = (Vec::with_capacity(events.len()), 0);
         for event in &events {
             let kept = match rows.get::<Event>(EVENTS, &event.id)? {
                 Some(mut kept) => {
                     kept.merge(event);
                     kept
                 }
-                None => event.clone(),
+                None => {
+                    let mut first = event.clone();
+                    if crate::risk::ledger::auto_in(rows, &first.login)?
+                        .is_some_and(|set| set.lets_be(first.began, first.written))
+                        && !first.sealed
+                        && !first.paused
+                    {
+                        first.off = true;
+                        first.left = Some(LET_BE.into());
+                        let_be += 1;
+                    }
+                    first
+                }
             };
             rows.put(EVENTS, &kept.id, &kept)?;
             let mut indexed: Vec<String> = event.fresh.clone();
@@ -376,9 +404,15 @@ pub(super) fn keep_events(world: &WorldDir, events: &[Event]) -> io::Result<()> 
             } else {
                 rows.put(OPEN, &kept.id, &true)?;
             }
+            all.push(Event { fresh: Vec::new(), ..kept });
         }
-        Ok(())
-    })
+        Ok((all, let_be))
+    })?;
+    // Counted once the write is done: one tried again is counted once.
+    for _ in 0..let_be {
+        super::watch::count("let_be");
+    }
+    Ok(kept)
 }
 
 /// Arms `login` as of `since` where it was never armed: its own mark kept

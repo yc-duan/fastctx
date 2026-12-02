@@ -158,11 +158,11 @@ async fn edit(node: &Arc<Node>, caller: &Caller, town: TownName, fields: RecordF
     // The user's instructions are the user's: an agent writes the project's
     // description instead (`town::description`).
     if *caller != Caller::User && fields.what.as_ref().is_some_and(|what| *what != latest.what) {
-        return Err(Failure::refused(format!(
+        return Err(Failure::refused(
             "the project's instructions (its CLAUDE.md and AGENTS.md) are the user's to change, in the app or their \
-             own terminal; what you know of the project goes in its description, {}",
-            crate::world::native(&super::description::path(&node.world, &town))
-        )));
+             own terminal; what you know of the project goes in its description, whose file your project's context \
+             names",
+        ));
     }
     if let Some(description) = &fields.description {
         described(description)?;

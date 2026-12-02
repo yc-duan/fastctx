@@ -44,7 +44,12 @@ pub(super) fn deliver(
 
 /// Clears, once in this node's life, frames staged for a job begun before
 /// it and never published (`frame_queue::clear_unpublished`).
-pub(super) fn clear_earlier(node: &Node, record_path: &std::path::Path, began: jiff::Timestamp, job: &Job) -> io::Result<()> {
+pub(super) fn clear_earlier(
+    node: &Node,
+    record_path: &std::path::Path,
+    began: jiff::Timestamp,
+    job: &Job,
+) -> io::Result<()> {
     if began >= node.started {
         return Ok(());
     }

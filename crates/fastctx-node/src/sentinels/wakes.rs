@@ -187,8 +187,8 @@ fn generation_wakes(node: &Arc<Node>, directory: &Path, most: usize) -> Result<(
     // on its machine.
     let mut scopes = library.scopes_ending(&format!("/{resident}")).map_err(error)?.into_iter().filter(|scope| {
         scope.hub.as_deref() == Some(hub_id.as_str())
-            && (crate::timeline::copy::lives_on(library, scope, &machine)
-                || crate::timeline::copy::lives_on(library, scope, &now_named))
+            && (crate::timeline::copy::lives_on(node, library, scope, &machine)
+                || crate::timeline::copy::lives_on(node, library, scope, &now_named))
     });
     let (Some(scope), None) = (scopes.next(), scopes.next()) else { return Ok((0, true)) };
     let Some(holding) = writable(library, &scope.key, &stream, &kept.device())? else { return Ok((0, true)) };

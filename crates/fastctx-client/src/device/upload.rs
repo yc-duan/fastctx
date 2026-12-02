@@ -174,7 +174,10 @@ impl Device {
             }
             UploadTarget::New { town, .. } => attachment.town == *town,
         };
-        if attachment.owner.machine != machine || attachment.file != file || !owner_matches {
+        // Its machine as the destination names itself now: the name it was
+        // asked by may be one it had.
+        let same_machine = session.link.view().same(&attachment.owner.machine, &machine);
+        if !same_machine || attachment.file != file || !owner_matches {
             return Err(failed("the upload receipt differs from the requested file or destination"));
         }
         Ok(uploaded)

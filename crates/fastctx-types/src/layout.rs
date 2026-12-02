@@ -56,9 +56,19 @@ pub struct Names {
     pub me: MachineName,
     /// The names this machine had, oldest first.
     pub was: Vec<MachineName>,
-    /// Every other machine that was renamed, by all its names, its name now
-    /// first.
+    /// Every other machine that was renamed, one for each key, by every name
+    /// it had but this machine's own, its name now first.
     pub renamed: Vec<Vec<MachineName>>,
+}
+
+impl Names {
+    /// Whether `a` and `b` may be one conversation: of one id, on one machine
+    /// under any name it had or has here (`Here::names_of`). A name two
+    /// machines had may be either: what this decides is where to look, and a
+    /// conversation of another machine is one of the same id besides.
+    pub fn same_address(&self, a: &crate::Address, b: &crate::Address) -> bool {
+        a.resident == b.resident && (a.machine == b.machine || self.names_of(&b.machine).contains(&a.machine))
+    }
 }
 
 impl Here for Names {
@@ -66,11 +76,21 @@ impl Here for Names {
         self.me == *machine || self.was.contains(machine)
     }
 
+    /// This machine's names where `machine` is one of them; else every name
+    /// of each machine that had `machine`, two of them where two had it.
     fn names_of(&self, machine: &MachineName) -> Vec<MachineName> {
         if self.is_here(machine) {
             return std::iter::once(self.me.clone()).chain(self.was.iter().cloned()).collect();
         }
-        self.renamed.iter().find(|names| names.contains(machine)).cloned().unwrap_or_default()
+        let mut names: Vec<MachineName> = Vec::new();
+        for group in self.renamed.iter().filter(|names| names.contains(machine)) {
+            for name in group {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
+        names
     }
 }
 
@@ -241,6 +261,37 @@ impl WorldDir {
         if here.is_here(&owner.machine) {
             return self.conversation(&owner.resident);
         }
+        self.candidate_rooms(here, owner)
+            .into_iter()
+            .find(|room| room.path.exists())
+            .unwrap_or_else(|| self.guest(owner))
+    }
+
+    /// Every room `owner` has here, in the order `owner` tries them: one
+    /// for each name of its machine it worked here under, as a conversation
+    /// that came again under its machine's new name before the rename was
+    /// known here has two. Its home, where it lives here.
+    pub fn rooms(&self, here: &impl Here, owner: &Address) -> Vec<ConversationDir> {
+        if here.is_here(&owner.machine) {
+            return vec![self.conversation(&owner.resident)];
+        }
+        self.candidate_rooms(here, owner).into_iter().filter(|room| room.path.exists()).collect()
+    }
+
+    /// Every room `owner` may have here, made or not, in the order `owner`
+    /// tries them: what is kept by path rather than in its directory may be
+    /// kept under a room whose directory was never made. Its home, where it
+    /// lives here.
+    pub fn room_candidates(&self, here: &impl Here, owner: &Address) -> Vec<ConversationDir> {
+        if here.is_here(&owner.machine) {
+            return vec![self.conversation(&owner.resident)];
+        }
+        self.candidate_rooms(here, owner)
+    }
+
+    /// The rooms `owner` may have here, made or not: the earlier names
+    /// first, then the tagged ones, each with the name asked for first.
+    fn candidate_rooms(&self, here: &impl Here, owner: &Address) -> Vec<ConversationDir> {
         let mut machines = vec![owner.machine.clone()];
         machines.extend(here.names_of(&owner.machine).into_iter().filter(|machine| *machine != owner.machine));
         let of = |machine: &MachineName| Address { machine: machine.clone(), resident: owner.resident.clone() };
@@ -248,8 +299,7 @@ impl WorldDir {
             .iter()
             .map(|machine| self.named_guest(&of(machine)))
             .chain(machines.iter().map(|machine| self.guest(&of(machine))))
-            .find(|room| room.path.exists())
-            .unwrap_or_else(|| self.guest(owner))
+            .collect()
     }
 
     /// Where a job of `owner` keeps its record and output. Page work has its
@@ -278,6 +328,12 @@ impl WorldDir {
         if let crate::run::JobOwner::Resident(address) = owner
             && !path.exists()
         {
+            // Another room of the same conversation (`rooms`).
+            if let Some(found) =
+                self.rooms(here, address).into_iter().map(|room| room.job_record(job)).find(|path| path.exists())
+            {
+                return found;
+            }
             let earlier = self.earlier().owner(here, town, address).join("jobs").join(format!("{job}.json"));
             if earlier.exists() {
                 return earlier;
@@ -286,11 +342,14 @@ impl WorldDir {
         path
     }
 
-    /// Every directory holding jobs of `owner` here: its conversation's,
-    /// and those of the earlier layout that still hold jobs an older program
-    /// started.
+    /// Every directory holding jobs of `owner` here: those of each room of
+    /// its conversation (`rooms`), and those of the earlier layout that still
+    /// hold jobs an older program started.
     pub fn job_directories(&self, here: &impl Here, owner: &Address) -> std::io::Result<Vec<PathBuf>> {
-        let mut directories = vec![self.owner(here, owner).jobs()];
+        let mut directories: Vec<PathBuf> = self.rooms(here, owner).iter().map(ConversationDir::jobs).collect();
+        if directories.is_empty() {
+            directories.push(self.owner(here, owner).jobs());
+        }
         let earlier = self.earlier();
         for parent in earlier.parents()? {
             let jobs = earlier.owner(here, earlier.town_of(&parent).as_ref(), owner).join("jobs");

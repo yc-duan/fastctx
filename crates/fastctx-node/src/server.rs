@@ -94,7 +94,6 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         collected_for: None,
         residents: Vec::new(),
         collected: Vec::new(),
-        written: std::collections::HashSet::new(),
         notes: Vec::new(),
         completed: None,
     };
@@ -779,7 +778,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         } else {
             answer.await
         };
-        unsealed(node, collecting.as_ref(), &mut arrived.collected, &mut reply).await;
+        unsealed(node, collecting.as_ref(), &mut arrived.collected, &mut arrived.notes, &mut reply).await;
         if let Ok(Reply::Run(run)) = &reply
             && !matches!(run.state, fastctx_types::run::RunState::Running | fastctx_types::run::RunState::Exited { .. })
             && let Some(owner) = run_resident
@@ -809,9 +808,6 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         crate::real::answered(real, id, &kind, &reply);
         writer.send(&crate::renewal_legacy::frame(hello.protocol, id, &reply)).await?;
         writer.drain().await?;
-        // Written out, what was collected may have reached its host whether
-        // or not its receipt comes.
-        arrived.written.extend(arrived.collected.iter().map(|(resident, id, _)| (resident.clone(), id.clone())));
         if let Some(processing) = processing {
             processing.answered("local", &kind);
         }
@@ -883,9 +879,6 @@ struct Arrived<'a> {
     collected_for: Option<bool>,
     residents: Vec<ResidentId>,
     collected: Vec<(ResidentId, NoticeId, Option<String>)>,
-    /// What was collected and written out to the connection: its host may
-    /// have read it, whether or not it said so.
-    written: std::collections::HashSet<(ResidentId, NoticeId)>,
     notes: Vec<(ResidentId, crate::residents::Heard)>,
     completed: Option<(ResidentId, fastctx_types::run::CompletedJob)>,
 }
@@ -897,15 +890,8 @@ impl Drop for Arrived<'_> {
             taking.remove(&(resident.clone(), id.clone()));
         }
         drop(taking);
-        // Words taken for a conversation sealed, or whose work stopped, and
-        // let go without a receipt are refused as what waits for it is:
-        // those written out as not known to have been read, the rest as not
-        // sent.
-        for (resident, id, _) in &self.collected {
+        for (resident, _, _) in &self.collected {
             if self.node.residents.sealed(resident).is_some() || self.node.residents.stopped(resident).is_some() {
-                if self.written.contains(&(resident.clone(), id.clone())) {
-                    self.node.risk.unsure(resident, id);
-                }
                 self.node.risk.sweep_again(resident);
             }
         }
@@ -1029,19 +1015,31 @@ async fn collect_own(
 
 /// Takes out of an answer the words it collected for a conversation sealed,
 /// or whose work stopped, since they were chosen, refusing them as what
-/// waits for it is refused: once written out to the session they are its
-/// host's.
+/// waits for it is refused (`seals::sweep`): once written out to the session
+/// they are its host's.
 async fn unsealed(
     node: &Arc<Node>,
     collecting: Option<&ResidentId>,
     collected: &mut Vec<(ResidentId, NoticeId, Option<String>)>,
+    reserved: &mut Vec<(ResidentId, crate::residents::Heard)>,
     reply: &mut Result<Reply, Failure>,
 ) {
     let Ok(Reply::Notices { notices, notes, leading_notes }) = reply else { return };
-    // What its context was to be told goes no further either.
-    if collecting.is_some_and(|resident| node.residents.active(resident).is_err_and(|failure| failure.is_refused())) {
+    // What its context was to be told goes no further either, and what was
+    // set aside for it is let go, so no receipt takes it as heard.
+    if let Some(resident) = collecting
+        && node.residents.active(resident).is_err_and(|failure| failure.is_refused())
+    {
         notes.clear();
         *leading_notes = 0;
+        reserved.retain(|(of, heard)| {
+            if of != resident {
+                return true;
+            }
+            crate::context::release(node, of, heard);
+            crate::scratch::release(node, of, heard);
+            false
+        });
     }
     let sealed: Vec<(ResidentId, NoticeId)> = collected
         .iter()
@@ -1064,13 +1062,10 @@ async fn unsealed(
     }
     for (resident, id) in sealed {
         let Err(refusal) = node.residents.active(&resident) else { continue };
-        let refused = crate::lifecycle::refused::reject(node, &resident, &id, refusal).await;
-        if let Err(failure) = refused
-            && !crate::lifecycle::refused::reported(&failure)
-        {
+        if let Err(failure) = crate::lifecycle::refused::reject_unsure(node, &resident, &id, refusal).await {
             node.log
                 .line(format_args!("refusing {id}, collected for {resident}: {}; refused again soon", failure.message));
-            node.risk.sweep_again(&resident);
+            node.risk.refuse_again(&resident, &id);
         }
     }
 }
@@ -1240,8 +1235,13 @@ async fn taken(
         } else {
             // A host that exposes no turn identity can acknowledge transport
             // delivery, but cannot establish an answer obligation for a turn.
+            // How its delivery to the host went is kept no longer, as for one
+            // bound to a turn.
             for input in inputs {
                 crate::speech::settle(node, &directory, &input.delivery.id).await?;
+                if let Err(error) = crate::lifecycle::retry::clear(node, &resident, &input.delivery.id).await {
+                    node.log.line(format_args!("letting go of how {} went to its host: {error}", input.delivery.id));
+                }
             }
         }
     }
@@ -1621,58 +1621,61 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
-            crate::logins::remote::scan(node, machine, stop)
-                .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+            let here = node.is_here(&machine);
+            crate::logins::remote::scan(node, machine, stop).await.map(|logins| logins_seen(node, here, logins))
         }
         Call::AddAgentLogin { machine, agent, dir } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
-            crate::logins::remote::add(node, machine, agent, dir)
-                .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+            let here = node.is_here(&machine);
+            crate::logins::remote::add(node, machine, agent, dir).await.map(|logins| logins_seen(node, here, logins))
         }
         Call::AgentFolder { machine, dir, change } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::folder(node, machine, dir, change)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::SetAgentTitle { machine, agent, dir, on } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::set_title(node, machine, agent, dir, on)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::SetAgentResetInPlace { machine, agent, dir, on } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::set_resets_in_place(node, machine, agent, dir, on)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::SetAgentWeek { machine, agent, dir, week, swing } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::set_week(node, machine, agent, dir, week, swing)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::ResetAgentUsage { machine, agent, dir, id, to_tenths, week_end, holder } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
             let looked = crate::logins::remote::Looked { week_end, holder };
+            let here = node.is_here(&machine);
             crate::logins::remote::reset_usage(node, machine, agent, dir, id, to_tenths, looked)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::RiskPause { machine, agent, dir, by, ask } => {
             users_voice(node, peer)?;
@@ -1680,25 +1683,36 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
 
             crate::risk::ask(node, machine, agent, dir, by, ask).await.map(|pauses| Reply::RiskPauses { pauses })
         }
+        Call::RiskAuto { machine, agent, dir, by, off } => {
+            users_voice(node, peer)?;
+            crate::managed::refuse(node)?;
+            crate::risk::ask_auto(node, machine, agent, dir, by, off).await.map(|pauses| Reply::RiskPauses { pauses })
+        }
         Call::RiskArchive { machine, resident, by } => {
             users_voice(node, peer)?;
             crate::risk::read_archive(node, machine, resident, by).await.map(|read| Reply::RiskArchive(Box::new(read)))
+        }
+        Call::RiskEvents { machine, agent, dir, by } => {
+            users_voice(node, peer)?;
+            crate::risk::read_events(node, machine, agent, dir, by).await.map(|events| Reply::RiskEvents { events })
         }
         Call::ChangeAgentModels { machine, agent, dir, change } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::change_models(node, machine, agent, dir, change)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::SetIdleCompaction { machine, agent, dir, setting } => {
             users_voice(node, peer)?;
             crate::managed::refuse(node)?;
 
+            let here = node.is_here(&machine);
             crate::logins::remote::set_idle_compaction(node, machine, agent, dir, setting)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::PreviewAgentChange { machine, agent, dir, into, take_back, workbench } => {
             users_voice(node, peer)?;
@@ -1728,9 +1742,10 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
         }
         Call::ReadAgentLimits { machine, agent, dir } => {
             users_voice(node, peer)?;
+            let here = node.is_here(&machine);
             crate::logins::remote::read_limits(node, machine, agent, dir)
                 .await
-                .map(|logins| Reply::MachineAgentLogins(Box::new(logins)))
+                .map(|logins| logins_seen(node, here, logins))
         }
         Call::AgentCalls { machine, agent, dir, query } => {
             users_voice(node, peer)?;
@@ -2474,6 +2489,16 @@ pub(crate) fn own_settings(hub: Option<&fastctx_types::HubName>) -> Result<(), F
         ))),
         None => Ok(()),
     }
+}
+
+/// A machine's record of its logins as the local user sees it: this
+/// machine's own with what its accounts may see of the pauses on its logins
+/// (`risk::pauses_seen_by`), another's as it answered.
+fn logins_seen(node: &Node, here: bool, mut logins: fastctx_types::logins::MachineLogins) -> Reply {
+    if here {
+        crate::risk::pauses_seen_by(node, &fastctx_types::access::Acting::Here, &mut logins);
+    }
+    Reply::MachineAgentLogins(Box::new(logins))
 }
 
 /// Only the user speaks as the user: words from a resident's session, or

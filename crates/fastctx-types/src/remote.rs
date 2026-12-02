@@ -363,6 +363,20 @@ pub enum RemoteCall {
     RiskArchive {
         resident: crate::ResidentId,
     },
+    /// Turn the automatic pausing Claude's safety classifier sets off on a
+    /// login there, or on again; only for those who hold the machine.
+    RiskAuto {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        off: bool,
+    },
+    /// Read the pauses Claude's safety classifier set on a login there, each
+    /// with the conversations sealed in it; only for those who hold the
+    /// machine.
+    RiskEvents {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+    },
     /// Reset what everyone has used of this week of a login there, or take
     /// such a reset back; only for those who hold the machine.
     ResetAgentUsage {
@@ -795,6 +809,8 @@ impl RemoteCall {
             | RemoteCall::ResetAgentUsage { .. }
             | RemoteCall::RiskPause { .. }
             | RemoteCall::RiskArchive { .. }
+            | RemoteCall::RiskEvents { .. }
+            | RemoteCall::RiskAuto { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
@@ -925,6 +941,10 @@ pub enum RemoteReply {
     },
     /// What a holder reads of the archive of a conversation sealed there.
     RiskArchive(Box<crate::risk::ArchiveRead>),
+    /// What a holder reads of the pauses the classifier set on a login there.
+    RiskEvents {
+        events: Vec<crate::risk::PauseEvent>,
+    },
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -1013,8 +1033,9 @@ impl RemoteCall {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             // What a machine's node holds its own work to.
             Self::Checks => Some(Purpose::Observation),
-            // A sealed conversation's archive, read by a holder of its machine.
-            Self::RiskArchive { .. } => Some(Purpose::Observation),
+            // A sealed conversation's archive, and the pauses the classifier
+            // set on a login, read by a holder of their machine.
+            Self::RiskArchive { .. } | Self::RiskEvents { .. } => Some(Purpose::Observation),
             // The asset lines, and what a machine's owner asks of the copies its
             // library holds.
             Self::Assets | Self::Copies { .. } => Some(Purpose::AssetSync),
@@ -1022,6 +1043,7 @@ impl RemoteCall {
             Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
             | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
             | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
             Self::AddAgentLogin { .. }
             | Self::AgentActivity { .. }
@@ -1124,7 +1146,7 @@ impl RemoteReply {
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
-            Self::RiskArchive(_) => Some(Purpose::Observation),
+            Self::RiskArchive(_) | Self::RiskEvents { .. } => Some(Purpose::Observation),
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentChangePreview { .. }

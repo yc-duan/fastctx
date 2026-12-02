@@ -14,7 +14,10 @@
 //! least N epochs, as a stream renewed again and again comes to have; with
 //! `churn`, it does so again every Mth round counted. Both take
 //! `FASTCTX_LAB_OFTEN_AT=renew:1*K`, K renewals at each telling. Each
-//! machine's facts are held against the hub's own at the end.
+//! machine's facts are held against the hub's own at the end. With
+//! `flap=M` (and `down=S`, 40 by default), every Mth round counted begins
+//! after loopback dropped every packet for S seconds, past what a machine and
+//! the hub wait for one another: every connection is lost and made again.
 //! `FASTCTX_DRILL_BASELINE` runs it against a build from before successions
 //! were asked after with marks: only what every build does is held then.
 //! `FASTCTX_DRILL_EARLIER_HUB` runs the hub of the release before.
@@ -43,11 +46,14 @@ struct Shape {
     earlier: usize,
     epochs: usize,
     churn: usize,
+    flap: usize,
+    down: usize,
 }
 
 impl Shape {
     fn asked() -> Result<Shape> {
-        let mut shape = Shape { conversations: 4, rounds: 30, new: 3, earlier: 2, epochs: 0, churn: 0 };
+        let mut shape =
+            Shape { conversations: 4, rounds: 30, new: 3, earlier: 2, epochs: 0, churn: 0, flap: 0, down: 40 };
         let given = std::env::var("FASTCTX_DRILL_SUCCESSION").unwrap_or_default();
         for part in given.split(',').filter(|part| !part.is_empty()) {
             let (name, value) = part.split_once('=').context("FASTCTX_DRILL_SUCCESSION takes name=value")?;
@@ -59,6 +65,8 @@ impl Shape {
                 "earlier" => shape.earlier = value,
                 "epochs" => shape.epochs = value,
                 "churn" => shape.churn = value,
+                "flap" => shape.flap = value,
+                "down" => shape.down = value.max(1),
                 other => anyhow::bail!("FASTCTX_DRILL_SUCCESSION has no {other}"),
             }
         }
@@ -125,6 +133,65 @@ async fn round(world: &World, origin: &Path, residents: &[String], round: usize)
         anyhow::ensure!(idle_after(origin, resident, before).await, "round {round} of {resident} did not end");
     }
     Ok(())
+}
+
+/// Drops every packet on loopback for `down`, as a link lost for a while
+/// drops them: each machine's connection to the hub goes quiet past what
+/// either side waits for. Placed under the rate placement.py may hold
+/// loopback to (its handle 1:), else at loopback's root; the drill runs in a
+/// network namespace of its own.
+async fn blackout(down: Duration) -> Result<()> {
+    // The drill's PATH may hold no sbin.
+    let program = ["/usr/sbin/tc", "/sbin/tc"].into_iter().find(|path| Path::new(path).exists()).unwrap_or("tc");
+    let shown = std::process::Command::new(program).args(["qdisc", "show", "dev", "lo"]).output()?;
+    let rated = String::from_utf8_lossy(&shown.stdout).contains("qdisc tbf 1:");
+    let tc = |verb: &str, place: &[&str], rest: &[&str]| -> Result<()> {
+        let status =
+            std::process::Command::new(program).args(["qdisc", verb, "dev", "lo"]).args(place).args(rest).status()?;
+        anyhow::ensure!(status.success(), "tc qdisc {verb} on loopback failed");
+        Ok(())
+    };
+    if !rated {
+        tc("add", &["root", "handle", "10:"], &["netem", "loss", "100%"])?;
+        tokio::time::sleep(down).await;
+        return tc("del", &["root"], &[]);
+    }
+    // Under the rate the blackout takes the place of the rate's own queue,
+    // which is put back as it was after: a queue taken away from under it
+    // leaves one that holds nothing.
+    let queue = std::env::var("FASTCTX_DRILL_LO_QUEUE").map_err(|_| {
+        anyhow::anyhow!("a blackout under a rate needs FASTCTX_DRILL_LO_QUEUE, the bytes its queue holds")
+    })?;
+    tc("replace", &["parent", "1:1", "handle", "10:"], &["netem", "loss", "100%"])?;
+    tokio::time::sleep(down).await;
+    tc("replace", &["parent", "1:1", "handle", "11:"], &["bfifo", "limit", &queue])
+}
+
+/// Waits for every machine to be back on the hub after a blackout: the
+/// origin seeing each follower online, and the device answered again; how
+/// long it took, in seconds.
+async fn back_on(world: &World, origin: &Path, followers: &[Follower]) -> Result<f64> {
+    let began = std::time::Instant::now();
+    loop {
+        // A machine answering the device through the hub: the device is back on it.
+        let mut all = world
+            .agent_logins(None)
+            .await
+            .ok()
+            .and_then(|logins| serde_json::to_value(logins).ok())
+            .is_some_and(|logins| logins.to_string().contains("\"kind\":\"answered\""));
+        for follower in followers {
+            all = all && online_now(origin, &follower.label).await;
+        }
+        if all {
+            return Ok(began.elapsed().as_secs_f64());
+        }
+        anyhow::ensure!(
+            began.elapsed() < FOLLOWED_WITHIN,
+            "the machines did not come back on the hub after a blackout"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 /// Waits until every follower's library holds each of the conversations'
@@ -279,14 +346,60 @@ async fn tell_where(origin: &Path, followers: &[Follower], residents: &[String])
     }
 }
 
-/// The median, the 90th and the longest of `seconds`.
+/// The median, the 90th, 95th and 99th and the longest of `seconds`.
 fn spread(mut seconds: Vec<f64>) -> Value {
     if seconds.is_empty() {
         return Value::Null;
     }
     seconds.sort_by(f64::total_cmp);
     let at = |share: f64| seconds[((seconds.len() - 1) as f64 * share).round() as usize];
-    json!({"rounds": seconds.len(), "p50": at(0.5), "p90": at(0.9), "max": at(1.0)})
+    json!({"rounds": seconds.len(), "p50": at(0.5), "p90": at(0.9), "p95": at(0.95), "p99": at(0.99), "max": at(1.0)})
+}
+
+/// A user's small asking of the origin, made through the hub every half
+/// second while it runs: what such an asking waits for while followers pull
+/// what a round wrote, on the same connections and the same hub. It is the
+/// stop a user presses, of a conversation of the origin, for a turn that is
+/// not running: the origin judges the turn it names against the one that
+/// runs and answers that nothing was stopped, through the hub each way, as a
+/// hub of the release before carries it too, and stops nothing.
+struct Probe {
+    running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<(Vec<f64>, usize)>,
+}
+
+impl Probe {
+    fn start(world: &World, resident: &fastctx_types::ResidentId) -> Probe {
+        let running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (world, still) = (world.clone(), running.clone());
+        let asked = fastctx_types::Call::Stop {
+            resident: resident.clone(),
+            machine: Some(ORIGIN.parse().expect("the origin's name")),
+            turn: Some("succession-probe-no-such-turn".into()),
+            words: None,
+        };
+        let task = tokio::spawn(async move {
+            let (mut answered, mut unanswered) = (Vec::new(), 0);
+            while still.load(std::sync::atomic::Ordering::Relaxed) {
+                let began = std::time::Instant::now();
+                match world.call(asked.clone()).await {
+                    Ok((fastctx_types::Reply::Stopped { stopped: false, .. }, _)) => {
+                        answered.push(began.elapsed().as_secs_f64())
+                    }
+                    _ => unanswered += 1,
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            (answered, unanswered)
+        });
+        Probe { running, task }
+    }
+
+    /// Its askings' seconds, and how many were not answered.
+    async fn stop(self) -> (Vec<f64>, usize) {
+        self.running.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.task.await.unwrap_or_default()
+    }
 }
 
 pub(super) async fn run(base: &Path) -> Result<()> {
@@ -364,15 +477,28 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     // A machine without the application takes in no account's copies until
     // its owner says so (`assets::copies`): the owner says so on each
     // follower, as a user does on a server they follow conversations on.
+    // Where streams are first given many epochs, only once they have them:
+    // a renewal that cut a stream written to then cut what no follower took.
     let accounts = ask(&origin, json!({"call": "accounts"})).await?;
     let hub_id = accounts["hubs"][0]["hub"].as_str().context("the hub's id")?.to_string();
-    for follower in &followers {
-        let set = json!({"do": "set", "hub": hub_id, "account": "owner", "on": true});
-        ask(&follower.root, json!({"call": "machine_copies", "machine": follower.label, "ask": set}))
-            .await
-            .with_context(|| format!("taking in the owner's copies on {}", follower.label))?;
+    let take_copies = |followers: &[Follower]| {
+        let followers: Vec<(PathBuf, String)> =
+            followers.iter().map(|follower| (follower.root.clone(), follower.label.clone())).collect();
+        let hub_id = hub_id.clone();
+        async move {
+            for (root, label) in followers {
+                let set = json!({"do": "set", "hub": hub_id, "account": "owner", "on": true});
+                ask(&root, json!({"call": "machine_copies", "machine": label, "ask": set}))
+                    .await
+                    .with_context(|| format!("taking in the owner's copies on {label}"))?;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            anyhow::Ok(())
+        }
+    };
+    if shape.epochs == 0 {
+        take_copies(&followers).await?;
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
     let choices = fastctx_types::agents::Choices { home: Some(home.clone()), ..Default::default() };
     let mut residents = Vec::new();
     for index in 0..shape.conversations {
@@ -395,7 +521,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     // One round first: every machine has asked after every stream, and those
     // of this build hold what they took.
     round(&world, &origin, &residents, 1).await?;
-    all_follow(&followers, &origin, &residents, 1).await?;
+    if shape.epochs == 0 {
+        all_follow(&followers, &origin, &residents, 1).await?;
+    }
     // Streams of many epochs, as streams renewed again and again come to
     // have: the origin renews each stream it tells the hub of while its gate
     // is there; then every follower takes the successions as they stand.
@@ -407,12 +535,21 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         {
             setup_rounds += 1;
             round(&world, &origin, &residents, 1000 + setup_rounds).await?;
+            // A stream is renewed once it stood still a while after its
+            // round's writes (`renew_at_head`): the next round waits for it.
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
         std::fs::remove_file(&gate)?;
         tokio::time::sleep(Duration::from_secs(5)).await;
+        take_copies(&followers).await?;
         round(&world, &origin, &residents, 2000).await?;
         all_follow(&followers, &origin, &residents, 2000).await?;
     }
+    // What renewals cut before any follower followed cut nothing of theirs.
+    let cut_before = {
+        let reply = ask(&origin, json!({"call": "doctor_readings"})).await?;
+        counted(&reply["readings"]["counts"], "lab.renew.cut")
+    };
     let made_signed = facts::signed(base, &residents)?;
     anyhow::ensure!(
         facts::fewest(&made_signed, &residents) >= shape.epochs,
@@ -430,7 +567,20 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let started = std::time::Instant::now();
     let mut took: Vec<Vec<f64>> = vec![Vec::new(); followers.len()];
     let (mut renewed, mut churned) = (0, 0);
+    // The rounds begun after a blackout, by their place in `took`, and how
+    // long the machines took to be back on the hub after each.
+    let (mut flapped, mut back) = (Vec::new(), Vec::new());
+    // A user's small askings through the hub as each round is written and
+    // followed, and those not answered: a stop of one of the origin's
+    // conversations, for a turn that does not run (`Probe`).
+    let (mut small, mut unanswered) = (Vec::new(), 0);
+    let probed: fastctx_types::ResidentId = residents[0].parse()?;
     for at in 2..=shape.rounds {
+        if shape.flap > 0 && at % shape.flap == 0 {
+            blackout(Duration::from_secs(shape.down as u64)).await?;
+            back.push(back_on(&world, &origin, &followers).await?);
+            flapped.push(at - 2);
+        }
         // A round of churn: the origin renews what it tells of this round.
         let churning = shape.churn > 0 && at % shape.churn == 0;
         let before = if churning {
@@ -440,6 +590,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         } else {
             None
         };
+        let probing = Probe::start(&world, &probed);
         round(&world, &origin, &residents, at).await?;
         if before.is_some() {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -452,6 +603,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 return Err(error);
             }
         };
+        let (answered, missed) = probing.stop().await;
+        small.extend(answered);
+        unanswered += missed;
         for (index, seconds) in followed.into_iter().enumerate() {
             took[index].push(seconds);
         }
@@ -492,30 +646,46 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         }
         Value::Object(named)
     };
+    // A round after a blackout is held apart: what it takes is the machines
+    // finding one another again as much as following it.
     let stood_still: Vec<Value> = followers
         .iter()
         .zip(&took)
         .map(|(follower, seconds)| {
-            json!({"follower": follower.label, "rounds": seconds.iter().filter(|seconds| **seconds > STOOD_STILL).count()})
+            let still = seconds
+                .iter()
+                .enumerate()
+                .filter(|(place, seconds)| !flapped.contains(place) && **seconds > STOOD_STILL)
+                .count();
+            json!({"follower": follower.label, "rounds": still})
         })
         .collect();
-    let latency = |new: bool| {
+    let latency_of = |new: bool, after_blackout: bool| {
         spread(
             followers
                 .iter()
                 .zip(&took)
                 .filter(|(follower, _)| follower.new == new)
-                .flat_map(|(_, seconds)| seconds.clone())
+                .flat_map(|(_, seconds)| {
+                    seconds
+                        .iter()
+                        .enumerate()
+                        .filter(|(place, _)| flapped.contains(place) == after_blackout)
+                        .map(|(_, seconds)| *seconds)
+                        .collect::<Vec<_>>()
+                })
                 .collect(),
         )
     };
+    let latency = |new: bool| latency_of(new, false);
     // How the origin's renewals went: one that cut a stream written to as the
     // hub was asked leaves its followers a part no machine should see.
     let renewals = {
         let reply = ask(&origin, json!({"call": "doctor_readings"})).await?;
         let counts = &reply["readings"]["counts"];
         let count = |kind: &str| counted(counts, &format!("lab.renew.{kind}"));
-        json!({"done": count("done"), "skipped": count("skipped"), "cut": count("cut")})
+        json!({"done": count("done"), "skipped": count("skipped"), "cut_before": cut_before,
+               "cut": count("cut").saturating_sub(cut_before)})
     };
     // Answers let go unsent, or askings that failed, leave the two sides'
     // counts apart, each lawfully: held alike only where there were none.
@@ -557,6 +727,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         },
         "round_seconds": {"new": latency(true), "earlier": latency(false)},
         "stood_still": stood_still,
+        "small_askings": {"seconds": spread(small.clone()), "unanswered": unanswered},
+        "blackouts": {"every": shape.flap, "seconds": shape.down, "count": flapped.len(), "back_on": spread(back.clone()),
+                      "round_seconds_after": {"new": latency_of(true, true), "earlier": latency_of(false, true)}},
     });
 
     // Every node stopped, each follower's library is held against the
@@ -647,9 +820,14 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 );
                 // A mark let go where a whole answer gave none, a holding that
                 // ended, or one kept past its bound would each ask with none.
+                // A blackout ends every holding, its marks with it: each
+                // machine of this build may ask after each stream once with
+                // none after each.
+                let let_go = (flapped.len() * origin_streams.len() * (shape.new + 1)) as u64;
                 anyhow::ensure!(
-                    whole == 0,
-                    "machines of this build asked {whole} times with no mark of what they held"
+                    whole <= let_go,
+                    "machines of this build asked {whole} times with no mark of what they held, more than the {let_go} \
+                     its blackouts let go"
                 );
             }
             if shape.churn == 0 {

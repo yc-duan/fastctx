@@ -64,7 +64,7 @@ fn asked(args: PauseArgs, pause: bool) -> anyhow::Result<()> {
         agent: args.agent.clone(),
         dir: args.home.clone(),
         by: HubAccount { hub: seen.hub.clone(), account: by },
-        ask: PauseAsk { subject, pause, version: args.version, op },
+        ask: PauseAsk { subject, pause, version: args.version, op, as_seen: false },
     };
     let Reply::RiskPauses { pauses } = crate::ask::call(call)?.0 else {
         anyhow::bail!("the node answered something else")
