@@ -94,6 +94,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         collected_for: None,
         residents: Vec::new(),
         collected: Vec::new(),
+        written: std::collections::HashSet::new(),
         notes: Vec::new(),
         completed: None,
     };
@@ -726,6 +727,10 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         if run_resident.is_some() {
             arrived.completed = None;
         }
+        let collecting = match &call {
+            Call::Collect { resident, .. } => Some(resident.clone()),
+            _ => None,
+        };
         let whose = match &call {
             Call::Run { subagent, .. } => *subagent,
             Call::Collect { subagent, .. } => Some(*subagent),
@@ -774,7 +779,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         } else {
             answer.await
         };
-        unsealed(node, &mut arrived.collected, &mut reply).await;
+        unsealed(node, collecting.as_ref(), &mut arrived.collected, &mut reply).await;
         if let Ok(Reply::Run(run)) = &reply
             && !matches!(run.state, fastctx_types::run::RunState::Running | fastctx_types::run::RunState::Exited { .. })
             && let Some(owner) = run_resident
@@ -804,6 +809,9 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         crate::real::answered(real, id, &kind, &reply);
         writer.send(&crate::renewal_legacy::frame(hello.protocol, id, &reply)).await?;
         writer.drain().await?;
+        // Written out, what was collected may have reached its host whether
+        // or not its receipt comes.
+        arrived.written.extend(arrived.collected.iter().map(|(resident, id, _)| (resident.clone(), id.clone())));
         if let Some(processing) = processing {
             processing.answered("local", &kind);
         }
@@ -875,6 +883,9 @@ struct Arrived<'a> {
     collected_for: Option<bool>,
     residents: Vec<ResidentId>,
     collected: Vec<(ResidentId, NoticeId, Option<String>)>,
+    /// What was collected and written out to the connection: its host may
+    /// have read it, whether or not it said so.
+    written: std::collections::HashSet<(ResidentId, NoticeId)>,
     notes: Vec<(ResidentId, crate::residents::Heard)>,
     completed: Option<(ResidentId, fastctx_types::run::CompletedJob)>,
 }
@@ -887,9 +898,14 @@ impl Drop for Arrived<'_> {
         }
         drop(taking);
         // Words taken for a conversation sealed, or whose work stopped, and
-        // let go unsent are refused as what waits for it is.
-        for (resident, _, _) in &self.collected {
+        // let go without a receipt are refused as what waits for it is:
+        // those written out as not known to have been read, the rest as not
+        // sent.
+        for (resident, id, _) in &self.collected {
             if self.node.residents.sealed(resident).is_some() || self.node.residents.stopped(resident).is_some() {
+                if self.written.contains(&(resident.clone(), id.clone())) {
+                    self.node.risk.unsure(resident, id);
+                }
                 self.node.risk.sweep_again(resident);
             }
         }
@@ -1017,10 +1033,16 @@ async fn collect_own(
 /// host's.
 async fn unsealed(
     node: &Arc<Node>,
+    collecting: Option<&ResidentId>,
     collected: &mut Vec<(ResidentId, NoticeId, Option<String>)>,
     reply: &mut Result<Reply, Failure>,
 ) {
-    let Ok(Reply::Notices { notices, .. }) = reply else { return };
+    let Ok(Reply::Notices { notices, notes, leading_notes }) = reply else { return };
+    // What its context was to be told goes no further either.
+    if collecting.is_some_and(|resident| node.residents.active(resident).is_err_and(|failure| failure.is_refused())) {
+        notes.clear();
+        *leading_notes = 0;
+    }
     let sealed: Vec<(ResidentId, NoticeId)> = collected
         .iter()
         .filter(|(resident, id, _)| {
@@ -1046,7 +1068,8 @@ async fn unsealed(
         if let Err(failure) = refused
             && !crate::lifecycle::refused::reported(&failure)
         {
-            node.log.line(format_args!("refusing {id}, collected for {resident}: {}; refused again soon", failure.message));
+            node.log
+                .line(format_args!("refusing {id}, collected for {resident}: {}; refused again soon", failure.message));
             node.risk.sweep_again(&resident);
         }
     }
@@ -1656,6 +1679,10 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             crate::managed::refuse(node)?;
 
             crate::risk::ask(node, machine, agent, dir, by, ask).await.map(|pauses| Reply::RiskPauses { pauses })
+        }
+        Call::RiskArchive { machine, resident, by } => {
+            users_voice(node, peer)?;
+            crate::risk::read_archive(node, machine, resident, by).await.map(|read| Reply::RiskArchive(Box::new(read)))
         }
         Call::ChangeAgentModels { machine, agent, dir, change } => {
             users_voice(node, peer)?;
@@ -2698,6 +2725,10 @@ pub async fn who_here(
             && !resident.in_progress()
             && !crate::logins::workbench::drives(node, &resident.about);
         resident.tools = node.watchers.tools(&resident.about.id);
+        // What is said to it waits while a subject it works for is paused.
+        if resident.sealed.is_none() && resident.stopped.is_none() {
+            resident.paused = crate::risk::refusal(node, &resident.about);
+        }
         if let Some(now) = &mut resident.now {
             // Persisted occupancy predates a restarted node. Only the desk's
             // current host observations establish who holds it now.

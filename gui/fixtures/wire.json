@@ -12303,7 +12303,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 },
                 {
                   "about": {
@@ -12403,7 +12410,12 @@
                     "to": "project-2",
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "sealed": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "event": "ev-0123456789abcdef0123",
+                    "login": "l-0102030405060708"
+                  }
                 },
                 {
                   "about": {
@@ -12475,7 +12487,8 @@
                     "to": null,
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "paused": "its words wait: the account alice's use of this login is paused"
                 },
                 {
                   "about": {
@@ -12621,7 +12634,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": "2026-10-04T12:06:07Z"
+                  "removed": "2026-10-04T12:06:07Z",
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": [
@@ -12743,7 +12763,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": []
@@ -13865,7 +13892,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 },
                 {
                   "about": {
@@ -13965,7 +13999,12 @@
                     "to": "project-2",
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "sealed": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "event": "ev-0123456789abcdef0123",
+                    "login": "l-0102030405060708"
+                  }
                 },
                 {
                   "about": {
@@ -14037,7 +14076,8 @@
                     "to": null,
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "paused": "its words wait: the account alice's use of this login is paused"
                 },
                 {
                   "about": {
@@ -14183,7 +14223,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": "2026-10-04T12:06:07Z"
+                  "removed": "2026-10-04T12:06:07Z",
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": [
@@ -14305,7 +14352,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": []
@@ -14426,7 +14480,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 },
                 {
                   "about": {
@@ -14526,7 +14587,12 @@
                     "to": "project-2",
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "sealed": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "event": "ev-0123456789abcdef0123",
+                    "login": "l-0102030405060708"
+                  }
                 },
                 {
                   "about": {
@@ -14598,7 +14664,8 @@
                     "to": null,
                     "at": "2026-10-04T12:06:07Z"
                   },
-                  "removed": null
+                  "removed": null,
+                  "paused": "its words wait: the account alice's use of this login is paused"
                 },
                 {
                   "about": {
@@ -14744,7 +14811,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": "2026-10-04T12:06:07Z"
+                  "removed": "2026-10-04T12:06:07Z",
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": [
@@ -14866,7 +14940,14 @@
                     }
                   ],
                   "moved": null,
-                  "removed": null
+                  "removed": null,
+                  "stopped": {
+                    "at": "2026-10-04T12:06:07Z",
+                    "source": {
+                      "machine": "desktop",
+                      "resident": "codex-ab12"
+                    }
+                  }
                 }
               ],
               "jobs": []
@@ -14914,6 +14995,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -15102,6 +15184,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -15292,6 +15375,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -15482,6 +15566,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -15671,6 +15756,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -15861,6 +15947,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -16054,6 +16141,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -16248,6 +16336,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -16442,6 +16531,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -16635,6 +16725,7 @@
           "case_sensitive": false,
           "version": "fixture-version",
           "control_letters": true,
+          "source_stops": true,
           "run_stops": true,
           "stats": true,
           "mcp": true,
@@ -20534,7 +20625,24 @@
                       "location": "C:/Users/me/.codex/AGENTS.md",
                       "reason": "the fastctx block differs from the recorded bytes"
                     },
-                    "workbench": true
+                    "workbench": true,
+                    "pauses": [
+                      {
+                        "subject": {
+                          "kind": "account",
+                          "hub": "w-0123456789abcdef",
+                          "account": "alice",
+                          "opened": "2026-10-11T12:00:00Z"
+                        },
+                        "version": 2,
+                        "paused": true,
+                        "since": "2026-10-11T12:00:00Z",
+                        "cause": {
+                          "kind": "event",
+                          "event": "ev-0123456789abcdef0123"
+                        }
+                      }
+                    ]
                   }
                 ],
                 "candidates": [
@@ -20994,7 +21102,24 @@
                 "location": "C:/Users/me/.codex/AGENTS.md",
                 "reason": "the fastctx block differs from the recorded bytes"
               },
-              "workbench": true
+              "workbench": true,
+              "pauses": [
+                {
+                  "subject": {
+                    "kind": "account",
+                    "hub": "w-0123456789abcdef",
+                    "account": "alice",
+                    "opened": "2026-10-11T12:00:00Z"
+                  },
+                  "version": 2,
+                  "paused": true,
+                  "since": "2026-10-11T12:00:00Z",
+                  "cause": {
+                    "kind": "event",
+                    "event": "ev-0123456789abcdef0123"
+                  }
+                }
+              ]
             }
           ],
           "candidates": [
@@ -21598,7 +21723,24 @@
                 "location": "C:/Users/me/.codex/AGENTS.md",
                 "reason": "the fastctx block differs from the recorded bytes"
               },
-              "workbench": true
+              "workbench": true,
+              "pauses": [
+                {
+                  "subject": {
+                    "kind": "account",
+                    "hub": "w-0123456789abcdef",
+                    "account": "alice",
+                    "opened": "2026-10-11T12:00:00Z"
+                  },
+                  "version": 2,
+                  "paused": true,
+                  "since": "2026-10-11T12:00:00Z",
+                  "cause": {
+                    "kind": "event",
+                    "event": "ev-0123456789abcdef0123"
+                  }
+                }
+              ]
             }
           ],
           "candidates": [

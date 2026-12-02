@@ -208,6 +208,17 @@ export interface Words {
   assistEndedNote: string;
   departed: string;
   departedNote: string;
+  /** Claude's safety classifier stopped it: sealed for good, archived for
+   *  the agent's owner to read (`agent-pause-risk-control`). */
+  sealed: string;
+  sealedNote: string;
+  /** The conversation it worked for was sealed: its work stopped for good. */
+  stoppedForGood: string;
+  stoppedForGoodNote: string;
+  /** What is said to it waits: a subject it works for is paused on its login. */
+  pausedNote: string;
+  /** A holder of its machine reads the archive of a sealed conversation. */
+  readArchive: string;
   notConnected: string;
   waitingForYou: string;
   on(machine: string): string;
@@ -581,6 +592,12 @@ export const zh: Words = {
   assistEndedNote: "协助已结束，对话仅供查看",
   departed: "已无法访问",
   departedNote: "所在机器已无法访问，对话仅供查看",
+  sealed: "已封存",
+  sealedNote: "已触发 Claude 的安全分类器，对话已封存，不再接收输入。这段对话已留档，智能体的拥有者可以查看",
+  stoppedForGood: "已停止",
+  stoppedForGoodNote: "发起此项工作的对话已封存，此对话已停止，不再接收输入",
+  pausedNote: "此对话在该登录上的使用已暂停，消息将保留，待机器持有者解除暂停后发送",
+  readArchive: "查看留档",
   notConnected: "未连接",
   waitingForYou: "等待回复",
   on: (machine) => machine,
@@ -969,6 +986,12 @@ export const en: Words = {
   assistEndedNote: "Assistance ended; the conversation is read-only",
   departed: "No longer reachable",
   departedNote: "Its machine is no longer reachable; the conversation is read-only",
+  sealed: "Sealed",
+  sealedNote: "Claude's safety classifier was triggered; the conversation is sealed and accepts no further input. It has been archived, and the agent's owner can view it",
+  stoppedForGood: "Stopped",
+  stoppedForGoodNote: "The conversation that started this work was sealed; this conversation has stopped and accepts no further input",
+  pausedNote: "This conversation's use of the login is paused; messages are kept and sent once the machine's holder lifts the pause",
+  readArchive: "View archive",
   notConnected: "not connected",
   waitingForYou: "Waiting for your reply",
   on: (machine) => machine,

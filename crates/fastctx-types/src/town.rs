@@ -307,6 +307,18 @@ pub struct ResidentNow {
     /// puts it away until the workbench opens there again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub benched: bool,
+    /// Sealed for good, as Claude's safety classifier stopped it: it takes
+    /// nothing new again (`agent-pause-risk-control`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<crate::risk::Sealed>,
+    /// Its work stopped for good, as the conversation it worked for was
+    /// sealed: it takes nothing new again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<crate::risk::Stopped>,
+    /// Why what is said to it waits: a subject it works for is paused on
+    /// its login, as the pause says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

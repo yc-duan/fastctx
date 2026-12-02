@@ -335,8 +335,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
     let resumed = fastctx_platform::disk::exists(&intent).map_err(|error| Stop::Failed(error.to_string()))?;
     // Sealed meanwhile: its records stay until its archive is whole. From
     // here on a seal made knows its originals may be going.
-    let _deleting =
-        node.risk.deleting(&node.residents, id, !resumed).await.map_err(|failure| Stop::Refused(failure.message))?;
+    let _deleting = node.risk.deleting(node, id, !resumed).await.map_err(|failure| Stop::Refused(failure.message))?;
     // The intent: a node stopped from here on finishes the deletion when it
     // starts again (`finish_interrupted`).
     fastctx_platform::publish(&intent, b"", fastctx_platform::Permissions::Private)

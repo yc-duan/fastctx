@@ -912,6 +912,13 @@
     "mapping": "crates/fastctx-types/src/calls.rs"
   },
   {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "RiskArchive",
+    "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
     "type": "crates/fastctx-types/src/calls.rs::Reply",
     "variant": "DoctorChecks",
     "purpose": "Observation",
@@ -922,6 +929,13 @@
     "type": "crates/fastctx-types/src/calls.rs::Reply",
     "variant": "RiskPauses",
     "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "RiskArchive",
+    "purpose": "Observation",
     "capability": "node_ipc",
     "mapping": "crates/fastctx-types/src/calls.rs"
   },
@@ -940,6 +954,13 @@
     "mapping": "crates/fastctx-types/src/remote.rs"
   },
   {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "RiskArchive",
+    "purpose": "Observation",
+    "capability": "timeline_reads",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
     "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
     "variant": "Checks",
     "purpose": "Observation",
@@ -950,6 +971,13 @@
     "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
     "variant": "RiskPauses",
     "purpose": "ExecutionControl",
+    "capability": "timeline_reads",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "RiskArchive",
+    "purpose": "Observation",
     "capability": "timeline_reads",
     "mapping": "crates/fastctx-types/src/remote.rs"
   },

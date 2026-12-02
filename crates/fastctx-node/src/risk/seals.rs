@@ -9,10 +9,10 @@
 
 use super::{Risk, Seal, archive, ledger, sidecar, stops};
 use crate::Node;
-use fastctx_types::ResidentId;
 use fastctx_types::ipc::Failure;
 use fastctx_types::logins::LoginId;
 use fastctx_types::residents::PendingState;
+use fastctx_types::{NoticeId, ResidentId};
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -86,18 +86,35 @@ impl Risk {
     }
 
     /// A deletion of `resident` goes past its last look: refused, where
-    /// `look`, while its originals are kept (`keeps`); else held so, under
-    /// the change, until what is returned is dropped. A deletion begun
-    /// before is carried on unlooked.
+    /// `look`, while its originals are kept (`keeps`), and where its archive
+    /// is said to be whole but does not hold what it says, when it is made
+    /// again; else held so, under the change, until what is returned is
+    /// dropped. A deletion begun before is carried on unlooked.
     pub(crate) async fn deleting<'a>(
         &'a self,
-        residents: &crate::residents::Residents,
+        node: &Arc<Node>,
         resident: &ResidentId,
         look: bool,
     ) -> Result<Deleting<'a>, Failure> {
         let _changing = self.changing.lock().await;
-        if look && let Some(why) = self.keeps(residents, resident) {
+        if look && let Some(why) = self.keeps(&node.residents, resident) {
             return Err(Failure::not_run(why));
+        }
+        if look && let Some(seal) = self.sealed(resident).filter(|seal| seal.archived) {
+            let (world, checked) = (node.world.clone(), seal.clone());
+            let holds = fastctx_platform::task::blocking(move || archive::verified(&world, &checked)).await;
+            if !holds.as_ref().is_ok_and(|holds| *holds) {
+                if self.archiving.lock().insert(resident.clone()) {
+                    archive::begin(node, seal);
+                }
+                let why = match holds {
+                    Err(error) => format!("its archive could not be read ({error})"),
+                    Ok(_) => "its archive does not hold what it says".to_string(),
+                };
+                return Err(Failure::not_run(format!(
+                    "{resident} is sealed and {why}; it is being made again, and it may be deleted once it is whole"
+                )));
+            }
         }
         *self.deleting.lock().entry(resident.clone()).or_default() += 1;
         Ok(Deleting { risk: self, resident: resident.clone() })
@@ -173,6 +190,7 @@ impl Risk {
         crate::timeline::described(node, resident);
         crate::desk::removed(node, resident);
         node.watchers.changed.tell(resident);
+        node.shown_changed();
         if let Err(error) = sweep(node, resident, crate::residents::sealed_refusal(resident)).await {
             node.log.line(format_args!("refusing what waits for sealed {resident}: {error}; refused again soon"));
             self.sweep_again(resident);
@@ -193,6 +211,36 @@ impl Risk {
     /// again: what took some of it let it go unsent, or refusing it failed.
     pub(crate) fn sweep_again(&self, resident: &ResidentId) {
         self.unswept.lock().entry(resident.clone()).or_insert_with(Again::first);
+    }
+
+    /// The words `id` for the sealed or stopped `resident` were written out
+    /// by a tool's answer with no receipt back: refused as not known to have
+    /// been read, not as not sent.
+    pub(crate) fn unsure(&self, resident: &ResidentId, id: &NoticeId) {
+        self.read_maybe.lock().insert((resident.clone(), id.clone()));
+    }
+
+    fn is_unsure(&self, resident: &ResidentId, id: &NoticeId) -> bool {
+        self.read_maybe.lock().contains(&(resident.clone(), id.clone()))
+    }
+
+    /// Refusing the words `id` for the sealed or stopped `resident` failed,
+    /// maybe after it was kept: made again by the next sweep, wherever they
+    /// stand then.
+    pub(crate) fn refuse_again(&self, resident: &ResidentId, id: &NoticeId) {
+        self.unfinished.lock().insert((resident.clone(), id.clone()));
+        self.sweep_again(resident);
+    }
+
+    /// The words `id` for `resident` stand refused, whole.
+    fn finished(&self, resident: &ResidentId, id: &NoticeId) {
+        let key = (resident.clone(), id.clone());
+        self.unfinished.lock().remove(&key);
+        self.read_maybe.lock().remove(&key);
+    }
+
+    fn unfinished_of(&self, resident: &ResidentId) -> Vec<NoticeId> {
+        self.unfinished.lock().iter().filter(|(of, _)| of == resident).map(|(_, id)| id.clone()).collect()
     }
 
     /// Does again, as each comes due, what could not be done for a seal: a
@@ -247,15 +295,26 @@ impl Risk {
         }
     }
 
-    /// The archive of `resident` was made whole: its originals may go. Kept
-    /// in the ledger, then the sidecar, then memory, as letting go is; one
-    /// not kept is kept again by the archive's own task.
-    pub(super) async fn archived(&self, node: &Arc<Node>, resident: &ResidentId) -> Result<(), Failure> {
+    /// The archive of `made`'s conversation was made whole for its event: its
+    /// originals may go. Kept in the ledger, then the sidecar, then memory,
+    /// as letting go is; one not kept is kept again by the archive's own
+    /// task. Made for an event the seal no longer names, it lets nothing go,
+    /// and the archive of the event it names is begun.
+    pub(super) async fn archived(&self, node: &Arc<Node>, made: &Seal) -> Result<(), Failure> {
         let _changing = self.changing.lock().await;
+        let resident = &made.resident;
         let Some(mut seal) = self.sealed(resident) else {
             self.archiving.lock().remove(resident);
             return Ok(());
         };
+        if seal.event != made.event {
+            if !seal.archived {
+                archive::begin(node, seal);
+            } else {
+                self.archiving.lock().remove(resident);
+            }
+            return Ok(());
+        }
         seal.archived = true;
         let (world, kept) = (node.world.clone(), seal.clone());
         fastctx_platform::task::blocking(move || ledger::seal(&world, &kept))
@@ -297,9 +356,11 @@ impl Risk {
 /// Refuses what waits for the sealed or stopped conversation `resident`,
 /// with `refusal`, as a host's refusal is reported (`lifecycle::refused`), so
 /// those who sent it stop asking; what goes with a next turn is dropped.
-/// What a tool's answer took is its host's once written out, settled by what
-/// comes of it; what went on toward its host meanwhile is left to its own
-/// receipt. Fails where some could not be refused.
+/// What a tool's answer is taking is left to it; what a tool's answer wrote
+/// out with no receipt back is refused as not known to have been read
+/// (`Risk::unsure`); what went on toward its host meanwhile is left to its
+/// own receipt. A refusal whose following failed before is made again, so
+/// it is followed whole. Fails where some could not be refused.
 pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Failure) -> io::Result<()> {
     let directory = node.world.conversation(resident);
     let waiting = fastctx_platform::task::blocking(move || {
@@ -307,6 +368,7 @@ pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Fail
     })
     .await?;
     let mut failed = None;
+    let mut ids: Vec<NoticeId> = node.risk.unfinished_of(resident);
     for row in waiting {
         let id = row.delivery.id.clone();
         if node.taking.lock().contains(&(resident.clone(), id.clone())) {
@@ -317,16 +379,36 @@ pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Fail
             let dropped =
                 crate::delivery::local(&directory, move |directory| crate::inbox::withdraw(directory, &id)).await;
             // One gone on toward its host meanwhile is its host's.
-            if let Err(error) = dropped
-                && crate::inbox::read(&node.world.conversation(resident), &row.delivery.id)
-                    .is_ok_and(|kept| kept.is_some_and(|kept| kept.state == PendingState::Waiting))
-            {
-                failed = Some(error);
+            if let Err(error) = dropped {
+                match crate::inbox::read(&node.world.conversation(resident), &row.delivery.id) {
+                    Ok(Some(kept)) if kept.state != PendingState::Waiting => {}
+                    Ok(None) => {}
+                    Ok(Some(_)) => failed = Some(error),
+                    Err(read) => failed = Some(read),
+                }
             }
             continue;
         }
-        if let Err(failure) = crate::lifecycle::refused::reject_waiting(node, resident, &id, refusal.clone()).await {
-            failed = Some(io::Error::other(format!("refusing {id}: {}", failure.message)));
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    for id in ids {
+        if node.taking.lock().contains(&(resident.clone(), id.clone())) {
+            continue;
+        }
+        let unsure = node.risk.is_unsure(resident, &id);
+        let refused = if unsure {
+            crate::lifecycle::refused::reject_unsure(node, resident, &id, refusal.clone()).await
+        } else {
+            crate::lifecycle::refused::reject_waiting(node, resident, &id, refusal.clone()).await
+        };
+        match refused {
+            Ok(_) => node.risk.finished(resident, &id),
+            Err(failure) => {
+                node.risk.unfinished.lock().insert((resident.clone(), id.clone()));
+                failed = Some(io::Error::other(format!("refusing {id}: {}", failure.message)));
+            }
         }
     }
     failed.map_or(Ok(()), Err)
@@ -347,8 +429,11 @@ pub(crate) fn not_moved_sealed(world: &fastctx_types::layout::WorldDir, conversa
     let sealed = crate::residents::read_sealed(&world.conversation(&id))
         .map_err(|error| unclear("its own records", error))?
         .is_some()
-        || sidecar::read(world).map_err(|error| unclear("what is paused here", error))?.sealed.contains_key(id.as_str())
-        || ledger::seals(world).map_err(|error| unclear("the pauses' ledger", error))?.iter().any(|seal| seal.resident == id);
+        || sidecar::read(world)
+            .map_err(|error| unclear("what is paused here", error))?
+            .sealed
+            .contains_key(id.as_str())
+        || super::offline::sealed(world, &id).map_err(|error| unclear("the pauses' ledger", error))?;
     if sealed {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

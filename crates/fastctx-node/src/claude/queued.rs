@@ -46,8 +46,8 @@ fn unmark(directory: &ConversationDir) -> std::io::Result<()> {
 
 /// Refuses the first words of `id`, which never went to Claude Code: its
 /// conversation was sealed, or its work stopped, as they waited. The mark
-/// goes with them.
-async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types::ipc::Failure) {
+/// goes with them once every one of them stands refused. Whether all did.
+async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types::ipc::Failure) -> bool {
     let directory = node.world.conversation(id);
     let first = {
         let directory = directory.clone();
@@ -56,6 +56,7 @@ async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types:
         })
         .await
     };
+    let mut whole = true;
     match first {
         Ok(first) => {
             for input in first {
@@ -64,14 +65,23 @@ async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types:
                     && !crate::lifecycle::refused::reported(&failure)
                 {
                     node.log.line(format_args!("refusing {id}'s first words: {}", failure.message));
+                    whole = false;
                 }
             }
         }
-        Err(error) => node.log.line(format_args!("reading {id}'s first words: {error}")),
+        Err(error) => {
+            node.log.line(format_args!("reading {id}'s first words: {error}"));
+            whole = false;
+        }
+    }
+    if !whole {
+        return false;
     }
     if let Err(error) = unmark(&directory) {
         node.log.line(format_args!("{id} no longer waits for its login: {error}"));
+        return false;
     }
+    true
 }
 
 /// Waits for a turn of `id`'s login, then starts its session with its first
@@ -95,10 +105,13 @@ pub(super) fn wait(node: &Arc<Node>, id: ResidentId) {
                     crate::residents::Takes::Never => {
                         // Sealed, or its work stopped, before its session was
                         // asked for: its first words never go, and are refused.
+                        // Refused again a while later where some could not be.
                         if let Err(refusal) = node.residents.active(&id)
                             && refusal.is_refused()
+                            && !refuse_first(&node, &id, refusal).await
                         {
-                            refuse_first(&node, &id, refusal).await;
+                            tokio::time::sleep(ASK_AGAIN).await;
+                            continue;
                         }
                         return;
                     }

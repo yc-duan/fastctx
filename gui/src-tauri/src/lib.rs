@@ -61,6 +61,7 @@ mod removal;
 mod renewal;
 #[cfg(desktop)]
 mod retention;
+mod risk;
 #[cfg(desktop)]
 mod setup;
 #[cfg(desktop)]
@@ -68,10 +69,10 @@ mod terminal;
 #[cfg(desktop)]
 mod user_path;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use fastctx_platform::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(not(target_os = "android"))]
 use fastctx_client::Conversation;
@@ -92,6 +93,7 @@ mod attachment_files;
 mod binary_reading;
 #[cfg(windows)]
 mod desktop_presence;
+mod export_text;
 mod folder_picker;
 mod held_reads;
 #[cfg(windows)]
@@ -103,7 +105,6 @@ mod names;
 #[cfg(windows)]
 mod package_removal;
 mod reading;
-mod export_text;
 mod save_as;
 mod uploading;
 
@@ -1349,6 +1350,8 @@ pub fn run() {
             logins::set_idle_compaction,
             logins::set_agent_week,
             logins::reset_agent_usage,
+            risk::risk_pause,
+            risk::risk_archive,
             logins::agent_usage,
             logins::agent_calls,
             topics::world_topics,

@@ -493,6 +493,13 @@ fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::Ag
     for login in value.claude.listed.iter_mut() {
         login.ledger = if told { crate::usage::ledger_week(node, &login.dir) } else { None };
     }
+    // The pauses in force on each, every one: who asks sees what it may
+    // (`remote::seen`).
+    for (agent, side) in [("codex", &mut value.codex), ("claude", &mut value.claude)] {
+        for login in side.listed.iter_mut() {
+            login.pauses = node.risk.pauses_at(agent, &login.dir);
+        }
+    }
     validate(&value)?;
     for side in [&mut value.codex, &mut value.claude].into_iter().chain(value.others.values_mut()) {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {

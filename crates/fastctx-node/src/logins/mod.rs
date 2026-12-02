@@ -305,6 +305,12 @@ pub(crate) fn set_week(
     Ok(())
 }
 
+/// What is paused on some login here changed (`crate::risk`): the login
+/// list, which tells each login's pauses, is worked out again.
+pub(crate) fn pauses_changed(node: &Node) {
+    snapshot::ask(node);
+}
+
 /// Resets what everyone has used of this week of the Claude Code login `dir`
 /// here, or takes such a reset back (`crate::usage::ResetAsked`).
 pub(crate) fn reset_usage(

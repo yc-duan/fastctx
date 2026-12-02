@@ -1521,6 +1521,36 @@
   margin-top: 2px;
   color: var(--text-3);
 }
+/* A login's pauses under its row, one line each: whose use, why, and for
+   its holder the way to let it go (`agent-pause-risk-control`). */
+.lg-set > .login-pauses {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+}
+.login-pause {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+.login-pause input {
+  flex: none;
+  margin: 0;
+}
+.login-pause-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.login-pause-why {
+  flex: none;
+  color: var(--text-3);
+}
 .lg-resets {
   display: grid;
   gap: 10px;

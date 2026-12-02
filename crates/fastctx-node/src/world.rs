@@ -938,7 +938,7 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Run { resident, town, request, answer_receipts, dispatch, words_waiting } => {
                         // One whose work stopped for good starts no command here.
                         let owner = Address { machine: from.clone(), resident: resident.clone() };
-                        if node.risk.stopped_source(&owner) {
+                        if node.risk.stopped_source(&node, &owner) {
                             return Err(Failure::refused(format!("{owner} {}", crate::risk::STOPPED)));
                         }
                         let account = HubAccount { hub: hub.clone(), account: caller.account.clone() };
@@ -1135,6 +1135,7 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::RiskPause { agent, dir, ask } => {
                         crate::risk::answer(&node, &asker, agent, dir, ask).await
                     }
+                    RemoteCall::RiskArchive { resident } => crate::risk::answer_archive(&node, &asker, resident).await,
                     call @ (RemoteCall::AgentLogins
                     | RemoteCall::ScanAgents { .. }
                     | RemoteCall::AddAgentLogin { .. }

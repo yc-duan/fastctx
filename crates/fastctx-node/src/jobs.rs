@@ -132,16 +132,22 @@ impl Jobs {
         // A command starts sharing its place's gate, by design: its script is
         // read by bash and its supervisor started before the place may go.
         let _through = fastctx_platform::doing::held_through("job-start");
-        if let Some(address) = owner.resident()
-            && node.is_me(&address.machine)
-        {
-            node.residents.active(&address.resident)?;
+        if let Some(address) = owner.resident() {
+            if node.is_me(&address.machine) {
+                node.residents.active(&address.resident)?;
+            }
+            // One whose work stopped for good, here or elsewhere, starts no
+            // command here.
+            if node.risk.stopped_source(node, address) {
+                return Err(Failure::refused(format!("{address} {}", crate::risk::STOPPED)));
+            }
         }
         let (world, names, executable) = (node.world.clone(), node.names(), node.fastctx.clone());
         // Counted for whom it works, within the limit the owner set for it.
         let sent_for = on.as_ref().and_then(|(on, _)| on.account.clone()).or_else(|| account.clone());
         let counted = crate::job_accounts::of(node, &owner, sent_for.as_ref());
         let share = crate::job_accounts::share_key(counted.as_ref());
+        let started_for = owner.resident().cloned();
         let registering = node.clone();
         let launched = fastctx_platform::task::spawn_blocking(move || -> Result<run::Launched, Failure> {
             let starting = crate::job_accounts::start(&registering, counted)?;
@@ -225,6 +231,19 @@ impl Jobs {
         })
         .await
         .map_err(|error| Failure::new(format!("starting the job: {error}")))??;
+        // Its owner's work stopped for good as it was being started: a stop
+        // that looked for its commands before its record was kept found none
+        // of it, so it is stopped here, its record saying why.
+        if let Some(address) = &started_for
+            && node.risk.stopped_source(node, address)
+            && let Err(failure) =
+                stop(node, &launched.record, "Fastctx", "the conversation it works for was sealed").await
+        {
+            node.log.line(format_args!(
+                "stopping a command {address} started as its work stopped: {}; its stop finds it",
+                failure.message
+            ));
+        }
         Ok(launched)
     }
 

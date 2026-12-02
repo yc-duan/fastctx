@@ -69,15 +69,17 @@ impl Residents {
     /// Whether the resident `id` takes something new: words, a turn, a
     /// command, a call of its session. What it refuses was not done.
     pub fn active(&self, id: &ResidentId) -> Result<(), Failure> {
-        self.stoppable(id)?;
-        if self.is_deleting(id) {
-            return Err(Failure::not_run(format!("{id} is being deleted")));
-        }
+        // A refusal for good is said before one that passes, so whatever
+        // takes a refusal for good as final takes it whatever else holds.
         if self.sealed(id).is_some() {
             return Err(sealed_refusal(id));
         }
         if self.stopped(id).is_some() {
             return Err(stopped_refusal(id));
+        }
+        self.stoppable(id)?;
+        if self.is_deleting(id) {
+            return Err(Failure::not_run(format!("{id} is being deleted")));
         }
         Ok(())
     }

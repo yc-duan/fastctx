@@ -21,6 +21,7 @@ impl RemoteCall {
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentLogins
+            | Self::RiskArchive { .. }
             | Self::AgentUsage { .. }
             | Self::Agents
             | Self::AttachmentPlaces { .. }
@@ -135,6 +136,7 @@ impl Call {
             | Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentLogins { .. }
+            | Self::RiskArchive { .. }
             | Self::AgentUsage { .. }
             | Self::Agents { .. }
             | Self::Arrive { .. }

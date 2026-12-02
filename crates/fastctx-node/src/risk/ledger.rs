@@ -14,7 +14,7 @@ const PAUSES: &str = "risk-pauses";
 const ASKINGS: &str = "risk-askings";
 /// Each conversation sealed here, by its id: kept once its conversation is
 /// gone too.
-const SEALS: &str = "risk-seals";
+pub(super) const SEALS: &str = "risk-seals";
 /// Each conversation whose work stops for good, here or elsewhere, by its
 /// address.
 const STOPPED: &str = "risk-stopped";

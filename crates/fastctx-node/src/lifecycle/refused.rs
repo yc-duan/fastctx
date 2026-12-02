@@ -17,6 +17,18 @@ struct Refused {
     pending: Pending,
     failure: Failure,
     at: jiff::Timestamp,
+    /// It was handed out toward its host, with no word back of it: it may
+    /// have been read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsure: bool,
+}
+
+impl Refused {
+    /// What the conversation says of it.
+    fn said(&self, key: &NoticeId) -> String {
+        let how = if self.unsure { super::words::UNSURE } else { super::words::NOT_SENT };
+        format!("{how} {key}: {}", self.failure.message)
+    }
 }
 
 pub(crate) fn prepare(directory: &fastctx_types::layout::ConversationDir) -> io::Result<()> {
@@ -42,7 +54,7 @@ pub(crate) async fn reject(
     input: &NoticeId,
     error: Failure,
 ) -> Result<Landed, Failure> {
-    match refuse(node, id, input, error.clone(), false).await? {
+    match refuse(node, id, input, error.clone(), false, false).await? {
         Some(refused) => Err(marked(refused.failure)),
         None => Err(error),
     }
@@ -57,7 +69,42 @@ pub(crate) async fn reject_waiting(
     input: &NoticeId,
     error: Failure,
 ) -> Result<bool, Failure> {
-    Ok(refuse(node, id, input, error, true).await?.is_some())
+    Ok(refuse(node, id, input, error, true, false).await?.is_some())
+}
+
+/// Refuses `input` for good, as `reject` does, only where it still waits:
+/// the refusal as its sender is to take it, where it stands refused.
+pub(crate) async fn reject_if_waiting(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    input: &NoticeId,
+    error: Failure,
+) -> Result<Option<Failure>, Failure> {
+    Ok(refuse(node, id, input, error, true, false).await?.map(|refused| marked(refused.failure)))
+}
+
+/// Refuses `input` for good where it still waits, as `reject_waiting` does,
+/// saying it was handed out toward its host with no word back of it: it may
+/// have been read, and nothing will come of it. Whether it stands refused.
+pub(crate) async fn reject_unsure(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    input: &NoticeId,
+    error: Failure,
+) -> Result<bool, Failure> {
+    Ok(refuse(node, id, input, error, true, true).await?.is_some())
+}
+
+/// Refuses `input` for good, wherever it is, as handed out toward its host
+/// with no word back of it, as `reject_unsure` says: for what the host was
+/// handed and never told of. Whether it stands refused.
+pub(crate) async fn reject_handed(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    input: &NoticeId,
+    error: Failure,
+) -> Result<bool, Failure> {
+    Ok(refuse(node, id, input, error, false, true).await?.is_some())
 }
 
 /// Whether asking again cannot change `error`: the destination kept a final
@@ -68,14 +115,17 @@ pub(crate) fn settled(error: &Failure) -> bool {
 }
 
 /// Keeps `input` refused with `error`, where it is kept and, with
-/// `waiting_only`, still waits: the refusal kept, as it was where it was
-/// kept before.
+/// `waiting_only`, still waits; `unsure`, as handed out with no word back of
+/// it. The refusal kept, as it was where it was kept before; what follows it
+/// is done again each time, so a refusal whose following failed is made good
+/// by refusing it again.
 async fn refuse(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: Failure,
     waiting_only: bool,
+    unsure: bool,
 ) -> Result<Option<Refused>, Failure> {
     let (saving, recipient, key, offered) = (node.clone(), id.clone(), input.clone(), error);
     let kept = fastctx_platform::task::spawn_blocking(move || -> io::Result<Option<Refused>> {
@@ -91,10 +141,10 @@ async fn refuse(
                     if waiting_only && pending.state != PendingState::Waiting {
                         return Ok(None);
                     }
-                    Refused { pending, failure: offered, at: jiff::Timestamp::now() }
+                    Refused { pending, failure: offered, at: jiff::Timestamp::now(), unsure }
                 }
             };
-            let text = format!("{} {key}: {}", super::words::NOT_SENT, refused.failure.message);
+            let text = refused.said(&key);
             let event = SessionEvent {
                 at: refused.at,
                 happened: Happened::Health { turn: None, health: Health { kind: HealthKind::Error, text } },
@@ -117,10 +167,14 @@ async fn refuse(
     .map_err(failure)?
     .map_err(failure)?;
     let Some(refused) = kept else { return Ok(None) };
-    crate::composer::rejected(node, id, input, &refused.failure.message).await?;
+    if refused.unsure {
+        crate::composer::uncertain(node, id, input, &refused.said(input)).await?;
+    } else {
+        crate::composer::rejected(node, id, input, &refused.failure.message).await?;
+    }
     let (saving, recipient, key, result) = (node.clone(), id.clone(), input.clone(), refused.clone());
     fastctx_platform::task::spawn_blocking(move || -> io::Result<()> {
-        let text = format!("{} {key}: {}", super::words::NOT_SENT, result.failure.message);
+        let text = result.said(&key);
         saving.residents.change_now(&saving.world, &recipient, |now| {
             now.trouble = Some(fastctx_types::residents::Trouble { at: result.at, text });
         })?;

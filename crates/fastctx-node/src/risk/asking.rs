@@ -5,11 +5,11 @@
 
 use super::{Asking, Pause, Risk, key, ledger, newer, sidecar, subjects};
 use crate::Node;
+use fastctx_types::AgentName;
 use fastctx_types::access::HubAccount;
 use fastctx_types::ipc::Failure;
 use fastctx_types::logins::LoginId;
 use fastctx_types::risk::{Cause, PauseAsk, PauseState, Subject};
-use fastctx_types::AgentName;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -309,6 +309,9 @@ impl Risk {
     ) {
         self.changed.send_modify(|count| *count += 1);
         crate::usage::recheck(node, agent, dir).await;
+        // What the logins and the conversations say of their pauses.
+        crate::logins::pauses_changed(node);
+        node.shown_changed();
         let Some(said) = let_go else { return };
         let said = Arc::new(said);
         for id in node.residents.ids() {

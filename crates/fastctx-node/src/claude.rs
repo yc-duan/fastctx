@@ -1555,7 +1555,11 @@ async fn pair(node: &Arc<Node>, session: &str) {
             }
         },
     };
-    if newer {
+    // A conversation sealed, or whose work stopped, keeps the session it has:
+    // a registration late or anew names it as an alias, and changes nothing
+    // of what is stopped, archived or read of it.
+    let closed = node.residents.sealed(&resident).is_some() || node.residents.stopped(&resident).is_some();
+    if newer && !closed {
         if let Some(prior) = current.as_deref().filter(|prior| *prior != session)
             && let Some(now) = node.residents.now(&resident)
         {

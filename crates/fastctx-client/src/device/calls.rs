@@ -464,6 +464,11 @@ impl Device {
                 chosen = Some(by);
                 (machine, RemoteCall::RiskPause { agent, dir, ask }, None)
             }
+            // Read where the archive is, as the holder the user chose.
+            Call::RiskArchive { machine, resident, by } => {
+                chosen = Some(by);
+                (machine, RemoteCall::RiskArchive { resident }, None)
+            }
             Call::ChangeAgentModels { machine, agent, dir, change } => {
                 (machine, RemoteCall::ChangeAgentModels { agent, dir, change }, None)
             }
@@ -835,6 +840,7 @@ impl Device {
                 Reply::AgentChangePreview(preview)
             }
             (RemoteCall::RiskPause { .. }, RemoteReply::RiskPauses { pauses }) => Reply::RiskPauses { pauses },
+            (RemoteCall::RiskArchive { .. }, RemoteReply::RiskArchive(read)) => Reply::RiskArchive(read),
             (RemoteCall::ChangeAgentLogin { .. }, RemoteReply::AgentLoginChanged(change)) => {
                 Reply::AgentLoginChanged(change)
             }

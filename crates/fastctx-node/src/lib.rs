@@ -898,7 +898,7 @@ pub async fn run_prepared(
             record_migration.report_to(log.clone());
             // What the ledger holds is taken in once it can be read, before
             // any conversation is recovered (`risk`).
-            risk.settle(&world, &log, &residents);
+            risk.settle(&world, &log, &residents, &machine);
             if let Err(error) = residents.seal(&database) {
                 log.line(format_args!("reading the conversations deleted before: {error}"));
             }

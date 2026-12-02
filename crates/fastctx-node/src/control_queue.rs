@@ -533,7 +533,20 @@ fn drain_now<'a>(
             if RECOVERING.lock().contains(id) || (closed.is_none() && busy(node, id).await?) {
                 return Ok(());
             }
-            let rows = pending(node, id).await?;
+            let mut rows = pending(node, id).await?;
+            // A conversation sealed, or whose work stopped, whose turn ended
+            // and whose work is all stopped hears no more of what ran: how a
+            // control running then ended is not known, and it holds back no
+            // other.
+            if closed.is_some()
+                && node.residents.now(id).is_none_or(|now| now.turn.is_none())
+                && node.risk.all_stopped(node, id)
+            {
+                for row in rows.iter_mut().filter(|row| row.state == ControlState::Running) {
+                    row.state = ControlState::Uncertain;
+                    row.error = Some("the conversation was sealed, or its work stopped, as it ran".into());
+                }
+            }
             // Startup recovery settles abandoned attempts before admission opens.
             // A running row here belongs to this process, including a compaction
             // whose TurnStarted or completion notification has not arrived yet.

@@ -678,15 +678,29 @@ async fn elsewhere(node: &Arc<Node>, hub: &HubId, account: &AccountName, convers
 
 /// Stops every command of `owner` still running here.
 async fn stop_jobs(node: &Arc<Node>, owner: &Address) -> Result<(), String> {
-    stop_jobs_as(node, owner, "its conversation was deleted").await.map(drop)
+    stop_jobs_as(node, owner, "the user", "its conversation was deleted", None).await.map(drop)
 }
 
-/// Stops every command of `owner` still running here, as `why` says: how
-/// many there were.
-pub(crate) async fn stop_jobs_as(node: &Arc<Node>, owner: &Address, why: &str) -> Result<usize, String> {
+/// The commands of an owner a stop found running.
+pub(crate) struct JobsStopped {
+    pub(crate) stopped: usize,
+    /// Records that could not be read, whose commands may run on.
+    pub(crate) unread: usize,
+}
+
+/// Stops every command of `owner` still running here, by `by`, as `why`
+/// says, each waited for `within` where given: every one is stopped that
+/// may be, and an error says which could not.
+pub(crate) async fn stop_jobs_as(
+    node: &Arc<Node>,
+    owner: &Address,
+    by: &str,
+    why: &str,
+    within: Option<std::time::Duration>,
+) -> Result<JobsStopped, String> {
     let (world, names, owner) = (node.world.clone(), node.names(), owner.clone());
-    let running: Vec<PathBuf> = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<Vec<PathBuf>> {
-        let mut running = Vec::new();
+    let found = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<(Vec<PathBuf>, usize)> {
+        let (mut running, mut unread) = (Vec::new(), 0);
         for directory in world.job_directories(&names, &owner)? {
             let records = match fastctx_platform::disk::read_dir(&directory) {
                 Ok(entries) => {
@@ -696,26 +710,42 @@ pub(crate) async fn stop_jobs_as(node: &Arc<Node>, owner: &Address, why: &str) -
                 Err(error) => return Err(error),
             };
             for record in records {
-                if record.extension().is_some_and(|extension| extension == "json")
-                    && let Ok(job) = fastctx_hands::run::record::read(&record)
-                    && job.end.is_none()
-                {
-                    running.push(record);
+                if record.extension().is_none_or(|extension| extension != "json") {
+                    continue;
+                }
+                match fastctx_hands::run::record::read(&record) {
+                    Ok(job) if job.end.is_none() => running.push(record),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => unread += 1,
                 }
             }
         }
-        Ok(running)
+        Ok((running, unread))
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| format!("finding its commands: {error}"))?;
+    let (running, unread) = found;
     let stopped = running.len();
+    let mut failed = Vec::new();
     for record in running {
-        crate::jobs::stop(node, &record, "the user", why)
-            .await
-            .map_err(|failure| format!("stopping a command it started: {}", failure.message))?;
+        let stopping = crate::jobs::stop(node, &record, by, why);
+        let ended = match within {
+            Some(within) => tokio::time::timeout(within, stopping)
+                .await
+                .unwrap_or_else(|_| Err(Failure::new(format!("it did not end within {} s", within.as_secs())))),
+            None => stopping.await,
+        };
+        if let Err(failure) = ended {
+            failed.push(format!("{}: {}", record.display(), failure.message));
+        }
     }
-    Ok(stopped)
+    if failed.is_empty() {
+        Ok(JobsStopped { stopped, unread })
+    } else {
+        Err(format!("stopping the commands it started: {}", failed.join("; ")))
+    }
 }
 
 /// Forgets the copy this computer kept of the conversation of `resident`

@@ -74,7 +74,7 @@ pub(crate) async fn answer(
 /// in where it asks from: on this machine, or on the machine `from` of its
 /// network. One who manages the machine with its owner, or a super
 /// administrator by role alone, holds nothing (`Action::Hold`).
-fn holds(node: &Node, by: &HubAccount, from: Option<&MachineName>) -> Result<(), Failure> {
+pub(super) fn holds(node: &Node, by: &HubAccount, from: Option<&MachineName>) -> Result<(), Failure> {
     let link = node
         .link_of(&by.hub)
         .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {}", by.account)))?;
@@ -91,22 +91,42 @@ fn holds(node: &Node, by: &HubAccount, from: Option<&MachineName>) -> Result<(),
 /// opened before it; an account let go is the one the asker saw, or the one
 /// of its name opened now where the asker named none, unless a pause on
 /// `login` holds the name itself, as one set where its opening was not known
-/// does.
+/// does. A letting go that named no opening, where the account's opening
+/// cannot be read now, is of the one pause in force of its name, refused
+/// where there are several, and as it was named where there is none, so one
+/// done before is answered as done.
 fn subject(node: &Node, login: &LoginId, asked: &Subject, pause: bool) -> Result<Subject, Failure> {
     let Subject::Account { hub, account, opened } = asked else { return Ok(Subject::Here) };
     if !pause && (opened.is_some() || node.risk.view().pauses.contains_key(&super::key(login, asked))) {
         return Ok(asked.clone());
     }
+    let unread = || -> Result<Subject, Failure> {
+        let view = node.risk.view();
+        let held: Vec<&Subject> = view
+            .pauses
+            .values()
+            .filter(|kept| kept.login == *login && kept.state.paused)
+            .map(|kept| &kept.state.subject)
+            .filter(|subject| matches!(subject, Subject::Account { hub: of, account: named, .. } if of == hub && named == account))
+            .collect();
+        match held.as_slice() {
+            [] => Ok(asked.clone()),
+            [one] => Ok((*one).clone()),
+            _ => Err(Failure::not_run(format!(
+                "{account} is paused here as opened more than once, and which is meant cannot be read now; asked again later, or by the pause seen"
+            ))),
+        }
+    };
     let view = match node.link_of(hub).map(|link| crate::authorization::current_view(&link)) {
         Some(Ok(view)) => view,
-        // A letting go that named no opening, sent again where its network
-        // cannot be read now: as it was named, so a letting go done before
-        // is answered as done.
-        _ if !pause => return Ok(asked.clone()),
+        _ if !pause => return unread(),
         Some(Err(failure)) => return Err(failure),
         None => return Err(Failure::not_run(format!("this computer is not on the network of {account}"))),
     };
     let Some(now) = view.directory.account(account).map(|it| it.opened) else {
+        if !pause {
+            return unread();
+        }
         return Err(Failure::not_run(format!("{account} is no account of its network")));
     };
     if opened.is_some_and(|seen| seen != now) {

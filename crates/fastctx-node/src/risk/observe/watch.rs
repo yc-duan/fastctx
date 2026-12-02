@@ -285,7 +285,8 @@ fn read(
         file.runs = Runs::default();
     }
     let (before, runs) = (file.mark.clone(), file.runs);
-    let lines = files::read(&path, file.mark.at, file.mark.skipping, (*budget).min(files::READ_AT_ONCE as u64) as usize)?;
+    let lines =
+        files::read(&path, file.mark.at, file.mark.skipping, (*budget).min(files::READ_AT_ONCE as u64) as usize)?;
     *budget = budget.saturating_sub(lines.read.max(1));
     let session = files::session_of(rel).unwrap_or_default().to_string();
     // What could not be looked up leaves the file as it was, read again later.
@@ -341,7 +342,7 @@ fn take(
         };
         let written = record.written.as_deref().and_then(|at| at.parse::<jiff::Timestamp>().ok());
         // Written before the login was watched: history, and no run of it is
-        // open to go on.
+        // open to go on. One that says no time is taken as written now.
         if written.is_some_and(|written| written < since) {
             count("history");
             file.mark.open = None;
@@ -355,7 +356,9 @@ fn take(
         // only in the file it was read in.
         if let Some(known) = held.record_of(world, &record_id)? {
             count("copied");
-            let here = held.found(world, &known)?.is_some_and(|event| event.file.as_deref() == Some(rel));
+            let here = held
+                .found(world, &known)?
+                .is_some_and(|event| event.file.as_deref() == Some(rel) && event.login == *login);
             file.mark.open = here.then_some(known);
             continue;
         }
@@ -363,8 +366,16 @@ fn take(
             (Step::Went, Some(open)) => open,
             _ => {
                 let fresh = events::named(&["file", login.as_str(), &record_id]);
-                let (id, joined) = join::file(&mut node.risk.reported.lock(), login, session, written, &fresh);
-                count(if joined { "joined" } else { "began" });
+                // What is kept of the session, as the events stand where held:
+                // a turn told longer ago than is held, or before the node
+                // started, is found there.
+                let kept = kept_of(world, login, session, held)?;
+                let (id, found) = join::file(&mut node.risk.reported.lock(), login, session, written, &fresh, &kept);
+                count(match found {
+                    join::Found::Held => "joined",
+                    join::Found::Kept => "joined_kept",
+                    join::Found::Fresh => "began",
+                });
                 id
             }
         };
@@ -379,4 +390,13 @@ fn take(
         held.changed(event);
     }
     Ok(())
+}
+
+/// The events kept of `session` of `login`, each as it stands where held.
+fn kept_of(world: &WorldDir, login: &LoginId, session: &str, held: &Held) -> io::Result<Vec<Event>> {
+    let mut kept = Vec::new();
+    for event in events::of_session(world, login, session)? {
+        kept.push(held.found(world, &event.id)?.unwrap_or(event));
+    }
+    Ok(kept)
 }

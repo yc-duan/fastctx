@@ -24,6 +24,7 @@ impl Risk {
         world: &fastctx_types::layout::WorldDir,
         log: &crate::log::Log,
         residents: &crate::residents::Residents,
+        machine: &crate::machine::MachineFile,
     ) -> Vec<Seal> {
         let read = ledger::pauses(world)
             .and_then(|kept| Ok((kept, ledger::seals(world)?)))
@@ -57,6 +58,26 @@ impl Risk {
             {
                 whole = false;
                 log.line(format_args!("keeping that {}'s work stops: {error}", stopping.address));
+            }
+        }
+        // A colleague here whose work stops is stopped for good in memory and
+        // in its own records, whichever of them lost it.
+        for stopping in next.stopped.values() {
+            let id = &stopping.address.resident;
+            if !machine.is(&stopping.address.machine) || !residents.knows(id) || residents.sealed(id).is_some() {
+                continue;
+            }
+            let how = fastctx_types::risk::Stopped { at: stopping.at, source: Some(stopping.source.clone()) };
+            residents.mark_stopped(id, &how);
+            let directory = world.conversation(id);
+            let written = match crate::residents::read_stopped(&directory) {
+                Ok(None) => crate::residents::write_stopped(&directory, &how),
+                Ok(Some(_)) => Ok(()),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = written {
+                whole = false;
+                log.line(format_args!("keeping that {id}'s work stopped: {error}; it stands stopped"));
             }
         }
         let mut unwritten = Vec::new();
@@ -118,7 +139,9 @@ impl Risk {
             }
             let key = kept.resident.as_str().to_string();
             let merged = match next.sealed.get(&key) {
-                Some(here) if here.event == kept.event => Seal { archived: here.archived || kept.archived, ..kept.clone() },
+                Some(here) if here.event == kept.event => {
+                    Seal { archived: here.archived || kept.archived, ..kept.clone() }
+                }
                 _ => kept.clone(),
             };
             next.sealed.insert(key.clone(), merged);
@@ -165,7 +188,8 @@ impl Risk {
                 log.line(format_args!("keeping that {} is sealed: {error}; it stands sealed", seal.resident));
             }
         }
-        let learned = next.sealed.iter().filter(|(key, _)| !held.contains(*key)).map(|(_, seal)| seal.clone()).collect();
+        let learned =
+            next.sealed.iter().filter(|(key, _)| !held.contains(*key)).map(|(_, seal)| seal.clone()).collect();
         (whole, learned)
     }
 
@@ -178,9 +202,9 @@ impl Risk {
         }
         let learned = {
             let _changing = self.changing.lock().await;
-            let (world, log) = (node.world.clone(), node.log.clone());
+            let (world, log, machine) = (node.world.clone(), node.log.clone(), node.machine_names());
             let risk = node.clone();
-            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log, &risk.residents)).await
+            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log, &risk.residents, &machine)).await
         };
         self.changed.send_modify(|count| *count += 1);
         for seal in learned {

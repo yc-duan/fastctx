@@ -2,9 +2,14 @@
 //! records of the same refusal into one event: one of each, of the same
 //! login and session, the run's first trace written while the turn ran, or,
 //! where when the turn began is not known, within two minutes of its end.
-//! A turn told of again is of the event it was of. What was told one way is
-//! held a while for the other, by when it was written.
+//! Of several that could join, the earliest told joins first, so two
+//! refusals told each way in their own order join as they happened. A turn
+//! told of again is of the event it was of. What was told one way is held a
+//! while for the other, by when it was written; past that, and after a
+//! start, the events kept of the session are looked in, as the caller read
+//! them.
 
+use super::events::Event;
 use fastctx_types::logins::LoginId;
 use std::collections::HashMap;
 
@@ -18,7 +23,7 @@ const NEAR: jiff::SignedDuration = jiff::SignedDuration::from_secs(120);
 /// written.
 const HELD_FOR: jiff::SignedDuration = jiff::SignedDuration::from_secs(10 * 60);
 /// The most held for one session.
-const PER_SESSION: usize = 16;
+const PER_SESSION: usize = 64;
 
 /// What was told lately of one session, held to be joined by the other way.
 pub(crate) type Joining = HashMap<(LoginId, String), Vec<Lately>>;
@@ -40,16 +45,16 @@ pub(crate) struct Lately {
     joined: bool,
 }
 
-/// Whether a run whose first trace was written at `written` is of the turn
-/// `turn` told of.
-fn within(turn: &Lately, written: jiff::Timestamp) -> bool {
-    match turn.began {
-        Some(began) => began - SLACK <= written && written <= turn.written + SLACK,
-        None => turn.written.duration_since(written).abs() <= NEAR,
+/// Whether a run whose first trace was written at `written` is of a turn
+/// that began at `began`, where known, and ended at `ended`.
+fn ran_in(began: Option<jiff::Timestamp>, ended: jiff::Timestamp, written: jiff::Timestamp) -> bool {
+    match began {
+        Some(began) => began - SLACK <= written && written <= ended + SLACK,
+        None => ended.duration_since(written).abs() <= NEAR,
     }
 }
 
-fn kept(list: &mut Vec<Lately>, now: jiff::Timestamp) {
+fn tidy(list: &mut Vec<Lately>, now: jiff::Timestamp) {
     list.retain(|lately| now.duration_since(lately.written) <= HELD_FOR);
     if list.len() > PER_SESSION {
         list.sort_by_key(|lately| lately.written);
@@ -58,36 +63,69 @@ fn kept(list: &mut Vec<Lately>, now: jiff::Timestamp) {
     }
 }
 
+/// How an event was found for what was told one way.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Found {
+    /// Told the other way lately, and held.
+    Held,
+    /// Told the other way longer ago, or before the node started, and kept.
+    Kept,
+    /// Told no other way yet: a fresh event, held to be joined.
+    Fresh,
+}
+
 /// The event a run of records of `session` of `login`, its first trace
-/// written at `written`, is of: a turn the host told of that it was written
-/// in, joined by no run yet; else `fresh`, held to be joined. Whether it
-/// joined one.
+/// written at `written`, is of: the earliest turn the host told of that it
+/// was written in, joined by no run yet, held or among `kept`, the events
+/// kept of the session as they stand; else `fresh`, held to be joined.
 pub(super) fn file(
     joining: &mut Joining,
     login: &LoginId,
     session: &str,
     written: jiff::Timestamp,
     fresh: &str,
-) -> (String, bool) {
+    kept: &[Event],
+) -> (String, Found) {
     let list = joining.entry((login.clone(), session.to_string())).or_default();
-    kept(list, jiff::Timestamp::now());
+    tidy(list, jiff::Timestamp::now());
     let found = list
         .iter_mut()
-        .filter(|lately| lately.host && !lately.joined && within(lately, written))
-        .min_by_key(|lately| lately.written.duration_since(written).abs());
+        .filter(|lately| lately.host && !lately.joined && ran_in(lately.began, lately.written, written))
+        .min_by_key(|lately| lately.written);
     if let Some(turn) = found {
         turn.joined = true;
-        return (turn.id.clone(), true);
+        return (turn.id.clone(), Found::Held);
+    }
+    let joined_here = |id: &str| list.iter().any(|lately| lately.id == id && lately.joined);
+    let earliest = kept
+        .iter()
+        .filter(|event| event.turn.is_some() && event.file.is_none() && !joined_here(&event.id))
+        .filter(|event| ran_in(event.began, event.written.unwrap_or(event.first), written))
+        .min_by_key(|event| event.written.unwrap_or(event.first));
+    if let Some(event) = earliest {
+        let id = event.id.clone();
+        list.retain(|lately| lately.id != id);
+        list.push(Lately {
+            id: id.clone(),
+            turn: event.turn.clone(),
+            began: event.began,
+            host: true,
+            written: event.written.unwrap_or(event.first),
+            joined: true,
+        });
+        return (id, Found::Kept);
     }
     list.push(Lately { id: fresh.to_string(), turn: None, began: None, host: false, written, joined: false });
-    (fresh.to_string(), false)
+    (fresh.to_string(), Found::Fresh)
 }
 
 /// The event the host's word that the turn `turn` of `session` of `login`,
 /// which began at `began` where known and ended at `ended`, ended in a
 /// refusal is of: the one it was of where it was told before; else the
-/// last run of records written in it joined by no turn yet; else `fresh`,
-/// held to be joined. Whether it is of one held.
+/// earliest run of records written in it joined by no turn yet, held or
+/// among `kept`, the events kept of the session; else `fresh`, held to be
+/// joined.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn host(
     joining: &mut Joining,
     login: &LoginId,
@@ -96,42 +134,58 @@ pub(super) fn host(
     began: Option<jiff::Timestamp>,
     ended: jiff::Timestamp,
     fresh: &str,
-) -> (String, bool) {
+    kept: &[Event],
+) -> (String, Found) {
     let list = joining.entry((login.clone(), session.to_string())).or_default();
-    kept(list, jiff::Timestamp::now());
+    tidy(list, jiff::Timestamp::now());
     if let Some(told) = list.iter().find(|lately| lately.turn.as_deref() == Some(turn)) {
-        return (told.id.clone(), true);
+        return (told.id.clone(), Found::Held);
     }
-    let ran = Lately {
+    let found = list
+        .iter_mut()
+        .filter(|lately| !lately.host && !lately.joined && ran_in(began, ended, lately.written))
+        .min_by_key(|lately| lately.written);
+    if let Some(run) = found {
+        run.joined = true;
+        run.turn = Some(turn.to_string());
+        return (run.id.clone(), Found::Held);
+    }
+    let joined_here = |id: &str| list.iter().any(|lately| lately.id == id && lately.joined);
+    let earliest = kept
+        .iter()
+        .filter(|event| event.file.is_some() && event.turn.is_none() && !joined_here(&event.id))
+        .filter(|event| ran_in(began, ended, event.written.unwrap_or(event.first)))
+        .min_by_key(|event| event.written.unwrap_or(event.first));
+    if let Some(event) = earliest {
+        let id = event.id.clone();
+        list.retain(|lately| lately.id != id);
+        list.push(Lately {
+            id: id.clone(),
+            turn: Some(turn.to_string()),
+            began,
+            host: false,
+            written: event.written.unwrap_or(event.first),
+            joined: true,
+        });
+        return (id, Found::Kept);
+    }
+    list.push(Lately {
         id: fresh.to_string(),
         turn: Some(turn.to_string()),
         began,
         host: true,
         written: ended,
         joined: false,
-    };
-    let found = list
-        .iter_mut()
-        .filter(|lately| !lately.host && !lately.joined && within(&ran, lately.written))
-        .max_by_key(|lately| lately.written);
-    if let Some(run) = found {
-        run.joined = true;
-        run.turn = Some(turn.to_string());
-        return (run.id.clone(), true);
-    }
-    list.push(ran);
-    (fresh.to_string(), false)
+    });
+    (fresh.to_string(), Found::Fresh)
 }
 
 /// Holds again what the events kept say was told lately one way, or joined
 /// to a turn, as a node that starts finds them.
-pub(super) fn held_again(joining: &mut Joining, events: &[super::events::Event]) {
+pub(super) fn held_again(joining: &mut Joining, events: &[Event]) {
     let now = jiff::Timestamp::now();
     for event in events {
-        let written = match (&event.turn, event.written) {
-            (_, Some(written)) => written,
-            (_, None) => event.first,
-        };
+        let written = event.written.unwrap_or(event.first);
         if now.duration_since(written) > HELD_FOR {
             continue;
         }

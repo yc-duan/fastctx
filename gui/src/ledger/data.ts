@@ -10,6 +10,7 @@
 // conversation that made it works for an assisted account; a conversation
 // is named only to the one it belongs to.
 
+import type { PauseState } from "../world/risk";
 import { readerNow } from "../app/usage/kept";
 import type { IdleCompaction } from "../world/logins";
 import type { RetentionAnswer } from "../world/retention";
@@ -59,6 +60,11 @@ export interface Login {
   family: Family;
   machine: string;
   dir: string;
+  /** The pauses in force on it (`agent-pause-risk-control`): every one for a
+   *  holder of its machine, the reader's own for one it assists. */
+  pauses?: PauseState[];
+  /** This device holds its machine: its pauses are set and let go here. */
+  holds?: boolean;
   /** The account's email, or the directory's name where none is known. */
   who: string;
   /** The plan as shown: as the agent named it, or as set for a token. */
@@ -337,6 +343,11 @@ export interface Deeds {
   assistGrants(login: Login, person: string): string[];
   line(login: Login, line: Line): Promise<void>;
   say(text: string): void;
+  /** Pauses an account's use of the login, or its machine's own (`person`
+   *  none), as the holder this device holds the machine under. */
+  pauseSubject?(login: Login, person: string | null): Promise<void>;
+  /** Lets a pause on the login go, as it was shown. */
+  letGo?(login: Login, pause: PauseState): Promise<void>;
 }
 
 export interface Net {

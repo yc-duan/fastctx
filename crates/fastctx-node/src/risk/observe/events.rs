@@ -29,6 +29,9 @@ const WRITE_BYTES: usize = 4 << 20;
 const MARKS_AT_ONCE: usize = 4096;
 /// The most record ids an event keeps of its own; every one is indexed.
 const EVIDENCE_KEPT: usize = 256;
+/// The most trace records of one event indexed to it: one past them, as a
+/// run without end would make, is counted alone.
+const INDEXED_AT_MOST: u32 = 65_536;
 
 /// How far a record file of a login was read.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -168,7 +171,9 @@ impl Event {
             if self.evidence.len() < EVIDENCE_KEPT {
                 self.evidence.insert(record.clone());
             }
-            self.fresh.push(record);
+            if self.records < INDEXED_AT_MOST {
+                self.fresh.push(record);
+            }
         }
         self.traces.insert(trace.to_string());
         self.categories.extend(category);
@@ -234,7 +239,7 @@ pub(super) fn named(parts: &[&str]) -> String {
 
 /// The id of a trace record that has none of its own: the line itself, in
 /// its file.
-pub(super) fn line_id(rel: &str, line: &str) -> String {
+pub(in crate::risk) fn line_id(rel: &str, line: &str) -> String {
     let digest = Sha256::digest(format!("{rel}\n{line}").as_bytes());
     let hex: String = digest.iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     format!("line-{hex}")
@@ -246,6 +251,11 @@ fn scope(world: &WorldDir) -> fastctx_types::layout::ConversationDir {
 
 fn turn_key(login: &LoginId, session: &str, turn: &str) -> String {
     format!("turn:{}/{session}/{turn}", login.as_str())
+}
+
+/// Where the events of `session` of `login` are each indexed.
+fn session_prefix(login: &LoginId, session: &str) -> String {
+    format!("session:{}/{session}/", login.as_str())
 }
 
 fn mark_key(mark: &Mark) -> String {
@@ -290,6 +300,32 @@ pub(super) fn turn_of(world: &WorldDir, login: &LoginId, session: &str, turn: &s
     records::read(&scope(world), move |rows| rows.get::<String>(EVIDENCE, &key))
 }
 
+/// Every event kept of `session` of `login`: what the other way of telling
+/// a refusal looks for where it holds nothing lately told, as after a start
+/// or a long turn.
+pub(super) fn of_session(world: &WorldDir, login: &LoginId, session: &str) -> io::Result<Vec<Event>> {
+    let prefix = session_prefix(login, session);
+    records::read(&scope(world), move |rows| {
+        let mut events = Vec::new();
+        let mut after = prefix.clone();
+        loop {
+            let page: Vec<(String, String)> = rows.key_page(EVIDENCE, &after, 128)?;
+            let Some((last, _)) = page.last() else { break };
+            after = last.clone();
+            let ended = page.iter().any(|(key, _)| !key.starts_with(&prefix));
+            for (_, id) in page.into_iter().filter(|(key, _)| key.starts_with(&prefix)) {
+                if let Some(event) = rows.get::<Event>(EVENTS, &id)? {
+                    events.push(event);
+                }
+            }
+            if ended {
+                break;
+            }
+        }
+        Ok(events)
+    })
+}
+
 /// `events` in parts, each one write of the ledger.
 pub(super) fn in_parts(events: &[Event]) -> Vec<&[Event]> {
     let mut parts = Vec::new();
@@ -310,8 +346,8 @@ pub(super) fn in_parts(events: &[Event]) -> Vec<&[Event]> {
 /// Keeps `events` in one write, which the caller keeps within a part
 /// (`in_parts`): each taken into what is kept of it, so nothing another
 /// reading kept meanwhile is let go; each record it took since it was last
-/// kept, and the turn it is of, indexed to it where nothing was before; and
-/// whether it is done.
+/// kept, the turn it is of and its session, indexed to it where nothing was
+/// before; and whether it is done.
 pub(super) fn keep_events(world: &WorldDir, events: &[Event]) -> io::Result<()> {
     let events = events.to_vec();
     let bytes = events.iter().map(Event::bytes).sum::<usize>().max(1024);
@@ -329,6 +365,7 @@ pub(super) fn keep_events(world: &WorldDir, events: &[Event]) -> io::Result<()> 
             if let Some(turn) = &kept.turn {
                 indexed.push(turn_key(&kept.login, &kept.session, turn));
             }
+            indexed.push(format!("{}{}", session_prefix(&kept.login, &kept.session), kept.id));
             for key in indexed {
                 if !rows.exists(EVIDENCE, &key)? {
                     rows.put(EVIDENCE, &key, &kept.id)?;

@@ -10,9 +10,9 @@ use super::join;
 use super::observer::Observer;
 use super::watch::count;
 use crate::Node;
-use fastctx_types::{AgentName, ResidentId};
 use fastctx_types::residents::About;
 use fastctx_types::risk::Subject;
+use fastctx_types::{AgentName, ResidentId};
 use std::sync::Arc;
 
 /// The most of the host's words held to be told again.
@@ -41,7 +41,7 @@ pub(crate) async fn act_on(node: &Arc<Node>, observer: &mut Observer, events: Ve
             None => {
                 // Its conversation is gone: the subjects it had as it was
                 // first acted on are paused all the same, where they are
-                // known, and nothing more can be done.
+                // known, and nothing more can be done once they are.
                 count("gone");
                 if !event.paused
                     && let Some(subjects) = event.subjects.clone()
@@ -50,18 +50,27 @@ pub(crate) async fn act_on(node: &Arc<Node>, observer: &mut Observer, events: Ve
                 {
                     event.paused = true;
                 }
-                event.left = Some(format!("{resident} is no longer here"));
+                if event.paused || event.subjects.is_none() {
+                    event.left = Some(format!("{resident} is no longer here"));
+                }
             }
-            Some((about, _)) if !of_login(node, &about, &event) => {
-                count("mismatched");
-                node.log.line(format_args!(
-                    "the classifier's event {} is of session {}, which {resident} has in another login",
-                    event.id, event.session
-                ));
-                event.not_of.insert(resident.clone());
-                event.resident = None;
-            }
-            Some((about, _)) => act(node, &mut event, &about, &resident).await,
+            Some((about, _)) => match of_login(node, &about, &event) {
+                Some(true) => act(node, &mut event, &about, &resident).await,
+                Some(false) => {
+                    count("mismatched");
+                    node.log.line(format_args!(
+                        "the classifier's event {} is of session {}, which {resident} has in another login",
+                        event.id, event.session
+                    ));
+                    event.not_of.insert(resident.clone());
+                    event.resident = None;
+                }
+                // Its login cannot be told now: looked at again later.
+                None => {
+                    count("login_unknown");
+                    continue;
+                }
+            },
         }
         let (world, id) = (node.world.clone(), event.id.clone());
         let mut working = std::mem::take(observer);
@@ -77,11 +86,12 @@ pub(crate) async fn act_on(node: &Arc<Node>, observer: &mut Observer, events: Ve
     }
 }
 
-/// Whether `event` is of the login `about` works in.
-fn of_login(node: &Node, about: &About, event: &Event) -> bool {
+/// Whether `event` is of the login `about` works in: none where that
+/// cannot be told now.
+fn of_login(node: &Node, about: &About, event: &Event) -> Option<bool> {
     match &about.login {
-        Some(login) => *login == event.login,
-        None => crate::usage::login_dir(node, about).is_some_and(|dir| crate::homes::same_dir(&dir, &event.dir)),
+        Some(login) => Some(*login == event.login),
+        None => crate::usage::login_dir(node, about).map(|dir| crate::homes::same_dir(&dir, &event.dir)),
     }
 }
 
@@ -95,14 +105,25 @@ async fn act(node: &Arc<Node>, event: &mut Event, about: &About, resident: &Resi
                 count("sealed");
                 event.sealed = true;
             }
-            Err(failure) => node.log.line(format_args!(
-                "sealing {resident} for the classifier's event {}: {}",
-                event.id, failure.message
-            )),
+            Err(failure) => node
+                .log
+                .line(format_args!("sealing {resident} for the classifier's event {}: {}", event.id, failure.message)),
         }
     }
     if !event.paused {
+        let named = event.subjects.is_none();
         let subjects = event.subjects.get_or_insert_with(|| crate::risk::subjects_of(node, about)).clone();
+        // Whom it pauses is kept before any is paused, so a node stopped
+        // between two pauses pauses no other; paused all the same where it
+        // could not be kept.
+        if named {
+            let (world, kept) = (node.world.clone(), event.clone());
+            if let Err(error) =
+                fastctx_platform::task::blocking(move || events::keep_events(&world, std::slice::from_ref(&kept))).await
+            {
+                node.log.line(format_args!("keeping whom the classifier's event {} pauses: {error}", event.id));
+            }
+        }
         if trip_all(node, &about.host.agent, event, &subjects).await {
             count("paused");
             event.paused = true;
@@ -159,8 +180,8 @@ pub(crate) async fn reported_again(node: &Arc<Node>) {
 /// whether or not it could be kept.
 async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
     let about = &report.about;
-    let Some(session) = about.session.clone() else { return Ok(()) };
-    let Some(dir) = crate::usage::login_dir(node, about) else { return Ok(()) };
+    let Some(session) = about.session.clone() else { return Err("its session is not known yet".into()) };
+    let Some(dir) = crate::usage::login_dir(node, about) else { return Err("its login is not known here yet".into()) };
     let login = match about.login.clone() {
         Some(login) => login,
         None => {
@@ -171,9 +192,12 @@ async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
         }
     };
     let world = node.world.clone();
-    // A login the observer has not watched yet is watched from this turn.
+    // A login the observer has not watched yet is watched from this turn,
+    // or from when this node started, whichever is later: a turn of a node
+    // before, told again now, makes nothing before it new.
     let since = {
-        let (world, login, from) = (world.clone(), login.clone(), report.began.unwrap_or(report.ended));
+        let from = report.began.unwrap_or(report.ended).max(node.started);
+        let (world, login) = (world.clone(), login.clone());
         fastctx_platform::task::blocking(move || events::arm(&world, &login, from))
             .await
             .map_err(|error| format!("reading since when its login is watched: {error}"))?
@@ -195,7 +219,15 @@ async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
         }
         None => {
             let fresh = events::named(&["host", login.as_str(), &session, &report.turn]);
-            let (id, joined) = join::host(
+            // A run of its records read longer ago than is held, or before the
+            // node started, is found among what is kept of the session.
+            let kept = {
+                let (world, login, session) = (world.clone(), login.clone(), session.clone());
+                fastctx_platform::task::blocking(move || events::of_session(&world, &login, &session))
+                    .await
+                    .map_err(|error| format!("reading the events of its session: {error}"))?
+            };
+            let (id, found) = join::host(
                 &mut node.risk.reported.lock(),
                 &login,
                 &session,
@@ -203,8 +235,13 @@ async fn take_report(node: &Arc<Node>, report: &Report) -> Result<(), String> {
                 report.began,
                 report.ended,
                 &fresh,
+                &kept,
             );
-            count(if joined { "joined" } else { "reported" });
+            count(match found {
+                join::Found::Held => "joined",
+                join::Found::Kept => "joined_kept",
+                join::Found::Fresh => "reported",
+            });
             id
         }
     };

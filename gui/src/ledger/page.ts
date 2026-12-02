@@ -5,6 +5,8 @@
 // specimen does: into a login from the right, back from the left, between
 // the views under one head from the side the switch moved to.
 
+import type { PauseState } from "../world/risk";
+import "./pauses";
 import { AgentChangeSheet, type AgentChangeTarget } from "../app/agent-change";
 import { pickables } from "../app/agent-machines";
 import { FolderPicker } from "../app/folder-picker";
@@ -72,6 +74,12 @@ export interface AgentsPageOptions {
   now(): Date;
   /** What the sidebar's button says, where the sidebar folds away. */
   menuLabel: string;
+  /** Pauses an account's use of a login, or its machine's own (`person`
+   *  none), as the holder this device holds the machine under
+   *  (`agent-pause-risk-control`); absent where none can be asked. */
+  pauseSubject?: ((machine: string, agent: string, dir: string, person: string | null) => Promise<unknown>) | undefined;
+  /** Lets a pause on a login go, as it was shown. */
+  letGo?: ((machine: string, agent: string, dir: string, pause: PauseState) => Promise<unknown>) | undefined;
 }
 
 /** The app's place for a place of the pages, and back. */
@@ -567,6 +575,17 @@ export class AgentsPage implements Page {
       autoTitle: (login, on) => {
         const { machine, agent, dir } = this.recordOf(login);
         return refreshed(options.setTitle(machine, agent, dir, on));
+      },
+      // Its machine tells the login list again once a pause changed.
+      pauseSubject: async (login, person) => {
+        if (!options.pauseSubject) throw new Error("当前页面不支持设置暂停");
+        const { machine, agent, dir } = this.recordOf(login);
+        await options.pauseSubject(machine, agent, dir, person);
+      },
+      letGo: async (login, pause) => {
+        if (!options.letGo) throw new Error("当前页面不支持解除暂停");
+        const { machine, agent, dir } = this.recordOf(login);
+        await options.letGo(machine, agent, dir, pause);
       },
       plan: (login, plan) => {
         const { machine, agent, home } = this.recordOf(login);

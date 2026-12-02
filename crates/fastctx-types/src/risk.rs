@@ -106,3 +106,67 @@ pub enum Cause {
     /// subject on the login: the event `event` (`risk` on the node).
     Event { event: String },
 }
+
+/// What a holder of a machine reads of the archive of a conversation sealed
+/// on it (`agent-pause-risk-control`, 持有者只读地看): the turns about the
+/// event that sealed it, as Claude Code kept them, what was attached shown
+/// as a placeholder. Read from the machine the archive is on as it is asked
+/// for, kept nowhere else.
+///
+/// Why an archive does not hold every record of its conversation whole is
+/// said by `ArchiveShort`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveRead {
+    pub resident: crate::ResidentId,
+    pub event: String,
+    pub sealed_at: Timestamp,
+    /// When the archive was made; none while it is being made, when nothing
+    /// is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_at: Option<Timestamp>,
+    /// Whether the archive holds every record of the conversation whole; why
+    /// not, each, where it does not.
+    pub whole: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short: Vec<ArchiveShort>,
+    /// Whether the turn the event was in was found in its records; where it
+    /// was not, the last of its turns are shown.
+    pub found: bool,
+    /// The turns shown, in order: the one the event was in, the five before
+    /// it and the one after.
+    pub events: Vec<crate::session::SessionEvent>,
+    /// How many turns before and after those shown were left out.
+    pub earlier: u32,
+    pub later: u32,
+}
+
+/// Why an archive does not hold every record of its conversation whole,
+/// each said once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArchiveShort {
+    /// It is being made: nothing of it is read yet.
+    Making,
+    /// Its originals were being deleted as it was sealed: it holds what was
+    /// left of them.
+    Deleting,
+    /// A record that is a link, named and not followed.
+    Link { path: String },
+    /// Of the event's own records, as many as `missing` of `of` were not
+    /// found in what was copied: none, where they are the same.
+    NoEvidence {
+        #[serde(default)]
+        missing: u32,
+        #[serde(default)]
+        of: u32,
+    },
+    /// The login the conversation worked in is not known on its machine.
+    NoLogin,
+    /// A source that could not be read: a session, or a file under the
+    /// login's projects.
+    Unread { path: String },
+    /// The record of a session, confirmed gone.
+    Gone { path: String },
+    /// No record of any session of the conversation was found.
+    NoSessions,
+}

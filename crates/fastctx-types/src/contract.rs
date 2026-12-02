@@ -248,6 +248,7 @@ impl RemoteCall {
             | Self::Folders { .. }
             | Self::Outline { .. }
             | Self::AgentLogins
+            | Self::RiskArchive { .. }
             | Self::Canon { .. }
             | Self::Find { .. }
             | Self::Look { .. }
@@ -513,6 +514,7 @@ impl Call {
             | Self::Since { .. }
             | Self::Agents { .. }
             | Self::AgentLogins { .. }
+            | Self::RiskArchive { .. }
             | Self::PreviewAgentChange { .. }
             | Self::ReadAgentLimits { .. }
             | Self::AgentUsage { .. }

@@ -95,6 +95,9 @@ fn resident(
         moved: None,
         removed: None,
         benched: false,
+        sealed: None,
+        stopped: None,
+        paused: None,
     }
 }
 

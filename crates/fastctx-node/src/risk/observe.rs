@@ -16,6 +16,7 @@ mod observer;
 mod watch;
 
 pub(crate) use acting::Report;
+pub(super) use events::line_id;
 pub(crate) use join::Joining;
 
 use crate::Node;
@@ -90,14 +91,12 @@ pub(crate) async fn refused(node: &Arc<Node>, report: Report) {
     acting::reported(node, report).await;
 }
 
-/// The record file the event `id` was read in, and the ids its records
-/// have of their own, where it is kept: what its archive is to hold.
+/// The record file the event `id` was read in, and the ids of its records,
+/// their own or their lines' (`line_id`), where it is kept: what its archive
+/// is to hold.
 pub(super) fn evidence_of(
     world: &fastctx_types::layout::WorldDir,
     id: &str,
 ) -> std::io::Result<Option<(Option<String>, Vec<String>)>> {
-    Ok(events::event(world, id)?.map(|event| {
-        let records = event.evidence.into_iter().filter(|record| !record.starts_with("line-")).collect();
-        (event.file, records)
-    }))
+    Ok(events::event(world, id)?.map(|event| (event.file, event.evidence.into_iter().collect())))
 }

@@ -419,6 +419,37 @@ impl World {
         machine_logins(self.ask(Call::ResetAgentUsage { machine, agent, dir, id, to_tenths, week_end, holder }).await?)
     }
 
+    /// Pauses a subject's use of a login on `machine`, or lets its pause
+    /// go, as `by`, a holder of that machine: how each subject's use of the
+    /// login stands then (`agent-pause-risk-control`).
+    pub async fn risk_pause(
+        &self,
+        machine: Written,
+        agent: fastctx_types::AgentName,
+        dir: std::path::PathBuf,
+        by: fastctx_types::access::HubAccount,
+        ask: fastctx_types::risk::PauseAsk,
+    ) -> Result<Vec<fastctx_types::risk::PauseState>, Error> {
+        match self.ask(Call::RiskPause { machine, agent, dir, by, ask }).await? {
+            Reply::RiskPauses { pauses } => Ok(pauses),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Reads the archive of the conversation `resident`, sealed on
+    /// `machine`, as `by`, a holder of that machine.
+    pub async fn risk_archive(
+        &self,
+        machine: Written,
+        resident: fastctx_types::ResidentId,
+        by: fastctx_types::access::HubAccount,
+    ) -> Result<fastctx_types::risk::ArchiveRead, Error> {
+        match self.ask(Call::RiskArchive { machine, resident, by }).await? {
+            Reply::RiskArchive(read) => Ok(*read),
+            other => Err(unexpected(other)),
+        }
+    }
+
     /// Changes the models the World offers in a Claude Code login, for
     /// everyone who uses it.
     pub async fn change_agent_models(

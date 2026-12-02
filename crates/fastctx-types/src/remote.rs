@@ -358,6 +358,11 @@ pub enum RemoteCall {
         dir: std::path::PathBuf,
         ask: crate::risk::PauseAsk,
     },
+    /// Read the archive of a conversation sealed there, about the event that
+    /// sealed it; only for those who hold the machine.
+    RiskArchive {
+        resident: crate::ResidentId,
+    },
     /// Reset what everyone has used of this week of a login there, or take
     /// such a reset back; only for those who hold the machine.
     ResetAgentUsage {
@@ -789,6 +794,7 @@ impl RemoteCall {
             | RemoteCall::SetAgentWeek { .. }
             | RemoteCall::ResetAgentUsage { .. }
             | RemoteCall::RiskPause { .. }
+            | RemoteCall::RiskArchive { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
@@ -917,6 +923,8 @@ pub enum RemoteReply {
     RiskPauses {
         pauses: Vec<crate::risk::PauseState>,
     },
+    /// What a holder reads of the archive of a conversation sealed there.
+    RiskArchive(Box<crate::risk::ArchiveRead>),
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -1005,6 +1013,8 @@ impl RemoteCall {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             // What a machine's node holds its own work to.
             Self::Checks => Some(Purpose::Observation),
+            // A sealed conversation's archive, read by a holder of its machine.
+            Self::RiskArchive { .. } => Some(Purpose::Observation),
             // The asset lines, and what a machine's owner asks of the copies its
             // library holds.
             Self::Assets | Self::Copies { .. } => Some(Purpose::AssetSync),
@@ -1114,6 +1124,7 @@ impl RemoteReply {
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::RiskArchive(_) => Some(Purpose::Observation),
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentChangePreview { .. }

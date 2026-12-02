@@ -124,6 +124,13 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
         for login in &mut side.listed {
             login.programs.clear();
             login.change = None;
+            // Of the pauses on it, one it assists sees its own alone.
+            let own = fastctx_types::risk::Subject::Account {
+                hub: asker.hub.clone(),
+                account: asker.account.clone(),
+                opened: None,
+            };
+            login.pauses.retain(|pause| pause.subject.covers(&own));
             // Codex keeps no shares: a Codex login that assists with no limit
             // shows its windows as it did before there were shares.
             let sees = |assist: &fastctx_net::directory::Assist| {
@@ -488,7 +495,8 @@ pub(crate) async fn usage(
         return Ok(told(report));
     }
     // A machine of a release before answers whole, and is made lean here.
-    match ask(node, &machine, Purpose::Look, RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean }).await
+    match ask(node, &machine, Purpose::Look, RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean })
+        .await
     {
         Ok(RemoteReply::AgentUsage(report)) => Ok(told(*report)),
         Ok(_) => Err(other(&machine)),

@@ -263,7 +263,7 @@ pub async fn ask_here(
     }
     let Requester { address: asker, turn: requester_turn } = requester;
     // One whose work stopped for good asks no colleague here.
-    if node.risk.stopped_source(&asker) {
+    if node.risk.stopped_source(node, &asker) {
         return Err(Failure::refused(format!("{asker} {}", crate::risk::STOPPED)));
     }
     node.residents
@@ -400,6 +400,8 @@ pub async fn ask_here(
         .map_err(std::io::Error::other)
         .and_then(|result| result)
         .map_err(|error| Failure::new(format!("recording the colleague: {error}")))?;
+    // Its asker's work stopped for good as it was being born: it stops too.
+    crate::risk::born_for(node, &id, &asker).await?;
     crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
     if goal && let Err(failure) = crate::goals::colleagues::open(node, &id, &asker, &prompt).await {
         troubled(node, &id, failure.message.clone()).await?;

@@ -29,6 +29,8 @@ mod asking;
 mod hands;
 mod ledger;
 mod observe;
+mod offline;
+mod reading;
 mod seals;
 mod settle;
 mod sidecar;
@@ -37,8 +39,9 @@ mod subjects;
 
 pub(crate) use hands::{answer, ask};
 pub(crate) use observe::{Report as RefusedTurn, refused as observed_refusal, watch as observe};
+pub(crate) use reading::{answer as answer_archive, read as read_archive};
 pub(crate) use seals::not_moved_sealed;
-pub(crate) use stops::told as source_stopped;
+pub(crate) use stops::{born_for, told as source_stopped};
 pub(crate) use subjects::{born_refusal, holding, refusal, said, subjects_of};
 
 use crate::Node;
@@ -214,6 +217,14 @@ pub(crate) struct Risk {
     unswept: Mutex<HashMap<ResidentId, seals::Again>>,
     /// Seals not kept in every way yet: kept again (`make_good`).
     unkept: Mutex<HashMap<ResidentId, seals::Again>>,
+    /// The conversations whose work is being stopped now, by `stops::key`.
+    running_stops: Mutex<HashSet<String>>,
+    /// Words for a sealed or stopped conversation a tool's answer wrote out
+    /// with no receipt back (`Risk::unsure`).
+    read_maybe: Mutex<HashSet<(ResidentId, fastctx_types::NoticeId)>>,
+    /// Words for a sealed or stopped conversation whose refusal failed, maybe
+    /// after it was kept: refused again by the next sweep.
+    unfinished: Mutex<HashSet<(ResidentId, fastctx_types::NoticeId)>>,
 }
 
 impl Risk {
@@ -238,6 +249,9 @@ impl Risk {
             deleting: Mutex::new(HashMap::new()),
             unswept: Mutex::new(HashMap::new()),
             unkept: Mutex::new(HashMap::new()),
+            running_stops: Mutex::new(HashSet::new()),
+            read_maybe: Mutex::new(HashSet::new()),
+            unfinished: Mutex::new(HashSet::new()),
         }
     }
 
@@ -249,6 +263,18 @@ impl Risk {
     /// Tells of each change made from now on.
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    /// The pauses in force on the login `dir` of `agent`.
+    pub(crate) fn pauses_at(&self, agent: &str, dir: &Path) -> Vec<PauseState> {
+        self.view()
+            .pauses
+            .values()
+            .filter(|pause| {
+                pause.state.paused && pause.agent.as_str() == agent && crate::homes::same_dir(&pause.dir, dir)
+            })
+            .map(|pause| pause.state.clone())
+            .collect()
     }
 
     /// The turn `turn` of `resident` was stopped for a pause.

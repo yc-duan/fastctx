@@ -704,6 +704,14 @@ pub enum Call {
         by: crate::access::HubAccount,
         ask: crate::risk::PauseAsk,
     },
+    /// Reads the archive of the conversation `resident`, sealed on
+    /// `machine`, about the event that sealed it. Only a holder of that
+    /// machine, asking as `by`: an account logged in on this one.
+    RiskArchive {
+        machine: Written,
+        resident: crate::ResidentId,
+        by: crate::access::HubAccount,
+    },
     /// Changes the models the World offers in the Claude Code login `dir` on
     /// `machine`; changed by whoever may manage the login, offered to
     /// everyone who uses it, those it assists too (`world-gui.md`, 对话).
@@ -1343,6 +1351,8 @@ pub enum Reply {
     RiskPauses {
         pauses: Vec<crate::risk::PauseState>,
     },
+    /// What a holder reads of a sealed conversation's archive.
+    RiskArchive(Box<crate::risk::ArchiveRead>),
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -1715,6 +1725,8 @@ impl Call {
             | Self::ResetAgentUsage { .. }
             | Self::RiskPause { .. }
             | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
+            // Reads a sealed conversation's archive, as its holder.
+            Self::RiskArchive { .. } => Some(Purpose::Observation),
         }
     }
 }
@@ -1819,6 +1831,7 @@ impl Reply {
             | Self::Written { .. } => None,
             Self::Timeline(_) | Self::MachineCopies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::RiskArchive(_) => Some(Purpose::Observation),
             Self::Topics(_) | Self::RemoteTopics(_) | Self::SyncStatus { .. } => Some(Purpose::Observation),
             Self::DoctorChecks { .. } => Some(Purpose::Observation),
         }

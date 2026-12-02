@@ -78,6 +78,9 @@ pub(crate) struct Observer {
     pub(super) held: Held,
     loaded: bool,
     looked_again: Option<Instant>,
+    /// Counts the passes: each begins one login later than the one before,
+    /// so what a pass may read goes round them all.
+    turn: usize,
 }
 
 impl Observer {
@@ -114,8 +117,14 @@ impl Observer {
         let now = Instant::now();
         let mut budget = PASS_BYTES;
         let changed_before = self.held.unsaved.len();
+        let mut order: Vec<(String, PathBuf)> = wanted.into_iter().collect();
+        if !order.is_empty() {
+            let first = self.turn % order.len();
+            order.rotate_left(first);
+        }
+        self.turn = self.turn.wrapping_add(1);
         let Self { logins, held, .. } = self;
-        for (key, dir) in wanted {
+        for (key, dir) in order {
             let watch = logins.entry(key).or_insert_with(|| Watch::new(dir, now));
             if let Err(error) = watch.pass(node, &world, now, held, &mut budget) {
                 node.log.line(format_args!(

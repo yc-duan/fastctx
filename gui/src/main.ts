@@ -59,6 +59,7 @@ import "./app/progress-steps.css";
 import "./app/data-page.css";
 import "./app/waiting.css";
 import "./app.css";
+import "./app/risk.css";
 import "./conversation/talk-usage.css";
 import "./conversation/context-sheet.css";
 import "./home/home.css";
@@ -209,9 +210,15 @@ import {
   zhShell,
   readerWords } from "./app/words";
 import { enRemoval, zhRemoval } from "./app/removal-words";
+import { enRisk, zhRisk } from "./app/risk-words";
+import { specimenArchive } from "./specimen/archive";
+import { ArchiveSheet } from "./app/archive-sheet";
+import type { Subject } from "./world/risk";
+import { ME as LEDGER_ME } from "./ledger/data";
+import { holderLoginOf } from "./app/machine-logins";
 import { enAccess, enLogin, enMachines, enToken, zhAccess, zhLogin, zhMachines, zhToken } from "./app/account-words";
 import { LASTING, loginsOf, type AccountChange, type Login, type TokenSeen, type TokenWay } from "./world/accounts";
-import { assistantOf, assistantsOf, fileHome, groupsOf, inNoNetwork, loginKey, loginLabel, machinesOf, residentIn } from "./app/reach";
+import { assistantOf, assistantsOf, fileHome, groupsOf, inNoNetwork, loginKey, loginLabel, machineNamed, machinesOf, residentIn } from "./app/reach";
 import { folders as foldersOf, type Folders } from "./world/focus";
 import { ComposerSession } from "./conversation/composer";
 import { allowPrivacy, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
@@ -364,6 +371,8 @@ import {
   conversationRetention,
   renameHere,
   agentActivity,
+  riskArchive,
+  riskPause,
 } from "./world/bridge";
 import { en, zh } from "./words";
 import { updates as updateSeam } from "./world/updates";
@@ -712,6 +721,24 @@ function agentsPage(next: Place): Page {
       },
       now: () => (live ? new Date() : specimen!.now),
       menuLabel: shellWords.openSidebar,
+      // A holder pauses a login's use, or lets a pause go, as the account
+      // this device holds its machine under (`agent-pause-risk-control`).
+      pauseSubject: live
+        ? (machine, agent, dir, person) => {
+            const by = holderOf(machine);
+            if (!by) return Promise.reject(new Error("你不是这台机器的持有者"));
+            const subject: Subject =
+              person === null ? { kind: "here" } : { kind: "account", hub: by.hub, account: person === LEDGER_ME ? by.account : person };
+            return riskPause(machine, agent, dir, by, { subject, pause: true, op: crypto.randomUUID() });
+          }
+        : undefined,
+      letGo: live
+        ? (machine, agent, dir, pause) => {
+            const by = holderOf(machine);
+            if (!by) return Promise.reject(new Error("你不是这台机器的持有者"));
+            return riskPause(machine, agent, dir, by, { subject: pause.subject, pause: false, version: pause.version, op: crypto.randomUUID() });
+          }
+        : undefined,
     },
     next,
   );
@@ -1225,6 +1252,41 @@ function askForget(r: ResidentNow, then?: () => void): void {
 /** A conversation page's "⋯": the conversation as the World lists it now,
  *  renamed in the page's own title; deleted, the page is left for the front
  *  page. */
+const riskWords = english ? enRisk : zhRisk;
+let archiveSheet: ArchiveSheet | null = null;
+
+/** The login this device holds `machine` under, as a hub account: who a
+ *  holder's asking of it is asked as; none where it holds it not. */
+function holderOf(machine: string): { hub: string; account: string } | null {
+  const world = store.world.peek();
+  const known = world ? machineNamed(world, machine) : null;
+  const login = world && known ? holderLoginOf(known, world) : undefined;
+  return login ? { hub: login.hub, account: login.account } : null;
+}
+
+/** Reading the archive of a sealed conversation, for a holder of its
+ *  machine (`agent-pause-risk-control`). */
+function talkArchive(address: Address) {
+  // A specimen reads one of its own conversations, as a holder would.
+  const by = () => (live ? holderOf(address.machine) : { hub: "specimen", account: "me" });
+  return {
+    readable: () => by() !== null,
+    read: () => {
+      const holder = by();
+      if (!holder) return;
+      const r = listedAt(store.world.peek(), address);
+      archiveSheet ??= new ArchiveSheet(riskWords.archive, words, english);
+      void archiveSheet.open({
+        name: listedTitle(address) ?? (r ? someoneSaid(r) : address.resident),
+        machine: address.machine,
+        here: store.world.peek()?.here ?? address.machine,
+        read: () =>
+          live ? riskArchive(address.machine, address.resident, holder) : Promise.resolve(specimenArchive(address)),
+      });
+    },
+  };
+}
+
 function talkManage(address: Address, page: () => ConversationPage, markdown?: () => Promise<string>) {
   return {
     words: { more: talkMenuWords.more, archived: talkMenuWords.archivedNote, restore: talkMenuWords.restore, deleted: talkMenuWords.deletedNote },
@@ -1285,10 +1347,13 @@ function talkManage(address: Address, page: () => ConversationPage, markdown?: (
  *  never says it was deleted: a network that wobbles, a view not read again
  *  yet and a machine away all look so for a while. Only its machine says
  *  that, from the record it keeps of what it deleted (`gone` below). */
-function presenceOf(world: WorldNow | null, address: Address): "removed" | "away" | "unreached" | "stopped" | null {
+function presenceOf(world: WorldNow | null, address: Address): "removed" | "away" | "unreached" | "stopped" | "sealed" | "ended" | null {
   const r = listedAt(world, address);
   if (!r) return null;
   if (talkActs.view(r).removed) return "removed";
+  // Sealed, or stopped as the one it worked for was: for good.
+  if (r.sealed) return "sealed";
+  if (r.stopped) return "ended";
   if (isDeparted(world, r)) return "away";
   if (!isUnreached(world, r)) return null;
   return machineReach(world, r.about.machine) === "stopped" ? "stopped" : "unreached";
@@ -2031,6 +2096,7 @@ function specimenTalk(address: Address): DeskTalk {
     composer: () => ComposerSession.open(address, { transport: sharedInput() }),
     files: { words: composerWords.files, find: specimenFiles },
     manage: talkManage(address, () => page, exported(conversation, { agent: sample.agent === "claude" ? "Claude" : "Codex", machine: sample.machine, model: sample.model, project: sample.town })),
+    archive: talkArchive(address),
     send(text, attached) {
       conversation.sending(
         text,
@@ -2148,7 +2214,10 @@ function specimenTalk(address: Address): DeskTalk {
   const following = effect(() => {
     const now = store.world.get();
     talkActs.changed.get();
-    if (!left) page.presence(presenceOf(now, address));
+    if (!left) {
+      page.presence(presenceOf(now, address));
+      page.paused(listedAt(now, address)?.paused ?? null);
+    }
   });
   return {
     page,
@@ -2369,6 +2438,7 @@ function liveTalk(address: Address): DeskTalk {
       drops: windowDrops,
     },
     manage: talkManage(address, () => page, exported(conversation, someone)),
+    archive: talkArchive(address),
     send(text, attached) {
       const key = conversation.sending(
         text,
@@ -2635,6 +2705,7 @@ function liveTalk(address: Address): DeskTalk {
           const presence = deleted ? "deleted" : presenceOf(now, address);
           if (presence === "away" || presence === "deleted") reading.hidePreview?.();
           page.presence(presence);
+          page.paused(listedAt(now, address)?.paused ?? null);
         }
         const known = residentAt(now, address);
         reading.recheck?.(known ? lookRevision(now, address.machine) : null);
@@ -3807,6 +3878,14 @@ function specimenPlace(): Place | null {
       return { kind: "talk", address: { resident: "codex-order", machine: "laptop" } };
     case "trips":
       return { kind: "talk", address: { resident: "trips-1", machine: "desktop" } };
+    // `?s=sealed`, `?s=stopped-good`, `?s=paused`: a conversation sealed for
+    // good, one whose work stopped with it, one held by a pause.
+    case "sealed":
+      return { kind: "talk", address: { resident: "claude-5ea1", machine: "desktop" } };
+    case "stopped-good":
+      return { kind: "talk", address: { resident: "codex-5t0p", machine: "desktop" } };
+    case "paused":
+      return { kind: "talk", address: { resident: "claude-pa05", machine: "desktop" } };
     case "deeds":
       return { kind: "talk", address: { resident: "deeds-1", machine: "laptop" } };
     case "tour":
@@ -4028,6 +4107,8 @@ startPresence({
   words: presenceWords,
   someone: (r) => someoneSaid(r),
   stop: (address) => stop(address),
+  holds: (machine) => holderOf(machine) !== null,
+  sealedNotice: (conversation, machine) => riskWords.notice(conversation, machine),
 });
 
 // A network this computer or phone was on, dissolved, is said once.

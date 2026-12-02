@@ -674,11 +674,23 @@ async fn known_before(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Re
 }
 
 /// Refuses `input`, just kept for `to`, where `to` was sealed or its work
-/// stopped meanwhile, as what waits for it is refused: the seal's sweep and
-/// this keep each see the other.
+/// stopped meanwhile and it still waits, as what waits for it is refused:
+/// the seal's sweep and this keep each see the other. One a tool's answer
+/// took meanwhile is that answer's to settle; one gone on otherwise is left
+/// to its own receipt; a refusal that failed is made again by the sweep.
 async fn closed_since_kept(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Option<Result<Landed, Failure>> {
     let refusal = node.residents.active(to).err().filter(Failure::is_refused)?;
-    Some(crate::lifecycle::refused::reject(node, to, input, refusal).await)
+    if node.taking.lock().contains(&(to.clone(), input.clone())) {
+        return Some(Ok(Landed::Waiting { why: None, answered: false }));
+    }
+    match crate::lifecycle::refused::reject_if_waiting(node, to, input, refusal).await {
+        Ok(Some(refused)) => Some(Err(refused)),
+        Ok(None) => Some(Ok(Landed::Waiting { why: None, answered: false })),
+        Err(failure) => {
+            node.risk.refuse_again(to, input);
+            Some(Err(failure))
+        }
+    }
 }
 
 /// Puts what is kept into the thread of a Codex resident the World holds:

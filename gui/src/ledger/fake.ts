@@ -20,7 +20,14 @@ const machines: Machine[] = [
 ];
 
 const logins: Login[] = [
-  { id: "max", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude", who: "me@example.com", plan: "Max", standing: "in", workbench: true, isDefault: true, five: { used: 38, resets: "2 小时 14 分后" }, week: { used: 72, resets: "3 天 19 小时后" }, fable: 44, program: "claude 2.1.322　npm　在 PATH 中", models: ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], readAt: "4 分钟前" },
+  { id: "max", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude", who: "me@example.com", plan: "Max", standing: "in", workbench: true, isDefault: true, five: { used: 38, resets: "2 小时 14 分后" }, week: { used: 72, resets: "3 天 19 小时后" }, fable: 44, program: "claude 2.1.322　npm　在 PATH 中", models: ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], readAt: "4 分钟前",
+    // Paused here: an account by Claude's safety classifier, the machine's
+    // own use by its holder (`agent-pause-risk-control`).
+    holds: true,
+    pauses: [
+      { subject: { kind: "account", hub: "home", account: "ada", opened: "2026-09-01T08:00:00Z" }, version: 1, paused: true, since: "2026-10-04T11:42:00Z", cause: { kind: "event", event: "ev-5ea1" } },
+      { subject: { kind: "here" }, version: 2, paused: true, since: "2026-10-04T12:05:00Z", cause: { kind: "holder", hub: "home", account: "me", op: "op-1" } },
+    ] },
   { id: "review", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude-review", who: ".claude-review", plan: null, standing: "found", workbench: false },
   { id: "cx", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex", who: "me@example.com", plan: "Pro", standing: "in", workbench: true, isDefault: true, five: { used: 27, resets: "3 小时 40 分后" }, week: { used: 55, resets: "4 天 23 小时后" }, autoTitle: true, program: "codex 0.98.0　官方安装　在 PATH 中", readAt: "1 分钟前" },
   { id: "cx-work", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex-work", who: "work@example.com", plan: "Plus", standing: "in", workbench: false },

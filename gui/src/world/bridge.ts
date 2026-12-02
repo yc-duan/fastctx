@@ -4,6 +4,7 @@
 // `inShell` says so.
 
 import type { RetentionAnswer, RetentionAsk } from "./retention";
+import type { ArchiveRead, PauseAsk, PauseState } from "./risk";
 import type { UsageCallsQuery, UsageCallsPage } from "./usage-calls";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { closeDelivery, observe, retryDeliveries } from "./delivery";
@@ -497,6 +498,20 @@ export function setAgentTitle(machine: MachineName, agent: string, dir: string, 
  *  a week's figure may stand from it, in percent either way. */
 export function setAgentWeek(machine: MachineName, agent: string, dir: string, week: number | null, swing?: number): Promise<MachineLogins> {
   return invoke("set_agent_week", { machineName: machine, agentName: agent, dir, week, swing: swing ?? null });
+}
+
+/** Pauses a subject's use of a login on a machine, or lets its pause go, as
+ *  a holder of the machine asking as `by` (`agent-pause-risk-control`): how
+ *  each subject's use of the login stands then. */
+export function riskPause(machine: MachineName, agent: string, dir: string, by: HubAccount, ask: PauseAsk): Promise<PauseState[]> {
+  return invoke("risk_pause", { machineName: machine, agentName: agent, dir, by, ask });
+}
+
+/** Reads the archive of the conversation `resident`, sealed on `machine`,
+ *  as a holder of the machine asking as `by`: read from that machine as it
+ *  is asked, kept nowhere. */
+export function riskArchive(machine: MachineName, resident: string, by: HubAccount): Promise<ArchiveRead> {
+  return invoke("risk_archive", { machineName: machine, resident, by });
 }
 
 /** Resets what everyone has used of this week of a login to `toTenths` of

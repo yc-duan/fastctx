@@ -386,6 +386,18 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
                 Action::Delete(entry.path()),
             );
         } else if everything && name == "world" {
+            // The archives of conversations sealed here, which a holder of the
+            // machine may read, go with the World: said apart.
+            let archives = entry.path().join("risk-archive");
+            if archives.try_exists()? {
+                add(
+                    "risk-archive",
+                    "Delete the archives of conversations sealed for Claude's safety classifier",
+                    archives.display().to_string(),
+                    false,
+                    Action::Delete(archives),
+                );
+            }
             add(
                 "data",
                 "Delete this World's identity, logins, projects and records",

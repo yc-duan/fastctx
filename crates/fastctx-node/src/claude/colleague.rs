@@ -155,6 +155,8 @@ pub(crate) async fn born(
     node.residents
         .create(&node.world, about, town, now)
         .map_err(|error| Failure::new(format!("recording the colleague: {error}")))?;
+    // Its asker's work stopped for good as it was being born: it stops too.
+    crate::risk::born_for(node, &id, &asker).await?;
     crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
     node.residents.set_instructed(&id, heard);
     let directory = node.world.conversation(&id);

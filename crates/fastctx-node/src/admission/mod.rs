@@ -195,6 +195,7 @@ fn admit_inner(
             | RemoteCall::SetAgentWeek { .. }
             | RemoteCall::ResetAgentUsage { .. }
             | RemoteCall::RiskPause { .. }
+            | RemoteCall::RiskArchive { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
