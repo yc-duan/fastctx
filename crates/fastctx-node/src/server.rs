@@ -761,6 +761,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         } else {
             answer.await
         };
+        unsealed(node, &mut arrived.collected, &mut reply).await;
         if let Ok(Reply::Run(run)) = &reply
             && !matches!(run.state, fastctx_types::run::RunState::Running | fastctx_types::run::RunState::Exited { .. })
             && let Some(owner) = run_resident
@@ -988,6 +989,44 @@ async fn collect_own(
         }
     }
     collect_notes(node, resident, answering, notices, Some(collected_notes)).await
+}
+
+/// Takes out of an answer the words it collected for a conversation sealed
+/// since they were chosen, refusing them as the seal refuses what it finds
+/// waiting: once written out to the session they are its host's.
+async fn unsealed(
+    node: &Arc<Node>,
+    collected: &mut Vec<(ResidentId, NoticeId, Option<String>)>,
+    reply: &mut Result<Reply, Failure>,
+) {
+    let Ok(Reply::Notices { notices, .. }) = reply else { return };
+    let sealed: Vec<(ResidentId, NoticeId)> = collected
+        .iter()
+        .filter(|(resident, id, _)| {
+            notices.iter().any(|notice| &notice.id == id) && node.residents.sealed(resident).is_some()
+        })
+        .map(|(resident, id, _)| (resident.clone(), id.clone()))
+        .collect();
+    if sealed.is_empty() {
+        return;
+    }
+    notices.retain(|notice| !sealed.iter().any(|(_, id)| *id == notice.id));
+    collected.retain(|(resident, id, _)| !sealed.iter().any(|(sealed, kept)| sealed == resident && kept == id));
+    {
+        let mut taking = node.taking.lock();
+        for key in &sealed {
+            taking.remove(key);
+        }
+    }
+    for (resident, id) in sealed {
+        let refused =
+            crate::lifecycle::refused::reject(node, &resident, &id, crate::residents::sealed_refusal(&resident)).await;
+        if let Err(failure) = refused
+            && !crate::lifecycle::refused::reported(&failure)
+        {
+            node.log.line(format_args!("refusing {id}, collected for sealed {resident}: {}", failure.message));
+        }
+    }
 }
 
 /// What waits to be collected, in the order it came, as much as one

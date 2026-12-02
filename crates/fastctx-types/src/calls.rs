@@ -1776,7 +1776,6 @@ impl Reply {
             | Self::LoggedIn { .. }
             | Self::Looked { .. }
             | Self::MachineAgentLogins { .. }
-            | Self::RiskPauses { .. }
             | Self::MachineLog { .. }
             | Self::Machines { .. }
             | Self::Managed { .. }
@@ -1819,7 +1818,7 @@ impl Reply {
             | Self::WorldNow { .. }
             | Self::Written { .. } => None,
             Self::Timeline(_) | Self::MachineCopies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
             Self::Topics(_) | Self::RemoteTopics(_) | Self::SyncStatus { .. } => Some(Purpose::Observation),
             Self::DoctorChecks { .. } => Some(Purpose::Observation),
         }

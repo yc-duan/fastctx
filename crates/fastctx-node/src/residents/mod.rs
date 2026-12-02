@@ -23,8 +23,8 @@ mod records;
 mod removal;
 pub(crate) mod speaking;
 mod tombstones;
-pub(crate) use removal::Takes;
 pub use removal::removal;
+pub(crate) use removal::{Takes, sealed_refusal};
 pub use tombstones::Tombstone;
 
 use fastctx_platform::sync::Mutex;
@@ -40,8 +40,8 @@ use fastctx_types::{Address, AgentName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 
 pub use records::{
-    append_message, last_action, last_action_before, read_about, read_now, read_places, read_removed, record_action,
-    record_owned_action, record_seen,
+    append_message, last_action, last_action_before, read_about, read_now, read_places, read_removed, read_sealed,
+    record_action, record_owned_action, record_seen, write_sealed,
 };
 
 /// How often the residents' lock is taken, and of that how often for one
@@ -238,6 +238,9 @@ impl Heard {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Live {
     removed: Option<Timestamp>,
+    /// Sealed for good: it takes nothing new again (`risk`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed: Option<fastctx_types::risk::Sealed>,
     /// Invalidates background eligibility after an archive or restore in this process.
     #[serde(default)]
     availability_revision: u64,
@@ -277,6 +280,7 @@ impl Live {
             .collect();
         Self {
             removed: None,
+            sealed: None,
             availability_revision: 0,
             about,
             places,
@@ -299,6 +303,7 @@ impl Live {
 /// One resident on record, as `fastctx w` needs it.
 pub struct OnRecord {
     pub removed: Option<Timestamp>,
+    pub sealed: Option<fastctx_types::risk::Sealed>,
     pub id: ResidentId,
     pub town: Option<TownName>,
     pub here: bool,
@@ -372,6 +377,13 @@ impl Residents {
                     continue;
                 }
             };
+            let sealed = match records::read_sealed(directory) {
+                Ok(sealed) => sealed,
+                Err(error) => {
+                    problems.push((directory.sealed(), error));
+                    continue;
+                }
+            };
             let now = match records::read_now(directory) {
                 Ok(now) => now,
                 Err(error) => {
@@ -419,6 +431,7 @@ impl Residents {
             // those turns ended once the node is up (`unfinished`).
             let mut live = Live::new(about, places, now);
             live.removed = removed;
+            live.sealed = sealed;
             state.admit(live);
             state.live.release();
         }
@@ -624,6 +637,9 @@ impl Residents {
                     if live.removed.is_some() {
                         return Err(removal::refused(&resident));
                     }
+                    if live.sealed.is_some() {
+                        return Err(removal::sealed_refusal(&resident));
+                    }
                     live.connections += 1;
                     // A thread of its own that is not the conversation's is
                     // one of its subagents, which shares its configuration.
@@ -645,6 +661,9 @@ impl Residents {
             if live.removed.is_some() {
                 return Err(removal::refused(&resident));
             }
+            if live.sealed.is_some() {
+                return Err(removal::sealed_refusal(&resident));
+            }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
         }
@@ -657,6 +676,9 @@ impl Residents {
             })?;
             if live.removed.is_some() {
                 return Err(removal::refused(&resident));
+            }
+            if live.sealed.is_some() {
+                return Err(removal::sealed_refusal(&resident));
             }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
@@ -1011,6 +1033,7 @@ impl Residents {
         state.live.get(id).map(|live| OnRecord {
             id: id.clone(),
             removed: live.removed,
+            sealed: live.sealed.clone(),
             town: live.town(),
             here: here(live),
             about: self.placed(live.about.clone()),

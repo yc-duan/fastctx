@@ -13,6 +13,10 @@ use fastctx_types::{
 };
 use std::{io, sync::Arc};
 
+/// How long a turn's settling waits for a refusal it ended in to pause and
+/// seal before what its end lets go on goes on.
+const REFUSAL_HELD: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) async fn settle_terminal_locked(
     node: &Arc<Node>,
     id: &ResidentId,
@@ -93,10 +97,17 @@ pub(crate) async fn settle_terminal_locked(
     if about.host.agent.as_str() == "claude" {
         crate::claude::turn_facts::settled(&directory, turn).await?;
         // A turn that ended in a refusal of Claude's safety classifier pauses
-        // the conversation's subjects on its login at once (`risk`).
+        // the conversation's subjects on its login and seals it at once
+        // (`risk`), before what the turn's end lets go on, as its queue: waited
+        // for a while, and going on to its end however long it takes.
         if let Some(error) = end.error.as_ref().filter(|error| error["refusal"] == true) {
             let category = error["category"].as_str().map(str::to_owned);
-            crate::risk::observed_refusal(node, id, &about, turn, category).await;
+            let ended = header.ended_at.unwrap_or(header.at);
+            let (node, id, about, turn) = (node.clone(), id.clone(), about.clone(), turn.to_string());
+            let held = fastctx_platform::task::spawn(async move {
+                crate::risk::observed_refusal(&node, &id, &about, &turn, category, ended).await;
+            });
+            let _ = tokio::time::timeout(REFUSAL_HELD, held).await;
         }
     }
     crate::turn_evidence::ended(node, id, turn);

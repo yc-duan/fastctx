@@ -1956,6 +1956,22 @@ async fn into_inbox(
 ) -> Result<Landed, Failure> {
     let speaking = node.residents.speaking(resident).ok_or_else(crate::authorization::no_subject)?;
     let _speaking = speaking.lock().await;
+    // Sealed since they were let in: words not handed yet are refused, its
+    // speech let go first, and words handed before are left to their own
+    // receipt, not handed again.
+    if node.residents.sealed(resident).is_some() {
+        if pending.state == PendingState::Handed {
+            return Ok(Landed::Handed { id: pending.delivery.id.clone() });
+        }
+        drop(_speaking);
+        return crate::lifecycle::refused::reject(
+            node,
+            resident,
+            &pending.delivery.id,
+            crate::residents::sealed_refusal(resident),
+        )
+        .await;
+    }
     // Asked again holding its speech, as the words are to go: a pause set
     // since they were let in keeps them waiting. Words handed before go
     // again as they went.

@@ -4,7 +4,7 @@
 //! only its own data.
 
 pub(crate) mod delete;
-mod host;
+pub(crate) mod host;
 pub(crate) mod places;
 mod space;
 

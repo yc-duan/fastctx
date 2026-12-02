@@ -338,6 +338,10 @@ impl From<Failure> for TurnRefusal {
 
 /// Only immutable birth properties justify abandoning an unsubmitted input.
 pub(crate) fn check_turn(node: &Node, id: &fastctx_types::ResidentId, about: &About) -> Result<(), TurnRefusal> {
+    // A sealed conversation never starts a turn again.
+    if node.residents.sealed(id).is_some() {
+        return Err(TurnRefusal { failure: crate::residents::sealed_refusal(id), permanent: true });
+    }
     let checked = check_allowed(node, id, about);
     // One paused subject it works for holds it, and what is for it waits;
     // what may never start a turn here is refused as ever.

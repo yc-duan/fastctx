@@ -11,6 +11,7 @@ use fastctx_types::AgentName;
 use fastctx_types::MachineName;
 use fastctx_types::access::{HubAccount, Purpose, Written};
 use fastctx_types::ipc::Failure;
+use fastctx_types::logins::LoginId;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
 use fastctx_types::risk::{PauseAsk, PauseState, Subject};
 use std::path::{Path, PathBuf};
@@ -88,10 +89,12 @@ fn holds(node: &Node, by: &HubAccount, from: Option<&MachineName>) -> Result<(),
 /// The subject `asked` names as things stand: an account to be paused is
 /// the account of its name opened now, refused where the asker saw one
 /// opened before it; an account let go is the one the asker saw, or the one
-/// of its name opened now where the asker named none.
-fn subject(node: &Node, asked: &Subject, pause: bool) -> Result<Subject, Failure> {
+/// of its name opened now where the asker named none, unless a pause on
+/// `login` holds the name itself, as one set where its opening was not known
+/// does.
+fn subject(node: &Node, login: &LoginId, asked: &Subject, pause: bool) -> Result<Subject, Failure> {
     let Subject::Account { hub, account, opened } = asked else { return Ok(Subject::Here) };
-    if !pause && opened.is_some() {
+    if !pause && (opened.is_some() || node.risk.view().pauses.contains_key(&super::key(login, asked))) {
         return Ok(asked.clone());
     }
     let link = node
@@ -126,10 +129,10 @@ async fn here(
             .map_err(|error| Failure::new(format!("naming the login: {error}")))?
     };
     let still = {
-        let (node, by, asked, pause) = (node.clone(), by.clone(), ask.subject.clone(), ask.pause);
+        let (node, by, asked, pause, login) = (node.clone(), by.clone(), ask.subject.clone(), ask.pause, login.clone());
         move || {
             holds(&node, &by, from.as_ref())?;
-            subject(&node, &asked, pause)
+            subject(&node, &login, &asked, pause)
         }
     };
     node.risk.change(node, agent, dir, login, by.clone(), ask, still).await

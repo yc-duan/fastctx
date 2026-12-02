@@ -124,6 +124,12 @@ pub(crate) async fn delete_one(node: &Arc<Node>, name: &str) -> Result<Gone, Sto
 /// `delete_one`, asking `still` of a conversation living here once nothing
 /// new can begin in it: refused where it says why not.
 pub(crate) async fn delete_when(node: &Arc<Node>, name: &str, still: Option<Still>) -> Result<Gone, Stop> {
+    // A sealed conversation's records stay until its archive is whole.
+    if let Some(Kind::Home(id)) = Kind::of(name)
+        && let Some(why) = node.risk.keeps(&id)
+    {
+        return Err(Stop::Refused(why));
+    }
     static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> = std::sync::LazyLock::new(|| {
         let slots = std::thread::available_parallelism().map_or(2, |cores| cores.get().clamp(2, 8));
         Arc::new(tokio::sync::Semaphore::new(slots))
@@ -152,6 +158,7 @@ async fn delete_on_worker(node: &Arc<Node>, name: &str, still: Option<Still>) ->
         releases.push(parent);
     }
     let mut gone = delete_inner(node, name, still).await?;
+    forget_seal(node, name).await;
     let mut seen = std::collections::HashSet::new();
     while let Some(owner) = releases.pop() {
         if !seen.insert(owner.clone()) {
@@ -164,6 +171,7 @@ async fn delete_on_worker(node: &Arc<Node>, name: &str, still: Option<Still>) ->
         }
         match delete_inner(node, owner.resident.as_str(), None).await {
             Ok(freed) => {
+                forget_seal(node, owner.resident.as_str()).await;
                 gone.bytes += freed.bytes;
                 gone.finishing = gone.finishing.or(freed.finishing);
             }
@@ -175,9 +183,24 @@ async fn delete_on_worker(node: &Arc<Node>, name: &str, still: Option<Still>) ->
     Ok(gone)
 }
 
+/// A sealed conversation deleted, its archive whole, is sealed nowhere but in
+/// the ledger.
+async fn forget_seal(node: &Arc<Node>, name: &str) {
+    if let Some(Kind::Home(id)) = Kind::of(name)
+        && node.residents.on_record(&id).is_none()
+    {
+        node.risk.forget(node, &id).await;
+    }
+}
+
 async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Result<Gone, Stop> {
     let _doing = fastctx_platform::doing::doing(format!("deleting {name}"));
     let kind = Kind::of(name).ok_or_else(|| Stop::Refused(format!("{name} is not the name of a conversation")))?;
+    if let Kind::Home(id) = &kind
+        && let Some(why) = node.risk.keeps(id)
+    {
+        return Err(Stop::Refused(why));
+    }
     let actions = match &kind {
         Kind::Home(id) => Some(crate::control_queue::gate(node, id)),
         _ => None,
@@ -310,6 +333,10 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
     // A deletion begun before, by this node or by one stopped since, is
     // carried on: what it did is not known to be nothing, and is not undone.
     let resumed = fastctx_platform::disk::exists(&intent).map_err(|error| Stop::Failed(error.to_string()))?;
+    // Sealed meanwhile: its records stay until its archive is whole.
+    if !resumed && let Some(why) = node.risk.keeps(id) {
+        return Err(Stop::Refused(why));
+    }
     // The intent: a node stopped from here on finishes the deletion when it
     // starts again (`finish_interrupted`).
     fastctx_platform::publish(&intent, b"", fastctx_platform::Permissions::Private)

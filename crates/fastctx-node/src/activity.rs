@@ -47,6 +47,7 @@ fn recorded(world: &WorldDir) -> io::Result<(Vec<crate::residents::OnRecord>, Ve
         let now = crate::residents::read_now(directory)?;
         residents.push(crate::residents::OnRecord {
             removed: crate::residents::read_removed(directory)?,
+            sealed: crate::residents::read_sealed(directory)?,
             id: about.id.clone(),
             town: places.now().cloned(),
             here: false,

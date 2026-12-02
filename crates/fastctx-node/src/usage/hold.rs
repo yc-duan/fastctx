@@ -90,9 +90,12 @@ pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<
         let agent = record.about.host.agent.as_str();
         // Those working for accounts may be held by their assistance; the
         // machine's own Claude Code conversations by the login's Fable line;
-        // any conversation by a pause.
+        // any conversation by a pause, and a sealed one for good.
         if record.removed.is_some()
-            || !(paused || matches!(record.about.acting, Acting::Accounts { .. }) || agent == "claude")
+            || !(paused
+                || record.sealed.is_some()
+                || matches!(record.about.acting, Acting::Accounts { .. })
+                || agent == "claude")
         {
             continue;
         }
@@ -162,11 +165,16 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                     })
                     .await
                 };
-                let paused = matches!(used, UsedUp::Paused);
+                let paused = matches!(used, UsedUp::Paused { .. });
                 if holds {
+                    // A seal stands for good; a pause only while one holds.
                     let still = {
                         let (node, about) = (node.clone(), about.clone());
-                        move || !paused || crate::risk::holding(&node, &about).is_some()
+                        move || {
+                            !paused
+                                || node.residents.sealed(&about.id).is_some()
+                                || crate::risk::holding(&node, &about).is_some()
+                        }
                     };
                     let stopped = crate::talk::stop_turn_while(
                         &node,

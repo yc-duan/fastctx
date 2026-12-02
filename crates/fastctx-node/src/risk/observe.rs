@@ -1,12 +1,15 @@
 //! Watches the record files Claude Code keeps of the logins this machine's
 //! conversations work in for what Claude's safety classifier did
 //! (`fastctx_hosts::claude::classifier`), and pauses each subject of the
-//! conversation it was done in on its login (`Risk::trip`); a host's word
-//! that a turn ended in a refusal does so at once (`refused`). Each pass
-//! reads on a thread that may block, at most a bounded amount of each file.
+//! conversation it was done in on its login (`Risk::trip`) and seals that
+//! conversation (`Risk::seal`); a host's word that a turn ended in a refusal
+//! does so at once (`refused`). Each pass reads on a thread that may block,
+//! at most a bounded amount of each file.
 
 mod events;
 mod files;
+
+pub(crate) use events::Lately;
 
 use crate::Node;
 use fastctx_types::ResidentId;
@@ -18,17 +21,23 @@ use std::time::Duration;
 const PASS_EVERY: Duration = Duration::from_secs(2);
 
 /// Watches while the node runs; a pass takes in the ledger first, where it
-/// could not be taken in at start.
+/// could not be taken in at start, and the first makes good what follows
+/// each seal kept.
 pub(crate) fn watch(node: &Arc<Node>) {
     let weak = Arc::downgrade(node);
     fastctx_platform::lasting::spawn(move || {
         let weak = weak.clone();
         async move {
             let mut observer = events::Observer::default();
+            let mut resumed = false;
             loop {
                 tokio::time::sleep(PASS_EVERY).await;
                 let Some(node) = weak.upgrade() else { return };
                 node.risk.settle_late(&node).await;
+                if !resumed {
+                    node.risk.resume_seals(&node).await;
+                    resumed = true;
+                }
                 let working = node.clone();
                 let (back, found) = fastctx_platform::task::blocking(move || {
                     let found = observer.pass(&working);
@@ -42,15 +51,17 @@ pub(crate) fn watch(node: &Arc<Node>) {
     });
 }
 
-/// The host told that the turn `turn` of `resident` ended in a refusal, of
-/// `category` where it said: each subject of the conversation is paused on
-/// its login at once, for an event the records of the same session join.
+/// The host told that the turn `turn` of `resident`, which ended at
+/// `ended`, ended in a refusal, of `category` where it said: each subject of
+/// the conversation is paused on its login and the conversation sealed at
+/// once, for an event the records of the same turn join.
 pub(crate) async fn refused(
     node: &Arc<Node>,
     resident: &ResidentId,
     about: &About,
     turn: &str,
     category: Option<String>,
+    ended: jiff::Timestamp,
 ) {
-    events::reported(node, resident, about, turn, category).await;
+    events::reported(node, resident, about, turn, category, ended).await;
 }

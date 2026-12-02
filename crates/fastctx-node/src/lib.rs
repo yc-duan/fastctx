@@ -815,6 +815,8 @@ pub async fn run_prepared(
 
             let (residents, problems) = residents::Residents::load(&world)?;
             residents.set_here(machine.name.clone());
+            // Sealed as the sidecar keeps, before any conversation is recovered.
+            risk.seal_loaded(&residents);
             let startup = startup::Recovery::new(&residents);
             for (path, error) in &problems {
                 log.line(format_args!("could not read {}: {error}", path.display()));
@@ -896,7 +898,7 @@ pub async fn run_prepared(
             record_migration.report_to(log.clone());
             // What the ledger holds is taken in once it can be read, before
             // any conversation is recovered (`risk`).
-            risk.settle(&world, &log);
+            risk.settle(&world, &log, &residents);
             if let Err(error) = residents.seal(&database) {
                 log.line(format_args!("reading the conversations deleted before: {error}"));
             }
@@ -1396,6 +1398,7 @@ pub fn export_conversation(
 ) -> std::io::Result<ExportedConversation> {
     let world = WorldDir::under(root);
     world_format::check(&world)?;
+    risk::not_moved_sealed(&world, conversation)?;
     let (bundle, fingerprint) = conversation_store::transfer::exporting::export(root, conversation)?;
     let directory = bundle.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     let release = match to {
@@ -1426,6 +1429,8 @@ pub fn release_conversation(
     conversation: &str,
     fingerprint: &str,
 ) -> std::io::Result<std::path::PathBuf> {
-    world_format::check(&WorldDir::under(root))?;
+    let world = WorldDir::under(root);
+    world_format::check(&world)?;
+    risk::not_moved_sealed(&world, conversation)?;
     conversation_store::transfer::release::release(root, conversation, fingerprint)
 }

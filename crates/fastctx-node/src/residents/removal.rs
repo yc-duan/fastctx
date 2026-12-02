@@ -26,6 +26,11 @@ pub(super) fn refused(id: &ResidentId) -> Failure {
     ))
 }
 
+/// What a sealed conversation answers whatever is asked of it: for good.
+pub(crate) fn sealed_refusal(id: &ResidentId) -> Failure {
+    Failure::refused(format!("{id} {}", crate::risk::SEALED))
+}
+
 /// What a resident takes now (`Residents::takes`).
 pub(crate) enum Takes {
     /// Something new, as `Residents::active` allows.
@@ -62,7 +67,27 @@ impl Residents {
         if self.is_deleting(id) {
             return Err(Failure::not_run(format!("{id} is being deleted")));
         }
+        if self.sealed(id).is_some() {
+            return Err(sealed_refusal(id));
+        }
         Ok(())
+    }
+
+    /// Whether `id` was sealed for good, and how.
+    pub(crate) fn sealed(&self, id: &ResidentId) -> Option<fastctx_types::risk::Sealed> {
+        self.lock_for(id).live.get(id).and_then(|live| live.sealed.clone())
+    }
+
+    /// Seals `id` in memory, where it lives here: from now on it takes
+    /// nothing new. Whether it was sealed by this.
+    pub(crate) fn mark_sealed(&self, id: &ResidentId, how: &fastctx_types::risk::Sealed) -> bool {
+        let mut state = self.lock();
+        let Some(live) = state.live.get_mut(id) else { return false };
+        if live.sealed.is_some() {
+            return false;
+        }
+        live.sealed = Some(how.clone());
+        true
     }
 
     /// Whether the turn of the resident `id` can be stopped: it lives here
@@ -101,7 +126,7 @@ impl Residents {
         let deleting = state.deleting.contains_key(id);
         match state.live.get(id) {
             None => Takes::Never,
-            Some(live) if live.removed.is_some() => Takes::Never,
+            Some(live) if live.removed.is_some() || live.sealed.is_some() => Takes::Never,
             Some(_) if deleting => Takes::Later,
             Some(_) => Takes::Now,
         }

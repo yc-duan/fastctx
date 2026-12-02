@@ -1113,13 +1113,12 @@ impl RemoteReply {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentChangePreview { .. }
             | Self::AgentLoginChanged { .. }
             | Self::AgentLogins { .. }
-            | Self::RiskPauses { .. }
             | Self::AgentUsage { .. }
             | Self::Agents { .. }
             | Self::Asked { .. }

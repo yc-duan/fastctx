@@ -308,6 +308,39 @@ class Lab:
         if self.node.poll() is None:
             self.node.kill()
             self.node.wait()
+        stop_under(self.root)
+
+
+def stop_under(root):
+    """Stops every process whose command names `root`, as the official Claude Code's daemon a lab started does,
+    and every process under those: a lab leaves nothing running."""
+    parents, named = {}, set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            parent = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        parents[int(entry.name)] = parent
+        if str(root) in command and int(entry.name) != os.getpid():
+            named.add(int(entry.name))
+    found, grown = set(named), True
+    while grown:
+        grown = False
+        for pid, parent in parents.items():
+            if parent in found and pid not in found:
+                found.add(pid)
+                grown = True
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in found:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        if sig == signal.SIGTERM:
+            time.sleep(2)
 
 
 def measured(pid):

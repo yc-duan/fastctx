@@ -59,7 +59,7 @@ fn collect_rollouts(directory: &Path, rollouts: &mut HashMap<String, Vec<PathBuf
 
 /// The Claude Code sessions each resident here had, from the directories
 /// the World's plugin keeps for them: `(session, its directory)`.
-pub(super) fn claude_sessions(world: &WorldDir) -> io::Result<HashMap<ResidentId, Vec<(String, PathBuf)>>> {
+pub(crate) fn claude_sessions(world: &WorldDir) -> io::Result<HashMap<ResidentId, Vec<(String, PathBuf)>>> {
     let mut sessions: HashMap<ResidentId, Vec<(String, PathBuf)>> = HashMap::new();
     for directory in super::space::entries(&fastctx_hosts::claude::exchange::sessions(world.path()))? {
         let Some(session) = directory.file_name().and_then(|name| name.to_str()).map(str::to_string) else {
@@ -78,7 +78,7 @@ pub(super) fn claude_sessions(world: &WorldDir) -> io::Result<HashMap<ResidentId
 /// What Claude Code keeps of one session, where the plugin said its record
 /// is or, when it did not say, under `home`; and whether the plugin ever
 /// said where its record is.
-pub(super) fn claude_session_files(
+pub(crate) fn claude_session_files(
     home: &Path,
     session: &str,
     exchange: Option<&Path>,
@@ -171,7 +171,7 @@ pub(super) fn claude_own_project(home: &Path, directory: &Path) -> io::Result<Op
     Ok(fastctx_platform::disk::is_dir(&folder).then_some(folder))
 }
 
-pub(super) fn claude_home(fallback: &Path, exchange: Option<&Path>) -> io::Result<PathBuf> {
+pub(crate) fn claude_home(fallback: &Path, exchange: Option<&Path>) -> io::Result<PathBuf> {
     let transcript = exchange.map(fastctx_hosts::claude::exchange::transcript).transpose()?.flatten();
     Ok(transcript
         .and_then(|path| {

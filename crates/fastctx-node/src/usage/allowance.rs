@@ -47,8 +47,13 @@ pub(crate) enum UsedUp {
         until: Timestamp,
     },
     /// A pause of the use of the login it holds, every model, until the pause
-    /// is let go (`risk`).
-    Paused,
+    /// is let go (`risk`): one an event of Claude's safety classifier set, or
+    /// a holder.
+    Paused {
+        event: bool,
+    },
+    /// The conversation is sealed: every model, for good (`risk`).
+    Sealed,
 }
 impl UsedUp {
     pub(super) fn until(&self) -> Timestamp {
@@ -58,7 +63,7 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable | Self::Paused => Timestamp::MAX,
+            Self::Unavailable | Self::Paused { .. } | Self::Sealed => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -81,8 +86,11 @@ impl UsedUp {
                 until.strftime("%Y-%m-%d %H:%M UTC")
             );
         }
-        if matches!(self, Self::Paused) {
-            return crate::risk::said(account);
+        if let Self::Paused { event } = self {
+            return crate::risk::said(account, *event);
+        }
+        if matches!(self, Self::Sealed) {
+            return format!("this conversation {}", crate::risk::SEALED);
         }
         let Some(account) = account else {
             return "this login's usage holds this conversation; what is for it waits".into();
@@ -118,7 +126,9 @@ impl UsedUp {
             Self::FiveHour { share, .. } => {
                 format!("this login's five-hour window is past the {share}% it assists {} up to", account.account)
             }
-            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused => unreachable!(),
+            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused { .. } | Self::Sealed => {
+                unreachable!()
+            }
         };
         format!("{what} until {}; what is for it waits until then", self.until().strftime("%Y-%m-%d %H:%M UTC"))
     }
@@ -389,9 +399,13 @@ impl Restrictions {
     /// The restriction on `about`, a conversation of the login these are for,
     /// with the account it holds; none where it holds the machine's own.
     pub(super) fn of(&mut self, node: &Node, about: &About) -> Option<(Option<HubAccount>, UsedUp)> {
-        // A pause holds every model with no end, before any allowance.
+        // A sealed conversation is held for good, and a pause holds every
+        // model with no end, before any allowance.
+        if node.residents.sealed(&about.id).is_some() {
+            return Some((None, UsedUp::Sealed));
+        }
         if let Some(holding) = crate::risk::holding(node, about) {
-            return Some((holding.account, UsedUp::Paused));
+            return Some((holding.account, UsedUp::Paused { event: holding.event }));
         }
         let Acting::Accounts { accounts } = &about.acting else {
             let line = self.0.entry((None, about.home.clone())).or_insert_with(|| fable_line(node, about));

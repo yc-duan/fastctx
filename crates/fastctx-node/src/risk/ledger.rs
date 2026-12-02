@@ -2,7 +2,7 @@
 //! go, and each asking made, as rows of the node's records under `@node`.
 //! Read and written a row at a time; each write waits for the disk.
 
-use super::{Asking, Pause, key};
+use super::{Asking, Pause, Seal, key};
 use crate::records;
 use fastctx_storage::Priority;
 use fastctx_types::layout::{ConversationDir, WorldDir};
@@ -11,6 +11,9 @@ use std::io;
 
 const PAUSES: &str = "risk-pauses";
 const ASKINGS: &str = "risk-askings";
+/// Each conversation sealed here, by its id: kept once its conversation is
+/// gone too.
+const SEALS: &str = "risk-seals";
 
 pub(super) fn scope(world: &WorldDir) -> ConversationDir {
     ConversationDir::at(&world.conversations().join("@node"))
@@ -53,6 +56,25 @@ pub(super) fn write(world: &WorldDir, pause: &Pause) -> io::Result<()> {
             rows.put(ASKINGS, &asked.name, asked)?;
         }
         Ok(())
+    })
+}
+
+/// Every conversation sealed here, its archive made or not.
+pub(super) fn seals(world: &WorldDir) -> io::Result<Vec<Seal>> {
+    records::read(&scope(world), |rows| rows.all(SEALS))
+}
+
+/// Keeps `seal`: the event and time of one kept already stay, and an
+/// archive kept as made stays made.
+pub(super) fn seal(world: &WorldDir, seal: &Seal) -> io::Result<()> {
+    let seal = seal.clone();
+    records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| {
+        let key = seal.resident.as_str().to_string();
+        let kept = match rows.get::<Seal>(SEALS, &key)? {
+            Some(kept) => Seal { archived: kept.archived || seal.archived, ..kept },
+            None => seal,
+        };
+        rows.put(SEALS, &key, &kept)
     })
 }
 

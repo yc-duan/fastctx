@@ -19,7 +19,15 @@
 //! once the ledger can be read at start, and for one subject before any
 //! asking of it is judged. An asking found done in any way is not done
 //! again; it is answered as things stand.
+//!
+//! A conversation Claude's safety classifier stopped is sealed for good
+//! (`seal`): it takes nothing new again, as one archived takes nothing, and
+//! it is never brought back. The seal is kept the same ways, tightened in
+//! the same order, and last in the conversation's own records; what waited
+//! for it is refused, and its records are archived (`archive`), its
+//! originals kept from going until the archive is whole.
 
+mod archive;
 mod hands;
 mod ledger;
 mod observe;
@@ -43,11 +51,36 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What is paused, as one whole: every pause in force, by `key`. One let go
-/// is kept in the ledger alone.
+/// What every sealed conversation says of itself, after its id.
+pub(crate) const SEALED: &str = "is sealed: Claude's safety classifier stopped it, and it takes nothing new again; \
+     it is archived on its machine, where a holder of the machine may read it";
+
+/// What is paused, as one whole: every pause in force, by `key`, and every
+/// conversation sealed, by its id. A pause let go, and a seal whose
+/// conversation is gone, are kept in the ledger alone.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct View {
     pub(crate) pauses: BTreeMap<String, Pause>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) sealed: BTreeMap<String, Seal>,
+}
+
+/// A conversation sealed for good.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Seal {
+    pub(crate) resident: ResidentId,
+    pub(crate) login: LoginId,
+    pub(crate) event: String,
+    pub(crate) at: jiff::Timestamp,
+    /// Its archive was made whole: its originals may go from then on.
+    #[serde(default)]
+    pub(crate) archived: bool,
+}
+
+impl Seal {
+    fn how(&self) -> fastctx_types::risk::Sealed {
+        fastctx_types::risk::Sealed { at: self.at, event: self.event.clone() }
+    }
 }
 
 /// A subject's pause on a login, as it last stood.
@@ -148,10 +181,14 @@ pub(crate) struct Risk {
     /// The turns a pause stopped, by conversation: what was queued behind
     /// one goes on once the pause is let go (`composer`).
     stopped: Mutex<HashSet<(ResidentId, String)>>,
-    /// The events a host reported before its records were read, by session,
-    /// with when: the records' first run of traces of that session joins one
-    /// (`observe`).
-    pub(crate) reported: Mutex<HashMap<String, (String, std::time::Instant)>>,
+    /// The events lately told one way, by login and session, to be joined
+    /// by the other way of telling them (`observe`).
+    pub(crate) reported: Mutex<HashMap<(LoginId, String), observe::Lately>>,
+    /// The events the host's word could not do all for, taken up again by
+    /// the observer.
+    pub(crate) redo: Mutex<BTreeSet<String>>,
+    /// The conversations whose archive is being made.
+    archiving: Mutex<HashSet<ResidentId>>,
 }
 
 impl Risk {
@@ -170,6 +207,16 @@ impl Risk {
             settled: AtomicBool::new(false),
             stopped: Mutex::new(HashSet::new()),
             reported: Mutex::new(HashMap::new()),
+            redo: Mutex::new(BTreeSet::new()),
+            archiving: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Seals in memory every conversation the sidecar keeps sealed, among
+    /// those read at start: called once they are, before any is recovered.
+    pub(crate) fn seal_loaded(&self, residents: &crate::residents::Residents) {
+        for seal in self.view().sealed.values() {
+            residents.mark_sealed(&seal.resident, &seal.how());
         }
     }
 
@@ -179,8 +226,13 @@ impl Risk {
     /// written to it with its asking. Called at start, once the node's
     /// records can be read and before any conversation is recovered; where
     /// the ledger could not be read then, again later (`settle_late`).
-    pub(crate) fn settle(&self, world: &fastctx_types::layout::WorldDir, log: &crate::log::Log) {
-        let kept = match ledger::pauses(world) {
+    pub(crate) fn settle(
+        &self,
+        world: &fastctx_types::layout::WorldDir,
+        log: &crate::log::Log,
+        residents: &crate::residents::Residents,
+    ) {
+        let (kept, seals) = match ledger::pauses(world).and_then(|kept| Ok((kept, ledger::seals(world)?))) {
             Ok(kept) => kept,
             Err(error) => {
                 log.line(format_args!("reading the pauses' ledger: {error}; what the sidecar holds stands"));
@@ -189,6 +241,7 @@ impl Risk {
         };
         let view = self.view();
         let mut next = (*view).clone();
+        let mut whole = self.settle_seals(world, log, residents, &mut next, seals);
         let mut unwritten = Vec::new();
         let keys: BTreeSet<&String> = kept.keys().chain(view.pauses.keys()).collect();
         for key in keys {
@@ -206,7 +259,6 @@ impl Risk {
                 _ => {}
             }
         }
-        let mut whole = true;
         for pause in unwritten {
             if let Err(error) = ledger::write(world, &pause) {
                 whole = false;
@@ -221,6 +273,165 @@ impl Risk {
         self.settled.store(whole, Ordering::Release);
     }
 
+    /// Takes in the seals the ledger keeps against those the sidecar did:
+    /// one either keeps is sealed in every way, of a conversation still
+    /// here; an archive either kept as made stays made. Whether every way
+    /// was written.
+    fn settle_seals(
+        &self,
+        world: &fastctx_types::layout::WorldDir,
+        log: &crate::log::Log,
+        residents: &crate::residents::Residents,
+        next: &mut View,
+        seals: Vec<Seal>,
+    ) -> bool {
+        let mut whole = true;
+        let mut in_ledger = HashMap::new();
+        for kept in seals {
+            let key = kept.resident.as_str().to_string();
+            in_ledger.insert(key.clone(), kept.archived);
+            match next.sealed.get_mut(&key) {
+                Some(here) => here.archived |= kept.archived,
+                None if residents.knows(&kept.resident) => {
+                    next.sealed.insert(key, kept);
+                }
+                None => {}
+            }
+        }
+        for (key, seal) in &next.sealed {
+            residents.mark_sealed(&seal.resident, &seal.how());
+            let directory = world.conversation(&seal.resident);
+            let mut written = Ok(());
+            if in_ledger.get(key) != Some(&seal.archived) {
+                written = ledger::seal(world, seal);
+            }
+            if written.is_ok() && matches!(crate::residents::read_sealed(&directory), Ok(None)) {
+                written = crate::residents::write_sealed(&directory, &seal.how());
+            }
+            if let Err(error) = written {
+                whole = false;
+                log.line(format_args!("keeping that {} is sealed: {error}; it stands sealed", seal.resident));
+            }
+        }
+        whole
+    }
+
+    /// The seal of `resident`, where it was sealed.
+    pub(crate) fn sealed(&self, resident: &ResidentId) -> Option<Seal> {
+        self.view().sealed.get(resident.as_str()).cloned()
+    }
+
+    /// Why `resident`'s originals may not go now: it is sealed and its
+    /// archive is not yet whole.
+    pub(crate) fn keeps(&self, resident: &ResidentId) -> Option<String> {
+        self.sealed(resident).filter(|seal| !seal.archived).map(|_| {
+            format!("{resident} is sealed and its archive is being made; it may be deleted once the archive is whole")
+        })
+    }
+
+    /// Seals the conversation `resident`, of `login`, for the event `event`:
+    /// in memory, then the sidecar, then the ledger, then its own records;
+    /// then what waits for it is refused, its hold published and its turn
+    /// stopped, and its archive begun. One sealed before stays sealed as it
+    /// was, each way written again where it was not.
+    pub(crate) async fn seal(
+        &self,
+        node: &Arc<Node>,
+        resident: &ResidentId,
+        login: &LoginId,
+        event: &str,
+    ) -> Result<(), Failure> {
+        let seal = {
+            let _changing = self.changing.lock().await;
+            let seal = self.sealed(resident).unwrap_or_else(|| Seal {
+                resident: resident.clone(),
+                login: login.clone(),
+                event: event.to_string(),
+                at: jiff::Timestamp::now(),
+                archived: false,
+            });
+            node.residents.mark_sealed(resident, &seal.how());
+            self.apply(|view| {
+                view.sealed.entry(resident.as_str().to_string()).or_insert_with(|| seal.clone());
+            });
+            let world = node.world.clone();
+            self.publish(&world).await?;
+            let (writing, kept) = (world.clone(), seal.clone());
+            fastctx_platform::task::blocking(move || {
+                ledger::seal(&writing, &kept)?;
+                crate::residents::write_sealed(&writing.conversation(&kept.resident), &kept.how())
+            })
+            .await
+            .map_err(|error| Failure::new(format!("keeping that {resident} is sealed: {error}")))?;
+            seal
+        };
+        self.changed.send_modify(|count| *count += 1);
+        self.sealed_now(node, &seal).await;
+        Ok(())
+    }
+
+    /// What follows a seal kept, once at it and again at every start: what
+    /// waits for the conversation is refused, its hold published and its
+    /// turn stopped, and its archive made where it is not yet.
+    async fn sealed_now(&self, node: &Arc<Node>, seal: &Seal) {
+        sweep(node, &seal.resident).await;
+        if let Some((about, _)) = node.residents.about(&seal.resident)
+            && let Some(dir) = crate::usage::login_dir(node, &about)
+        {
+            crate::usage::recheck(node, &about.host.agent, &dir).await;
+        }
+        if !seal.archived && self.archiving.lock().insert(seal.resident.clone()) {
+            archive::begin(node, seal.clone());
+        }
+    }
+
+    /// Every seal's following made good at start: what waits refused, holds
+    /// published, archives not whole made.
+    pub(crate) async fn resume_seals(&self, node: &Arc<Node>) {
+        for seal in self.view().sealed.values() {
+            self.sealed_now(node, seal).await;
+        }
+    }
+
+    /// The archive of `resident` was made whole, or could not be begun at
+    /// all: its originals may go. Kept in the ledger, then the sidecar, then
+    /// memory, as letting go is.
+    async fn archived(&self, node: &Arc<Node>, resident: &ResidentId) -> Result<(), Failure> {
+        let _changing = self.changing.lock().await;
+        self.archiving.lock().remove(resident);
+        let Some(mut seal) = self.sealed(resident) else { return Ok(()) };
+        seal.archived = true;
+        let (world, kept) = (node.world.clone(), seal.clone());
+        fastctx_platform::task::blocking(move || ledger::seal(&world, &kept))
+            .await
+            .map_err(|error| Failure::new(format!("keeping that {resident}'s archive is made: {error}")))?;
+        let mut next = (*self.view()).clone();
+        next.sealed.insert(resident.as_str().to_string(), seal.clone());
+        let writing = node.world.clone();
+        fastctx_platform::task::blocking(move || sidecar::publish(&writing, &next))
+            .await
+            .map_err(|error| Failure::new(format!("keeping what is sealed: {error}")))?;
+        self.apply(|view| {
+            view.sealed.insert(resident.as_str().to_string(), seal);
+        });
+        Ok(())
+    }
+
+    /// Forgets the seal of `resident`, deleted once its archive was whole:
+    /// the ledger keeps it.
+    pub(crate) async fn forget(&self, node: &Arc<Node>, resident: &ResidentId) {
+        let _changing = self.changing.lock().await;
+        if self.sealed(resident).is_none() {
+            return;
+        }
+        self.apply(|view| {
+            view.sealed.remove(resident.as_str());
+        });
+        if let Err(failure) = self.publish(&node.world).await {
+            node.log.line(format_args!("forgetting that {resident} was sealed: {}", failure.message));
+        }
+    }
+
     /// `settle`, where it could not be done whole at start: holding the
     /// change, and every hold published again after.
     pub(crate) async fn settle_late(&self, node: &Arc<Node>) {
@@ -231,7 +442,7 @@ impl Risk {
             let _changing = self.changing.lock().await;
             let (world, log) = (node.world.clone(), node.log.clone());
             let risk = node.clone();
-            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log)).await;
+            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log, &risk.residents)).await;
         }
         self.changed.send_modify(|count| *count += 1);
     }
@@ -403,6 +614,18 @@ impl Risk {
         // Made before in memory alone, its ledger write having failed: done.
         let done = done
             .or_else(|| here.as_ref().and_then(|here| here.asked.clone()).filter(|asked| asked.name == asking.name));
+        // The same name made before of another subject, in memory alone: of
+        // something else, whatever its ledger write did.
+        if done.is_none()
+            && self.view().pauses.iter().any(|(other, pause)| {
+                *other != key && pause.asked.as_ref().is_some_and(|asked| asked.name == asking.name)
+            })
+        {
+            return (
+                Err(Failure::new(format!("the asking {} was made before, of something else", asking.name))),
+                false,
+            );
+        }
         // Every way made to agree first, as the newer of memory and the
         // ledger has it, its asking with it.
         let let_go = match self.converge(&world, &key, here.as_ref(), kept.as_ref()).await {
@@ -573,7 +796,14 @@ impl Risk {
     /// The login's holds are published and its turns stopped as what is
     /// paused now says; where a pause was let go, the words that waited for
     /// it, as it said (`let_go`), go now, not once their try's time comes.
-    async fn applied(&self, node: &Arc<Node>, agent: &AgentName, dir: &Path, login: &LoginId, let_go: Option<String>) {
+    async fn applied(
+        &self,
+        node: &Arc<Node>,
+        agent: &AgentName,
+        dir: &Path,
+        login: &LoginId,
+        let_go: Option<[String; 2]>,
+    ) {
         self.changed.send_modify(|count| *count += 1);
         crate::usage::recheck(node, agent, dir).await;
         let Some(said) = let_go else { return };
@@ -589,7 +819,8 @@ impl Risk {
                 }
             {
                 let said = said.clone();
-                crate::lifecycle::retry::due_now_where(node, &id, move |reason| reason == said.as_str()).await;
+                crate::lifecycle::retry::due_now_where(node, &id, move |reason| said.iter().any(|said| said == reason))
+                    .await;
                 crate::lifecycle::retry::changed(node, &id);
             }
         }
@@ -621,6 +852,60 @@ impl Risk {
             .await
             .map_err(|error| Failure::new(format!("reading the pauses' ledger: {error}")))?;
         Ok(self.answered(login, kept.as_ref().map(|kept| &kept.state)))
+    }
+}
+
+/// Refuses to move the conversation `conversation` off this stopped node,
+/// whole or as an export, where it is sealed: by its own records, or by what
+/// the sidecar keeps.
+pub(crate) fn not_moved_sealed(world: &fastctx_types::layout::WorldDir, conversation: &str) -> std::io::Result<()> {
+    let Ok(id) = conversation.parse::<ResidentId>() else { return Ok(()) };
+    let sealed = crate::residents::read_sealed(&world.conversation(&id))?.is_some()
+        || sidecar::read(world).is_ok_and(|view| view.sealed.contains_key(id.as_str()));
+    if sealed {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{id} {SEALED}; a sealed conversation is not moved to another machine"),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses what waits for the sealed conversation `resident`, as a host's
+/// refusal is reported (`lifecycle::refused`), so those who sent it stop
+/// asking; what goes with a next turn is dropped. What went to its host
+/// already is left to its own receipt.
+async fn sweep(node: &Arc<Node>, resident: &ResidentId) {
+    let directory = node.world.conversation(resident);
+    let waiting = fastctx_platform::task::blocking(move || {
+        crate::inbox::those(&directory, |row| row.state == fastctx_types::residents::PendingState::Waiting)
+    })
+    .await;
+    let waiting = match waiting {
+        Ok(waiting) => waiting,
+        Err(error) => {
+            node.log.line(format_args!("refusing what waits for sealed {resident}: {error}"));
+            return;
+        }
+    };
+    for row in waiting {
+        let id = row.delivery.id.clone();
+        if row.delivery.notice.along().is_some() {
+            let directory = node.world.conversation(resident);
+            let dropped =
+                crate::delivery::local(&directory, move |directory| crate::inbox::withdraw(directory, &id)).await;
+            if let Err(error) = dropped {
+                node.log.line(format_args!("dropping what waited for sealed {resident}: {error}"));
+            }
+            continue;
+        }
+        let refused =
+            crate::lifecycle::refused::reject(node, resident, &id, crate::residents::sealed_refusal(resident)).await;
+        if let Err(failure) = refused
+            && !crate::lifecycle::refused::reported(&failure)
+        {
+            node.log.line(format_args!("refusing {id}, which waited for sealed {resident}: {}", failure.message));
+        }
     }
 }
 

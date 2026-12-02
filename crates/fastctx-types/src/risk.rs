@@ -70,6 +70,16 @@ pub struct PauseState {
     pub cause: Cause,
 }
 
+/// A conversation sealed for good: Claude's safety classifier stopped it in
+/// it, and it takes nothing new again. Kept in the conversation's own
+/// directory, and with what is paused where its login is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sealed {
+    pub at: Timestamp,
+    /// The event that sealed it; empty where its record could not be read.
+    pub event: String,
+}
+
 /// Who paused a subject's use of a login, or let it go.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]

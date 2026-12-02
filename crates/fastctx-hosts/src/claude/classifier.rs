@@ -6,7 +6,7 @@
 //! refusal. A run of these in one record file, until a model answers
 //! otherwise or the user or a tool speaks again, is one event.
 
-use serde::Deserialize;
+use serde_json::Value;
 
 /// A trace the classifier left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,6 +42,21 @@ pub enum Seen {
     Ends,
     /// Neither: notes, timings, attachments and the like.
     Neither,
+    /// A line that may tell and does not read as a record: what it held is
+    /// not known.
+    Unreadable,
+}
+
+/// A record line as the classifier reads it: what it is, and its own id and
+/// time where it says them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub seen: Seen,
+    /// The record's own id, the same in every copy of it a fork or a
+    /// continuation makes in another file.
+    pub uuid: Option<String>,
+    /// When the record says it was written.
+    pub written: Option<String>,
 }
 
 /// Whether a record line may be a trace at all: one that says nothing of
@@ -72,12 +87,12 @@ pub enum Step {
 impl Runs {
     /// Takes the next record line of the file: read only where it may tell
     /// something (`may_trace`, or a run is open to end).
-    pub fn take(&mut self, line: &str) -> (Step, Option<Seen>) {
+    pub fn take(&mut self, line: &str) -> (Step, Option<Record>) {
         if !self.open && !may_trace(line) {
             return (Step::Nothing, None);
         }
-        let seen = seen(line);
-        let step = match &seen {
+        let record = read(line);
+        let step = match &record.seen {
             Seen::Trace(..) if self.open => Step::Went,
             Seen::Trace(..) => {
                 self.open = true;
@@ -89,76 +104,54 @@ impl Runs {
             }
             _ => Step::Nothing,
         };
-        (step, Some(seen))
+        (step, Some(record))
     }
 }
 
-/// A record's own id, the same in every copy of it a fork or a continuation
-/// makes in another file.
-pub fn record_id(line: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Id {
-        uuid: Option<String>,
-    }
-    serde_json::from_str::<Id>(line).ok()?.uuid
+/// Reads the record `line`, each field by itself, so that a field of no
+/// concern here of an unexpected shape takes nothing away.
+pub fn read(line: &str) -> Record {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Record { seen: Seen::Unreadable, uuid: None, written: None };
+    };
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    Record { seen: seen(&value), uuid: text(&value, "uuid"), written: text(&value, "timestamp") }
 }
 
-/// The fields of a record that tell what it is, the rest left unread.
-#[derive(Deserialize)]
-struct Head {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    subtype: Option<String>,
-    #[serde(rename = "isMeta")]
-    meta: Option<bool>,
-    trigger: Option<String>,
-    #[serde(rename = "refusedMessageId")]
-    refused: Option<String>,
-    #[serde(rename = "apiRefusalCategory")]
-    category: Option<String>,
-    message: Option<Message>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    stop_reason: Option<String>,
-    stop_details: Option<StopDetails>,
-}
-
-#[derive(Deserialize)]
-struct StopDetails {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    category: Option<String>,
-}
-
-/// What the record `line` is; one that does not read as a record is
-/// neither.
-pub fn seen(line: &str) -> Seen {
-    let Ok(head) = serde_json::from_str::<Head>(line) else { return Seen::Neither };
-    let message = head.message.as_ref();
-    let stop = message.and_then(|message| message.stop_details.as_ref());
-    match head.kind.as_deref() {
-        Some("system") => match head.subtype.as_deref() {
-            Some("model_refusal_fallback") if head.trigger.as_deref() == Some("refusal") => {
-                Seen::Trace(Trace::Switched, head.category)
+/// What the record `value` is.
+fn seen(value: &Value) -> Seen {
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let category = text(value, "apiRefusalCategory");
+    match value.get("type").and_then(Value::as_str) {
+        Some("system") => match value.get("subtype").and_then(Value::as_str) {
+            // Switching models for a refusal retries the request; a record of
+            // another direction is no such switch.
+            Some("model_refusal_fallback")
+                if text(value, "trigger").as_deref() == Some("refusal")
+                    && text(value, "direction").as_deref().is_none_or(|direction| direction == "retry") =>
+            {
+                Seen::Trace(Trace::Switched, category)
             }
-            Some("model_refusal_no_fallback") => Seen::Trace(Trace::Blocked, head.category),
+            Some("model_refusal_no_fallback") => Seen::Trace(Trace::Blocked, category),
             _ => Seen::Neither,
         },
         Some("assistant") => {
-            let refused = message.and_then(|message| message.stop_reason.as_deref()) == Some("refusal")
-                || stop.and_then(|stop| stop.kind.as_deref()) == Some("refusal");
+            let message = value.get("message");
+            let stop = message.and_then(|message| message.get("stop_details"));
+            let refused = message.and_then(|message| text(message, "stop_reason")).as_deref() == Some("refusal")
+                || stop.and_then(|stop| text(stop, "type")).as_deref() == Some("refusal");
             if refused {
-                Seen::Trace(Trace::Refused, stop.and_then(|stop| stop.category.clone()).or(head.category))
+                Seen::Trace(Trace::Refused, stop.and_then(|stop| text(stop, "category")).or(category))
             } else {
                 Seen::Ends
             }
         }
-        Some("user") if head.meta == Some(true) => match head.refused {
-            Some(_) => Seen::Trace(Trace::WentOn, None),
-            None => Seen::Neither,
-        },
+        Some("user") if value.get("isMeta").and_then(Value::as_bool) == Some(true) => {
+            match text(value, "refusedMessageId").filter(|refused| !refused.is_empty()) {
+                Some(_) => Seen::Trace(Trace::WentOn, None),
+                None => Seen::Neither,
+            }
+        }
         Some("user") => Seen::Ends,
         _ => Seen::Neither,
     }

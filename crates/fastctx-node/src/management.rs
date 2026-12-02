@@ -136,6 +136,11 @@ fn life_of(action: &Management) -> &'static str {
 
 async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> Result<Managed, Failure> {
     let _doing = fastctx_platform::doing::doing(format!("{action:?} of {id}"));
+    // A sealed conversation stays as it was sealed: archiving and restoring
+    // it would ask its host, and nothing else may be asked of it.
+    if node.residents.sealed(id).is_some() {
+        return Err(crate::residents::sealed_refusal(id));
+    }
     // Under way from its asking: its reconciler sees what waits meanwhile wait
     // for it (`reconciler::Work::Life`).
     let _life = crate::reconciler::doing(node, id, crate::reconciler::Work::Life(life_of(&action)));

@@ -58,6 +58,9 @@ fn prepare_now(
         .residents
         .about(&address.resident)
         .ok_or_else(|| Failure::refused("the relay's conversation is unknown"))?;
+    if node.residents.sealed(&address.resident).is_some() {
+        return Err(crate::residents::sealed_refusal(&address.resident));
+    }
     let Acting::Accounts { accounts } = &about.acting else {
         return Err(Failure::refused("the conversation works for no account"));
     };
@@ -104,6 +107,8 @@ pub(crate) async fn serve(
 ) -> std::io::Result<()> {
     let mut changes = node.views.subscribe();
     let mut ways = node.ways.subscribe();
+    // A relay open as its conversation is sealed closes then.
+    let mut risks = node.risk.changes();
     let prepared = prepare(node, peer, &name).await;
     let (link, account, machine) = match prepared {
         Ok(prepared) => prepared,
@@ -134,6 +139,7 @@ pub(crate) async fn serve(
             tokio::select! {
                 changed = changes.changed() => changed.map_err(|error| error.to_string())?,
                 changed = ways.changed() => changed.map_err(|error| error.to_string())?,
+                changed = risks.changed() => changed.map_err(|error| error.to_string())?,
             }
         }
     };

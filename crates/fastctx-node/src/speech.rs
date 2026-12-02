@@ -295,6 +295,17 @@ async fn receive_here_locked(
             .map_err(|error| Failure::new(format!("keeping it: {error}")))?
     };
     if kept {
+        // Sealed as it was kept: refused here, as the seal refuses what it
+        // finds waiting; one of the two sees the other.
+        if node.residents.sealed(to).is_some() {
+            return crate::lifecycle::refused::reject(
+                node,
+                to,
+                &pending.delivery.id,
+                crate::residents::sealed_refusal(to),
+            )
+            .await;
+        }
         node.idle_probes.touched(to);
         crate::goals::engine::input_changed(node, to);
         if words {

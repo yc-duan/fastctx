@@ -537,6 +537,11 @@ impl ConversationDir {
         self.path.join("removed")
     }
 
+    /// Present once it was sealed for good (`risk::Sealed`).
+    pub fn sealed(&self) -> PathBuf {
+        self.path.join("sealed")
+    }
+
     /// What the World saw the resident do, one JSON line each.
     pub fn actions(&self) -> PathBuf {
         self.path.join("actions")
