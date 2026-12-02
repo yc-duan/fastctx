@@ -115,7 +115,9 @@ pub fn read(line: &str) -> Record {
         return Record { seen: Seen::Unreadable, uuid: None, written: None };
     };
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    Record { seen: seen(&value), uuid: text(&value, "uuid"), written: text(&value, "timestamp") }
+    // An empty id is none: it would name every record without one alike.
+    let uuid = text(&value, "uuid").filter(|uuid| !uuid.is_empty());
+    Record { seen: seen(&value), uuid, written: text(&value, "timestamp") }
 }
 
 /// What the record `value` is.
@@ -125,12 +127,15 @@ fn seen(value: &Value) -> Seen {
     match value.get("type").and_then(Value::as_str) {
         Some("system") => match value.get("subtype").and_then(Value::as_str) {
             // Switching models for a refusal retries the request; a record of
-            // another direction is no such switch.
-            Some("model_refusal_fallback")
-                if text(value, "trigger").as_deref() == Some("refusal")
-                    && text(value, "direction").as_deref().is_none_or(|direction| direction == "retry") =>
-            {
-                Seen::Trace(Trace::Switched, category)
+            // another direction is no such switch, and one whose direction is
+            // not a word is not known.
+            Some("model_refusal_fallback") if text(value, "trigger").as_deref() == Some("refusal") => {
+                match value.get("direction") {
+                    None | Some(Value::Null) => Seen::Trace(Trace::Switched, category),
+                    Some(Value::String(direction)) if direction == "retry" => Seen::Trace(Trace::Switched, category),
+                    Some(Value::String(_)) => Seen::Neither,
+                    Some(_) => Seen::Unreadable,
+                }
             }
             Some("model_refusal_no_fallback") => Seen::Trace(Trace::Blocked, category),
             _ => Seen::Neither,

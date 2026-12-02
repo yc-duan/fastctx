@@ -82,6 +82,14 @@ impl Residents {
         Ok(())
     }
 
+    /// Whether what `id` was handed before may still be settled: a receipt,
+    /// a result, the end of work begun before. A sealed conversation, or one
+    /// whose work stopped, settles what it was handed before it was; one
+    /// removed settles nothing.
+    pub(crate) fn settles(&self, id: &ResidentId) -> Result<(), Failure> {
+        self.stoppable(id)
+    }
+
     /// Whether the work of `id` stopped for good, and how.
     pub(crate) fn stopped(&self, id: &ResidentId) -> Option<fastctx_types::risk::Stopped> {
         self.lock_for(id).live.get(id).and_then(|live| live.stopped.clone())

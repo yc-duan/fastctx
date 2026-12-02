@@ -216,6 +216,12 @@ impl Still {
 /// seventh look). An error otherwise, the denial of a hub that has not said
 /// again where that is why.
 pub(crate) fn may_still_start(node: &Node, about: &About, isolated: Option<bool>) -> Result<(), Failure> {
+    // Sealed, or its work stopped, meanwhile: it starts no host ever again.
+    if let Err(refusal) = node.residents.active(&about.id)
+        && refusal.is_refused()
+    {
+        return Err(refusal);
+    }
     born_still(node, about, isolated)?;
     // A paused subject's conversation starts no host on its login: what is
     // for it waits until the pause is let go.

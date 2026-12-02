@@ -206,13 +206,19 @@ async fn receive_here_locked(
     // no more; words for it are refused.
     let deleting = node.residents.is_deleting(to);
     let removed = deleting || node.residents.removed(to).is_some();
-    if !removed
+    if (!removed
         || matches!(
             delivery.notice,
             Notice::Words { goal_report: None, goal_question: None, told: None, .. } | Notice::Attached { .. }
-        )
+        ))
+        && let Err(failure) = node.residents.active(to)
     {
-        node.residents.active(to)?;
+        // A conversation sealed, or whose work stopped, answers for what it
+        // was handed before as it did then: only what is new to it is
+        // refused.
+        if !failure.is_refused() || !known_before(node, to, &delivery.id).await? {
+            return Err(failure);
+        }
     }
     let (about, _) = node
         .residents
@@ -295,16 +301,8 @@ async fn receive_here_locked(
             .map_err(|error| Failure::new(format!("keeping it: {error}")))?
     };
     if kept {
-        // Sealed as it was kept: refused here, as the seal refuses what it
-        // finds waiting; one of the two sees the other.
-        if node.residents.sealed(to).is_some() {
-            return crate::lifecycle::refused::reject(
-                node,
-                to,
-                &pending.delivery.id,
-                crate::residents::sealed_refusal(to),
-            )
-            .await;
+        if let Some(refused) = closed_since_kept(node, to, &pending.delivery.id).await {
+            return refused;
         }
         node.idle_probes.touched(to);
         crate::goals::engine::input_changed(node, to);
@@ -661,6 +659,28 @@ fn answered(node: &Node, to: &ResidentId, about: &About) -> bool {
     }
 }
 
+/// Whether `input` was handed to `to` before: it waits, went in, or was
+/// refused.
+async fn known_before(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Result<bool, Failure> {
+    let (directory, input) = (node.world.conversation(to), input.clone());
+    fastctx_platform::task::spawn_blocking(move || {
+        Ok::<_, std::io::Error>(
+            crate::inbox::knows(&directory, &input)? || crate::lifecycle::refused::contains(&directory, &input)?,
+        )
+    })
+    .await
+    .map_err(|error| Failure::new(error.to_string()))?
+    .map_err(crate::record_migration::failure)
+}
+
+/// Refuses `input`, just kept for `to`, where `to` was sealed or its work
+/// stopped meanwhile, as what waits for it is refused: the seal's sweep and
+/// this keep each see the other.
+async fn closed_since_kept(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Option<Result<Landed, Failure>> {
+    let refusal = node.residents.active(to).err().filter(Failure::is_refused)?;
+    Some(crate::lifecycle::refused::reject(node, to, input, refusal).await)
+}
+
 /// Puts what is kept into the thread of a Codex resident the World holds:
 /// what waited for a way in first, in order, with `pending`. Whoever each
 /// is for is owed the turn they go into.
@@ -721,6 +741,9 @@ pub async fn send_composer(
             }
         }
         if keep(&directory, &pending).await? {
+            if let Some(refused) = closed_since_kept(node, id, &pending.delivery.id).await {
+                return refused.map(Some);
+            }
             node.idle_probes.touched(id);
             crate::goals::engine::input_changed(node, id);
             if crate::timeline::words::is_words(&pending.delivery) {
@@ -772,6 +795,9 @@ async fn submit_thread(
             return Ok(None);
         }
         if keep(directory, &pending).await? {
+            if let Some(refused) = closed_since_kept(node, id, &pending.delivery.id).await {
+                return refused.map(Some);
+            }
             node.idle_probes.touched(id);
             crate::goals::engine::input_changed(node, id);
         }

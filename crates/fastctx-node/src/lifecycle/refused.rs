@@ -6,7 +6,7 @@ use crate::Node;
 use fastctx_types::{
     NoticeId, ResidentId,
     ipc::Failure,
-    residents::{Landed, Pending},
+    residents::{Landed, Pending, PendingState},
     session::{Happened, Health, HealthKind, SessionEvent},
 };
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,42 @@ pub(crate) async fn reject(
     input: &NoticeId,
     error: Failure,
 ) -> Result<Landed, Failure> {
-    let (saving, recipient, key, offered) = (node.clone(), id.clone(), input.clone(), error.clone());
+    match refuse(node, id, input, error.clone(), false).await? {
+        Some(refused) => Err(marked(refused.failure)),
+        None => Err(error),
+    }
+}
+
+/// Refuses `input` for good, as `reject` does, only where it still waits:
+/// one gone on toward its host meanwhile is left to its own receipt.
+/// Whether it stands refused.
+pub(crate) async fn reject_waiting(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    input: &NoticeId,
+    error: Failure,
+) -> Result<bool, Failure> {
+    Ok(refuse(node, id, input, error, true).await?.is_some())
+}
+
+/// Whether asking again cannot change `error`: the destination kept a final
+/// refusal (`reported`), or refused for good, as a sealed conversation or a
+/// deleted one does (`obligations::permanent`).
+pub(crate) fn settled(error: &Failure) -> bool {
+    reported(error) || crate::obligations::permanent(error)
+}
+
+/// Keeps `input` refused with `error`, where it is kept and, with
+/// `waiting_only`, still waits: the refusal kept, as it was where it was
+/// kept before.
+async fn refuse(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    input: &NoticeId,
+    error: Failure,
+    waiting_only: bool,
+) -> Result<Option<Refused>, Failure> {
+    let (saving, recipient, key, offered) = (node.clone(), id.clone(), input.clone(), error);
     let kept = fastctx_platform::task::spawn_blocking(move || -> io::Result<Option<Refused>> {
         let directory = saving.world.conversation(&recipient);
         prepare(&directory)?;
@@ -53,6 +88,9 @@ pub(crate) async fn reject(
                 Some(row) => row,
                 None => {
                     let Some(pending) = rows.get::<Pending>("pending-inputs", key.as_str())? else { return Ok(None) };
+                    if waiting_only && pending.state != PendingState::Waiting {
+                        return Ok(None);
+                    }
                     Refused { pending, failure: offered, at: jiff::Timestamp::now() }
                 }
             };
@@ -78,7 +116,7 @@ pub(crate) async fn reject(
     .await
     .map_err(failure)?
     .map_err(failure)?;
-    let Some(refused) = kept else { return Err(error) };
+    let Some(refused) = kept else { return Ok(None) };
     crate::composer::rejected(node, id, input, &refused.failure.message).await?;
     let (saving, recipient, key, result) = (node.clone(), id.clone(), input.clone(), refused.clone());
     fastctx_platform::task::spawn_blocking(move || -> io::Result<()> {
@@ -91,7 +129,7 @@ pub(crate) async fn reject(
     .await
     .map_err(failure)?
     .map_err(failure)?;
-    Err(marked(refused.failure))
+    Ok(Some(refused))
 }
 
 /// The destination recorded a final preflight failure using the existing told contract.

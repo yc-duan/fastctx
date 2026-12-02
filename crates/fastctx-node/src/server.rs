@@ -697,6 +697,19 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
             }
             continue;
         }
+        // A conversation sealed, or whose work stopped, is told nothing new
+        // through its tools: what it was handed before still settles.
+        if let Call::Collect { resident, .. } = &call
+            && let Err(refusal) = node.residents.active(resident)
+            && refusal.is_refused()
+        {
+            writer.send(&json(&NodeFrame::Reply { id, reply: Err::<Reply, _>(refusal) })).await?;
+            writer.drain().await?;
+            if let Some(processing) = processing {
+                processing.answered("local", &kind);
+            }
+            continue;
+        }
         let arriving = matches!(&call, Call::Arrive { host, hints } if host.agent.as_str() != "claude" && hints.tool_use_id.is_none());
         // From the door to the answer written, under the call's kind; what
         // answering it costs, under its kind and who asked.
@@ -873,6 +886,13 @@ impl Drop for Arrived<'_> {
             taking.remove(&(resident.clone(), id.clone()));
         }
         drop(taking);
+        // Words taken for a conversation sealed, or whose work stopped, and
+        // let go unsent are refused as what waits for it is.
+        for (resident, _, _) in &self.collected {
+            if self.node.residents.sealed(resident).is_some() || self.node.residents.stopped(resident).is_some() {
+                self.node.risk.sweep_again(resident);
+            }
+        }
         for (resident, heard) in &self.notes {
             crate::context::release(self.node, resident, heard);
             crate::scratch::release(self.node, resident, heard);
@@ -991,9 +1011,10 @@ async fn collect_own(
     collect_notes(node, resident, answering, notices, Some(collected_notes)).await
 }
 
-/// Takes out of an answer the words it collected for a conversation sealed
-/// since they were chosen, refusing them as the seal refuses what it finds
-/// waiting: once written out to the session they are its host's.
+/// Takes out of an answer the words it collected for a conversation sealed,
+/// or whose work stopped, since they were chosen, refusing them as what
+/// waits for it is refused: once written out to the session they are its
+/// host's.
 async fn unsealed(
     node: &Arc<Node>,
     collected: &mut Vec<(ResidentId, NoticeId, Option<String>)>,
@@ -1003,7 +1024,8 @@ async fn unsealed(
     let sealed: Vec<(ResidentId, NoticeId)> = collected
         .iter()
         .filter(|(resident, id, _)| {
-            notices.iter().any(|notice| &notice.id == id) && node.residents.sealed(resident).is_some()
+            notices.iter().any(|notice| &notice.id == id)
+                && node.residents.active(resident).is_err_and(|failure| failure.is_refused())
         })
         .map(|(resident, id, _)| (resident.clone(), id.clone()))
         .collect();
@@ -1019,12 +1041,13 @@ async fn unsealed(
         }
     }
     for (resident, id) in sealed {
-        let refused =
-            crate::lifecycle::refused::reject(node, &resident, &id, crate::residents::sealed_refusal(&resident)).await;
+        let Err(refusal) = node.residents.active(&resident) else { continue };
+        let refused = crate::lifecycle::refused::reject(node, &resident, &id, refusal).await;
         if let Err(failure) = refused
             && !crate::lifecycle::refused::reported(&failure)
         {
-            node.log.line(format_args!("refusing {id}, collected for sealed {resident}: {}", failure.message));
+            node.log.line(format_args!("refusing {id}, collected for {resident}: {}; refused again soon", failure.message));
+            node.risk.sweep_again(&resident);
         }
     }
 }
@@ -1152,7 +1175,8 @@ async fn taken(
     collected_notes: &mut Vec<(ResidentId, crate::residents::Heard)>,
 ) -> Result<Reply, Failure> {
     // Where a job an older program ran for it was put: in its project then.
-    let town = town_of(node, &resident)?;
+    // What it took settles though its conversation was sealed since.
+    let town = settling_town_of(node, &resident)?;
     let directory = node.world.conversation(&resident);
     let speaking = node.residents.speaking(&resident).ok_or_else(|| Failure::new("unknown resident"))?;
     // Binding the words an answer took to their turn is the speech lock's
@@ -2451,6 +2475,16 @@ pub(crate) async fn named_town(node: &Arc<Node>, caller: &Caller, town: Option<&
 /// The town a resident of this machine lives in.
 fn town_of(node: &Node, resident: &ResidentId) -> Result<Option<TownName>, Failure> {
     node.residents.active(resident)?;
+    crate::town::access::current(node, resident)?;
+    node.residents
+        .town_of(resident)
+        .ok_or_else(|| Failure::not_run(format!("no resident {resident} lives on {}", node.machine())))
+}
+
+/// `town_of` for what settles work handed before: a conversation sealed, or
+/// whose work stopped, since settles it all the same.
+fn settling_town_of(node: &Node, resident: &ResidentId) -> Result<Option<TownName>, Failure> {
+    node.residents.settles(resident)?;
     crate::town::access::current(node, resident)?;
     node.residents
         .town_of(resident)

@@ -126,7 +126,7 @@ pub(crate) async fn delete_one(node: &Arc<Node>, name: &str) -> Result<Gone, Sto
 pub(crate) async fn delete_when(node: &Arc<Node>, name: &str, still: Option<Still>) -> Result<Gone, Stop> {
     // A sealed conversation's records stay until its archive is whole.
     if let Some(Kind::Home(id)) = Kind::of(name)
-        && let Some(why) = node.risk.keeps(&id)
+        && let Some(why) = node.risk.keeps(&node.residents, &id)
     {
         return Err(Stop::Refused(why));
     }
@@ -197,7 +197,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
     let _doing = fastctx_platform::doing::doing(format!("deleting {name}"));
     let kind = Kind::of(name).ok_or_else(|| Stop::Refused(format!("{name} is not the name of a conversation")))?;
     if let Kind::Home(id) = &kind
-        && let Some(why) = node.risk.keeps(id)
+        && let Some(why) = node.risk.keeps(&node.residents, id)
     {
         return Err(Stop::Refused(why));
     }
@@ -333,10 +333,10 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
     // A deletion begun before, by this node or by one stopped since, is
     // carried on: what it did is not known to be nothing, and is not undone.
     let resumed = fastctx_platform::disk::exists(&intent).map_err(|error| Stop::Failed(error.to_string()))?;
-    // Sealed meanwhile: its records stay until its archive is whole.
-    if !resumed && let Some(why) = node.risk.keeps(id) {
-        return Err(Stop::Refused(why));
-    }
+    // Sealed meanwhile: its records stay until its archive is whole. From
+    // here on a seal made knows its originals may be going.
+    let _deleting =
+        node.risk.deleting(&node.residents, id, !resumed).await.map_err(|failure| Stop::Refused(failure.message))?;
     // The intent: a node stopped from here on finishes the deletion when it
     // starts again (`finish_interrupted`).
     fastctx_platform::publish(&intent, b"", fastctx_platform::Permissions::Private)

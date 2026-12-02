@@ -76,6 +76,13 @@ pub(crate) async fn run(
             fastctx_platform::disk::exists(directory.join("inbox").join(format!("{key}.json"))).map_err(failure)?;
     }
     if !published {
+        // Not asked of a host whose conversation is sealed, or whose work
+        // stopped: never.
+        if let Err(refusal) = node.residents.active(resident)
+            && refusal.is_refused()
+        {
+            return Ok(Controlled::Refused { said: refusal.message, current_model: None });
+        }
         // Not asked of its host while its subject's use of the login is
         // paused: not now, as when its host is not there.
         if let Some(said) = node.residents.about(resident).and_then(|(about, _)| crate::risk::refusal(node, &about)) {

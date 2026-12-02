@@ -45,7 +45,7 @@ pub(crate) async fn settle_terminal_locked(
     }
     let (working, resident, key, identity) = (node.clone(), id.clone(), turn.to_string(), about.clone());
     let held = node.residents.keep_speaking(id)?;
-    let (header, end, recorded, current, inputs) = fastctx_platform::task::spawn_blocking(move || {
+    let (header, end, recorded, current, began, inputs) = fastctx_platform::task::spawn_blocking(move || {
         let _held = held;
         let directory = working.world.conversation(&resident);
         let (header, end) =
@@ -55,10 +55,16 @@ pub(crate) async fn settle_terminal_locked(
             crate::usage::record_terminal(&working, &directory, &key, usage)?;
         }
         let accepted = delivery::handovers::for_turn(&directory, &key)?;
-        let current = working.residents.now(&resident).is_some_and(|now| {
+        let now = working.residents.now(&resident);
+        let current = now.as_ref().is_some_and(|now| {
             now.turn.as_deref() == Some(&key)
                 || (key.is_empty() && now.turn.is_none() && now.activity == fastctx_types::residents::Activity::Busy)
         });
+        // When the turn began, where it is the one running: what a refusal
+        // it ended in is joined to the records of by.
+        let began = now
+            .filter(|now| now.turn.as_deref() == Some(&key) && now.activity == fastctx_types::residents::Activity::Busy)
+            .map(|now| now.since);
         let trouble = match (&end.how, &end.reason) {
             (TurnHow::Completed, _) => None,
             (TurnHow::Interrupted, _) if crate::stops::requested_turn(&working, &resident, &key)? => None,
@@ -90,7 +96,7 @@ pub(crate) async fn settle_terminal_locked(
         if first {
             crate::codex_title::maybe(&working, &resident, &identity);
         }
-        Ok::<_, io::Error>((header, end, recorded, current, inputs))
+        Ok::<_, io::Error>((header, end, recorded, current, began, inputs))
     })
     .await
     .map_err(io::Error::other)??;
@@ -101,11 +107,17 @@ pub(crate) async fn settle_terminal_locked(
         // (`risk`), before what the turn's end lets go on, as its queue: waited
         // for a while, and going on to its end however long it takes.
         if let Some(error) = end.error.as_ref().filter(|error| error["refusal"] == true) {
-            let category = error["category"].as_str().map(str::to_owned);
-            let ended = header.ended_at.unwrap_or(header.at);
-            let (node, id, about, turn) = (node.clone(), id.clone(), about.clone(), turn.to_string());
+            let report = crate::risk::RefusedTurn {
+                resident: id.clone(),
+                about: about.clone(),
+                turn: turn.to_string(),
+                category: error["category"].as_str().map(str::to_owned),
+                began,
+                ended: header.ended_at.unwrap_or(header.at),
+            };
+            let node = node.clone();
             let held = fastctx_platform::task::spawn(async move {
-                crate::risk::observed_refusal(&node, &id, &about, &turn, category, ended).await;
+                crate::risk::observed_refusal(&node, report).await;
             });
             let _ = tokio::time::timeout(REFUSAL_HELD, held).await;
         }

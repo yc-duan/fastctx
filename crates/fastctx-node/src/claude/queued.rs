@@ -44,6 +44,36 @@ fn unmark(directory: &ConversationDir) -> std::io::Result<()> {
     }
 }
 
+/// Refuses the first words of `id`, which never went to Claude Code: its
+/// conversation was sealed, or its work stopped, as they waited. The mark
+/// goes with them.
+async fn refuse_first(node: &Arc<Node>, id: &ResidentId, refusal: fastctx_types::ipc::Failure) {
+    let directory = node.world.conversation(id);
+    let first = {
+        let directory = directory.clone();
+        fastctx_platform::task::blocking(move || {
+            crate::inbox::those(&directory, |input| input.state == fastctx_types::residents::PendingState::Waking)
+        })
+        .await
+    };
+    match first {
+        Ok(first) => {
+            for input in first {
+                if let Err(failure) =
+                    crate::lifecycle::refused::reject(node, id, &input.delivery.id, refusal.clone()).await
+                    && !crate::lifecycle::refused::reported(&failure)
+                {
+                    node.log.line(format_args!("refusing {id}'s first words: {}", failure.message));
+                }
+            }
+        }
+        Err(error) => node.log.line(format_args!("reading {id}'s first words: {error}")),
+    }
+    if let Err(error) = unmark(&directory) {
+        node.log.line(format_args!("{id} no longer waits for its login: {error}"));
+    }
+}
+
 /// Waits for a turn of `id`'s login, then starts its session with its first
 /// words. A conversation deleted meanwhile is let go.
 pub(super) fn wait(node: &Arc<Node>, id: ResidentId) {
@@ -62,7 +92,16 @@ pub(super) fn wait(node: &Arc<Node>, id: ResidentId) {
                         tokio::time::sleep(ASK_AGAIN).await;
                         continue;
                     }
-                    crate::residents::Takes::Never => return,
+                    crate::residents::Takes::Never => {
+                        // Sealed, or its work stopped, before its session was
+                        // asked for: its first words never go, and are refused.
+                        if let Err(refusal) = node.residents.active(&id)
+                            && refusal.is_refused()
+                        {
+                            refuse_first(&node, &id, refusal).await;
+                        }
+                        return;
+                    }
                 }
                 let Some((about, _)) = node.residents.about(&id) else { return };
                 // Busy in line, where making it idle failed before, holds no turn

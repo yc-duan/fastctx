@@ -102,6 +102,10 @@ async fn look(node: &Arc<Node>) -> (usize, Vec<String>) {
         if !about.world_managed() || about.host.agent.as_str() != "claude" {
             continue;
         }
+        // A sealed conversation's originals stay until its archive is whole.
+        if node.risk.keeps(&node.residents, &owner).is_some() {
+            continue;
+        }
         // A conversation at work, or one whose state cannot be read, is left
         // alone this time.
         if crate::lifecycle::held(node, &owner).await.unwrap_or(true) {

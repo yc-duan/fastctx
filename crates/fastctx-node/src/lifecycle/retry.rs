@@ -491,7 +491,13 @@ async fn step(node: &Arc<Node>, id: &ResidentId) -> Option<Duration> {
     match node.residents.takes(id) {
         crate::residents::Takes::Now => {}
         crate::residents::Takes::Later => return Some(LOOKS_AGAIN),
-        crate::residents::Takes::Never => return None,
+        crate::residents::Takes::Never => {
+            // What waits for one sealed, or whose work stopped, is refused.
+            if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
+                node.risk.sweep_again(id);
+            }
+            return None;
+        }
     }
     let (about, _) = node.residents.about(id)?;
     let directory = node.world.conversation(id);

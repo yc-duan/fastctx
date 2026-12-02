@@ -30,7 +30,9 @@ async fn run(
 ) -> Result<Compacted, fastctx_types::ipc::Failure> {
     let gate = crate::control_queue::gate(node, resident);
     let action = gate.lock().await;
-    node.residents.active(resident)?;
+    // A compaction asked of a Claude host before its conversation was
+    // sealed is looked for as ever; anything else is refused for one.
+    node.residents.settles(resident)?;
     let (about, _) =
         node.residents.about(resident).ok_or_else(|| fastctx_types::ipc::Failure::new("unknown conversation"))?;
     // A paused subject's goal compacts nothing new on its login, as when its
@@ -45,6 +47,7 @@ async fn run(
             result => Ok(Compacted::Failed { reason: format!("compaction did not establish completion: {result:?}") }),
         };
     }
+    node.residents.active(resident)?;
     if let Some(said) = crate::risk::refusal(node, &about) {
         // Asked of it outside a goal's work, it is refused as ever.
         return match key {

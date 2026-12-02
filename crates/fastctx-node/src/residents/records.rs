@@ -66,7 +66,7 @@ pub fn read_sealed(directory: &ConversationDir) -> io::Result<Option<fastctx_typ
     match fastctx_platform::disk::read(&path) {
         Ok(bytes) => Ok(Some(
             parse(&path, &bytes)
-                .unwrap_or_else(|_| fastctx_types::risk::Sealed { at: Timestamp::UNIX_EPOCH, event: String::new() }),
+                .unwrap_or_else(|_| fastctx_types::risk::Sealed { at: Timestamp::UNIX_EPOCH, event: String::new(), login: None }),
         )),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),

@@ -241,7 +241,12 @@ async fn execute(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) -> Result<
             let gate = crate::control_queue::gate(node, resident);
             let _action = gate.lock().await;
             let _place = node.places.using(resident.as_str()).await;
-            if node.residents.deleted(resident).is_some() || node.residents.removed(resident).is_some() {
+            // Gone, or taking nothing new ever again: it fires no more.
+            if node.residents.deleted(resident).is_some()
+                || node.residents.removed(resident).is_some()
+                || node.residents.sealed(resident).is_some()
+                || node.residents.stopped(resident).is_some()
+            {
                 store.complete(timer).await.map_err(|error| error.to_string())?;
                 return Ok(());
             }
@@ -251,7 +256,14 @@ async fn execute(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) -> Result<
             // Its firing begun is written beside the conversation at once, so
             // a machine that takes the conversation over later knows it began.
             crate::timeline::timers::changed(node, &timer.owner);
-            node.residents.active(resident).map_err(|error| error.message)?;
+            if let Err(failure) = node.residents.active(resident) {
+                if !crate::lifecycle::refused::settled(&failure) {
+                    return Err(failure.message);
+                }
+                node.log.line(format_args!("timer {} was not delivered: {}", timer.id, failure.message));
+                store.complete(&timer).await.map_err(|error| error.to_string())?;
+                return Ok(());
+            }
             crate::control_queue::drain(node, resident).await.map_err(|error| error.message)?;
             let management = node.residents.management(resident).map_err(|error| error.message)?;
             let _reading = management.read().await;
@@ -270,7 +282,7 @@ async fn execute(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) -> Result<
             if let Err(error) =
                 crate::speech::tell_here_locked(node, resident, delivery, crate::speech::Owed::Nobody).await
             {
-                if !crate::lifecycle::refused::reported(&error) {
+                if !crate::lifecycle::refused::settled(&error) {
                     return Err(error.message);
                 }
                 node.log.line(format_args!("timer {} was not delivered: {error}", timer.id));

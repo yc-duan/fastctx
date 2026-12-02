@@ -55,10 +55,15 @@ pub(super) fn list(dir: &Path) -> Listing {
             listing.whole = false;
             continue;
         };
-        if !project.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
         let project_rel = format!("projects/{}", project.file_name().to_string_lossy());
+        match project.file_type() {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(_) => {
+                listing.unread.push(project_rel);
+                continue;
+            }
+        }
         let Ok(entries) = fastctx_platform::disk::read_dir(project.path()) else {
             listing.unread.push(project_rel);
             continue;
@@ -98,8 +103,16 @@ pub(super) fn list(dir: &Path) -> Listing {
                         continue;
                     };
                     let agent_name = agent.file_name().to_string_lossy().into_owned();
-                    if !agent.file_type().is_ok_and(|kind| kind.is_file()) || !agent_name.ends_with(".jsonl") {
+                    if !agent_name.ends_with(".jsonl") {
                         continue;
+                    }
+                    match agent.file_type() {
+                        Ok(kind) if kind.is_file() => {}
+                        Ok(_) => continue,
+                        Err(_) => {
+                            listing.unread.push(subagents_rel.clone());
+                            continue;
+                        }
                     }
                     match agent.metadata() {
                         Ok(metadata) => listing.files.push(Listed {
@@ -160,20 +173,25 @@ pub(super) fn last_line_end(path: &Path, size: u64) -> io::Result<u64> {
 
 /// What a read gave: the whole lines past where it began, each with where it
 /// begins in the file; where the next read begins; the lines that could not
-/// be read; and whether a line too long to read is being skipped.
+/// be read; whether a line too long to read is being skipped; how many bytes
+/// it read; and whether it read to the file's end, a line not ended yet left.
 pub(super) struct Lines {
     pub(super) lines: Vec<(u64, String)>,
     pub(super) next: u64,
     pub(super) skipped: u32,
     pub(super) skipping: bool,
+    pub(super) read: u64,
+    pub(super) end: bool,
 }
 
-/// Reads the whole lines `path` holds from `from`, up to `READ_AT_ONCE`
-/// bytes. A read that begins inside a line, or while one too long to read is
-/// being skipped, goes on from the next one; a line longer than a read can
-/// hold, or not text, is skipped and counted once; a line not ended yet is
-/// left for the next read.
-pub(super) fn read(path: &Path, from: u64, mut skipping: bool) -> io::Result<Lines> {
+/// Reads the whole lines `path` holds from `from`, up to `at_most` bytes, at
+/// most `READ_AT_ONCE`. A read that begins inside a line, or while one too
+/// long to read is being skipped, goes on from the next one; a line longer
+/// than `READ_AT_ONCE`, or not text, is skipped and counted once; a line not
+/// ended yet is left for the next read, as is one longer than a read held
+/// short of `READ_AT_ONCE`.
+pub(super) fn read(path: &Path, from: u64, mut skipping: bool, at_most: usize) -> io::Result<Lines> {
+    let at_most = at_most.clamp(1, READ_AT_ONCE);
     let mut file = fastctx_platform::disk::open(path)?;
     let mut skipped = 0;
     // Begun inside a line, as a cut taken by an earlier build while a line
@@ -185,7 +203,8 @@ pub(super) fn read(path: &Path, from: u64, mut skipping: bool) -> io::Result<Lin
     }
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = Vec::with_capacity(64 << 10);
-    (&mut file).take(READ_AT_ONCE as u64).read_to_end(&mut bytes)?;
+    (&mut file).take(at_most as u64).read_to_end(&mut bytes)?;
+    let (read, end) = (bytes.len() as u64, bytes.len() < at_most);
     let mut lines = Vec::new();
     let mut at = 0usize;
     while let Some(end) = bytes[at..].iter().position(|byte| *byte == b'\n') {
@@ -201,12 +220,13 @@ pub(super) fn read(path: &Path, from: u64, mut skipping: bool) -> io::Result<Lin
         at += end + 1;
     }
     // Nothing whole in a full read: a line longer than a read, skipped to its
-    // end over the reads it takes, counted as it begins to be.
+    // end over the reads it takes, counted as it begins to be. A read held
+    // short leaves it for a whole one.
     if at == 0 && bytes.len() == READ_AT_ONCE {
         if !skipping {
             skipped += 1;
         }
-        return Ok(Lines { lines, next: from + bytes.len() as u64, skipped, skipping: true });
+        return Ok(Lines { lines, next: from + bytes.len() as u64, skipped, skipping: true, read, end: false });
     }
-    Ok(Lines { lines, next: from + at as u64, skipped, skipping: false })
+    Ok(Lines { lines, next: from + at as u64, skipped, skipping, read, end })
 }

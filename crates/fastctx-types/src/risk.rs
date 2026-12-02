@@ -78,6 +78,9 @@ pub struct Sealed {
     pub at: Timestamp,
     /// The event that sealed it; empty where its record could not be read.
     pub event: String,
+    /// The login it was sealed on, where its record says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::logins::LoginId>,
 }
 
 /// A conversation whose work stopped for good: it was asked for by a

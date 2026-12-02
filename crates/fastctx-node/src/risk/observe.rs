@@ -1,19 +1,25 @@
 //! Watches the record files Claude Code keeps of the logins this machine's
 //! conversations work in for what Claude's safety classifier did
-//! (`fastctx_hosts::claude::classifier`), and pauses each subject of the
-//! conversation it was done in on its login (`Risk::trip`) and seals that
-//! conversation (`Risk::seal`); a host's word that a turn ended in a refusal
-//! does so at once (`refused`). Each pass reads on a thread that may block,
-//! at most a bounded amount of each file.
+//! (`fastctx_hosts::claude::classifier`): each event seals the conversation
+//! it was done in (`Risk::seal`) and pauses each of its subjects on its login
+//! (`Risk::trip`); a host's word that a turn ended in a refusal does so at
+//! once (`refused`). Each pass reads on a thread that may block, at most a
+//! bounded amount, and makes good after it what the pass before left: words
+//! of the host not taken in whole, what waits for a sealed conversation not
+//! refused yet, and seals not kept in every way yet.
 
+mod acting;
 mod events;
 mod files;
+mod join;
+mod observer;
+mod watch;
 
-pub(crate) use events::Lately;
+pub(crate) use acting::Report;
+pub(crate) use join::Joining;
 
 use crate::Node;
 use fastctx_types::ResidentId;
-use fastctx_types::residents::About;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +34,7 @@ pub(crate) fn watch(node: &Arc<Node>) {
     fastctx_platform::lasting::spawn(move || {
         let weak = weak.clone();
         async move {
-            let mut observer = events::Observer::default();
+            let mut observer = observer::Observer::default();
             let mut resumed = false;
             loop {
                 tokio::time::sleep(PASS_EVERY).await;
@@ -45,7 +51,9 @@ pub(crate) fn watch(node: &Arc<Node>) {
                 })
                 .await;
                 observer = back;
-                events::pause_for(&node, &mut observer, found).await;
+                acting::act_on(&node, &mut observer, found).await;
+                acting::reported_again(&node).await;
+                node.risk.make_good(&node).await;
                 lab_seals(&node).await;
             }
         }
@@ -75,17 +83,21 @@ async fn lab_seals(node: &Arc<Node>) {
     }
 }
 
-/// The host told that the turn `turn` of `resident`, which ended at
-/// `ended`, ended in a refusal, of `category` where it said: each subject of
-/// the conversation is paused on its login and the conversation sealed at
+/// The host told that a turn ended in a refusal (`Report`): the
+/// conversation is sealed and each of its subjects paused on its login at
 /// once, for an event the records of the same turn join.
-pub(crate) async fn refused(
-    node: &Arc<Node>,
-    resident: &ResidentId,
-    about: &About,
-    turn: &str,
-    category: Option<String>,
-    ended: jiff::Timestamp,
-) {
-    events::reported(node, resident, about, turn, category, ended).await;
+pub(crate) async fn refused(node: &Arc<Node>, report: Report) {
+    acting::reported(node, report).await;
+}
+
+/// The record file the event `id` was read in, and the ids its records
+/// have of their own, where it is kept: what its archive is to hold.
+pub(super) fn evidence_of(
+    world: &fastctx_types::layout::WorldDir,
+    id: &str,
+) -> std::io::Result<Option<(Option<String>, Vec<String>)>> {
+    Ok(events::event(world, id)?.map(|event| {
+        let records = event.evidence.into_iter().filter(|record| !record.starts_with("line-")).collect();
+        (event.file, records)
+    }))
 }

@@ -197,8 +197,11 @@ async fn stop(node: &Arc<Node>, address: Address, source: Address) -> Result<(),
     for colleague in colleagues_here(node, &address) {
         let how = fastctx_types::risk::Stopped { at: jiff::Timestamp::now(), source: Some(source.clone()) };
         if node.residents.mark_stopped(&colleague, &how) {
-            // Its hold is published for good with every other.
+            // Its hold is published for good with every other, what waits
+            // for it is refused, and it says it stopped.
             node.risk.changed.send_modify(|count| *count += 1);
+            node.risk.sweep_again(&colleague);
+            crate::timeline::described(node, &colleague);
         }
         let (world, id) = (node.world.clone(), colleague.clone());
         let written =
@@ -251,7 +254,7 @@ fn colleagues_here(node: &Node, address: &Address) -> Vec<ResidentId> {
 /// it is.
 async fn process(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
     let until = tokio::time::Instant::now() + ARCHIVE_AWAITED;
-    while node.risk.keeps(resident).is_some() && tokio::time::Instant::now() < until {
+    while node.risk.keeps(&node.residents, resident).is_some() && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let Some((about, _)) = node.residents.about(resident) else {
@@ -263,9 +266,61 @@ async fn process(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
         _ => return Outcome::of("process", resident, "none of its own"),
     };
     match crate::claude::management::stop(node, about.home.as_deref(), resident, &session, false).await {
-        Ok(()) => Outcome::of("process", resident, "stopped"),
+        Ok(()) => {
+            let refused = unread_refused(node, resident, &session).await;
+            Outcome::of("process", resident, format!("stopped; {refused} handed to it and never read refused"))
+        }
         Err(failure) => Outcome::of("process", resident, format!("not stopped: {}", failure.message)),
     }
+}
+
+/// Words handed to the mod of the session `session` of `resident`, now
+/// stopped, and still in its inbox unread never reached Claude Code: taken
+/// back and refused, as what waits for the sealed conversation is. Words the
+/// mod read are left to their own receipt. How many were refused.
+async fn unread_refused(node: &Arc<Node>, resident: &ResidentId, session: &str) -> usize {
+    let directory = node.world.conversation(resident);
+    let handed = {
+        let directory = directory.clone();
+        fastctx_platform::task::blocking(move || {
+            crate::inbox::those(&directory, |row| row.state == fastctx_types::residents::PendingState::Handed)
+        })
+        .await
+    };
+    let handed = match handed {
+        Ok(handed) => handed,
+        Err(error) => {
+            node.log.line(format_args!("reading what was handed to sealed {resident}: {error}"));
+            return 0;
+        }
+    };
+    let exchange = fastctx_hosts::claude::exchange::sessions(node.world.path()).join(session);
+    let mut refused = 0;
+    for row in handed {
+        let id = row.delivery.id.clone();
+        let envelope = exchange.join("inbox").join(format!("{id}.json"));
+        match fastctx_platform::disk::remove_file(&envelope) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                node.log.line(format_args!("taking back {id} from sealed {resident}: {error}"));
+                continue;
+            }
+        }
+        let parts = exchange.join("inbox-parts").join(id.as_str());
+        if let Err(error) = fastctx_platform::disk::remove_dir_all(&parts)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            node.log.line(format_args!("taking back {id} from sealed {resident}: {error}"));
+        }
+        let refusal = crate::residents::sealed_refusal(resident);
+        match crate::lifecycle::refused::reject(node, resident, &id, refusal).await {
+            Err(failure) if crate::lifecycle::refused::reported(&failure) => refused += 1,
+            Err(failure) => node.log.line(format_args!("refusing {id}, taken back from sealed {resident}: {}", failure.message)),
+            Ok(_) => refused += 1,
+        }
+    }
+    refused
 }
 
 /// Tells every other machine of each network the work of `address`, which

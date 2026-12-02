@@ -166,7 +166,7 @@ fn settle_later(node: Arc<Node>, id: ResidentId, row: PendingControl, result: Re
             let mut again = crate::again::Again::default();
             loop {
                 tokio::time::sleep(again.next()).await;
-                if node.residents.active(&id).is_err() {
+                if node.residents.settles(&id).is_err() {
                     return;
                 }
                 if settled(&node, &id, &row, &result, ran).await.is_ok() {
@@ -372,7 +372,7 @@ where
     loop {
         match write().await {
             Ok(()) => return true,
-            Err(_) if node.residents.active(id).is_err() => return false,
+            Err(_) if node.residents.settles(id).is_err() => return false,
             Err(error) => {
                 node.log.line(format_args!(
                     "{id}'s controls, {what}: {}; trying again in {} s",
@@ -522,8 +522,15 @@ fn drain_now<'a>(
         // actions, by design, as a control given directly does.
         let _through = fastctx_platform::doing::held_through("control");
         loop {
-            node.residents.active(id)?;
-            if RECOVERING.lock().contains(id) || busy(node, id).await? {
+            // A conversation sealed, or whose work stopped, settles what ended
+            // and begins nothing: what waits is refused.
+            node.residents.settles(id)?;
+            let closed = match node.residents.active(id) {
+                Ok(()) => None,
+                Err(failure) if failure.is_refused() => Some(failure),
+                Err(failure) => return Err(failure),
+            };
+            if RECOVERING.lock().contains(id) || (closed.is_none() && busy(node, id).await?) {
                 return Ok(());
             }
             let rows = pending(node, id).await?;
@@ -550,6 +557,15 @@ fn drain_now<'a>(
                     .then(|| row.error.as_deref().unwrap_or("how it ended is not known"));
                 crate::composer::forget_command(node, id, &row.id, failed).await?;
                 continue;
+            }
+            if let Some(refusal) = closed {
+                for mut row in rows {
+                    row.state = ControlState::Failed;
+                    row.error = Some(refusal.message.clone());
+                    finish(node, id, &row).await?;
+                    crate::composer::forget_command(node, id, &row.id, Some(&refusal.message)).await?;
+                }
+                return Ok(());
             }
             // Words before it in the one order go first; it waits for
             // their turn to end.
@@ -678,7 +694,7 @@ pub(crate) fn register(node: &Arc<Node>) {
             let failed = {
                 let gate = gate(&node, &id);
                 let _action = gate.lock().await;
-                match node.residents.active(&id) {
+                match node.residents.settles(&id) {
                     Ok(()) => drain(&node, &id).await.err(),
                     Err(_) => None,
                 }

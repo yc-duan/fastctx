@@ -44,6 +44,10 @@ fn local_part(
     part: super::parts::Part,
 ) -> io::Result<()> {
     use super::parts::Part;
+    // A sealed conversation, or one whose work stopped, is told nothing new.
+    if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
+        return Ok(());
+    }
     match part {
         Part::User => {
             let agent =

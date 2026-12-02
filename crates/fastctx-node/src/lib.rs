@@ -1398,7 +1398,6 @@ pub fn export_conversation(
 ) -> std::io::Result<ExportedConversation> {
     let world = WorldDir::under(root);
     world_format::check(&world)?;
-    risk::not_moved_sealed(&world, conversation)?;
     let (bundle, fingerprint) = conversation_store::transfer::exporting::export(root, conversation)?;
     let directory = bundle.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     let release = match to {
@@ -1409,6 +1408,7 @@ pub fn export_conversation(
                     "stop the source node before exporting a conversation",
                 )
             })?;
+            risk::not_moved_sealed(&world, conversation)?;
             assets::release::export(&world, &directory, conversation, to)?
         }
         // Held there as a replica: what an earlier export released goes
@@ -1431,6 +1431,5 @@ pub fn release_conversation(
 ) -> std::io::Result<std::path::PathBuf> {
     let world = WorldDir::under(root);
     world_format::check(&world)?;
-    risk::not_moved_sealed(&world, conversation)?;
     conversation_store::transfer::release::release(root, conversation, fingerprint)
 }

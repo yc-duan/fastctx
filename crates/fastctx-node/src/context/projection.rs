@@ -25,6 +25,18 @@ pub(super) fn project(
     directory: &ConversationDir,
     selection: Selection,
 ) -> io::Result<()> {
+    // A sealed conversation, or one whose work stopped, is told nothing new:
+    // what its session reads stands as it was, and what was to change in it
+    // is let go.
+    let conversation = world.conversation(id);
+    if crate::residents::read_sealed(&conversation)?.is_some() || crate::residents::read_stopped(&conversation)?.is_some()
+    {
+        return families::write_at(directory, fastctx_storage::Priority::Background, 64, |rows| {
+            rows.connection()
+                .execute("DELETE FROM context_projection_dirty WHERE conversation=?1", [rows.conversation()])?;
+            Ok(())
+        });
+    }
     let (state, blocks) = families::read(directory, |rows| {
         let state = match &selection {
             Selection::Block(_) => None,

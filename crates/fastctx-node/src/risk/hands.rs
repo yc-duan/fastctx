@@ -97,10 +97,15 @@ fn subject(node: &Node, login: &LoginId, asked: &Subject, pause: bool) -> Result
     if !pause && (opened.is_some() || node.risk.view().pauses.contains_key(&super::key(login, asked))) {
         return Ok(asked.clone());
     }
-    let link = node
-        .link_of(hub)
-        .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {account}")))?;
-    let view = crate::authorization::current_view(&link)?;
+    let view = match node.link_of(hub).map(|link| crate::authorization::current_view(&link)) {
+        Some(Ok(view)) => view,
+        // A letting go that named no opening, sent again where its network
+        // cannot be read now: as it was named, so a letting go done before
+        // is answered as done.
+        _ if !pause => return Ok(asked.clone()),
+        Some(Err(failure)) => return Err(failure),
+        None => return Err(Failure::not_run(format!("this computer is not on the network of {account}"))),
+    };
     let Some(now) = view.directory.account(account).map(|it| it.opened) else {
         return Err(Failure::not_run(format!("{account} is no account of its network")));
     };
