@@ -812,7 +812,6 @@ pub async fn run_prepared(
             // anything reads them.
             recovery::prepare(&world, &log);
             let jobs_reconciled = recovery::reconcile(&world, &log);
-            risk.settle(&world, &log);
 
             let (residents, problems) = residents::Residents::load(&world)?;
             residents.set_here(machine.name.clone());
@@ -895,6 +894,9 @@ pub async fn run_prepared(
             let record_migration =
                 record_database::register(&world, &database).context("opening the node record database")?;
             record_migration.report_to(log.clone());
+            // What the ledger holds is taken in once it can be read, before
+            // any conversation is recovered (`risk`).
+            risk.settle(&world, &log);
             if let Err(error) = residents.seal(&database) {
                 log.line(format_args!("reading the conversations deleted before: {error}"));
             }

@@ -416,7 +416,8 @@ impl Inner {
 
     /// The direct link a call to `to` for `account` goes over, if it can go
     /// over one: a call that makes the hub note that a machine acts for the
-    /// account goes through the hub, which notes it.
+    /// account goes through the hub, which notes it, and so does a holder's
+    /// pausing, which the hub's word on who asks it vouches for.
     pub(crate) fn direct_link_for(
         &self,
         to: &MachineName,
@@ -425,7 +426,9 @@ impl Inner {
     ) -> Option<Arc<PeerConn>> {
         if matches!(
             call,
-            fastctx_types::remote::RemoteCall::EnterProject { .. } | fastctx_types::remote::RemoteCall::Plan { .. }
+            fastctx_types::remote::RemoteCall::EnterProject { .. }
+                | fastctx_types::remote::RemoteCall::Plan { .. }
+                | fastctx_types::remote::RemoteCall::RiskPause { .. }
         ) {
             return None;
         }

@@ -960,6 +960,11 @@ async fn collect_own(
         return collect_notes(node, resident, answering, Vec::new(), Some(collected_notes)).await;
     }
     present(node, &resident)?;
+    // A paused subject's words wait: none goes with an answer while the
+    // pause stands.
+    if node.residents.about(&resident).is_some_and(|(about, _)| crate::risk::refusal(node, &about).is_some()) {
+        return collect_notes(node, resident, answering, Vec::new(), Some(collected_notes)).await;
+    }
     let directory = node.world.conversation(&resident);
     // What waits, as much as one handover holds: the rest goes with a later
     // answer. The turn it joins is found where finding its host may block.

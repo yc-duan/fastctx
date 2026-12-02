@@ -47,8 +47,12 @@ pub(crate) enum UsedUp {
         until: Timestamp,
     },
     /// A holder of the machine paused the use of the login it holds, every
-    /// model, until the pause is let go (`risk`).
-    Paused,
+    /// model, until the pause is let go (`risk`): the pause kept under `key`,
+    /// as its version `version`.
+    Paused {
+        key: String,
+        version: u64,
+    },
 }
 impl UsedUp {
     pub(super) fn until(&self) -> Timestamp {
@@ -58,7 +62,7 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable | Self::Paused => Timestamp::MAX,
+            Self::Unavailable | Self::Paused { .. } => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -81,7 +85,7 @@ impl UsedUp {
                 until.strftime("%Y-%m-%d %H:%M UTC")
             );
         }
-        if matches!(self, Self::Paused) {
+        if matches!(self, Self::Paused { .. }) {
             return crate::risk::said(account);
         }
         let Some(account) = account else {
@@ -118,7 +122,7 @@ impl UsedUp {
             Self::FiveHour { share, .. } => {
                 format!("this login's five-hour window is past the {share}% it assists {} up to", account.account)
             }
-            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused => unreachable!(),
+            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused { .. } => unreachable!(),
         };
         format!("{what} until {}; what is for it waits until then", self.until().strftime("%Y-%m-%d %H:%M UTC"))
     }
@@ -136,11 +140,16 @@ fn assistance(node: &Node, about: &About, account: &HubAccount) -> Result<Option
 
 /// The directory of the login `about` is in.
 pub(crate) fn login(node: &Node, about: &About) -> Option<PathBuf> {
-    about.home.clone().or_else(|| match about.host.agent.as_str() {
+    about.home.clone().or_else(|| default_login(node, about.host.agent.as_str()))
+}
+
+/// The login a conversation of `agent` that names none works in.
+pub(crate) fn default_login(node: &Node, agent: &str) -> Option<PathBuf> {
+    match agent {
         "claude" => super::claude_default(),
         "codex" => Some(node.codex.default().config_home().to_path_buf()),
         _ => None,
-    })
+    }
 }
 
 /// With a model, considers only restrictions on that next request. Without one,
@@ -385,8 +394,9 @@ impl Restrictions {
     /// with the account it holds; none where it holds the machine's own.
     pub(super) fn of(&mut self, node: &Node, about: &About) -> Option<(Option<HubAccount>, UsedUp)> {
         // A pause holds every model with no end, before any allowance.
-        if let Some((account, _)) = crate::risk::holding(node, about) {
-            return Some((account, UsedUp::Paused));
+        if let Some(holding) = crate::risk::holding(node, about) {
+            let paused = UsedUp::Paused { key: holding.key, version: holding.state.version };
+            return Some((holding.account, paused));
         }
         let Acting::Accounts { accounts } = &about.acting else {
             let line = self.0.entry((None, about.home.clone())).or_insert_with(|| fable_line(node, about));

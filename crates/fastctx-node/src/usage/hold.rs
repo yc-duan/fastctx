@@ -45,8 +45,15 @@ fn publish(
     let bytes = desired.map(|value| serde_json::to_vec(&value)).transpose().map_err(std::io::Error::other)?;
     let mut failed = None;
     for directory in directories {
-        if !fastctx_platform::disk::is_dir(&directory) {
-            continue;
+        // One gone is nothing to hold; one that cannot be looked at is told.
+        match fastctx_platform::disk::metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                failed = Some(error);
+                continue;
+            }
         }
         let path = directory.join("hold.json");
         let done = match &bytes {
@@ -76,13 +83,17 @@ fn publish(
 pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<Timestamp> {
     // Each pause first follows its login where it moved.
     node.risk.follow(node);
+    let paused = node.risk.view().any();
     let defaults = (node.codex.default().config_home().to_path_buf(), super::claude_default());
     let mut logins: BTreeMap<String, Vec<(ResidentId, About)>> = BTreeMap::new();
     for record in node.residents.everyone() {
         let agent = record.about.host.agent.as_str();
         // Those working for accounts may be held by their assistance; the
-        // machine's own Claude Code conversations by the login's Fable line.
-        if record.removed.is_some() || !(matches!(record.about.acting, Acting::Accounts { .. }) || agent == "claude") {
+        // machine's own Claude Code conversations by the login's Fable line;
+        // any conversation by a pause.
+        if record.removed.is_some()
+            || !(paused || matches!(record.about.acting, Acting::Accounts { .. }) || agent == "claude")
+        {
             continue;
         }
         let dir = match (&record.about.home, agent) {
@@ -140,22 +151,31 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                 // A report holds its session gate; stopping another session must
                 // never wait beneath that gate (world-concurrency.md). Only the
                 // turn chosen is stopped, and only where a hold still stands:
-                // one let go meanwhile stops nothing.
+                // one let go meanwhile stops nothing, and a pause only while the
+                // very pause chosen stands, as the interrupt goes too.
                 let holds = {
-                    let (node, about) = (node.clone(), about.clone());
+                    let (node, about, chosen) = (node.clone(), about.clone(), used.clone());
                     fastctx_platform::task::blocking(move || {
                         allowance::Restrictions::default()
                             .of(&node, &about)
-                            .is_some_and(|(_, used)| used.applies(about.model.as_deref()))
+                            .is_some_and(|(_, now)| still_holds(&chosen, &now, about.model.as_deref()))
                     })
                     .await
                 };
                 if holds {
-                    let stopped = crate::talk::stop_turn_seen_as(
+                    let still = {
+                        let (node, chosen) = (node.clone(), used.clone());
+                        move || match &chosen {
+                            UsedUp::Paused { key, version } => node.risk.view().stands(key, *version),
+                            _ => true,
+                        }
+                    };
+                    let stopped = crate::talk::stop_turn_while(
                         &node,
                         &id,
                         fastctx_types::turn_evidence::StopSource::Allowance,
                         &turn,
+                        &still,
                     )
                     .await;
                     match stopped {
@@ -178,6 +198,19 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
     next
 }
 
+/// Whether `now`, the restriction on a conversation as it stands, still
+/// holds it as `chosen` did: a pause chosen, only as that very pause and
+/// version; an allowance chosen, by a pause or a hold on the model it uses.
+fn still_holds(chosen: &UsedUp, now: &UsedUp, model: Option<&str>) -> bool {
+    match (chosen, now) {
+        (UsedUp::Paused { key, version }, UsedUp::Paused { key: now_key, version: now_version }) => {
+            key == now_key && version == now_version
+        }
+        (UsedUp::Paused { .. }, _) => false,
+        (_, now) => now.applies(model),
+    }
+}
+
 /// How long after the hub's view changed the holds are checked again: views
 /// change in bursts as machines come and go, and each check reads every
 /// conversation here.
@@ -195,9 +228,11 @@ const QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 pub(crate) fn watch(node: &Arc<Node>) {
     let views = node.views.subscribe();
     let residents = node.residents.changes();
+    let risks = node.risk.changes();
     let weak = Arc::downgrade(node);
     fastctx_platform::lasting::spawn(move || {
-        let (weak, mut views, mut residents) = (weak.clone(), views.clone(), residents.clone());
+        let (weak, mut views, mut residents, mut risks) =
+            (weak.clone(), views.clone(), residents.clone(), risks.clone());
         async move {
             loop {
                 let (delay, mut known, mut seen) = {
@@ -257,6 +292,14 @@ pub(crate) fn watch(node: &Arc<Node>) {
                             if anew {
                                 break;
                             }
+                        }
+                        // What is paused changed: every hold is published again,
+                        // and one that could not be is tried again shortly.
+                        result = risks.changed() => {
+                            if result.is_err() {
+                                return;
+                            }
+                            break;
                         }
                         () = tokio::time::sleep_until(deadline) => break,
                     }

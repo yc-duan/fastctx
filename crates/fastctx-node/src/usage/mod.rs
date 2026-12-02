@@ -31,7 +31,7 @@ mod told_checks;
 mod week_read;
 
 use crate::Node;
-pub(crate) use allowance::{after_reading, fable_line, login as login_dir, recheck, used_up};
+pub(crate) use allowance::{after_reading, default_login, fable_line, login as login_dir, recheck, used_up};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};

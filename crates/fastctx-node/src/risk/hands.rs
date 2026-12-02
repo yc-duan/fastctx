@@ -1,16 +1,18 @@
 //! A holder's asking to pause a subject's use of a login, or to let such a
 //! pause go: judged here where the login is here, or asked of the machine
 //! the login is on as the account the holder chose, through its hub, and
-//! judged by that machine's door (`admission`).
+//! judged by that machine's door (`admission`) and again here, as the pause
+//! is written.
 
 use crate::Node;
 use crate::admission::Asker;
 use fastctx_net::authorization::Action;
 use fastctx_types::AgentName;
+use fastctx_types::MachineName;
 use fastctx_types::access::{HubAccount, Purpose, Written};
 use fastctx_types::ipc::Failure;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
-use fastctx_types::risk::{Cause, PauseAsk, PauseState, Subject};
+use fastctx_types::risk::{PauseAsk, PauseState, Subject};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,17 +29,16 @@ pub(crate) async fn ask(
     if node.is_here(&machine) {
         // The account is logged in here and holds this machine, judged now
         // and again as the pause is written.
-        holds(node, &by, true)?;
-        let judged = by.clone();
-        let still = {
-            let node = node.clone();
-            move || holds(&node, &judged, true)
-        };
-        return here(node, &agent, &dir, &by, ask, still).await;
+        holds(node, &by, None)?;
+        return here(node, &agent, &dir, &by, None, ask).await;
     }
+    // The machine of the network it is written with, which is to be the
+    // asking account's: a name another hub gives another machine is not it.
     let link = node
-        .link_of(&by.hub)
-        .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {}", by.account)))?;
+        .locate(&machine)?
+        .into_iter()
+        .find(|link| link.membership().id == by.hub)
+        .ok_or_else(|| Failure::not_run(format!("{machine} is not on the network of {}", by.account)))?;
     let answered = link
         .call(&machine.name, &by.account, Purpose::Hands, RemoteCall::RiskPause { agent, dir, ask })
         .await
@@ -51,8 +52,9 @@ pub(crate) async fn ask(
 }
 
 /// Answers a holder's asking from another machine, let in by the door,
-/// which judged the asker a holder of this machine; judged again as the
-/// pause is written.
+/// which judged the asker a holder of this machine: one whose account is
+/// logged in on the machine it asks from, not one a machine acts for, judged
+/// again as the pause is written.
 pub(crate) async fn answer(
     node: &Arc<Node>,
     asker: &Asker,
@@ -61,35 +63,60 @@ pub(crate) async fn answer(
     ask: PauseAsk,
 ) -> Result<RemoteReply, Failure> {
     let by = HubAccount { hub: asker.hub.clone(), account: asker.account.clone() };
-    let still = {
-        let (node, by) = (node.clone(), by.clone());
-        move || holds(&node, &by, false)
-    };
-    here(node, &agent, &dir, &by, ask, still).await.map(|pauses| RemoteReply::RiskPauses { pauses })
+    holds(node, &by, Some(&asker.machine))?;
+    here(node, &agent, &dir, &by, Some(asker.machine.clone()), ask)
+        .await
+        .map(|pauses| RemoteReply::RiskPauses { pauses })
 }
 
-/// Whether `by` holds this machine by the hub's current view, and, where
-/// `logged_in`, is logged in on it: one who manages it with its owner, or
-/// a super administrator by role alone, holds nothing (`Action::Hold`).
-fn holds(node: &Node, by: &HubAccount, logged_in: bool) -> Result<(), Failure> {
+/// Whether `by` holds this machine by the hub's current view and is logged
+/// in where it asks from: on this machine, or on the machine `from` of its
+/// network. One who manages the machine with its owner, or a super
+/// administrator by role alone, holds nothing (`Action::Hold`).
+fn holds(node: &Node, by: &HubAccount, from: Option<&MachineName>) -> Result<(), Failure> {
     let link = node
         .link_of(&by.hub)
         .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {}", by.account)))?;
     let view = crate::authorization::current_view(&link)?;
-    if logged_in && !view.directory.logged_in(&view.me, &by.account) {
-        return Err(Failure::not_run(format!("{} is not logged in on this computer", by.account)));
+    let asking_from = from.unwrap_or(&view.me);
+    if !view.directory.logged_in(asking_from, &by.account) {
+        return Err(Failure::not_run(format!("{} is not logged in on {asking_from}", by.account)));
     }
     view.authorize(&by.account, Action::Hold(&view.me)).map_err(Failure::from)
 }
 
-/// Pauses or lets go here, as `by`.
+/// The subject `asked` names as things stand: an account to be paused is
+/// the account of its name opened now, refused where the asker saw one
+/// opened before it; an account let go is the one the asker saw, or the one
+/// of its name opened now where the asker named none.
+fn subject(node: &Node, asked: &Subject, pause: bool) -> Result<Subject, Failure> {
+    let Subject::Account { hub, account, opened } = asked else { return Ok(Subject::Here) };
+    if !pause && opened.is_some() {
+        return Ok(asked.clone());
+    }
+    let link = node
+        .link_of(hub)
+        .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {account}")))?;
+    let view = crate::authorization::current_view(&link)?;
+    let Some(now) = view.directory.account(account).map(|it| it.opened) else {
+        return Err(Failure::not_run(format!("{account} is no account of its network")));
+    };
+    if opened.is_some_and(|seen| seen != now) {
+        return Err(Failure::not_run(format!(
+            "{account} was opened anew since it was seen: the account asked to be paused is no more"
+        )));
+    }
+    Ok(Subject::Account { hub: hub.clone(), account: account.clone(), opened: Some(now) })
+}
+
+/// Pauses or lets go here, as `by`, asking from this machine or `from`.
 async fn here(
     node: &Arc<Node>,
     agent: &AgentName,
     dir: &Path,
     by: &HubAccount,
+    from: Option<MachineName>,
     ask: PauseAsk,
-    still: impl Fn() -> Result<(), Failure>,
 ) -> Result<Vec<PauseState>, Failure> {
     crate::logins::known(node, agent, dir)?;
     let login = {
@@ -98,20 +125,12 @@ async fn here(
             .await
             .map_err(|error| Failure::new(format!("naming the login: {error}")))?
     };
-    // An account is paused as the account of its name opened now.
-    let subject = match &ask.subject {
-        Subject::Here => Subject::Here,
-        Subject::Account { hub, account, .. } => {
-            let link = node
-                .link_of(hub)
-                .ok_or_else(|| Failure::not_run(format!("this computer is not on the network of {account}")))?;
-            let opened = link.view().directory.account(account).map(|it| it.opened);
-            let Some(opened) = opened else {
-                return Err(Failure::not_run(format!("{account} is no account of its network")));
-            };
-            Subject::Account { hub: hub.clone(), account: account.clone(), opened: Some(opened) }
+    let still = {
+        let (node, by, asked, pause) = (node.clone(), by.clone(), ask.subject.clone(), ask.pause);
+        move || {
+            holds(&node, &by, from.as_ref())?;
+            subject(&node, &asked, pause)
         }
     };
-    let cause = Cause::Holder { hub: by.hub.clone(), account: by.account.clone(), op: ask.op.clone() };
-    node.risk.change(node, agent, dir, login, subject, ask, cause, still).await
+    node.risk.change(node, agent, dir, login, by.clone(), ask, still).await
 }

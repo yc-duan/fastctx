@@ -76,6 +76,11 @@ pub(crate) async fn run(
             fastctx_platform::disk::exists(directory.join("inbox").join(format!("{key}.json"))).map_err(failure)?;
     }
     if !published {
+        // Not asked of its host while its subject's use of the login is
+        // paused: not now, as when its host is not there.
+        if let Some(said) = node.residents.about(resident).and_then(|(about, _)| crate::risk::refusal(node, &about)) {
+            return Err(Failure::host_unavailable(said));
+        }
         if !crate::goals::engine::requests(node, resident, key) {
             return Ok(Controlled::Refused {
                 said: "The goal no longer requests this compaction.".into(),

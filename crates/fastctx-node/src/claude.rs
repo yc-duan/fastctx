@@ -1956,6 +1956,14 @@ async fn into_inbox(
 ) -> Result<Landed, Failure> {
     let speaking = node.residents.speaking(resident).ok_or_else(crate::authorization::no_subject)?;
     let _speaking = speaking.lock().await;
+    // Asked again holding its speech, as the words are to go: a pause set
+    // since they were let in keeps them waiting. Words handed before go
+    // again as they went.
+    if pending.state != PendingState::Handed
+        && let Some(said) = node.residents.about(resident).and_then(|(about, _)| crate::risk::refusal(node, &about))
+    {
+        return crate::lifecycle::retry::defer_now(node, resident, &pending.delivery.id, &said);
+    }
     let session_directory = exchange::sessions(node.world.path()).join(session);
     let registration = exchange::registration(&session_directory).map_err(|error| Failure::new(error.to_string()))?;
     let live = registration

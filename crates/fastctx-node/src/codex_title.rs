@@ -60,7 +60,15 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
     fastctx_platform::lasting::spawn(move || {
         let (codex, thread, words, node, id) = (codex.clone(), thread.clone(), words.clone(), node.clone(), id.clone());
         async move {
-            match codex.make_title(&thread, &words).await {
+            // Asked again as the model is to be asked: a pause set meanwhile
+            // asks it nothing.
+            let may_ask = {
+                let (node, id) = (node.clone(), id.clone());
+                move || {
+                    node.residents.about(&id).is_some_and(|(about, _)| crate::risk::holding(&node, &about).is_none())
+                }
+            };
+            match codex.make_title(&thread, &words, &may_ask).await {
                 // Named by the user, or by its host, while the title was being
                 // made: that name stays.
                 Ok(Some(_)) if node.residents.now(&id).is_some_and(|now| now.title.is_some()) => {

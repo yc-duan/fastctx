@@ -233,6 +233,16 @@ pub(crate) async fn unavailable(
 /// now, where they wait for what has settled (their last try said `why`):
 /// words put off for a failure of their own wait out their time.
 pub(crate) async fn due_now(node: &Arc<Node>, id: &ResidentId, why: &'static str) {
+    due_now_where(node, id, move |reason| reason == why).await;
+}
+
+/// `due_now`, of words whose last try said what `why` tells.
+pub(crate) async fn due_now_where(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    why: impl Fn(&str) -> bool + Send + Sync + 'static,
+) {
+    let why = Arc::new(why);
     let (working, resident) = (node.clone(), id.clone());
     let made = fastctx_platform::task::blocking(move || {
         let (node, id) = (working, resident);
@@ -246,8 +256,9 @@ pub(crate) async fn due_now(node: &Arc<Node>, id: &ResidentId, why: &'static str
         })
         .map_err(failure)?;
         for next in waiting {
+            let why = why.clone();
             let waited = update(&node, &id, &next.delivery.id, false, move |row| {
-                let waited = !row.attempted && row.reason.as_deref() == Some(why);
+                let waited = !row.attempted && row.reason.as_deref().is_some_and(|reason| why(reason));
                 if waited && row.next > Timestamp::now() {
                     row.next = Timestamp::now();
                 }

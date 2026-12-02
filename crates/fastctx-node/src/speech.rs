@@ -765,6 +765,11 @@ async fn submit_thread(
             crate::goals::engine::input_changed(node, id);
         }
     }
+    // A paused subject's words wait before they take any room in the login.
+    if let Some(said) = crate::risk::refusal(node, &about) {
+        let refused = crate::lifecycle::wake::WakeFailure::from(Failure::not_run(said));
+        return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, refused).await.map(Some);
+    }
     // A turn these words would start waits for room in its login
     // (`turn_slots`); words for a running turn go in with it.
     if pending.delivery.notice.along().is_none()

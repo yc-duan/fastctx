@@ -39,6 +39,31 @@ def mount_file(base, name, target, body):
     subprocess.run(["mount", "--bind", str(path), target], check=True)
 
 
+def verify_risk(requests, expectations):
+    """What the mock model was asked, held against when the drill paused an account and what it said meanwhile:
+    no request of the paused conversation while it was paused, the words held reaching the model only once let
+    go, and the others' going on meanwhile."""
+    stamped = [(request.get("at", 0.0), json.dumps(request["body"], ensure_ascii=False)) for request in requests]
+    paused = expectations["paused"]
+    for start, end in paused["windows"]:
+        within = [at for at, body in stamped if start < at < end and paused["marker"] in body]
+        if within:
+            raise AssertionError(f"{len(within)} requests of the paused conversation reached the model while it was paused "
+                                 f"({start:.1f}..{end:.1f}): at {within[:5]}")
+        print(f"PASS the model was asked nothing of the paused conversation over {end - start:.0f} s paused", flush=True)
+    for held in expectations["held"]:
+        early = [at for at, body in stamped if held["marker"] in body and at < held["after"]]
+        late = [at for at, body in stamped if held["marker"] in body and at >= held["after"]]
+        if early or not late:
+            raise AssertionError(f"{held['marker']}: asked {len(early)} times before it was let go, {len(late)} after")
+        print(f"PASS {held['marker']} reached the model only once the pause was let go", flush=True)
+    for going in expectations["going"]:
+        start, end = going["within"]
+        if not any(start <= at <= end and going["marker"] in body for at, body in stamped):
+            raise AssertionError(f"{going['marker']} did not reach the model while the other was paused")
+        print(f"PASS {going['marker']} reached the model while the other was paused", flush=True)
+
+
 def verify(requests, expectations):
     checked = 0
     def check(condition, message):
@@ -146,6 +171,8 @@ def inside(args):
         alone = ["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk else []
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
                        timeout=3300 if args.succession else 1800 if alone else 900, env=environment)
+        if args.risk:
+            verify_risk(mock.requests, json.loads((base / "risk-expectations.json").read_text()))
         if alone:
             passed = True
             return

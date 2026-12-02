@@ -33,10 +33,9 @@ async fn run(
     node.residents.active(resident)?;
     let (about, _) =
         node.residents.about(resident).ok_or_else(|| fastctx_types::ipc::Failure::new("unknown conversation"))?;
-    // A paused subject's goal compacts nothing on its login.
-    if let Some(said) = crate::risk::refusal(node, &about) {
-        return Ok(Compacted::Refused { reason: said });
-    }
+    // A paused subject's goal compacts nothing new on its login, as when its
+    // host is not there: not now, and asked again later. A compaction its
+    // host was asked for already is looked for as ever (`goal_compaction`).
     if about.host.agent.as_str() == "claude"
         && let Some(key) = key
     {
@@ -45,6 +44,9 @@ async fn run(
             Controlled::Refused { said, .. } => Ok(Compacted::Refused { reason: said }),
             result => Ok(Compacted::Failed { reason: format!("compaction did not establish completion: {result:?}") }),
         };
+    }
+    if let Some(said) = crate::risk::refusal(node, &about) {
+        return Err(fastctx_types::ipc::Failure::host_unavailable(said));
     }
     if let Some(key) = key
         && !crate::goals::engine::requests(node, resident, key)
