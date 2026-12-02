@@ -93,6 +93,16 @@ impl Runs {
     }
 }
 
+/// A record's own id, the same in every copy of it a fork or a continuation
+/// makes in another file.
+pub fn record_id(line: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Id {
+        uuid: Option<String>,
+    }
+    serde_json::from_str::<Id>(line).ok()?.uuid
+}
+
 /// The fields of a record that tell what it is, the rest left unread.
 #[derive(Deserialize)]
 struct Head {

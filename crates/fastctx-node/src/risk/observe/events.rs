@@ -9,7 +9,7 @@
 use super::files;
 use crate::Node;
 use crate::records;
-use fastctx_hosts::claude::classifier::{Runs, Seen, Step};
+use fastctx_hosts::claude::classifier::{Runs, Seen, Step, record_id};
 use fastctx_storage::Priority;
 use fastctx_types::layout::WorldDir;
 use fastctx_types::logins::LoginId;
@@ -25,6 +25,10 @@ use std::time::{Duration, Instant};
 
 const MARKS: &str = "risk-marks";
 const EVENTS: &str = "risk-events";
+/// Each trace's record id, by the event it is of: a copy of the record in
+/// another file, as a fork or a continuation makes, or one read again, is of
+/// that event and begins none.
+const EVIDENCE: &str = "risk-evidence";
 /// How often a watched login's record files are listed again.
 const LIST_EVERY: Duration = Duration::from_secs(30);
 /// How long a file written to is looked at every pass.
@@ -87,7 +91,13 @@ pub(crate) struct Event {
     /// Whether every subject of its conversation was paused for it.
     #[serde(default)]
     pub(crate) paused: bool,
+    /// The record ids of its traces, as many as `EVIDENCE_KEPT`.
+    #[serde(default)]
+    pub(crate) evidence: BTreeSet<String>,
 }
+
+/// The most record ids an event keeps.
+const EVIDENCE_KEPT: usize = 256;
 
 impl Event {
     fn new(id: String, login: &LoginId, dir: &Path, session: &str) -> Self {
@@ -105,12 +115,18 @@ impl Event {
             last: now,
             records: 0,
             paused: false,
+            evidence: BTreeSet::new(),
         }
     }
 
-    fn took(&mut self, trace: &str, category: Option<String>) {
+    fn took(&mut self, trace: &str, category: Option<String>, record: Option<String>) {
         self.traces.insert(trace.to_string());
         self.categories.extend(category);
+        if let Some(record) = record
+            && self.evidence.len() < EVIDENCE_KEPT
+        {
+            self.evidence.insert(record);
+        }
         self.records = self.records.saturating_add(1);
         self.last = jiff::Timestamp::now();
     }
@@ -380,40 +396,47 @@ fn read(
             _ => None,
         };
         match (step, trace) {
-            (Step::Began, Some((trace, category))) => {
-                // Joins an event of its session lately begun, as the host's
-                // word on a turn's refusal and its records are one.
-                let joined = node
-                    .risk
-                    .reported
-                    .lock()
-                    .get(&session)
-                    .filter(|(_, at)| at.elapsed() < JOINED_WITHIN)
-                    .map(|(id, _)| id.clone());
-                count(if joined.is_some() { "joined" } else { "began" });
-                let id = joined.unwrap_or_else(|| {
-                    named(&[&String::from(login.clone()), rel, &start.to_string(), &index.to_string()])
-                });
-                node.risk.reported.lock().insert(session.clone(), (id.clone(), Instant::now()));
+            (Step::Began | Step::Went, Some((trace, category))) => {
+                let record = record_id(line);
+                // A record a fork or a continuation copied here, or one read
+                // again: of the event it was of, and none begins.
+                let known = record.as_deref().and_then(|record| of_evidence(world, pending, touched, record));
+                let id = match (known, step) {
+                    (Some(id), _) => {
+                        count("copied");
+                        id
+                    }
+                    (None, Step::Went) => match file.mark.open.clone() {
+                        Some(id) => id,
+                        None => continue,
+                    },
+                    (None, _) => {
+                        // Joins an event of its session lately begun, as the
+                        // host's word on a turn's refusal and its records are one.
+                        let joined = node
+                            .risk
+                            .reported
+                            .lock()
+                            .get(&session)
+                            .filter(|(_, at)| at.elapsed() < JOINED_WITHIN)
+                            .map(|(id, _)| id.clone());
+                        count(if joined.is_some() { "joined" } else { "began" });
+                        let id = joined.unwrap_or_else(|| {
+                            named(&[&String::from(login.clone()), rel, &start.to_string(), &index.to_string()])
+                        });
+                        node.risk.reported.lock().insert(session.clone(), (id.clone(), Instant::now()));
+                        id
+                    }
+                };
                 let mut event =
                     found(world, pending, touched, &id).unwrap_or_else(|| Event::new(id.clone(), login, dir, &session));
                 event.file.get_or_insert_with(|| rel.to_string());
-                event.took(trace.name(), category);
+                event.took(trace.name(), category, record);
                 file.mark.open = Some(id.clone());
                 if !event.paused {
                     pending.insert(id.clone(), event.clone());
                 }
                 touched.insert(id, event);
-            }
-            (Step::Went, Some((trace, category))) => {
-                let Some(id) = file.mark.open.clone() else { continue };
-                if let Some(mut event) = found(world, pending, touched, &id) {
-                    event.took(trace.name(), category);
-                    if let Some(waiting) = pending.get_mut(&id) {
-                        *waiting = event.clone();
-                    }
-                    touched.insert(id, event);
-                }
             }
             (Step::Ended, _) => file.mark.open = None,
             _ => {}
@@ -440,6 +463,27 @@ fn found(
     id: &str,
 ) -> Option<Event> {
     touched.get(id).or_else(|| pending.get(id)).cloned().or_else(|| event(world, id).ok().flatten())
+}
+
+/// The event the trace record `record` is of, where it is of one: as
+/// changed this pass, waiting, or kept.
+fn of_evidence(
+    world: &WorldDir,
+    pending: &HashMap<String, Event>,
+    touched: &BTreeMap<String, Event>,
+    record: &str,
+) -> Option<String> {
+    touched
+        .values()
+        .chain(pending.values())
+        .find(|event| event.evidence.contains(record))
+        .map(|event| event.id.clone())
+        .or_else(|| {
+            let record = record.to_string();
+            records::read(&super::super::ledger::scope(world), move |rows| rows.get::<String>(EVIDENCE, &record))
+                .ok()
+                .flatten()
+        })
 }
 
 /// Pauses for each event in `events` every subject of its conversation on
@@ -520,7 +564,7 @@ pub(crate) async fn reported(
     };
     let mut event = kept.unwrap_or_else(|| Event::new(id.clone(), &login, &dir, &session));
     event.resident.get_or_insert_with(|| resident.clone());
-    event.took("refused", category);
+    event.took("refused", category, None);
     let paused = trip_all(node, about, &event).await;
     if paused && !event.paused {
         count("paused");
@@ -563,6 +607,9 @@ fn keep(world: &WorldDir, marks: &[Mark], events: &[Event]) -> io::Result<()> {
         }
         for event in &events {
             rows.put(EVENTS, &event.id, event)?;
+            for record in &event.evidence {
+                rows.put(EVIDENCE, record, &event.id)?;
+            }
         }
         Ok(())
     })
