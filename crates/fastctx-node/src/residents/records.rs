@@ -82,6 +82,28 @@ pub fn write_sealed(directory: &ConversationDir, sealed: &fastctx_types::risk::S
     }
 }
 
+/// When the conversation's work stopped for good, and for which sealed
+/// conversation, if it did. One whose record cannot be read is stopped all
+/// the same, for no named conversation.
+pub fn read_stopped(directory: &ConversationDir) -> io::Result<Option<fastctx_types::risk::Stopped>> {
+    let path = directory.stopped();
+    match fastctx_platform::disk::read(&path) {
+        Ok(bytes) => Ok(Some(
+            parse(&path, &bytes).unwrap_or(fastctx_types::risk::Stopped { at: Timestamp::UNIX_EPOCH, source: None }),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Keeps that the conversation's work stopped for good, once.
+pub fn write_stopped(directory: &ConversationDir, stopped: &fastctx_types::risk::Stopped) -> io::Result<()> {
+    match publish_new(&directory.stopped(), &json(stopped)?, Permissions::Private) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        written => written,
+    }
+}
+
 /// The resident's `now`; `None` when its host never told the World.
 pub fn read_now(directory: &ConversationDir) -> io::Result<Option<Now>> {
     match read_json::<serde_json::Value>(&directory.now()) {

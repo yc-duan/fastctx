@@ -952,5 +952,12 @@
     "purpose": "ExecutionControl",
     "capability": "timeline_reads",
     "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::Letter",
+    "variant": "SourceStopped",
+    "purpose": "ExecutionControl",
+    "capability": "source_stops",
+    "mapping": "crates/fastctx-types/src/remote.rs"
   }
 ]

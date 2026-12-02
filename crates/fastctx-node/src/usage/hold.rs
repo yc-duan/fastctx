@@ -94,6 +94,7 @@ pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<
         if record.removed.is_some()
             || !(paused
                 || record.sealed.is_some()
+                || record.stopped.is_some()
                 || matches!(record.about.acting, Acting::Accounts { .. })
                 || agent == "claude")
         {

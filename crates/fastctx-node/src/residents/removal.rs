@@ -31,6 +31,12 @@ pub(crate) fn sealed_refusal(id: &ResidentId) -> Failure {
     Failure::refused(format!("{id} {}", crate::risk::SEALED))
 }
 
+/// What a conversation whose work stopped for good answers whatever is
+/// asked of it.
+pub(crate) fn stopped_refusal(id: &ResidentId) -> Failure {
+    Failure::refused(format!("{id} {}", crate::risk::STOPPED))
+}
+
 /// What a resident takes now (`Residents::takes`).
 pub(crate) enum Takes {
     /// Something new, as `Residents::active` allows.
@@ -70,7 +76,27 @@ impl Residents {
         if self.sealed(id).is_some() {
             return Err(sealed_refusal(id));
         }
+        if self.stopped(id).is_some() {
+            return Err(stopped_refusal(id));
+        }
         Ok(())
+    }
+
+    /// Whether the work of `id` stopped for good, and how.
+    pub(crate) fn stopped(&self, id: &ResidentId) -> Option<fastctx_types::risk::Stopped> {
+        self.lock_for(id).live.get(id).and_then(|live| live.stopped.clone())
+    }
+
+    /// Stops the work of `id` for good in memory, where it lives here: from
+    /// now on it takes nothing new. Whether it was stopped by this.
+    pub(crate) fn mark_stopped(&self, id: &ResidentId, how: &fastctx_types::risk::Stopped) -> bool {
+        let mut state = self.lock();
+        let Some(live) = state.live.get_mut(id) else { return false };
+        if live.stopped.is_some() {
+            return false;
+        }
+        live.stopped = Some(how.clone());
+        true
     }
 
     /// Whether `id` was sealed for good, and how.
@@ -126,7 +152,7 @@ impl Residents {
         let deleting = state.deleting.contains_key(id);
         match state.live.get(id) {
             None => Takes::Never,
-            Some(live) if live.removed.is_some() || live.sealed.is_some() => Takes::Never,
+            Some(live) if live.removed.is_some() || live.sealed.is_some() || live.stopped.is_some() => Takes::Never,
             Some(_) if deleting => Takes::Later,
             Some(_) => Takes::Now,
         }

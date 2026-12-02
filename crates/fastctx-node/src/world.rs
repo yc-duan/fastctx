@@ -704,6 +704,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         inspects: true,
         completion_receipts: true,
         control_letters: true,
+        source_stops: true,
         run_stops: true,
         job_fact_deltas: true,
         upload_resumes: true,
@@ -935,6 +936,11 @@ impl fastctx_net::link::Node for Handler {
                     // A resident of the calling machine works here (`world-run.md`,
                     // 这里).
                     RemoteCall::Run { resident, town, request, answer_receipts, dispatch, words_waiting } => {
+                        // One whose work stopped for good starts no command here.
+                        let owner = Address { machine: from.clone(), resident: resident.clone() };
+                        if node.risk.stopped_source(&owner) {
+                            return Err(Failure::refused(format!("{owner} {}", crate::risk::STOPPED)));
+                        }
                         let account = HubAccount { hub: hub.clone(), account: caller.account.clone() };
                         let listening = if words_waiting {
                             crate::signals::Listening::Waiting
@@ -1668,6 +1674,14 @@ impl fastctx_net::link::Node for Handler {
                             (hub.as_str(), &identity),
                         )?;
                         Ok(Ok(()))
+                    }
+                    // Its resident's work stops for good: kept before the
+                    // letter is taken, stopped here after.
+                    Letter::SourceStopped { resident, source } => {
+                        match crate::risk::source_stopped(&node, Address { machine: from, resident }, source).await {
+                            Ok(()) => Ok(Ok(())),
+                            Err(failure) => Err(io::Error::other(failure.message)),
+                        }
                     }
                 }
             }

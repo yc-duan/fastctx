@@ -409,6 +409,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         watch_live: false,
         completion_receipts: false,
         control_letters: false,
+        source_stops: false,
         run_stops: false,
         upload_resumes: false,
         attachment_references: false,

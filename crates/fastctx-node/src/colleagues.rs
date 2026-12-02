@@ -262,6 +262,10 @@ pub async fn ask_here(
         crate::goals::colleagues::ready(node)?;
     }
     let Requester { address: asker, turn: requester_turn } = requester;
+    // One whose work stopped for good asks no colleague here.
+    if node.risk.stopped_source(&asker) {
+        return Err(Failure::refused(format!("{asker} {}", crate::risk::STOPPED)));
+    }
     node.residents
         .set_departed(&node.world, &asker, false, None)
         .map_err(|error| Failure::not_run(format!("recording that {asker} returned: {error}")))?;

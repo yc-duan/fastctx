@@ -2,6 +2,7 @@
 //! go, and each asking made, as rows of the node's records under `@node`.
 //! Read and written a row at a time; each write waits for the disk.
 
+use super::stops::{Outcome, Stopping};
 use super::{Asking, Pause, Seal, key};
 use crate::records;
 use fastctx_storage::Priority;
@@ -14,6 +15,11 @@ const ASKINGS: &str = "risk-askings";
 /// Each conversation sealed here, by its id: kept once its conversation is
 /// gone too.
 const SEALS: &str = "risk-seals";
+/// Each conversation whose work stops for good, here or elsewhere, by its
+/// address.
+const STOPPED: &str = "risk-stopped";
+/// What came of stopping each conversation's work, by its address.
+const STOPS: &str = "risk-stops";
 
 pub(super) fn scope(world: &WorldDir) -> ConversationDir {
     ConversationDir::at(&world.conversations().join("@node"))
@@ -76,6 +82,32 @@ pub(super) fn seal(world: &WorldDir, seal: &Seal) -> io::Result<()> {
         };
         rows.put(SEALS, &key, &kept)
     })
+}
+
+/// Every conversation whose work stops for good, done or not.
+pub(super) fn stopped(world: &WorldDir) -> io::Result<Vec<Stopping>> {
+    records::read(&scope(world), |rows| rows.all(STOPPED))
+}
+
+/// Keeps `stopping`: one kept already keeps its source and time, and one
+/// kept as done stays done.
+pub(super) fn stopping(world: &WorldDir, stopping: &Stopping) -> io::Result<()> {
+    let stopping = stopping.clone();
+    records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| {
+        let key = super::stops::key(&stopping.address);
+        let kept = match rows.get::<Stopping>(STOPPED, &key)? {
+            Some(kept) => Stopping { done: kept.done || stopping.done, ..kept },
+            None => stopping,
+        };
+        rows.put(STOPPED, &key, &kept)
+    })
+}
+
+/// Keeps what came of stopping the work of `stopping`.
+pub(super) fn stops(world: &WorldDir, stopping: &Stopping, outcomes: &[Outcome]) -> io::Result<()> {
+    let (key, outcomes) = (super::stops::key(&stopping.address), outcomes.to_vec());
+    let bytes = 512 * outcomes.len().max(1);
+    records::write_at(&scope(world), Priority::Background, bytes, move |rows| rows.put(STOPS, &key, &outcomes))
 }
 
 /// Keeps an asking that changed nothing.

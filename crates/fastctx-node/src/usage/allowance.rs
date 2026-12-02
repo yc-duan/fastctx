@@ -54,6 +54,9 @@ pub(crate) enum UsedUp {
     },
     /// The conversation is sealed: every model, for good (`risk`).
     Sealed,
+    /// The conversation's work stopped for good, the conversation it worked
+    /// for sealed: every model, for good (`risk`).
+    Stopped,
 }
 impl UsedUp {
     pub(super) fn until(&self) -> Timestamp {
@@ -63,7 +66,7 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable | Self::Paused { .. } | Self::Sealed => Timestamp::MAX,
+            Self::Unavailable | Self::Paused { .. } | Self::Sealed | Self::Stopped => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -91,6 +94,9 @@ impl UsedUp {
         }
         if matches!(self, Self::Sealed) {
             return format!("this conversation {}", crate::risk::SEALED);
+        }
+        if matches!(self, Self::Stopped) {
+            return format!("this conversation {}", crate::risk::STOPPED);
         }
         let Some(account) = account else {
             return "this login's usage holds this conversation; what is for it waits".into();
@@ -126,9 +132,12 @@ impl UsedUp {
             Self::FiveHour { share, .. } => {
                 format!("this login's five-hour window is past the {share}% it assists {} up to", account.account)
             }
-            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused { .. } | Self::Sealed => {
-                unreachable!()
-            }
+            Self::Fable { .. }
+            | Self::FableLine { .. }
+            | Self::Unavailable
+            | Self::Paused { .. }
+            | Self::Sealed
+            | Self::Stopped => unreachable!(),
         };
         format!("{what} until {}; what is for it waits until then", self.until().strftime("%Y-%m-%d %H:%M UTC"))
     }
@@ -403,6 +412,9 @@ impl Restrictions {
         // model with no end, before any allowance.
         if node.residents.sealed(&about.id).is_some() {
             return Some((None, UsedUp::Sealed));
+        }
+        if node.residents.stopped(&about.id).is_some() {
+            return Some((None, UsedUp::Stopped));
         }
         if let Some(holding) = crate::risk::holding(node, about) {
             return Some((holding.account, UsedUp::Paused { event: holding.event }));

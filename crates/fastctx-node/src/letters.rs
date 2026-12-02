@@ -45,9 +45,11 @@ fn purpose(letter: &Letter) -> Purpose {
             Purpose::Words
         }
         Letter::Notice { notice, .. } if matches!(**notice, Notice::Sentinel { .. }) => Purpose::Echo,
-        Letter::Left { .. } | Letter::Fragment { .. } | Letter::Notice { .. } | Letter::JobFacts { .. } => {
-            Purpose::Echo
-        }
+        Letter::Left { .. }
+        | Letter::SourceStopped { .. }
+        | Letter::Fragment { .. }
+        | Letter::Notice { .. }
+        | Letter::JobFacts { .. } => Purpose::Echo,
     }
 }
 

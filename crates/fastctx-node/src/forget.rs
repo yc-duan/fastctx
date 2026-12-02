@@ -678,6 +678,12 @@ async fn elsewhere(node: &Arc<Node>, hub: &HubId, account: &AccountName, convers
 
 /// Stops every command of `owner` still running here.
 async fn stop_jobs(node: &Arc<Node>, owner: &Address) -> Result<(), String> {
+    stop_jobs_as(node, owner, "its conversation was deleted").await.map(drop)
+}
+
+/// Stops every command of `owner` still running here, as `why` says: how
+/// many there were.
+pub(crate) async fn stop_jobs_as(node: &Arc<Node>, owner: &Address, why: &str) -> Result<usize, String> {
     let (world, names, owner) = (node.world.clone(), node.names(), owner.clone());
     let running: Vec<PathBuf> = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<Vec<PathBuf>> {
         let mut running = Vec::new();
@@ -703,12 +709,13 @@ async fn stop_jobs(node: &Arc<Node>, owner: &Address) -> Result<(), String> {
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| format!("finding its commands: {error}"))?;
+    let stopped = running.len();
     for record in running {
-        crate::jobs::stop(node, &record, "the user", "its conversation was deleted")
+        crate::jobs::stop(node, &record, "the user", why)
             .await
             .map_err(|failure| format!("stopping a command it started: {}", failure.message))?;
     }
-    Ok(())
+    Ok(stopped)
 }
 
 /// Forgets the copy this computer kept of the conversation of `resident`

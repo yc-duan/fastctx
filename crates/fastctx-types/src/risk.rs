@@ -80,6 +80,19 @@ pub struct Sealed {
     pub event: String,
 }
 
+/// A conversation whose work stopped for good: it was asked for by a
+/// conversation sealed since, or by one stopped so, and what it was asked to
+/// do ends there (`agent-pause-risk-control`, 强停). It is neither sealed nor
+/// archived, and may be deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    pub at: Timestamp,
+    /// The sealed conversation its work was for, at the root of its askers;
+    /// none where its record could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::Address>,
+}
+
 /// Who paused a subject's use of a login, or let it go.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]

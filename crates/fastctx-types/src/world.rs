@@ -73,6 +73,10 @@ pub struct MachineFacts {
     /// Accepts durable completion receipts and intentional job stops as mail.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub control_letters: bool,
+    /// Stops for good the work done for a sealed conversation, as a
+    /// `Letter::SourceStopped` asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_stops: bool,
     /// Stops only the dispatch named by a durable StopRun control.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_stops: bool,

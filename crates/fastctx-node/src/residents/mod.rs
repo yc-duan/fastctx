@@ -24,7 +24,7 @@ mod removal;
 pub(crate) mod speaking;
 mod tombstones;
 pub use removal::removal;
-pub(crate) use removal::{Takes, sealed_refusal};
+pub(crate) use removal::{Takes, sealed_refusal, stopped_refusal};
 pub use tombstones::Tombstone;
 
 use fastctx_platform::sync::Mutex;
@@ -41,7 +41,7 @@ use jiff::Timestamp;
 
 pub use records::{
     append_message, last_action, last_action_before, read_about, read_now, read_places, read_removed, read_sealed,
-    record_action, record_owned_action, record_seen, write_sealed,
+    read_stopped, record_action, record_owned_action, record_seen, write_sealed, write_stopped,
 };
 
 /// How often the residents' lock is taken, and of that how often for one
@@ -241,6 +241,10 @@ struct Live {
     /// Sealed for good: it takes nothing new again (`risk`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sealed: Option<fastctx_types::risk::Sealed>,
+    /// Its work stopped for good, the conversation it worked for sealed: it
+    /// takes nothing new again (`risk::stops`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<fastctx_types::risk::Stopped>,
     /// Invalidates background eligibility after an archive or restore in this process.
     #[serde(default)]
     availability_revision: u64,
@@ -281,6 +285,7 @@ impl Live {
         Self {
             removed: None,
             sealed: None,
+            stopped: None,
             availability_revision: 0,
             about,
             places,
@@ -304,6 +309,7 @@ impl Live {
 pub struct OnRecord {
     pub removed: Option<Timestamp>,
     pub sealed: Option<fastctx_types::risk::Sealed>,
+    pub stopped: Option<fastctx_types::risk::Stopped>,
     pub id: ResidentId,
     pub town: Option<TownName>,
     pub here: bool,
@@ -384,6 +390,13 @@ impl Residents {
                     continue;
                 }
             };
+            let stopped = match records::read_stopped(directory) {
+                Ok(stopped) => stopped,
+                Err(error) => {
+                    problems.push((directory.stopped(), error));
+                    continue;
+                }
+            };
             let now = match records::read_now(directory) {
                 Ok(now) => now,
                 Err(error) => {
@@ -432,6 +445,7 @@ impl Residents {
             let mut live = Live::new(about, places, now);
             live.removed = removed;
             live.sealed = sealed;
+            live.stopped = stopped;
             state.admit(live);
             state.live.release();
         }
@@ -640,6 +654,9 @@ impl Residents {
                     if live.sealed.is_some() {
                         return Err(removal::sealed_refusal(&resident));
                     }
+                    if live.stopped.is_some() {
+                        return Err(removal::stopped_refusal(&resident));
+                    }
                     live.connections += 1;
                     // A thread of its own that is not the conversation's is
                     // one of its subagents, which shares its configuration.
@@ -664,6 +681,9 @@ impl Residents {
             if live.sealed.is_some() {
                 return Err(removal::sealed_refusal(&resident));
             }
+            if live.stopped.is_some() {
+                return Err(removal::stopped_refusal(&resident));
+            }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
         }
@@ -679,6 +699,9 @@ impl Residents {
             }
             if live.sealed.is_some() {
                 return Err(removal::sealed_refusal(&resident));
+            }
+            if live.stopped.is_some() {
+                return Err(removal::stopped_refusal(&resident));
             }
             live.connections += 1;
             return Ok(Whereabouts { resident, town: live.town(), machine: None, subagent: false });
@@ -1034,6 +1057,7 @@ impl Residents {
             id: id.clone(),
             removed: live.removed,
             sealed: live.sealed.clone(),
+            stopped: live.stopped.clone(),
             town: live.town(),
             here: here(live),
             about: self.placed(live.about.clone()),

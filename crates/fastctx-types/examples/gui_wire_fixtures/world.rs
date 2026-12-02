@@ -362,6 +362,7 @@ fn nodes() -> Vec<NodesReply> {
         watch_live: false,
         completion_receipts: false,
         control_letters: lifetime,
+        source_stops: lifetime,
         run_stops: lifetime,
         job_fact_deltas: false,
         upload_resumes: false,

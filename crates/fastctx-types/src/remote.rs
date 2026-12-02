@@ -1228,4 +1228,30 @@ pub enum Letter {
     Left {
         resident: ResidentId,
     },
+    /// The work of the resident `resident` of the sending machine stopped for
+    /// good, as the conversation `source` it worked for, at the root of its
+    /// askers, was sealed: what it asked for here stops, and asks nothing
+    /// more. Sent only to machines advertising `source_stops`.
+    SourceStopped {
+        resident: ResidentId,
+        source: crate::Address,
+    },
+}
+
+impl Letter {
+    /// What a letter is for, kept the way the calls' purposes are: those of
+    /// releases before the data foundation have none.
+    pub fn letter_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
+        use crate::sync::transfer::Purpose;
+        match self {
+            Self::Control { .. }
+            | Self::ControlResult { .. }
+            | Self::JobFacts { .. }
+            | Self::Fragment { .. }
+            | Self::Notice { .. }
+            | Self::Speak { .. }
+            | Self::Left { .. } => None,
+            Self::SourceStopped { .. } => Some(Purpose::ExecutionControl),
+        }
+    }
 }

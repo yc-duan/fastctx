@@ -46,9 +46,33 @@ pub(crate) fn watch(node: &Arc<Node>) {
                 .await;
                 observer = back;
                 events::pause_for(&node, &mut observer, found).await;
+                lab_seals(&node).await;
             }
         }
     });
+}
+
+/// Seals the conversations a drill asks to be sealed (`lab::seals_asked`),
+/// as an event would, for a drill of what follows a seal: none outside a
+/// drill.
+async fn lab_seals(node: &Arc<Node>) {
+    for id in fastctx_platform::lab::seals_asked() {
+        let Ok(resident) = id.parse::<ResidentId>() else { continue };
+        if node.residents.sealed(&resident).is_some() {
+            continue;
+        }
+        let Some((about, _)) = node.residents.about(&resident) else { continue };
+        let Some(dir) = crate::usage::login_dir(node, &about) else { continue };
+        let (working, agent) = (node.clone(), about.host.agent.clone());
+        let login = fastctx_platform::task::blocking(move || crate::logins::ids::of(&working, &agent, &dir)).await;
+        let sealed = match login {
+            Ok(login) => node.risk.seal(node, &resident, &login, &format!("lab-{resident}")).await,
+            Err(error) => Err(fastctx_types::ipc::Failure::new(error.to_string())),
+        };
+        if let Err(failure) = sealed {
+            node.log.line(format_args!("sealing {resident} as a drill asked: {}", failure.message));
+        }
+    }
 }
 
 /// The host told that the turn `turn` of `resident`, which ended at

@@ -42,6 +42,11 @@
 //! `FASTCTX_LAB_OFTEN_WHILE` naming a file too, only while that file is there,
 //! and passes made while it is not are not counted. Unset, passing one costs
 //! one load.
+//!
+//! And lab-only seals: with `FASTCTX_LAB_SEAL_FROM` naming a file, the
+//! conversations it names, one id a line, are to be sealed as an event of
+//! Claude's safety classifier seals one, for a drill of what follows a seal
+//! where no Claude Code login is. Unset, nothing is read.
 
 // The lab's own record is the standard library's lock: the World's locks pass
 // its panic points.
@@ -301,6 +306,25 @@ pub fn often_still() -> bool {
         .get_or_init(|| std::env::var_os("FASTCTX_LAB_OFTEN_WHILE").map(std::path::PathBuf::from))
         .as_ref()
         .is_none_or(|flag| flag.exists())
+}
+
+/// The conversations a drill asks to be sealed, by id: one a line of the file
+/// `FASTCTX_LAB_SEAL_FROM` names; none where it names none or that file is
+/// not there.
+pub fn seals_asked() -> Vec<String> {
+    static FROM: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_SEAL_FROM").map(std::path::PathBuf::from)) else {
+        return Vec::new();
+    };
+    match crate::disk::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Passes the slow point `point`: how long the work there is to take this

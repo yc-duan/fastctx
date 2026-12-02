@@ -42,8 +42,8 @@ pub fn admit(
         }
         // A fragment is checked whole, once every part of it is here.
         Letter::Fragment { .. } => return Ok(()),
-        // Whose resident left is the sender's own.
-        Letter::Left { .. } => return expect(purpose, Purpose::Echo),
+        // Whose resident left, or whose work stops, is the sender's own.
+        Letter::Left { .. } | Letter::SourceStopped { .. } => return expect(purpose, Purpose::Echo),
         Letter::JobFacts { to, update } if sender(&update.machine) => (to, Purpose::Echo),
         Letter::JobFacts { .. } => return Err(format!("{from} sent job facts of another machine")),
         Letter::Speak { to, accounts, .. } => {

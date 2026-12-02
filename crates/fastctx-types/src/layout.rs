@@ -542,6 +542,12 @@ impl ConversationDir {
         self.path.join("sealed")
     }
 
+    /// Present once its work stopped for good, the conversation it worked
+    /// for sealed (`risk::Stopped`).
+    pub fn stopped(&self) -> PathBuf {
+        self.path.join("stopped")
+    }
+
     /// What the World saw the resident do, one JSON line each.
     pub fn actions(&self) -> PathBuf {
         self.path.join("actions")

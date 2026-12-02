@@ -25,17 +25,20 @@
 //! it is never brought back. The seal is kept the same ways, tightened in
 //! the same order, and last in the conversation's own records; what waited
 //! for it is refused, and its records are archived (`archive`), its
-//! originals kept from going until the archive is whole.
+//! originals kept from going until the archive is whole. The work it set
+//! going stops for good, here and on other machines (`stops`).
 
 mod archive;
 mod hands;
 mod ledger;
 mod observe;
 mod sidecar;
+mod stops;
 mod subjects;
 
 pub(crate) use hands::{answer, ask};
 pub(crate) use observe::{refused as observed_refusal, watch as observe};
+pub(crate) use stops::told as source_stopped;
 pub(crate) use subjects::{born_refusal, holding, refusal, said, subjects_of};
 
 use crate::Node;
@@ -55,6 +58,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) const SEALED: &str = "is sealed: Claude's safety classifier stopped it, and it takes nothing new again; \
      it is archived on its machine, where a holder of the machine may read it";
 
+/// What every conversation whose work stopped for good says of itself,
+/// after its id.
+pub(crate) const STOPPED: &str = "worked for a conversation that was sealed, as Claude's safety classifier stopped \
+     it: what it was asked to do stops there, and it takes nothing new again";
+
 /// What is paused, as one whole: every pause in force, by `key`, and every
 /// conversation sealed, by its id. A pause let go, and a seal whose
 /// conversation is gone, are kept in the ledger alone.
@@ -63,6 +71,10 @@ pub(crate) struct View {
     pub(crate) pauses: BTreeMap<String, Pause>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sealed: BTreeMap<String, Seal>,
+    /// Every conversation whose work stops for good, here or elsewhere, by
+    /// its address (`stops`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) stopped: BTreeMap<String, stops::Stopping>,
 }
 
 /// A conversation sealed for good.
@@ -232,8 +244,11 @@ impl Risk {
         log: &crate::log::Log,
         residents: &crate::residents::Residents,
     ) {
-        let (kept, seals) = match ledger::pauses(world).and_then(|kept| Ok((kept, ledger::seals(world)?))) {
-            Ok(kept) => kept,
+        let read = ledger::pauses(world)
+            .and_then(|kept| Ok((kept, ledger::seals(world)?)))
+            .and_then(|(kept, seals)| Ok((kept, seals, ledger::stopped(world)?)));
+        let (kept, seals, stopped) = match read {
+            Ok(read) => read,
             Err(error) => {
                 log.line(format_args!("reading the pauses' ledger: {error}; what the sidecar holds stands"));
                 return;
@@ -242,6 +257,27 @@ impl Risk {
         let view = self.view();
         let mut next = (*view).clone();
         let mut whole = self.settle_seals(world, log, residents, &mut next, seals);
+        // Work kept as stopping in either way stops; kept as done in either,
+        // it is done.
+        let mut in_ledger = BTreeSet::new();
+        for kept in stopped {
+            let key = stops::key(&kept.address);
+            in_ledger.insert(key.clone());
+            match next.stopped.get_mut(&key) {
+                Some(here) => here.done |= kept.done,
+                None => {
+                    next.stopped.insert(key, kept);
+                }
+            }
+        }
+        for (key, stopping) in &view.stopped {
+            if !in_ledger.contains(key)
+                && let Err(error) = ledger::stopping(world, stopping)
+            {
+                whole = false;
+                log.line(format_args!("keeping that {}'s work stops: {error}", stopping.address));
+            }
+        }
         let mut unwritten = Vec::new();
         let keys: BTreeSet<&String> = kept.keys().chain(view.pauses.keys()).collect();
         for key in keys {
@@ -383,14 +419,17 @@ impl Risk {
         if !seal.archived && self.archiving.lock().insert(seal.resident.clone()) {
             archive::begin(node, seal.clone());
         }
+        stops::begin(node, &seal.resident);
     }
 
     /// Every seal's following made good at start: what waits refused, holds
-    /// published, archives not whole made.
+    /// published, archives not whole made, its work stopped; and the work
+    /// other machines told of stopped where it was not all yet.
     pub(crate) async fn resume_seals(&self, node: &Arc<Node>) {
         for seal in self.view().sealed.values() {
             self.sealed_now(node, seal).await;
         }
+        stops::resume(node).await;
     }
 
     /// The archive of `resident` was made whole, or could not be begun at
