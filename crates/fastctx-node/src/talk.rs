@@ -1586,8 +1586,11 @@ async fn stop_turn_as(
         },
     };
     // Why the turn ended is read from this when its end comes: it is kept
-    // before the host is asked, and does not wait for the disk.
-    if let Some(turn) = &targeted {
+    // before the host is asked, and does not wait for the disk. A stop asked
+    // only while why stands keeps it once that is asked the last time.
+    if still.is_none()
+        && let Some(turn) = &targeted
+    {
         crate::turn_evidence::remember(node, resident, turn, source)
             .await
             .map_err(|error| Failure::new(format!("recording why the turn is stopped: {error}")))?;
@@ -1627,6 +1630,11 @@ async fn stop_turn_as(
             || still.is_some_and(|still| !still())
         {
             return Ok(false);
+        }
+        if still.is_some() {
+            crate::turn_evidence::remember(node, resident, turn, source)
+                .await
+                .map_err(|error| Failure::new(format!("recording why the turn is stopped: {error}")))?;
         }
         // What its run calls wait for stops at once, here and on the machines
         // it works on, not once its host has ended the turn.

@@ -650,10 +650,12 @@ fn translate(event: ModEvent, recorded_at: Timestamp) -> Vec<Reported> {
                 };
                 reported.push(happened(at, Happened::Finished { turn: turn.clone(), item }));
             }
+            // A refusal says so, apart from any other error of its shape.
             let error =
                 error.or_else(|| {
                     refusal.as_ref().map(|refusal| serde_json::json!({
                 "category": refusal.category.as_deref().unwrap_or("refusal"), "message": refusal.explanation,
+                "refusal": true,
             }))
                 });
             // Cancellation determines how the turn ended, even when it also carries a diagnostic.

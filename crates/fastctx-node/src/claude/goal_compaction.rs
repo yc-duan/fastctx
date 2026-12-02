@@ -139,6 +139,24 @@ pub(crate) async fn run(
             && crate::goals::engine::requests(node, resident, key)
             && !super::control::running(node, resident).map_err(uncertain)?
         {
+            // Not woken while its subject's use of the login is paused: what
+            // its host wrote already is taken, and then it waits, as for a
+            // host that is not there.
+            if let Some(said) = node.residents.about(resident).and_then(|(about, _)| crate::risk::refusal(node, &about))
+            {
+                let gate = super::reading(node, &ticket.host.session);
+                let _reading = gate.lock().await;
+                if fastctx_platform::disk::exists(directory.join("replies").join(format!("{key}.done")))
+                    .map_err(uncertain)?
+                {
+                    capture(node, resident, &directory, key).map_err(uncertain)?;
+                    super::control::collect_invocation(&directory, key).map_err(uncertain)?;
+                }
+                if let Some(receipt) = files::read::<Receipt>(&receipt_path).map_err(uncertain)? {
+                    return result(&ticket, receipt);
+                }
+                return Err(Failure::host_unavailable(said));
+            }
             let gate = crate::control_queue::gate(node, resident);
             let _action = gate.lock().await;
             super::resume::ready(node, resident).await.map_err(|error| {

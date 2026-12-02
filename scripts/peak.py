@@ -108,11 +108,12 @@ class Model(BaseHTTPRequestHandler):
         blocks = self.answer(request, number)
         model = request.get("model", "claude-fable-5-2")
         usage = {"input_tokens": 10, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0, "output_tokens": 20}
-        stop = "tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"
+        stop, details = self.stop_of(request, blocks)
         message = {"id": f"msg_peak_{number}", "type": "message", "role": "assistant", "model": model, "content": [],
                    "stop_reason": None, "stop_sequence": None, "usage": usage}
+        told = {"stop_details": details} if details else {}
         if not request.get("stream", False):
-            self.reply(json.dumps(dict(message, content=blocks, stop_reason=stop)).encode())
+            self.reply(json.dumps(dict(message, content=blocks, stop_reason=stop, **told)).encode())
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -132,7 +133,8 @@ class Model(BaseHTTPRequestHandler):
                 events.append((0.0, "content_block_delta", {"index": index, "delta": {
                     "type": "input_json_delta", "partial_json": json.dumps(block["input"])}}))
             events.append((0.0, "content_block_stop", {"index": index}))
-        events.append((0.0, "message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 20}}))
+        events.append((0.0, "message_delta", {"delta": dict({"stop_reason": stop, "stop_sequence": None}, **told),
+                                               "usage": {"output_tokens": 20}}))
         events.append((0.0, "message_stop", {}))
         try:
             for wait, kind, body in events:
@@ -143,6 +145,10 @@ class Model(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         self.close_connection = True
+
+    def stop_of(self, request, blocks):
+        """How an answer of `blocks` stops, and what its stop says of itself where it says anything."""
+        return ("tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"), None
 
     def answer(self, request, number):
         """What this request is answered with: a few words, and the calls its words ask for."""

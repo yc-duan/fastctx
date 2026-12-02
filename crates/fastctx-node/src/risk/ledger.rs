@@ -1,6 +1,6 @@
 //! The pauses' ledger: each subject's pause on each login, paused or let
-//! go, and each asking a holder made, as rows of the node's records under
-//! `@node`. Read and written a row at a time; each write waits for the disk.
+//! go, and each asking made, as rows of the node's records under `@node`.
+//! Read and written a row at a time; each write waits for the disk.
 
 use super::{Asking, Pause, key};
 use crate::records;
@@ -12,7 +12,7 @@ use std::io;
 const PAUSES: &str = "risk-pauses";
 const ASKINGS: &str = "risk-askings";
 
-fn scope(world: &WorldDir) -> ConversationDir {
+pub(super) fn scope(world: &WorldDir) -> ConversationDir {
     ConversationDir::at(&world.conversations().join("@node"))
 }
 
@@ -28,19 +28,28 @@ pub(super) fn pause(world: &WorldDir, key: &str) -> io::Result<Option<Pause>> {
     records::read(&scope(world), move |rows| rows.get(PAUSES, &key))
 }
 
-/// The asking `name`, where it was made.
-pub(super) fn asked(world: &WorldDir, name: &str) -> io::Result<Option<Asking>> {
-    let name = name.to_string();
-    records::read(&scope(world), move |rows| rows.get(ASKINGS, &name))
+/// The asking `name`, where it was made, and the pause kept under `key`,
+/// read as one.
+pub(super) fn both(world: &WorldDir, name: &str, key: &str) -> io::Result<(Option<Asking>, Option<Pause>)> {
+    let (name, key) = (name.to_string(), key.to_string());
+    records::read(&scope(world), move |rows| Ok((rows.get(ASKINGS, &name)?, rows.get(PAUSES, &key)?)))
+}
+
+/// Returns once every write asked of the ledger before is done.
+pub(super) fn barrier(world: &WorldDir) -> io::Result<()> {
+    records::write_at(&scope(world), Priority::Interactive, 0, |_| Ok(()))
 }
 
 /// Keeps `pause`, and with it the asking that made it stand so, in one
-/// write.
+/// write: an asking of that name kept already, with something else, stays
+/// as it was.
 pub(super) fn write(world: &WorldDir, pause: &Pause) -> io::Result<()> {
     let pause = pause.clone();
     records::write_at(&scope(world), Priority::Interactive, 4096, move |rows| {
         rows.put(PAUSES, &key(&pause.login, &pause.state.subject), &pause)?;
-        if let Some(asked) = &pause.asked {
+        if let Some(asked) = &pause.asked
+            && rows.get::<Asking>(ASKINGS, &asked.name)?.is_none()
+        {
             rows.put(ASKINGS, &asked.name, asked)?;
         }
         Ok(())
@@ -50,5 +59,10 @@ pub(super) fn write(world: &WorldDir, pause: &Pause) -> io::Result<()> {
 /// Keeps an asking that changed nothing.
 pub(super) fn asked_done(world: &WorldDir, asking: &Asking) -> io::Result<()> {
     let asking = asking.clone();
-    records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| rows.put(ASKINGS, &asking.name, &asking))
+    records::write_at(&scope(world), Priority::Interactive, 1024, move |rows| {
+        if rows.get::<Asking>(ASKINGS, &asking.name)?.is_none() {
+            rows.put(ASKINGS, &asking.name, &asking)?;
+        }
+        Ok(())
+    })
 }

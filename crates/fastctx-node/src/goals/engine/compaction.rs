@@ -79,7 +79,17 @@ pub(super) async fn run(node: &Arc<Node>, id: &ResidentId, work: &Work) -> Resul
     };
     if attempt.outcome.is_none() {
         let outcome = if attempt.retained || fresh {
-            crate::turn_evidence::compact::recorded(node, id, work.id.as_str()).await?
+            match crate::turn_evidence::compact::recorded(node, id, work.id.as_str()).await {
+                Ok(outcome) => outcome,
+                // Begun here and not asked of its host, as when its host is not
+                // there or its use of the login is paused: begun afresh next
+                // time, as though it never was.
+                Err(error) if fresh && error.code == Some(fastctx_types::ipc::FailureCode::HostUnavailable) => {
+                    forget(&path).await?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
         } else if let Some(boundary) = &attempt.codex {
             if completed(node, id, boundary).await? {
                 Compacted::Done
@@ -107,6 +117,17 @@ async fn completed(node: &Arc<Node>, id: &ResidentId, boundary: &Boundary) -> Re
     }
     let host = node.codex.of(node, &about)?;
     host.compacted_after(&boundary.session, &boundary.turn).await.map_err(Failure::new)
+}
+
+/// Lets go of the attempt kept at `path`.
+async fn forget(path: &std::path::Path) -> Result<(), Failure> {
+    let path = path.to_path_buf();
+    fastctx_platform::task::spawn_blocking(move || {
+        crate::records::metadata::change(&path, 0, move |rows, family| rows.delete(family, "value").map(|_| ()))
+    })
+    .await
+    .map_err(failure)?
+    .map_err(failure)
 }
 
 async fn save(path: &std::path::Path, attempt: &Attempt) -> Result<Attempt, Failure> {

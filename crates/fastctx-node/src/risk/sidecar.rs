@@ -12,10 +12,15 @@ fn path(world: &WorldDir) -> PathBuf {
     world.path().join("risk-view.json")
 }
 
-/// What the sidecar holds; nothing paused where there is none yet.
+/// What the sidecar holds in force; nothing paused where there is none yet.
+/// One a build before kept once let go is no pause.
 pub(super) fn read(world: &WorldDir) -> io::Result<View> {
     match fastctx_platform::disk::read(path(world)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Ok(bytes) => {
+            let mut view: View = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+            view.pauses.retain(|_, pause| pause.state.paused);
+            Ok(view)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(View::default()),
         Err(error) => Err(error),
     }

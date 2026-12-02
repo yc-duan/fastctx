@@ -9,34 +9,39 @@
 //! reads without waiting and every change is made to in place; in a sidecar
 //! file the node reads before it recovers anything (`sidecar`); and in the
 //! node's ledger (`ledger`), which keeps each subject's pause once let go
-//! too, and every asking a holder made. Pausing tightens them in that order
-//! and letting go loosens them the other way, so a running node never holds
-//! less than its ledger says, and one that starts holds at least what it
-//! held when it stopped. Where the ways part, as a write that failed or a
-//! node that stopped between two of them leaves them, whichever keeps a
-//! subject's newer standing is written to the others: for every subject
-//! once the ledger can be read at start, and for one subject where the
-//! asking that changed it is made again.
+//! too, and every asking made. Each pause carries the asking that made it
+//! in every way. Pausing tightens them in that order and letting go loosens
+//! them the other way, so a running node never holds less than its ledger
+//! says, and one that starts holds at least what it held when it stopped.
+//! Where the ways part, as a write that failed or a node that stopped
+//! between two of them leaves them, whichever keeps a subject's newer
+//! standing is written to the others, with its asking: for every subject
+//! once the ledger can be read at start, and for one subject before any
+//! asking of it is judged. An asking found done in any way is not done
+//! again; it is answered as things stand.
 
 mod hands;
 mod ledger;
+mod observe;
 mod sidecar;
 mod subjects;
 
 pub(crate) use hands::{answer, ask};
-pub(crate) use subjects::{born_refusal, holding, refusal, said, said_by_pause};
+pub(crate) use observe::{refused as observed_refusal, watch as observe};
+pub(crate) use subjects::{born_refusal, holding, refusal, said, subjects_of};
 
 use crate::Node;
 use fastctx_platform::sync::Mutex;
-use fastctx_types::AgentName;
 use fastctx_types::access::HubAccount;
 use fastctx_types::ipc::Failure;
 use fastctx_types::logins::LoginId;
 use fastctx_types::risk::{Cause, PauseAsk, PauseState, Subject};
+use fastctx_types::{AgentName, ResidentId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What is paused, as one whole: every pause in force, by `key`. One let go
 /// is kept in the ledger alone.
@@ -55,19 +60,21 @@ pub(crate) struct Pause {
     pub(crate) dir: PathBuf,
     pub(crate) state: PauseState,
     /// The asking that made it stand so, kept with it in every way: one
-    /// found in the sidecar alone is written to the ledger with its asking,
-    /// so that asking made again is known as done.
+    /// found in memory or the sidecar alone is written to the ledger with
+    /// its asking, so that asking made again is known as done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) asked: Option<Asking>,
 }
 
-/// An asking a holder made, as it was asked: the same name asked again with
-/// the same is done once; with anything else, or by anyone else, it is
-/// refused.
+/// An asking, a holder's or an event's, as it was asked: the same name asked
+/// again with the same is done once; with anything else, or by anyone else,
+/// it is refused.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Asking {
     pub(crate) name: String,
-    pub(crate) by: HubAccount,
+    /// The holder who asked; none for an event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) by: Option<HubAccount>,
     pub(crate) login: LoginId,
     pub(crate) subject: Subject,
     pub(crate) pause: bool,
@@ -84,7 +91,7 @@ impl View {
     /// Whether any subject is paused anywhere: nothing else is read where
     /// none is.
     pub(crate) fn any(&self) -> bool {
-        !self.pauses.is_empty()
+        self.pauses.values().any(|pause| pause.state.paused)
     }
 
     /// The pause holding `subject` in the login of `agent` named `login`.
@@ -98,27 +105,32 @@ impl View {
         self.pauses
             .range(prefix.clone()..)
             .take_while(|(key, _)| key.starts_with(&prefix))
-            .find(|(_, pause)| pause.agent == *agent && pause.state.subject.covers(subject))
+            .find(|(_, pause)| pause.state.paused && pause.agent == *agent && pause.state.subject.covers(subject))
     }
 
     /// The pause holding `subject` in `agent`'s login in `dir`: what holds a
     /// conversation that knows not the name of its login.
     pub(crate) fn holds_dir(&self, agent: &AgentName, dir: &Path, subject: &Subject) -> Option<(&String, &Pause)> {
         self.pauses.iter().find(|(_, pause)| {
-            pause.agent == *agent && crate::homes::same_dir(&pause.dir, dir) && pause.state.subject.covers(subject)
+            pause.state.paused
+                && pause.agent == *agent
+                && crate::homes::same_dir(&pause.dir, dir)
+                && pause.state.subject.covers(subject)
         })
-    }
-
-    /// Whether the pause `key` still stands as its version `version`.
-    pub(crate) fn stands(&self, key: &str, version: u64) -> bool {
-        self.pauses.get(key).is_some_and(|pause| pause.state.version == version)
     }
 
     /// The pauses in force on `login`.
     pub(crate) fn of(&self, login: &LoginId) -> Vec<PauseState> {
-        self.pauses.values().filter(|pause| &pause.login == login).map(|pause| pause.state.clone()).collect()
+        self.pauses
+            .values()
+            .filter(|pause| &pause.login == login && pause.state.paused)
+            .map(|pause| pause.state.clone())
+            .collect()
     }
 }
+
+/// The turns a pause stopped, at most this many kept.
+const STOPPED_KEPT: usize = 4096;
 
 /// The pauses here, as the three ways keep them.
 pub(crate) struct Risk {
@@ -127,6 +139,19 @@ pub(crate) struct Risk {
     changing: tokio::sync::Mutex<()>,
     /// Counts the changes made, for what publishes the holds to look again.
     changed: tokio::sync::watch::Sender<u64>,
+    /// A write the ledger answered with an error, which may be made all the
+    /// same: what the ledger was asked before is waited for before it is
+    /// read again.
+    unsure: AtomicBool,
+    /// Whether the ledger was taken in since the node started.
+    settled: AtomicBool,
+    /// The turns a pause stopped, by conversation: what was queued behind
+    /// one goes on once the pause is let go (`composer`).
+    stopped: Mutex<HashSet<(ResidentId, String)>>,
+    /// The events a host reported before its records were read, by session,
+    /// with when: the records' first run of traces of that session joins one
+    /// (`observe`).
+    pub(crate) reported: Mutex<HashMap<String, (String, std::time::Instant)>>,
 }
 
 impl Risk {
@@ -141,14 +166,19 @@ impl Risk {
             view: Mutex::new(Arc::new(view)),
             changing: tokio::sync::Mutex::new(()),
             changed: tokio::sync::watch::Sender::new(0),
+            unsure: AtomicBool::new(false),
+            settled: AtomicBool::new(false),
+            stopped: Mutex::new(HashSet::new()),
+            reported: Mutex::new(HashMap::new()),
         }
     }
 
     /// Takes in what the ledger holds against what the sidecar did, subject
     /// by subject, by version: a letting go or a later pause the ledger kept
     /// stands, and a pause the sidecar kept that never reached the ledger is
-    /// written to it with its asking. Called once at start, once the node's
-    /// records can be read and before any conversation is recovered.
+    /// written to it with its asking. Called at start, once the node's
+    /// records can be read and before any conversation is recovered; where
+    /// the ledger could not be read then, again later (`settle_late`).
     pub(crate) fn settle(&self, world: &fastctx_types::layout::WorldDir, log: &crate::log::Log) {
         let kept = match ledger::pauses(world) {
             Ok(kept) => kept,
@@ -176,17 +206,34 @@ impl Risk {
                 _ => {}
             }
         }
+        let mut whole = true;
         for pause in unwritten {
             if let Err(error) = ledger::write(world, &pause) {
+                whole = false;
                 log.line(format_args!("keeping a pause in the ledger: {error}; it stands as the sidecar holds it"));
             }
         }
-        if next != *view
-            && let Err(error) = sidecar::publish(world, &next)
-        {
+        if let Err(error) = sidecar::publish(world, &next) {
+            whole = false;
             log.line(format_args!("keeping what is paused here: {error}"));
         }
         *self.view.lock() = Arc::new(next);
+        self.settled.store(whole, Ordering::Release);
+    }
+
+    /// `settle`, where it could not be done whole at start: holding the
+    /// change, and every hold published again after.
+    pub(crate) async fn settle_late(&self, node: &Arc<Node>) {
+        if self.settled.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let _changing = self.changing.lock().await;
+            let (world, log) = (node.world.clone(), node.log.clone());
+            let risk = node.clone();
+            fastctx_platform::task::blocking(move || risk.risk.settle(&world, &log)).await;
+        }
+        self.changed.send_modify(|count| *count += 1);
     }
 
     /// What is paused now.
@@ -197,6 +244,21 @@ impl Risk {
     /// Tells of each change made from now on.
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    /// The turn `turn` of `resident` was stopped for a pause.
+    pub(crate) fn stopped(&self, resident: &ResidentId, turn: &str) {
+        let mut stopped = self.stopped.lock();
+        if stopped.len() >= STOPPED_KEPT {
+            stopped.clear();
+        }
+        stopped.insert((resident.clone(), turn.to_string()));
+    }
+
+    /// Whether the turn `turn` of `resident` was stopped for a pause, told
+    /// once.
+    pub(crate) fn was_stopped(&self, resident: &ResidentId, turn: &str) -> bool {
+        self.stopped.lock().remove(&(resident.clone(), turn.to_string()))
     }
 
     /// Makes `change` to the view as it stands now, in place: one made by
@@ -262,96 +324,163 @@ impl Risk {
         ask: PauseAsk,
         still: impl Fn() -> Result<Subject, Failure>,
     ) -> Result<Vec<PauseState>, Failure> {
-        let _changing = self.changing.lock().await;
+        let (answer, let_go) = {
+            let _changing = self.changing.lock().await;
+            // Judged again, and the subject read again, as it is written.
+            let subject = still()?;
+            let said = subjects::said_of(&subject);
+            let asking = Asking {
+                name: ask.op.clone(),
+                by: Some(by.clone()),
+                login: login.clone(),
+                subject,
+                pause: ask.pause,
+                version: ask.version,
+            };
+            let cause = Cause::Holder { hub: by.hub.clone(), account: by.account.clone(), op: ask.op.clone() };
+            let (answer, let_go) = self.ask_now(node, agent, dir, asking, cause).await;
+            (answer, let_go.then_some(said))
+        };
+        self.applied(node, agent, dir, &login, let_go).await;
+        answer
+    }
+
+    /// Pauses `subject`'s use of the login `dir` of `agent`, known here as
+    /// `login`, for the event `event`: one event pauses a subject once
+    /// however often it is told; a later event pauses it again, its version
+    /// counting up.
+    pub(crate) async fn trip(
+        &self,
+        node: &Arc<Node>,
+        agent: &AgentName,
+        dir: &Path,
+        login: LoginId,
+        subject: Subject,
+        event: &str,
+    ) -> Result<Vec<PauseState>, Failure> {
+        let answer = {
+            let _changing = self.changing.lock().await;
+            let name = format!("event:{event}:{}", key(&login, &subject));
+            let asking = Asking { name, by: None, login: login.clone(), subject, pause: true, version: None };
+            self.ask_now(node, agent, dir, asking, Cause::Event { event: event.to_string() }).await.0
+        };
+        self.applied(node, agent, dir, &login, None).await;
+        answer
+    }
+
+    /// Does `asking`, for `cause`, holding the change: how each subject's use
+    /// of the login stands then, and whether a pause was let go.
+    async fn ask_now(
+        &self,
+        node: &Arc<Node>,
+        agent: &AgentName,
+        dir: &Path,
+        asking: Asking,
+        cause: Cause,
+    ) -> (Result<Vec<PauseState>, Failure>, bool) {
         let world = node.world.clone();
         let failed = |what: &str, error: std::io::Error| Failure::new(format!("{what}: {error}"));
-        // Judged again, and the subject read again, as it is written.
-        let subject = still()?;
-        let key = key(&login, &subject);
-        let asking = Asking {
-            name: ask.op.clone(),
-            by: by.clone(),
-            login: login.clone(),
-            subject: subject.clone(),
-            pause: ask.pause,
-            version: ask.version,
-        };
-        let (done, kept) = {
-            let (world, name, key) = (world.clone(), ask.op.clone(), key.clone());
-            fastctx_platform::task::blocking(move || {
-                Ok::<_, std::io::Error>((ledger::asked(&world, &name)?, ledger::pause(&world, &key)?))
-            })
-            .await
+        let login = asking.login.clone();
+        let key = key(&login, &asking.subject);
+        // A write the ledger answered with an error may be made all the same:
+        // what it was asked before is waited for.
+        if self.unsure.swap(false, Ordering::AcqRel) {
+            let writing = world.clone();
+            if let Err(error) = fastctx_platform::task::blocking(move || ledger::barrier(&writing)).await {
+                self.unsure.store(true, Ordering::Release);
+                return (Err(failed("waiting for what the pauses' ledger was asked", error)), false);
+            }
         }
-        .map_err(|error| failed("reading the pauses' ledger", error))?;
+        let read = {
+            let (world, name, key) = (world.clone(), asking.name.clone(), key.clone());
+            fastctx_platform::task::blocking(move || ledger::both(&world, &name, &key)).await
+        };
+        let (done, kept) = match read {
+            Ok(read) => read,
+            Err(error) => return (Err(failed("reading the pauses' ledger", error)), false),
+        };
+        let here = self.view().pauses.get(&key).cloned();
+        // Made before in memory alone, its ledger write having failed: done.
+        let done = done
+            .or_else(|| here.as_ref().and_then(|here| here.asked.clone()).filter(|asked| asked.name == asking.name));
+        // Every way made to agree first, as the newer of memory and the
+        // ledger has it, its asking with it.
+        let let_go = match self.converge(&world, &key, here.as_ref(), kept.as_ref()).await {
+            Ok(let_go) => let_go,
+            Err(error) => {
+                self.unsure.store(true, Ordering::Release);
+                return (Err(error), false);
+            }
+        };
         if let Some(done) = done {
             if done != asking {
-                return Err(Failure::new(format!("the asking {} was made before, of something else", ask.op)));
+                return (
+                    Err(Failure::new(format!("the asking {} was made before, of something else", asking.name))),
+                    let_go,
+                );
             }
-            // Made before: what kept it from standing in every way then is
-            // made good now, and it is answered as it stands.
-            let converged = self.converge(&world, &key, kept.as_ref()).await;
-            self.applied(node, agent, dir, &login, kept.as_ref().is_some_and(|kept| !kept.state.paused)).await;
-            converged?;
-            return Ok(self.answered(&login, kept.as_ref().map(|kept| &kept.state)));
+            return (self.answer_now(&world, &login, &key).await, let_go);
         }
-        let here = self.view().pauses.get(&key).map(|pause| pause.state.clone());
-        let current = match (here, kept.map(|kept| kept.state)) {
+        let current = match (here.map(|here| here.state), kept.map(|kept| kept.state)) {
             (Some(here), Some(kept)) => Some(if newer(&kept, &here) { kept } else { here }),
             (here, kept) => here.or(kept),
         };
-        let cause = Cause::Holder { hub: by.hub.clone(), account: by.account.clone(), op: ask.op.clone() };
         let now = jiff::Timestamp::now();
-        let state = match (current, ask.pause) {
+        let state = match (current, asking.pause) {
             // Paused anew, paused before or not: a later version, so letting go
             // of the one before is refused.
             (current, true) => PauseState {
-                subject: subject.clone(),
+                subject: asking.subject.clone(),
                 version: current.map_or(1, |current| current.version + 1),
                 paused: true,
                 since: now,
                 cause,
             },
             (Some(current), false) if current.paused => {
-                if ask.version != Some(current.version) {
-                    return Err(Failure::not_run(format!(
-                        "the pause was set again after the one asked to be let go: it is now its version {}",
-                        current.version
-                    )));
+                if asking.version != Some(current.version) {
+                    return (
+                        Err(Failure::not_run(format!(
+                            "the pause was set again after the one asked to be let go: it is now its version {}",
+                            current.version
+                        ))),
+                        let_go,
+                    );
                 }
                 PauseState { paused: false, since: now, cause, ..current }
             }
-            (current, false) => {
+            (_, false) => {
                 // Nothing to let go: the asking is kept, so it is done once.
-                let (world, asking) = (world.clone(), asking.clone());
-                fastctx_platform::task::blocking(move || ledger::asked_done(&world, &asking))
-                    .await
-                    .map_err(|error| failed("keeping the asking", error))?;
-                return Ok(self.answered(&login, current.as_ref()));
+                let (writing, asking) = (world.clone(), asking.clone());
+                if let Err(error) =
+                    fastctx_platform::task::blocking(move || ledger::asked_done(&writing, &asking)).await
+                {
+                    self.unsure.store(true, Ordering::Release);
+                    return (Err(failed("keeping the asking", error)), let_go);
+                }
+                return (self.answer_now(&world, &login, &key).await, let_go);
             }
         };
         let pause =
             Pause { login: login.clone(), agent: agent.clone(), dir: dir.to_path_buf(), state, asked: Some(asking) };
-        let let_go = !pause.state.paused;
+        let letting_go = !pause.state.paused;
         let written =
-            if let_go { self.loosen(&world, &key, &pause).await } else { self.tighten(&world, &key, &pause).await };
-        // Held on the hosts however keeping it went: a pause in memory holds
-        // until the node stops, one not let go in memory still holds.
-        self.applied(node, agent, dir, &login, let_go && written.is_ok()).await;
-        written?;
-        Ok(self.answered(&login, Some(&pause.state)))
+            if letting_go { self.loosen(&world, &key, &pause).await } else { self.tighten(&world, &key, &pause).await };
+        match written {
+            Ok(()) => (Ok(self.answered(&login, Some(&pause.state))), let_go || letting_go),
+            Err(error) => {
+                self.unsure.store(true, Ordering::Release);
+                (Err(error), let_go)
+            }
+        }
     }
 
     /// Pauses in memory, then in the sidecar, then in the ledger: where one
-    /// fails, those before it stay tightened.
+    /// fails, those before it stay tightened, the asking with them.
     async fn tighten(&self, world: &fastctx_types::layout::WorldDir, key: &str, pause: &Pause) -> Result<(), Failure> {
         self.apply(|view| {
             view.pauses.insert(key.to_string(), pause.clone());
         });
-        let (view, writing) = (self.view(), world.clone());
-        fastctx_platform::task::blocking(move || sidecar::publish(&writing, &view))
-            .await
-            .map_err(|error| Failure::new(format!("keeping what is paused: {error}")))?;
+        self.publish(world).await?;
         let (writing, pause) = (world.clone(), pause.clone());
         fastctx_platform::task::blocking(move || ledger::write(&writing, &pause))
             .await
@@ -369,12 +498,11 @@ impl Risk {
     }
 
     /// Lets the pause `key` go in the sidecar, then in memory: the ledger
-    /// let it go before.
+    /// let it go before. The sidecar is written though memory held it not,
+    /// as a sidecar not written at start may.
     async fn loosen_after_ledger(&self, world: &fastctx_types::layout::WorldDir, key: &str) -> Result<(), Failure> {
         let mut next = (*self.view()).clone();
-        if next.pauses.remove(key).is_none() {
-            return Ok(());
-        }
+        next.pauses.remove(key);
         let writing = world.clone();
         fastctx_platform::task::blocking(move || sidecar::publish(&writing, &next))
             .await
@@ -385,52 +513,71 @@ impl Risk {
         Ok(())
     }
 
-    /// Writes the newer of what memory and the ledger `kept` hold of the
-    /// pause `key` to the ways that hold it older, each in its order.
+    /// Publishes the sidecar as memory holds what is paused now.
+    async fn publish(&self, world: &fastctx_types::layout::WorldDir) -> Result<(), Failure> {
+        let (view, writing) = (self.view(), world.clone());
+        fastctx_platform::task::blocking(move || sidecar::publish(&writing, &view))
+            .await
+            .map_err(|error| Failure::new(format!("keeping what is paused: {error}")))
+    }
+
+    /// Writes the newer of what memory (`here`) and the ledger (`kept`) hold
+    /// of the pause `key` to the ways that hold it older, each in its order,
+    /// the sidecar too where they agree and it does not: whether a pause was
+    /// let go in memory.
     async fn converge(
         &self,
         world: &fastctx_types::layout::WorldDir,
         key: &str,
+        here: Option<&Pause>,
         kept: Option<&Pause>,
-    ) -> Result<(), Failure> {
-        let here = self.view().pauses.get(key).cloned();
+    ) -> Result<bool, Failure> {
         match (here, kept) {
-            (here, Some(kept)) if here.as_ref().is_none_or(|here| newer(&kept.state, &here.state)) => {
+            (here, Some(kept)) if here.is_none_or(|here| newer(&kept.state, &here.state)) => {
                 if kept.state.paused {
                     self.apply(|view| {
                         view.pauses.insert(key.to_string(), kept.clone());
                     });
-                    let (view, writing) = (self.view(), world.clone());
-                    fastctx_platform::task::blocking(move || sidecar::publish(&writing, &view))
-                        .await
-                        .map_err(|error| Failure::new(format!("keeping what is paused: {error}")))?;
-                    Ok(())
+                    self.publish(world).await?;
+                    Ok(false)
                 } else {
-                    self.loosen_after_ledger(world, key).await
+                    self.loosen_after_ledger(world, key).await?;
+                    Ok(here.is_some())
                 }
             }
             (Some(here), kept) if kept.is_none_or(|kept| newer(&here.state, &kept.state)) => {
-                let (view, writing) = (self.view(), world.clone());
-                fastctx_platform::task::blocking(move || sidecar::publish(&writing, &view))
-                    .await
-                    .map_err(|error| Failure::new(format!("keeping what is paused: {error}")))?;
-                let writing = world.clone();
+                self.publish(world).await?;
+                let (writing, here) = (world.clone(), here.clone());
                 fastctx_platform::task::blocking(move || ledger::write(&writing, &here))
                     .await
-                    .map_err(|error| Failure::new(format!("keeping the pause: {error}")))
+                    .map_err(|error| Failure::new(format!("keeping the pause: {error}")))?;
+                Ok(false)
             }
-            _ => Ok(()),
+            (here, _) => {
+                let (reading, key, here) = (world.clone(), key.to_string(), here.cloned());
+                let agrees = fastctx_platform::task::blocking(move || {
+                    sidecar::read(&reading).map(|sidecar| {
+                        sidecar.pauses.get(&key).map(|pause| &pause.state) == here.as_ref().map(|pause| &pause.state)
+                    })
+                })
+                .await
+                .unwrap_or(false);
+                if !agrees {
+                    self.publish(world).await?;
+                }
+                Ok(false)
+            }
         }
     }
 
     /// The login's holds are published and its turns stopped as what is
-    /// paused now says; where a pause was let go, what waited goes on.
-    async fn applied(&self, node: &Arc<Node>, agent: &AgentName, dir: &Path, login: &LoginId, let_go: bool) {
+    /// paused now says; where a pause was let go, the words that waited for
+    /// it, as it said (`let_go`), go now, not once their try's time comes.
+    async fn applied(&self, node: &Arc<Node>, agent: &AgentName, dir: &Path, login: &LoginId, let_go: Option<String>) {
         self.changed.send_modify(|count| *count += 1);
         crate::usage::recheck(node, agent, dir).await;
-        if !let_go {
-            return;
-        }
+        let Some(said) = let_go else { return };
+        let said = Arc::new(said);
         for id in node.residents.ids() {
             if let Some((about, _)) = node.residents.about(&id)
                 && about.host.agent == *agent
@@ -441,22 +588,39 @@ impl Risk {
                     }
                 }
             {
-                // What waited for the pause goes now, not once its try's
-                // time comes round.
-                crate::lifecycle::retry::due_now_where(node, &id, said_by_pause).await;
+                let said = said.clone();
+                crate::lifecycle::retry::due_now_where(node, &id, move |reason| reason == said.as_str()).await;
                 crate::lifecycle::retry::changed(node, &id);
             }
         }
     }
 
     /// The pauses in force on `login`, and `written`, the standing just
-    /// written or found, where it is a letting go.
+    /// written, where it is a letting go.
     fn answered(&self, login: &LoginId, written: Option<&PauseState>) -> Vec<PauseState> {
         let mut states = self.view().of(login);
         if let Some(written) = written.filter(|written| !written.paused) {
             states.push(written.clone());
         }
         states
+    }
+
+    /// The pauses in force on `login` as things stand, and how the pause
+    /// `key` stands in the ledger where it is let go.
+    async fn answer_now(
+        &self,
+        world: &fastctx_types::layout::WorldDir,
+        login: &LoginId,
+        key: &str,
+    ) -> Result<Vec<PauseState>, Failure> {
+        if self.view().pauses.contains_key(key) {
+            return Ok(self.answered(login, None));
+        }
+        let (reading, key) = (world.clone(), key.to_string());
+        let kept = fastctx_platform::task::blocking(move || ledger::pause(&reading, &key))
+            .await
+            .map_err(|error| Failure::new(format!("reading the pauses' ledger: {error}")))?;
+        Ok(self.answered(login, kept.as_ref().map(|kept| &kept.state)))
     }
 }
 

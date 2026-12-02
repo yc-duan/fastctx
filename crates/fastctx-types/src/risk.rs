@@ -76,4 +76,7 @@ pub struct PauseState {
 pub enum Cause {
     /// A holder of the machine, by hand, by the asking `op`.
     Holder { hub: HubId, account: AccountName, op: String },
+    /// What Claude's safety classifier did in a conversation working for the
+    /// subject on the login: the event `event` (`risk` on the node).
+    Event { event: String },
 }

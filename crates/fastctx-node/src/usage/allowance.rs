@@ -46,13 +46,9 @@ pub(crate) enum UsedUp {
         allowance: Usd,
         until: Timestamp,
     },
-    /// A holder of the machine paused the use of the login it holds, every
-    /// model, until the pause is let go (`risk`): the pause kept under `key`,
-    /// as its version `version`.
-    Paused {
-        key: String,
-        version: u64,
-    },
+    /// A pause of the use of the login it holds, every model, until the pause
+    /// is let go (`risk`).
+    Paused,
 }
 impl UsedUp {
     pub(super) fn until(&self) -> Timestamp {
@@ -62,7 +58,7 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable | Self::Paused { .. } => Timestamp::MAX,
+            Self::Unavailable | Self::Paused => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -85,7 +81,7 @@ impl UsedUp {
                 until.strftime("%Y-%m-%d %H:%M UTC")
             );
         }
-        if matches!(self, Self::Paused { .. }) {
+        if matches!(self, Self::Paused) {
             return crate::risk::said(account);
         }
         let Some(account) = account else {
@@ -122,7 +118,7 @@ impl UsedUp {
             Self::FiveHour { share, .. } => {
                 format!("this login's five-hour window is past the {share}% it assists {} up to", account.account)
             }
-            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused { .. } => unreachable!(),
+            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable | Self::Paused => unreachable!(),
         };
         format!("{what} until {}; what is for it waits until then", self.until().strftime("%Y-%m-%d %H:%M UTC"))
     }
@@ -395,8 +391,7 @@ impl Restrictions {
     pub(super) fn of(&mut self, node: &Node, about: &About) -> Option<(Option<HubAccount>, UsedUp)> {
         // A pause holds every model with no end, before any allowance.
         if let Some(holding) = crate::risk::holding(node, about) {
-            let paused = UsedUp::Paused { key: holding.key, version: holding.state.version };
-            return Some((holding.account, paused));
+            return Some((holding.account, UsedUp::Paused));
         }
         let Acting::Accounts { accounts } = &about.acting else {
             let line = self.0.entry((None, about.home.clone())).or_insert_with(|| fable_line(node, about));

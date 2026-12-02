@@ -151,24 +151,22 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                 // A report holds its session gate; stopping another session must
                 // never wait beneath that gate (world-concurrency.md). Only the
                 // turn chosen is stopped, and only where a hold still stands:
-                // one let go meanwhile stops nothing, and a pause only while the
-                // very pause chosen stands, as the interrupt goes too.
+                // one let go meanwhile stops nothing. A pause is asked again as
+                // the interrupt goes: any pause holding the conversation then.
                 let holds = {
-                    let (node, about, chosen) = (node.clone(), about.clone(), used.clone());
+                    let (node, about) = (node.clone(), about.clone());
                     fastctx_platform::task::blocking(move || {
                         allowance::Restrictions::default()
                             .of(&node, &about)
-                            .is_some_and(|(_, now)| still_holds(&chosen, &now, about.model.as_deref()))
+                            .is_some_and(|(_, now)| now.applies(about.model.as_deref()))
                     })
                     .await
                 };
+                let paused = matches!(used, UsedUp::Paused);
                 if holds {
                     let still = {
-                        let (node, chosen) = (node.clone(), used.clone());
-                        move || match &chosen {
-                            UsedUp::Paused { key, version } => node.risk.view().stands(key, *version),
-                            _ => true,
-                        }
+                        let (node, about) = (node.clone(), about.clone());
+                        move || !paused || crate::risk::holding(&node, &about).is_some()
                     };
                     let stopped = crate::talk::stop_turn_while(
                         &node,
@@ -180,6 +178,9 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                     .await;
                     match stopped {
                         Ok(true) => {
+                            if paused {
+                                node.risk.stopped(&id, &turn);
+                            }
                             let health = Health { kind: HealthKind::Warning, text: used.said(account.as_ref()) };
                             if let Err(error) = crate::turns::health(&node, &id, None, health) {
                                 node.log.line(format_args!("recording {id}'s usage hold: {error}"));
@@ -196,19 +197,6 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
         });
     }
     next
-}
-
-/// Whether `now`, the restriction on a conversation as it stands, still
-/// holds it as `chosen` did: a pause chosen, only as that very pause and
-/// version; an allowance chosen, by a pause or a hold on the model it uses.
-fn still_holds(chosen: &UsedUp, now: &UsedUp, model: Option<&str>) -> bool {
-    match (chosen, now) {
-        (UsedUp::Paused { key, version }, UsedUp::Paused { key: now_key, version: now_version }) => {
-            key == now_key && version == now_version
-        }
-        (UsedUp::Paused { .. }, _) => false,
-        (_, now) => now.applies(model),
-    }
 }
 
 /// How long after the hub's view changed the holds are checked again: views

@@ -433,15 +433,11 @@ pub async fn turn_ended(
         next.settled_through = order;
     }
     if settles_queue && newer && !later_turn {
-        // A turn a hold stopped, a pause or an allowance, leaves what is
-        // queued to go as after a turn that ended well: it waits for the hold
-        // to be let go as any words for the conversation do, not for the user.
-        let held = *how != TurnHow::Completed
-            && matches!(
-                crate::turn_evidence::source(node, id, turn),
-                Ok(Some(fastctx_types::turn_evidence::StopSource::Allowance))
-            );
-        if *how == TurnHow::Completed || held {
+        // A turn a pause stopped leaves what is queued to go as after a turn
+        // that ended well: it waits for the pause to be let go as any words
+        // for the conversation do, not for the user.
+        let paused = *how != TurnHow::Completed && node.risk.was_stopped(id, turn);
+        if *how == TurnHow::Completed || paused {
             next.opportunity = Some(turn.into());
         } else {
             next.opportunity = None;

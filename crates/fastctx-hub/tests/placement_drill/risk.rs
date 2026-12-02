@@ -166,6 +166,8 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         stopped && asked_at.elapsed() < Duration::from_secs(30),
         json!({"seconds": asked_at.elapsed().as_secs_f64(), "now": now(&host, &alices)}),
     );
+    // Held a while stopped: the turn asks the model nothing more meanwhile.
+    tokio::time::sleep(Duration::from_secs(10)).await;
     windows.push((paused_at + ON_ITS_WAY, wall()));
     pauses(wo.call(asking(&as_owner, false, Some(version), "let-go-running")).await?)?;
     tokio::time::sleep(Duration::from_secs(3)).await;

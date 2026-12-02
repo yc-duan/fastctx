@@ -303,6 +303,10 @@ async fn work(
     if matches!(remote, RemoteCall::Plan { .. }) && crate::message::plan_request(message).is_none() {
         return Some(refused(fastctx_types::plan::words::CONTROL.into()));
     }
+    // A holder's pausing is vouched for by the hub's word on who asks it.
+    if matches!(remote, RemoteCall::RiskPause { .. }) && matches!(endpoint, Endpoint::Peer(..)) {
+        return Some(refused("a holder's pausing from another machine must come through its hub".into()));
+    }
     let contract = remote.contract();
     held.deadline = contract.within.map(|within| came + within);
     if contract.pool != pool {

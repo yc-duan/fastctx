@@ -1193,6 +1193,7 @@ pub async fn run_prepared(
                 updates::start(&node);
                 afoot::start(&node);
                 usage::watch(&node);
+                risk::observe(&node);
                 forget::start(&node);
             })
             .await

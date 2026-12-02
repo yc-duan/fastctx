@@ -18,7 +18,7 @@
 //! Run with Claude Code 2.1.289.
 
 mod aliases;
-pub(crate) use aliases::of_resident as exchange_directories;
+pub(crate) use aliases::{of_resident as exchange_directories, resident_of_session};
 mod assisting_place;
 pub(crate) mod calls;
 mod catalog;

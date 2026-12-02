@@ -46,7 +46,11 @@ async fn run(
         };
     }
     if let Some(said) = crate::risk::refusal(node, &about) {
-        return Err(fastctx_types::ipc::Failure::host_unavailable(said));
+        // Asked of it outside a goal's work, it is refused as ever.
+        return match key {
+            Some(_) => Err(fastctx_types::ipc::Failure::host_unavailable(said)),
+            None => Ok(Compacted::Refused { reason: said }),
+        };
     }
     if let Some(key) = key
         && !crate::goals::engine::requests(node, resident, key)

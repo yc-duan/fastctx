@@ -8,15 +8,13 @@ use crate::Node;
 use fastctx_types::AgentName;
 use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::residents::{About, BornAs};
-use fastctx_types::risk::{PauseState, Subject};
+use fastctx_types::risk::Subject;
 use std::path::Path;
 
-/// A pause that holds a conversation, and the account it holds, none where
-/// it holds the machine's own use.
+/// A pause that holds a conversation: the account it holds, none where it
+/// holds the machine's own use.
 pub(crate) struct Holding {
     pub(crate) account: Option<HubAccount>,
-    pub(crate) key: String,
-    pub(crate) state: PauseState,
 }
 
 /// The pause holding `about`'s turns on the login it is in.
@@ -36,7 +34,7 @@ pub(crate) fn holding(node: &Node, about: &About) -> Option<Holding> {
             (None, Some(dir)) => view.holds_dir(agent, dir, &subject),
             (None, None) => None,
         };
-        found.map(|(key, pause)| Holding { account, key: key.clone(), state: pause.state.clone() })
+        found.map(|_| Holding { account })
     })
 }
 
@@ -75,9 +73,17 @@ pub(crate) fn said(account: Option<&HubAccount>) -> String {
     format!("{whose} {PAUSED}; what is for it waits until the pause is let go")
 }
 
-/// Whether `reason`, why words were put off, is that a pause held them.
-pub(crate) fn said_by_pause(reason: &str) -> bool {
-    reason.contains(PAUSED)
+/// What a pause of `subject` says.
+pub(super) fn said_of(subject: &Subject) -> String {
+    match subject {
+        Subject::Here => said(None),
+        Subject::Account { hub, account, .. } => said(Some(&HubAccount { hub: hub.clone(), account: account.clone() })),
+    }
+}
+
+/// The subjects `about` works for.
+pub(crate) fn subjects_of(node: &Node, about: &About) -> Vec<Subject> {
+    subjects(node, &about.acting, about.born_as.as_deref()).into_iter().map(|(_, subject)| subject).collect()
 }
 
 /// The subjects a conversation acting as `acting` works for, each with its

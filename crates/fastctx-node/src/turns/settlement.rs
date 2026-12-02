@@ -92,6 +92,12 @@ pub(crate) async fn settle_terminal_locked(
     .map_err(io::Error::other)??;
     if about.host.agent.as_str() == "claude" {
         crate::claude::turn_facts::settled(&directory, turn).await?;
+        // A turn that ended in a refusal of Claude's safety classifier pauses
+        // the conversation's subjects on its login at once (`risk`).
+        if let Some(error) = end.error.as_ref().filter(|error| error["refusal"] == true) {
+            let category = error["category"].as_str().map(str::to_owned);
+            crate::risk::observed_refusal(node, id, &about, turn, category).await;
+        }
     }
     crate::turn_evidence::ended(node, id, turn);
     node.idle_probes.touched(id);
