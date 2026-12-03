@@ -38,11 +38,16 @@ use conversation_piece::Piece;
 fn epoch_ms(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+mod rename;
+mod risk;
+mod risk_seal;
 mod scale;
 mod shared_controls;
 mod sharing;
 mod skills;
 mod submissions;
+mod succession;
+mod succession_facts;
 mod visitors;
 use anyhow::{Context, Result};
 use fastctx_client::World;
@@ -129,9 +134,21 @@ fn command(root: &Path, bin: &Path) -> Command {
     if base.join("scale-config.json").is_file() {
         c.env("TMPDIR", base.join("tmp"));
     }
+    // What a drill makes happen often happens on a node only while the file
+    // of its own named here is there.
+    if let Some(often) = std::env::var_os("FASTCTX_LAB_OFTEN_AT") {
+        c.env("FASTCTX_LAB_OFTEN_AT", often).env("FASTCTX_LAB_OFTEN_WHILE", root.join(OFTEN));
+    }
+    // The conversations a drill asks to be sealed as an event would seal them.
+    if let Some(seal) = std::env::var_os("FASTCTX_LAB_SEAL_FROM") {
+        c.env("FASTCTX_LAB_SEAL_FROM", seal);
+    }
     strictly(&mut c);
     c
 }
+/// The file under a node's root while which what a drill makes happen often
+/// happens there (`FASTCTX_LAB_OFTEN_WHILE`).
+const OFTEN: &str = "lab-often";
 /// A kernel run as the drill was: a development one run strictly stops at
 /// the first rule of its threads broken and says how it got there; one
 /// tracing tells the first at each place and runs on.
@@ -286,8 +303,12 @@ async fn working(host: &Path, resident: &str) -> bool {
 }
 /// The hub as its own process, as it runs: stopping it ends every connection to it.
 fn serve(base: &Path) -> Result<Child> {
+    serve_with(base, KERNEL.get().expect("kernel path"))
+}
+/// The hub as `kernel` runs it: this build's, or a release before.
+fn serve_with(base: &Path, kernel: &Path) -> Result<Child> {
     let output = std::fs::OpenOptions::new().create(true).append(true).open(base.join("hub.log"))?;
-    let mut command = Command::new(KERNEL.get().expect("kernel path"));
+    let mut command = Command::new(kernel);
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -356,6 +377,18 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--scale") {
         return scale::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--succession") {
+        return succession::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--risk") {
+        return risk::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--risk-seal") {
+        return risk_seal::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--rename") {
+        return rename::run(&base).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
         return hub_move::run(&base).await;

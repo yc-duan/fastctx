@@ -39,6 +39,9 @@ RAW_OPENERS = {
     "crates/fastctx-node/src/conversation_store/transfer/importing.rs",
     "crates/fastctx-node/src/conversation_store/transfer/release.rs",
     "crates/fastctx-node/src/conversation_store/transfer/status.rs",
+    # The pauses' ledger, read by a tool that runs while the node does not
+    # (`not_moved_sealed`): the node's own file, read only, no asset library.
+    "crates/fastctx-node/src/risk/offline.rs",
     "crates/fastctx-node/src/timers/headers.rs",
     # The work store a whole reading is kept in as it is placed in the
     # timeline (sync-v2-impl-design 28.51): a node-private file of its own,

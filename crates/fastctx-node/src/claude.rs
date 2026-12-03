@@ -18,6 +18,7 @@
 //! Run with Claude Code 2.1.289.
 
 mod aliases;
+pub(crate) use aliases::{of_resident as exchange_directories, resident_of_session};
 mod assisting_place;
 pub(crate) mod calls;
 mod catalog;
@@ -622,7 +623,7 @@ async fn apply(
                     }
                     exchange::Reported::Happened(event, activation) => {
                         if let Happened::TurnStarted { turn } = &event.happened {
-                            taken(node, resident, session, turn, |pending| {
+                            taken(node, resident, session, turn, &[], |pending| {
                                 startup::takes_wake(node, resident, session, event.at, activation.as_deref(), pending)
                             })
                             .await?;
@@ -652,16 +653,21 @@ async fn apply(
                             ));
                         }
                         crate::inbox::reclaim(&node.world.conversation(resident), &ids)?;
-                        taken(node, resident, session, &turn, |pending| {
+                        taken(node, resident, session, &turn, &ids, |pending| {
                             Ok(ids.iter().any(|id| id == pending.delivery.id.as_str()))
                         })
                         .await?;
+                        // They went in at the boundary the mod handed them over at.
+                        let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+                        node.words.gone_in(&here, ids.iter().map(String::as_str));
                         // A lab kill point (plan 3-6): taken, its receipt not written here.
                         fastctx_platform::lab::die_at("words-receipt", "");
                         exchange::acknowledge_handover(directory, &ids, &turn)?;
                     }
                     exchange::Reported::Replaced { ids } => {
                         // Told again before they went in: they never will.
+                        let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+                        node.words.gone_in(&here, ids.iter().map(String::as_str));
                         let (working, conversation) = (node.clone(), node.world.conversation(resident));
                         let settled = ids.clone();
                         fastctx_platform::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -856,6 +862,13 @@ pub(crate) async fn receive(
     Ok(applied)
 }
 
+/// Takes what the session `session` reported that is not taken yet, its
+/// receipts among it: before what it was handed is settled otherwise.
+/// Whether it took all of it.
+pub(crate) async fn take_reports(node: &Arc<Node>, session: &str) -> bool {
+    look(node, &exchange::sessions(node.world.path()).join(session)).await
+}
+
 /// Takes what is new in one session's directory; whether it took all of it,
 /// or left something to be tried again.
 async fn look(node: &Arc<Node>, directory: &Path) -> bool {
@@ -1002,8 +1015,10 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
             settled = false;
             whole = false;
         }
-        if let Err(error) =
-            taken(node, &resident, &session, &turn, |pending| Ok(pending.delivery.id.as_str() == id)).await
+        if let Err(error) = taken(node, &resident, &session, &turn, std::slice::from_ref(&id), |pending| {
+            Ok(pending.delivery.id.as_str() == id)
+        })
+        .await
         {
             node.log.line(format_args!("applying the receipt for {id}: {error}"));
             return false;
@@ -1192,6 +1207,7 @@ async fn taken(
     resident: &ResidentId,
     session: &str,
     turn: &str,
+    reclaimed: &[String],
     which: impl Fn(&Pending) -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
     if !node.residents.knows(resident) {
@@ -1200,6 +1216,9 @@ async fn taken(
     let directory = node.world.conversation(resident);
     let Some(speaking) = node.residents.speaking(resident) else { return Ok(()) };
     let _speaking = speaking.lock().await;
+    // Words the receipt names, put in doubt meanwhile, are taken back here,
+    // under the speech lock, where nothing else moves them.
+    crate::inbox::reclaim(&directory, reclaimed)?;
     crate::delivery::remember_session(&directory, turn, session)?;
     let mut kept = Vec::new();
     crate::inbox::pages(&directory, |page| {
@@ -1233,10 +1252,15 @@ async fn taken(
             pending.working = false;
         }
     }
+    let ids: Vec<String> = kept.iter().map(|pending| pending.delivery.id.as_str().to_string()).collect();
     let mut handover = crate::delivery::begin_held(node, resident, &directory, kept).await?;
     crate::speech::bind(node, resident, &directory, &mut handover, turn)
         .await
-        .map_err(|error| std::io::Error::other(error.message))
+        .map_err(|error| std::io::Error::other(error.message))?;
+    // What the session took into the turn went in with it (`signals`).
+    let here = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
+    node.words.gone_in(&here, ids.iter().map(String::as_str));
+    Ok(())
 }
 
 /// Words entrusted to `session` whose acceptance is unknown now: those
@@ -1544,7 +1568,11 @@ async fn pair(node: &Arc<Node>, session: &str) {
             }
         },
     };
-    if newer {
+    // A conversation sealed, or whose work stopped, keeps the session it has:
+    // a registration late or anew names it as an alias, and changes nothing
+    // of what is stopped, archived or read of it.
+    let closed = node.residents.sealed(&resident).is_some() || node.residents.stopped(&resident).is_some();
+    if newer && !closed {
         if let Some(prior) = current.as_deref().filter(|prior| *prior != session)
             && let Some(now) = node.residents.now(&resident)
         {
@@ -1784,7 +1812,7 @@ pub async fn deliver(
         None => return Some(Err(crate::authorization::no_subject())),
     };
     if let Err(error) = crate::lifecycle::wake::check(node, to, &current).await {
-        return Some(crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await);
+        return Some(crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, false).await);
     }
     let alive = match isolation::prepare(node, to, alive).await {
         Ok(alive) => alive,
@@ -1870,7 +1898,7 @@ pub async fn deliver(
                     {
                         Ok(_) => Ok(Landed::Handed { id: pending.delivery.id.clone() }),
                         Err(error) if !error.attempted => {
-                            crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await
+                            crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, true).await
                         }
                         Err(error) => {
                             startup::unknown(node, to, &pending.delivery.id, error.failure.message);
@@ -1945,6 +1973,30 @@ async fn into_inbox(
 ) -> Result<Landed, Failure> {
     let speaking = node.residents.speaking(resident).ok_or_else(crate::authorization::no_subject)?;
     let _speaking = speaking.lock().await;
+    // Sealed since they were let in: words not handed yet are refused as all
+    // that waits for it then is, its speech let go first, and words handed
+    // before are left to their own receipt, not handed again.
+    if node.residents.sealed(resident).is_some() {
+        if pending.state == PendingState::Handed {
+            return Ok(Landed::Handed { id: pending.delivery.id.clone() });
+        }
+        drop(_speaking);
+        return crate::lifecycle::refused::reject_closed(
+            node,
+            resident,
+            &pending.delivery.id,
+            crate::residents::sealed_refusal(resident),
+        )
+        .await;
+    }
+    // Asked again holding its speech, as the words are to go: a pause set
+    // since they were let in keeps them waiting. Words handed before go
+    // again as they went.
+    if pending.state != PendingState::Handed
+        && let Some(said) = node.residents.about(resident).and_then(|(about, _)| crate::risk::refusal(node, &about))
+    {
+        return crate::lifecycle::retry::defer_now(node, resident, &pending.delivery.id, &said);
+    }
     let session_directory = exchange::sessions(node.world.path()).join(session);
     let registration = exchange::registration(&session_directory).map_err(|error| Failure::new(error.to_string()))?;
     let live = registration

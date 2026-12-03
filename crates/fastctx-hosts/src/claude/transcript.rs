@@ -69,6 +69,102 @@ pub fn same_projection(left: &Value, right: &Value) -> bool {
     super::context::same(left, right)
 }
 
+/// Whether the record `value` is the user speaking as this reader shows it:
+/// a prompt (`Row::prompt`) whose words or image it shows as heard, and not
+/// the notice of a task's end. What a reader of an archive counts turns by.
+pub fn spoke(value: &Value) -> bool {
+    value["type"] == "user"
+        && prompt(value)
+        && heard_words(&value["message"]).is_some()
+        && !(value.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
+            && notice_text(value).is_some_and(|text| subagents::notified(&text).is_some()))
+}
+
+/// The words of a prompt's message as this reader shows them heard: its text,
+/// or the text of its blocks where it holds words or an image; none where it
+/// holds neither.
+fn heard_words(message: &Value) -> Option<String> {
+    match message.get("content") {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Array(blocks))
+            if blocks.iter().any(|block| {
+                block["type"] == "image" || block["type"] == "text" && block.get("text").is_some_and(Value::is_string)
+            }) =>
+        {
+            Some(
+                blocks
+                    .iter()
+                    .filter(|block| block["type"] == "text")
+                    .filter_map(|block| block.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// The text of a notice row: its content, or its blocks' text run together.
+fn notice_text(value: &Value) -> Option<String> {
+    match &value["message"]["content"] {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(blocks) => {
+            Some(blocks.iter().filter_map(|block| block.get("text").and_then(Value::as_str)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Whether a user row is a prompt: what someone gave the session, rather
+/// than what a tool answered, a summary, or a note of Claude Code's own.
+fn prompt(value: &Value) -> bool {
+    let blocks = value.get("message").and_then(|message| message.get("content")).and_then(Value::as_array);
+    if [
+        "isCompactSummary",
+        "isVisibleInTranscriptOnly",
+        "isVirtual",
+        "turnCompanion",
+        "dispatchEcho",
+        "stackedExpansion",
+    ]
+    .iter()
+    .any(|key| value[*key] == true)
+        || ["sourceToolAssistantUUID", "sourceToolUseID", "toolUseResult"]
+            .iter()
+            .any(|key| value.get(*key).is_some_and(|value| !value.is_null()))
+        || blocks.is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
+    {
+        return false;
+    }
+    // System-origin submissions can be prompts, including a plugin speaking
+    // as the user. Meta prompts carry input provenance too; a plugin's
+    // session.append context note carries origin alone.
+    if value["isMeta"] == true
+        && !["promptSource", "turnOrigin"].iter().any(|key| value.get(*key).is_some_and(Value::is_string))
+    {
+        return false;
+    }
+    let first = value["message"]["content"]
+        .as_str()
+        .or_else(|| {
+            blocks?
+                .iter()
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .find(|text| !text.trim().is_empty())
+        })
+        .unwrap_or("");
+    ![
+        "<local-command-caveat>",
+        "<local-command-stdout>",
+        "<local-command-stderr>",
+        "<command-name>",
+        "<command-message>",
+        "[Request interrupted by user",
+    ]
+    .iter()
+    .any(|prefix| first.trim_start().starts_with(prefix))
+}
+
 /// Whether a message projection is an assistant's without words, calls or
 /// results. Claude Code leaves such messages out as it loads a transcript, as
 /// one a stop cut off while the model was still thinking (2.1.303), so a
@@ -204,7 +300,8 @@ impl Pair {
         // A response can be stored as several UUID-bearing rows. A source
         // UUID may name another block of that same API response.
         let response = caller.value.pointer("/message/id").and_then(Value::as_str).filter(|id| !id.is_empty());
-        Ok(response.is_some() && response == rows.row(source_index)?.value.pointer("/message/id").and_then(Value::as_str))
+        Ok(response.is_some()
+            && response == rows.row(source_index)?.value.pointer("/message/id").and_then(Value::as_str))
     }
 }
 
@@ -350,7 +447,13 @@ pub(crate) struct Scanned<L = Held> {
 impl Scanned {
     /// A reading that takes up after `number` lines and `consumed` bytes, with
     /// the titles set and the problems met before, its rows held in memory.
-    pub(crate) fn new(number: usize, consumed: u64, titles: super::titles::Titles, problems: Vec<String>, omitted: usize) -> Self {
+    pub(crate) fn new(
+        number: usize,
+        consumed: u64,
+        titles: super::titles::Titles,
+        problems: Vec<String>,
+        omitted: usize,
+    ) -> Self {
         Scanned::with(Held::default(), number, consumed, titles, problems, omitted)
     }
 
@@ -362,7 +465,14 @@ impl Scanned {
 
 impl<L> Scanned<L> {
     /// As `new`, the rows kept in `rows`.
-    fn with(rows: L, number: usize, consumed: u64, titles: super::titles::Titles, mut problems: Vec<String>, omitted: usize) -> Self {
+    fn with(
+        rows: L,
+        number: usize,
+        consumed: u64,
+        titles: super::titles::Titles,
+        mut problems: Vec<String>,
+        omitted: usize,
+    ) -> Self {
         // Those of a seam kept before a reading kept no more than a few:
         // the first kept, the rest counted.
         let past = problems.len().saturating_sub(PROBLEMS_KEPT);
@@ -404,7 +514,6 @@ impl<L> Scanned<L> {
     pub(crate) fn titles(&self) -> &super::titles::Titles {
         &self.titles
     }
-
 }
 
 /// Reads the rows `reader` gives into `scanned`. A last line without its
@@ -448,14 +557,21 @@ pub(crate) fn scan<L: Keep>(
         }
         if crate::bounded::too_many_values(&line) {
             scanned.number -= 1;
-            scanned.refuse(crate::bounded::refused(number, &format!("holds more than {} values", crate::bounded::VALUES_MOST)));
+            scanned.refuse(crate::bounded::refused(
+                number,
+                &format!("holds more than {} values", crate::bounded::VALUES_MOST),
+            ));
             break;
         }
         let value: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(error) if line.last() != Some(&b'\n') && error.is_eof() => break,
             Err(error) => {
-                note_problem(&mut scanned.problems, &mut scanned.problems_omitted, format!("line {number}: invalid JSON at column {}", error.column()));
+                note_problem(
+                    &mut scanned.problems,
+                    &mut scanned.problems_omitted,
+                    format!("line {number}: invalid JSON at column {}", error.column()),
+                );
                 scanned.consumed += read as u64;
                 if let Some(taken) = taken.as_deref_mut() {
                     taken.update(&line);
@@ -693,7 +809,11 @@ impl<'s> Pairs<'s> {
         match self {
             Pairs::Held(pairs) => {
                 let pair = pairs.entry(id.to_owned()).or_default();
-                if result { pair.results.push(block) } else { pair.calls.push(block) }
+                if result {
+                    pair.results.push(block)
+                } else {
+                    pair.calls.push(block)
+                }
                 Ok(())
             }
             Pairs::Stored(store) => store.note_block(id, result, block.row, block.index),
@@ -897,7 +1017,8 @@ impl<'s> Kept<'s> {
 
 /// A row's line as the scan parsed it, parsed again.
 fn parsed(line: usize, start: u64, bytes: &[u8]) -> io::Result<Row> {
-    let value = serde_json::from_slice(bytes).map_err(|error| io::Error::other(format!("a kept row did not read again: {error}")))?;
+    let value = serde_json::from_slice(bytes)
+        .map_err(|error| io::Error::other(format!("a kept row did not read again: {error}")))?;
     Ok(Row { line, start, value })
 }
 
@@ -1006,7 +1127,15 @@ fn project_asking<L: Rows>(
     output: Output<'_>,
 ) -> io::Result<Transcript> {
     let Scanned { rows, queued, titles, problems, problems_omitted, refused, .. } = scanned;
-    project_rows(&rows, Scan { queued, titles, problems, problems_omitted, refused }, cuts, earlier, beside, agents, output)
+    project_rows(
+        &rows,
+        Scan { queued, titles, problems, problems_omitted, refused },
+        cuts,
+        earlier,
+        beside,
+        agents,
+        output,
+    )
 }
 
 /// What `rows` show, read through the row source: in its order a few times
@@ -1081,7 +1210,11 @@ pub(crate) fn project_rows(
         }
         let at = time(row);
         if at.is_none() {
-            note_problem(&mut timing_problems, &mut timing_omitted, format!("line {}: missing or invalid timestamp", row.line));
+            note_problem(
+                &mut timing_problems,
+                &mut timing_omitted,
+                format!("line {}: missing or invalid timestamp", row.line),
+            );
         }
         let references = if at.is_none() || row.message_problem().is_some() {
             None
@@ -1098,12 +1231,19 @@ pub(crate) fn project_rows(
                     removed.insert(id.to_owned(), store)?;
                 }
             } else {
-                note_problem(&mut timing_problems, &mut timing_omitted, format!("line {}: invalid retracted message UUID list", row.line));
+                note_problem(
+                    &mut timing_problems,
+                    &mut timing_omitted,
+                    format!("line {}: invalid retracted message UUID list", row.line),
+                );
             }
         }
         if row.compaction() {
             let metadata = &row.value["compactMetadata"];
-            for uuid in [&metadata["preservedSegment"]["anchorUuid"], &metadata["preservedMessages"]["anchorUuid"]].into_iter().filter_map(Value::as_str) {
+            for uuid in [&metadata["preservedSegment"]["anchorUuid"], &metadata["preservedMessages"]["anchorUuid"]]
+                .into_iter()
+                .filter_map(Value::as_str)
+            {
                 anchors.insert(uuid.to_owned(), index);
             }
         }
@@ -1232,7 +1372,8 @@ pub(crate) fn project_rows(
     // A row bearing a UUID is the row that UUID names: one a cut took back
     // is not shown.
     let visible = |index: usize, row: &Row| -> io::Result<bool> {
-        Ok(native_visible(row)? && !(row.value.get("uuid").is_some() && cut_rows.iter().any(|cut| cut.contains(&index))))
+        Ok(native_visible(row)?
+            && !(row.value.get("uuid").is_some() && cut_rows.iter().any(|cut| cut.contains(&index))))
     };
     let mut pairs = Pairs::of(rows.blocks_store());
     let mut summaries: HashMap<String, Vec<usize>> = HashMap::new();
@@ -1349,25 +1490,7 @@ pub(crate) fn project_rows(
                     return Ok(());
                 }
                 if prompt {
-                    let words = match message.get("content") {
-                        Some(Value::String(text)) => Some(text.clone()),
-                        Some(Value::Array(blocks))
-                            if blocks.iter().any(|block| {
-                                block["type"] == "image"
-                                    || block["type"] == "text" && block.get("text").is_some_and(Value::is_string)
-                            }) =>
-                        {
-                            Some(
-                                blocks
-                                    .iter()
-                                    .filter(|block| block["type"] == "text")
-                                    .filter_map(|block| block.get("text").and_then(Value::as_str))
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            )
-                        }
-                        _ => None,
-                    };
+                    let words = heard_words(message);
                     // The user's words the World's plugin submitted, as they were said.
                     let words = match words {
                         Some(text) if row.value["origin"]["kind"] == "plugin" => Some(super::as_said(&text).to_owned()),
@@ -1594,54 +1717,7 @@ impl Row {
     }
 
     fn prompt(&self) -> bool {
-        if [
-            "isCompactSummary",
-            "isVisibleInTranscriptOnly",
-            "isVirtual",
-            "turnCompanion",
-            "dispatchEcho",
-            "stackedExpansion",
-        ]
-        .iter()
-        .any(|key| self.value[*key] == true)
-            || ["sourceToolAssistantUUID", "sourceToolUseID", "toolUseResult"]
-                .iter()
-                .any(|key| self.value.get(*key).is_some_and(|value| !value.is_null()))
-            || self.blocks().is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
-        {
-            return false;
-        }
-        // System-origin submissions can be prompts, including a plugin speaking
-        // as the user. Meta prompts carry input provenance too; a plugin's
-        // session.append context note carries origin alone.
-        if self.value["isMeta"] == true
-            && !["promptSource", "turnOrigin"].iter().any(|key| self.value.get(*key).is_some_and(Value::is_string))
-        {
-            return false;
-        }
-        let first = self.value["message"]["content"]
-            .as_str()
-            .or_else(|| {
-                self.blocks()?
-                    .iter()
-                    .filter_map(|block| block.get("text").and_then(Value::as_str))
-                    .find(|text| !text.trim().is_empty())
-            })
-            .unwrap_or("");
-        if [
-            "<local-command-caveat>",
-            "<local-command-stdout>",
-            "<local-command-stderr>",
-            "<command-name>",
-            "<command-message>",
-            "[Request interrupted by user",
-        ]
-        .iter()
-        .any(|prefix| first.trim_start().starts_with(prefix))
-        {
-            return false;
-        }
-        true
+        prompt(&self.value)
     }
 }
 
@@ -1732,13 +1808,7 @@ impl Transcript {
         if row.value.pointer("/origin/kind").and_then(Value::as_str) != Some("task-notification") {
             return false;
         }
-        let text = match &row.value["message"]["content"] {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => {
-                blocks.iter().filter_map(|block| block.get("text").and_then(Value::as_str)).collect()
-            }
-            _ => return false,
-        };
+        let Some(text) = notice_text(&row.value) else { return false };
         let Some(mut notified) = subagents::notified(&text) else { return false };
         let known = self.agents.get(&notified.task).map(|start| start.task.clone());
         let beside = self.beside.ids().any(|id| id == notified.task);
@@ -1895,7 +1965,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(handed, held.events);
-        assert!(read.events.is_empty() && read.context_messages.is_empty() && read.context_uuids.is_empty() && read.context_times.is_empty());
+        assert!(
+            read.events.is_empty()
+                && read.context_messages.is_empty()
+                && read.context_uuids.is_empty()
+                && read.context_times.is_empty()
+        );
         let same = |one: &Transcript, other: &Transcript| {
             one.title == other.title
                 && one.problems == other.problems
@@ -1918,8 +1993,12 @@ mod tests {
             scan(&mut BufReader::new(File::open(path).unwrap()), None, true, &mut scanned, None).unwrap();
             scanned
         };
-        let seam = project(rows(&path), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::SeamOnly).unwrap();
-        let whole = project(rows(&path), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context).unwrap();
+        let seam =
+            project(rows(&path), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::SeamOnly)
+                .unwrap();
+        let whole =
+            project(rows(&path), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context)
+                .unwrap();
         assert!(seam.events.is_empty() && seam.context_messages.is_empty());
         assert!(same(&seam, &whole));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -1954,10 +2033,14 @@ mod tests {
             1 => json!("not a time"),
             n => json!(format!("2026-11-12T00:00:{:02}.000Z", n * 3)),
         };
-        let text = |choices: &mut Choices| json!(choices.one(&["hello", "<command-name>x", "[Request interrupted by user", "words"]));
+        let text = |choices: &mut Choices| {
+            json!(choices.one(&["hello", "<command-name>x", "[Request interrupted by user", "words"]))
+        };
         let mut row = match choices.pick(14) {
             0 | 1 => json!({"type": "user", "message": {"role": "user", "content": text(choices)}}),
-            2 => json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text(choices)}, {"type": "image", "source": {}}]}}),
+            2 => {
+                json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text(choices)}, {"type": "image", "source": {}}]}})
+            }
             3 | 4 => {
                 let mut blocks = vec![json!({"type": "text", "text": "answer"})];
                 if choices.pick(2) == 0 {
@@ -1986,21 +2069,33 @@ mod tests {
                 }
                 row
             }
-            7 => json!({"type": "system", "subtype": "model_refusal_fallback", "retractedMessageUuids": if choices.pick(4) == 0 { json!(null) } else { json!([choices.one(&UUIDS)]) }}),
+            7 => {
+                json!({"type": "system", "subtype": "model_refusal_fallback", "retractedMessageUuids": if choices.pick(4) == 0 { json!(null) } else { json!([choices.one(&UUIDS)]) }})
+            }
             8 => json!({"type": "system", "subtype": "informational", "retractedMessageUuids": [choices.one(&UUIDS)]}),
             9 => {
                 let metadata = match choices.pick(5) {
-                    0 => json!({"preservedSegment": {"anchorUuid": choices.one(&UUIDS), "headUuid": choices.one(&UUIDS), "tailUuid": choices.one(&UUIDS)}}),
-                    1 => json!({"preservedMessages": {"anchorUuid": choices.one(&UUIDS), "uuids": [choices.one(&UUIDS), choices.one(&UUIDS)]}}),
-                    2 => json!({"preservedMessages": null, "preservedSegment": {"anchorUuid": choices.one(&UUIDS), "headUuid": choices.one(&UUIDS), "tailUuid": choices.one(&UUIDS)}}),
+                    0 => {
+                        json!({"preservedSegment": {"anchorUuid": choices.one(&UUIDS), "headUuid": choices.one(&UUIDS), "tailUuid": choices.one(&UUIDS)}})
+                    }
+                    1 => {
+                        json!({"preservedMessages": {"anchorUuid": choices.one(&UUIDS), "uuids": [choices.one(&UUIDS), choices.one(&UUIDS)]}})
+                    }
+                    2 => {
+                        json!({"preservedMessages": null, "preservedSegment": {"anchorUuid": choices.one(&UUIDS), "headUuid": choices.one(&UUIDS), "tailUuid": choices.one(&UUIDS)}})
+                    }
                     3 => json!({}),
                     _ => Value::Null,
                 };
                 json!({"type": "system", "subtype": choices.one(&["compact_boundary", "microcompact_boundary"]), "logicalParentUuid": choices.one(&UUIDS), "compactMetadata": metadata})
             }
             10 => json!({"type": "user", "isCompactSummary": true, "message": {"role": "user", "content": "summary"}}),
-            11 => json!({"type": "attachment", "attachment": {"type": "queued_command", "source_uuid": choices.one(&UUIDS)}}),
-            12 => json!({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}}),
+            11 => {
+                json!({"type": "attachment", "attachment": {"type": "queued_command", "source_uuid": choices.one(&UUIDS)}})
+            }
+            12 => {
+                json!({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}})
+            }
             _ => json!({"type": choices.one(&["custom-title", "progress", "summary", "mystery"]), "customTitle": "t"}),
         };
         if choices.pick(10) != 0 {
@@ -2060,7 +2155,11 @@ mod tests {
         fn blocks(&self, id: &str) -> io::Result<Vec<(bool, usize, usize)>> {
             let blocks = self.blocks.borrow();
             let side = |result: bool| {
-                blocks.iter().filter(move |(noted, of, ..)| noted == id && *of == result).take(2).map(|(_, result, row, index)| (*result, *row, *index))
+                blocks
+                    .iter()
+                    .filter(move |(noted, of, ..)| noted == id && *of == result)
+                    .take(2)
+                    .map(|(_, result, row, index)| (*result, *row, *index))
             };
             Ok(side(false).chain(side(true)).collect())
         }
@@ -2078,10 +2177,18 @@ mod tests {
             Ok(self.rows[index].clone())
         }
         fn each(&self, visit: VisitLine<'_>) -> io::Result<()> {
-            self.rows.iter().enumerate().try_for_each(|(index, (line, start, bytes))| visit(index, *line, *start, bytes))
+            self.rows
+                .iter()
+                .enumerate()
+                .try_for_each(|(index, (line, start, bytes))| visit(index, *line, *start, bytes))
         }
         fn ids_before(&self, to: u64, each: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
-            let mut ids: Vec<(usize, &String)> = self.by_uuid.iter().filter(|(_, index)| self.rows[**index].1 < to).map(|(uuid, index)| (*index, uuid)).collect();
+            let mut ids: Vec<(usize, &String)> = self
+                .by_uuid
+                .iter()
+                .filter(|(_, index)| self.rows[**index].1 < to)
+                .map(|(uuid, index)| (*index, uuid))
+                .collect();
             ids.sort();
             ids.into_iter().try_for_each(|(_, uuid)| each(uuid))
         }
@@ -2108,7 +2215,10 @@ mod tests {
         };
         let call = format!("k{}", round % 6);
         let words = json!(choices.one(&["hello", "words", "<command-name>x"]));
-        push(json!({"type": "user", "uuid": format!("p{round}"), "parentUuid": null, "timestamp": time(at, choices), "message": {"role": "user", "content": words}}), &mut bytes);
+        push(
+            json!({"type": "user", "uuid": format!("p{round}"), "parentUuid": null, "timestamp": time(at, choices), "message": {"role": "user", "content": words}}),
+            &mut bytes,
+        );
         if choices.pick(3) != 0 {
             let name = choices.one(&["Bash", "Agent"]);
             push(
@@ -2142,14 +2252,20 @@ mod tests {
     /// sets), where it ended, its times, the record ids the seam moved past
     /// (`moved` where they were handed on) and, of `asked`, those the
     /// record holds.
-    fn tail_shown(read: io::Result<Result<follow::Tail, follow::Restart>>, events: Option<Vec<SessionEvent>>, moved: Option<Vec<String>>, asked: &[String]) -> Value {
+    fn tail_shown(
+        read: io::Result<Result<follow::Tail, follow::Restart>>,
+        events: Option<Vec<SessionEvent>>,
+        moved: Option<Vec<String>>,
+        asked: &[String],
+    ) -> Value {
         match read {
             Err(error) => json!({ "error": error.to_string() }),
             Ok(Err(restart)) => json!({ "restart": restart.to_string() }),
             Ok(Ok(tail)) => {
                 let events = events.unwrap_or_else(|| tail.transcript.events.clone());
                 let moved = moved.unwrap_or_else(|| tail.prefix_ids.clone());
-                let mut uuids: Vec<&String> = tail.transcript.uuids.iter().filter(|uuid| asked.contains(uuid)).collect();
+                let mut uuids: Vec<&String> =
+                    tail.transcript.uuids.iter().filter(|uuid| asked.contains(uuid)).collect();
                 uuids.sort();
                 // Lists the reading keeps as sets, made in an order of no
                 // meaning (a map's).
@@ -2198,7 +2314,8 @@ mod tests {
                 }
             };
             grow(&mut bytes, &mut choices);
-            let earlier: HashSet<String> = ["p0", "u1", "a2"].iter().filter(|_| choices.pick(6) == 0).map(|uuid| uuid.to_string()).collect();
+            let earlier: HashSet<String> =
+                ["p0", "u1", "a2"].iter().filter(|_| choices.pick(6) == 0).map(|uuid| uuid.to_string()).collect();
             let cutoff = choices.pick(3);
             let limit = Timestamp::from_second(1_794_441_600 + choices.pick(40) as i64).unwrap();
             let accept = move |at: Timestamp| cutoff != 0 || at < limit;
@@ -2216,11 +2333,17 @@ mod tests {
                     std::fs::create_dir_all(&agents).unwrap();
                     let id = format!("x{}", choices.pick(3));
                     let call = format!("k{}", choices.pick(6));
-                    std::fs::write(agents.join(format!("agent-{id}.meta.json")), json!({"toolUseId": call, "agentType": "general"}).to_string()).unwrap();
+                    std::fs::write(
+                        agents.join(format!("agent-{id}.meta.json")),
+                        json!({"toolUseId": call, "agentType": "general"}).to_string(),
+                    )
+                    .unwrap();
                     met[4] += 1;
                 }
                 let ended = choices.pick(3) == 0;
-                let asked: Vec<String> = (0..choices.pick(3)).map(|_| choices.one(&["p0", "p1", "a1", "r2", "u1", "u3", "none"]).to_string()).collect();
+                let asked: Vec<String> = (0..choices.pick(3))
+                    .map(|_| choices.one(&["p0", "p1", "a1", "r2", "u1", "u3", "none"]).to_string())
+                    .collect();
                 let held = follow::tail(&path, &seam, &earlier, &accept, ended, &|id| seen.contains(id));
                 let mut lines = Lines::default();
                 let (mut events, mut moved) = (Vec::new(), Vec::new());
@@ -2264,13 +2387,23 @@ mod tests {
                 let shown_held = tail_shown(held, None, None, &asked);
                 let shown_kept = tail_shown(kept, Some(events), Some(moved), &asked);
                 if shown_kept != shown_held {
-                    let keys: Vec<String> = shown_held.as_object().map(|held| held.keys().cloned().collect()).unwrap_or_default();
+                    let keys: Vec<String> =
+                        shown_held.as_object().map(|held| held.keys().cloned().collect()).unwrap_or_default();
                     let differing: Vec<String> = keys
                         .iter()
                         .filter(|key| shown_kept.get(key.as_str()) != shown_held.get(key.as_str()))
-                        .map(|key| format!("{key}: kept {} / held {}", shown_kept.get(key.as_str()).cloned().unwrap_or_default(), shown_held[key.as_str()]))
+                        .map(|key| {
+                            format!(
+                                "{key}: kept {} / held {}",
+                                shown_kept.get(key.as_str()).cloned().unwrap_or_default(),
+                                shown_held[key.as_str()]
+                            )
+                        })
                         .collect();
-                    panic!("round {round}, step {step}, from {seam:?}: {differing:#?} (kept {shown_kept}) of {}", String::from_utf8_lossy(&written));
+                    panic!(
+                        "round {round}, step {step}, from {seam:?}: {differing:#?} (kept {shown_kept}) of {}",
+                        String::from_utf8_lossy(&written)
+                    );
                 }
                 if let Some(next_seam) = next_seam {
                     if next_seam.offset == 0 {
@@ -2323,12 +2456,18 @@ mod tests {
         }
         let calls: Vec<String> = (0..1 + choices.pick(4) / 3).map(|call| format!("wk{round}-{call}")).collect();
         for call in &calls {
-            push(answer(json!({"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "ls"}}), part, time(choices)));
+            push(answer(
+                json!({"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "ls"}}),
+                part,
+                time(choices),
+            ));
             part += 1;
         }
         for (index, call) in calls.iter().enumerate() {
-            push(json!({"type": "user", "uuid": format!("wr{round}-{index}"), "timestamp": time(choices), "sourceToolAssistantUUID": format!("wa{round}-{}", part - calls.len() + index),
-                        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "out"}]}}));
+            push(
+                json!({"type": "user", "uuid": format!("wr{round}-{index}"), "timestamp": time(choices), "sourceToolAssistantUUID": format!("wa{round}-{}", part - calls.len() + index),
+                        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "out"}]}}),
+            );
         }
         let _ = push;
         if choices.pick(12) == 0 {
@@ -2355,7 +2494,11 @@ mod tests {
         };
         // A record id is of a row before the place where the place's keys say so.
         let seen = |ids: &[String]| -> io::Result<HashSet<String>> {
-            Ok(ids.iter().filter(|id| held.is_some_and(|held| held.contains(&format!("{}{id}", follow::KEY_ROW)))).cloned().collect())
+            Ok(ids
+                .iter()
+                .filter(|id| held.is_some_and(|held| held.contains(&format!("{}{id}", follow::KEY_ROW))))
+                .cloned()
+                .collect())
         };
         let mut past = |key: &str| {
             passed.push(key.to_string());
@@ -2430,8 +2573,16 @@ mod tests {
                 if choices.pick(9) == 0 {
                     let agents = path.with_extension("").join("subagents");
                     std::fs::create_dir_all(&agents).unwrap();
-                    let call = if long { format!("wk{}-0", 1 + choices.pick(worked.max(1) as u64)) } else { format!("k{}", choices.pick(6)) };
-                    std::fs::write(agents.join(format!("agent-x{}.meta.json", choices.pick(3))), json!({"toolUseId": call, "agentType": "general"}).to_string()).unwrap();
+                    let call = if long {
+                        format!("wk{}-0", 1 + choices.pick(worked.max(1) as u64))
+                    } else {
+                        format!("k{}", choices.pick(6))
+                    };
+                    std::fs::write(
+                        agents.join(format!("agent-x{}.meta.json", choices.pick(3))),
+                        json!({"toolUseId": call, "agentType": "general"}).to_string(),
+                    )
+                    .unwrap();
                 }
                 let (judge, whole, judge_keys) = read_kept(&path, &seam, &|_| false, None, true);
                 let Ok(Ok(judge)) = judge else {
@@ -2445,8 +2596,13 @@ mod tests {
                         Ok(Ok(tail)) => {
                             met[0] += 1;
                             let on: Vec<SessionEvent> = before.iter().cloned().chain(events.iter().cloned()).collect();
-                            let told = (&tail.transcript.title, &tail.transcript.problems, tail.transcript.problems_omitted);
-                            let wanted = (&judge.transcript.title, &judge.transcript.problems, judge.transcript.problems_omitted);
+                            let told =
+                                (&tail.transcript.title, &tail.transcript.problems, tail.transcript.problems_omitted);
+                            let wanted = (
+                                &judge.transcript.title,
+                                &judge.transcript.problems,
+                                judge.transcript.problems_omitted,
+                            );
                             if shown(&on) != shown(&whole) || told != wanted {
                                 panic!(
                                     "round {round}, step {step}, read on from {} of {}: {} then {} against {}; {told:?} against {wanted:?}; of {}",
@@ -2551,13 +2707,18 @@ mod tests {
         let bytes: Vec<u8> = lines.iter().flat_map(|line| format!("{line}\n").into_bytes()).collect();
         let read = |fail: usize| {
             let mut store = Failing(Lines::default(), fail);
-            let mut scanned = Scanned::with(Kept::new(&mut store), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
+            let mut scanned =
+                Scanned::with(Kept::new(&mut store), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
             scan(&mut BufReader::new(&bytes[..]), None, true, &mut scanned, None).unwrap();
             project(scanned, &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context)
         };
         // The segment's tail is read only to walk to its head.
         let failed = read(1);
-        assert!(failed.as_ref().is_err_and(|error| error.to_string() == "the store failed"), "{:?}", failed.map(|read| read.problems));
+        assert!(
+            failed.as_ref().is_err_and(|error| error.to_string() == "the store failed"),
+            "{:?}",
+            failed.map(|read| read.problems)
+        );
         let whole = read(usize::MAX).unwrap();
         assert!(whole.problems.is_empty(), "{:?}", whole.problems);
         assert_eq!(whole.context_uuids, ["s1", "u1", "u2"]);
@@ -2605,8 +2766,12 @@ mod tests {
                 self.0.each(visit)
             }
         }
-        let calls: Vec<Value> = (0..200).map(|n| json!({"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": "ls"}})).collect();
-        let results: Vec<Value> = (0..200).map(|n| json!({"type": "tool_result", "tool_use_id": format!("t{n}"), "content": "out"})).collect();
+        let calls: Vec<Value> = (0..200)
+            .map(|n| json!({"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {"command": "ls"}}))
+            .collect();
+        let results: Vec<Value> = (0..200)
+            .map(|n| json!({"type": "tool_result", "tool_use_id": format!("t{n}"), "content": "out"}))
+            .collect();
         let lines = [
             json!({"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:00Z", "message": {"role": "user", "content": "go"}}),
             json!({"type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-01-01T00:00:01Z",
@@ -2615,9 +2780,12 @@ mod tests {
         ];
         let bytes: Vec<u8> = lines.iter().flat_map(|line| format!("{line}\n").into_bytes()).collect();
         let mut store = Counted(Lines::default(), std::cell::Cell::new(0));
-        let mut scanned = Scanned::with(Kept::new(&mut store), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
+        let mut scanned =
+            Scanned::with(Kept::new(&mut store), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
         scan(&mut BufReader::new(&bytes[..]), None, true, &mut scanned, None).unwrap();
-        let read = project(scanned, &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context).unwrap();
+        let read =
+            project(scanned, &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context)
+                .unwrap();
         let tools = read.events.iter().filter(|event| matches!(&event.happened, Happened::Finished { item, .. } if matches!(item.what, What::Tool(_)))).count();
         assert_eq!(tools, 200);
         assert!(store.1.get() <= 8, "{} rows read from the store", store.1.get());
@@ -2632,7 +2800,15 @@ mod tests {
         for _ in 0..PROBLEMS_KEPT + 50 {
             bytes.extend(b"not json\n");
         }
-        let held = project(scanned(&bytes), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context).unwrap();
+        let held = project(
+            scanned(&bytes),
+            &[],
+            &HashSet::new(),
+            subagents::Beside::default(),
+            HashMap::new(),
+            Output::Context,
+        )
+        .unwrap();
         assert_eq!((held.problems.len(), held.problems_omitted), (PROBLEMS_KEPT, 50));
         assert!(held.problems[0].starts_with("line 2: invalid JSON"));
         assert!(listed(&held.problems, held.problems_omitted).ends_with("; and 50 more"));
@@ -2650,17 +2826,28 @@ mod tests {
         let mut lines: Vec<Value> = (0..many)
             .map(|n| json!({"type": "user", "uuid": format!("u{n}"), "timestamp": at(n), "message": {"role": "user", "content": format!("words {n}")}}))
             .collect();
-        let taken: Vec<String> = (0..many).step_by(2).map(|n| format!("u{n}")).chain((0..many).map(|n| format!("x{n}"))).collect();
+        let taken: Vec<String> =
+            (0..many).step_by(2).map(|n| format!("u{n}")).chain((0..many).map(|n| format!("x{n}"))).collect();
         lines.push(json!({"type": "assistant", "uuid": "a", "timestamp": at(many), "supersedesUuids": taken,
                           "message": {"id": "m", "role": "assistant", "model": "m", "content": [{"type": "text", "text": "again"}]}}));
         lines.extend((0..many).map(|n| json!({"type": "attachment", "uuid": format!("q{n}"), "timestamp": at(many + 1),
                                                "attachment": {"type": "queued_command", "source_uuid": format!("s{n}")}})));
         let bytes: Vec<u8> = lines.iter().flat_map(|line| format!("{line}\n").into_bytes()).collect();
-        let held = project(scanned(&bytes), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context);
+        let held = project(
+            scanned(&bytes),
+            &[],
+            &HashSet::new(),
+            subagents::Beside::default(),
+            HashMap::new(),
+            Output::Context,
+        );
         let held_read = held.as_ref().unwrap();
         // Words of an even row taken back, of an odd one left.
         let heard = |words: &str| {
-            held_read.events.iter().any(|event| matches!(&event.happened, Happened::Heard { text, .. } if text == words))
+            held_read
+                .events
+                .iter()
+                .any(|event| matches!(&event.happened, Happened::Heard { text, .. } if text == words))
         };
         assert!(held_read.uuids.contains("s1") && !heard("words 0") && heard("words 1"));
         assert_eq!(shown(&kept(&bytes, &[], &HashSet::new())), shown(&held));
@@ -2680,7 +2867,14 @@ mod tests {
             }
         }
         let bytes: Vec<u8> = lines.iter().flat_map(|line| format!("{line}\n").into_bytes()).collect();
-        let held = project(scanned(&bytes), &[], &HashSet::new(), subagents::Beside::default(), HashMap::new(), Output::Context);
+        let held = project(
+            scanned(&bytes),
+            &[],
+            &HashSet::new(),
+            subagents::Beside::default(),
+            HashMap::new(),
+            Output::Context,
+        );
         assert!(held.as_ref().unwrap().problems.iter().any(|problem| problem.contains("ambiguous")));
         assert_eq!(shown(&kept(&bytes, &[], &HashSet::new())), shown(&held));
         let lines = Lines::default();
@@ -2724,12 +2918,14 @@ mod tests {
     /// with the store's UUIDs, as a reading held whole gives them.
     fn kept(bytes: &[u8], cuts: &[HistoryCut], earlier: &HashSet<String>) -> io::Result<Transcript> {
         let mut lines = Lines::default();
-        let mut scanned = Scanned::with(Kept::new(&mut lines), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
+        let mut scanned =
+            Scanned::with(Kept::new(&mut lines), 0, 0, super::super::titles::Titles::default(), Vec::new(), 0);
         scan(&mut BufReader::new(bytes), None, true, &mut scanned, None).unwrap();
         scanned.rows.scanned()?;
         let mut read = project(scanned, cuts, earlier, subagents::Beside::default(), HashMap::new(), Output::Context)?;
         read.uuids.extend(lines.by_uuid.into_keys());
-        read.uuids.extend(lines.members.into_inner().into_iter().filter(|(set, _)| *set == SET_QUEUED).map(|(_, key)| key));
+        read.uuids
+            .extend(lines.members.into_inner().into_iter().filter(|(set, _)| *set == SET_QUEUED).map(|(_, key)| key));
         Ok(read)
     }
 
@@ -2777,24 +2973,56 @@ mod tests {
         let mut met = [0usize; 7];
         for round in 0..20_000 {
             let bytes: Vec<u8> = (0..choices.pick(24)).flat_map(|_| line(&mut choices)).collect();
-            let earlier: HashSet<String> = UUIDS.iter().filter(|_| choices.pick(8) == 0).map(|uuid| uuid.to_string()).collect();
+            let earlier: HashSet<String> =
+                UUIDS.iter().filter(|_| choices.pick(8) == 0).map(|uuid| uuid.to_string()).collect();
             let cuts: Vec<HistoryCut> = (0..u64::from(choices.pick(6) == 0))
-                .map(|_| HistoryCut { until: choices.one(&UUIDS).into(), parent: choices.one(&UUIDS).into(), messages: 0, retained: Vec::new() })
+                .map(|_| HistoryCut {
+                    until: choices.one(&UUIDS).into(),
+                    parent: choices.one(&UUIDS).into(),
+                    messages: 0,
+                    retained: Vec::new(),
+                })
                 .collect();
-            let now = project(scanned(&bytes), &cuts, &earlier, subagents::Beside::default(), HashMap::new(), Output::Context);
-            let was = before::project(scanned(&bytes), &cuts, &earlier, subagents::Beside::default(), HashMap::new(), Output::Context);
+            let now = project(
+                scanned(&bytes),
+                &cuts,
+                &earlier,
+                subagents::Beside::default(),
+                HashMap::new(),
+                Output::Context,
+            );
+            let was = before::project(
+                scanned(&bytes),
+                &cuts,
+                &earlier,
+                subagents::Beside::default(),
+                HashMap::new(),
+                Output::Context,
+            );
             assert_eq!(shown(&now), shown(&was), "round {round}: {}", String::from_utf8_lossy(&bytes));
-            assert_eq!(shown(&kept(&bytes, &cuts, &earlier)), shown(&now), "round {round}, kept: {}", String::from_utf8_lossy(&bytes));
+            assert_eq!(
+                shown(&kept(&bytes, &cuts, &earlier)),
+                shown(&now),
+                "round {round}, kept: {}",
+                String::from_utf8_lossy(&bytes)
+            );
             match &now {
                 Err(_) => met[3] += 1,
                 Ok(read) => {
                     let finished = |what: fn(&What) -> bool| {
-                        read.events.iter().any(|event| matches!(&event.happened, Happened::Finished { item, .. } if what(&item.what)))
+                        read.events
+                            .iter()
+                            .any(|event| matches!(&event.happened, Happened::Finished { item, .. } if what(&item.what)))
                     };
                     met[0] += usize::from(finished(|what| matches!(what, What::Tool(_))));
                     met[1] += usize::from(finished(|what| matches!(what, What::Compaction)));
-                    met[2] += usize::from(read.problems.iter().any(|problem| problem.contains("the context its last compaction left")));
-                    met[4] += usize::from(bytes.windows(15).any(|window| window == b"supersedesUuids") && read.events.len() < read.uuids.len());
+                    met[2] += usize::from(
+                        read.problems.iter().any(|problem| problem.contains("the context its last compaction left")),
+                    );
+                    met[4] += usize::from(
+                        bytes.windows(15).any(|window| window == b"supersedesUuids")
+                            && read.events.len() < read.uuids.len(),
+                    );
                     met[5] += usize::from(!read.context_messages.is_empty());
                     met[6] += usize::from(
                         !read.context_messages.is_empty() && bytes.windows(10).any(|window| window == b"anchorUuid"),
@@ -2858,7 +3086,8 @@ mod tests {
         std::fs::write(&path, &grown).unwrap();
         assert!(!follow::prefix_unchanged(&path, &seam, &|| false).unwrap());
         // A seam at the start has nothing before it but the file itself.
-        let start = follow::Seam { offset: 0, blocks: Vec::new(), identity: seam.identity.clone(), ..follow::Seam::default() };
+        let start =
+            follow::Seam { offset: 0, blocks: Vec::new(), identity: seam.identity.clone(), ..follow::Seam::default() };
         assert!(!follow::prefix_unchanged(&path, &start, &|| false).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2871,10 +3100,19 @@ mod tests {
         assert!(crate::bounded::is_refused(&whole) && whole.to_string().contains("line 5"), "{whole}");
         // A history shown goes up to it, and says why no further.
         let shown = read_continuing(&path, &[], &HashSet::new()).unwrap();
-        assert!(shown.problems.iter().any(|problem| problem.contains("line 5") && problem.contains("more than World reads")));
+        assert!(
+            shown
+                .problems
+                .iter()
+                .any(|problem| problem.contains("line 5") && problem.contains("more than World reads"))
+        );
         // And says it stopped short: what it shows is not the record whole.
         assert!(shown.refused.as_deref().is_some_and(|why| why.contains("line 5")));
-        assert!(!shown.uuids.contains("u4") && !shown.uuids.contains("a5") && shown.uuids.contains("a3"), "{:?}", shown.uuids);
+        assert!(
+            !shown.uuids.contains("u4") && !shown.uuids.contains("a5") && shown.uuids.contains("a3"),
+            "{:?}",
+            shown.uuids
+        );
         // Followed, the reading stops before it: alive or ended, the same.
         for ended in [false, true] {
             let tail = follow::tail(&path, &follow::Seam::default(), &HashSet::new(), &|_| true, ended, &|_| false)

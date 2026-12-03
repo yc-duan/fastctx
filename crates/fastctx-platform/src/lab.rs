@@ -33,6 +33,20 @@
 //! point is told to take that long, as work there does on a slow machine or
 //! a long record; with `FASTCTX_LAB_SLOW_WHILE` naming a file too, only while
 //! that file is there. Unset, passing one costs one load.
+//!
+//! And lab-only events made often: with `FASTCTX_LAB_OFTEN_AT` set to
+//! `<point>:<every>[*<times>]`, or several between commas, every `every`-th
+//! pass of such a point is told to do, `times` times over (once by default),
+//! what happens there only rarely, such as a stream's epoch renewed, for a
+//! drill of what the rare event costs once it is common; with
+//! `FASTCTX_LAB_OFTEN_WHILE` naming a file too, only while that file is there,
+//! and passes made while it is not are not counted. Unset, passing one costs
+//! one load.
+//!
+//! And lab-only seals: with `FASTCTX_LAB_SEAL_FROM` naming a file, the
+//! conversations it names, one id a line, are to be sealed as an event of
+//! Claude's safety classifier seals one, for a drill of what follows a seal
+//! where no Claude Code login is. Unset, nothing is read.
 
 // The lab's own record is the standard library's lock: the World's locks pass
 // its panic points.
@@ -249,6 +263,90 @@ pub fn drop_at(point: &str) -> bool {
         .iter()
         .find(|(named, _, _)| named == point)
         .is_some_and(|(_, every, passed)| (passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(*every))
+}
+
+/// Passes the point `point` where a drill may have the rare happen often:
+/// how many times over it is to happen this time, none most times.
+pub fn often_at(point: &str) -> u64 {
+    struct Often {
+        point: String,
+        every: u64,
+        times: u64,
+        passed: AtomicU64,
+    }
+    static ASKED: OnceLock<Vec<Often>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let value = std::env::var("FASTCTX_LAB_OFTEN_AT").unwrap_or_default();
+        let one = |named: &str| {
+            let (point, every) = named.rsplit_once(':')?;
+            let (every, times) = every.split_once('*').unwrap_or((every, "1"));
+            Some(Often {
+                point: point.to_string(),
+                every: every.parse::<u64>().ok()?.max(1),
+                times: times.parse::<u64>().ok()?,
+                passed: AtomicU64::new(0),
+            })
+        };
+        value.split(',').filter_map(one).collect()
+    });
+    let Some(often) = asked.iter().find(|often| often.point == point) else { return 0 };
+    if !often_still() {
+        return 0;
+    }
+    if (often.passed.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(often.every) { often.times } else { 0 }
+}
+
+/// Whether what a drill makes happen often is still to happen: the file
+/// `FASTCTX_LAB_OFTEN_WHILE` names is there, where it names one. Asked
+/// between the times over one pass of a point does it, so taking the file
+/// away stops them.
+pub fn often_still() -> bool {
+    static WHILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    WHILE
+        .get_or_init(|| std::env::var_os("FASTCTX_LAB_OFTEN_WHILE").map(std::path::PathBuf::from))
+        .as_ref()
+        .is_none_or(|flag| flag.exists())
+}
+
+/// The conversations a drill asks to be sealed, by id: one a line of the file
+/// `FASTCTX_LAB_SEAL_FROM` names; none where it names none or that file is
+/// not there.
+pub fn seals_asked() -> Vec<String> {
+    static FROM: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_SEAL_FROM").map(std::path::PathBuf::from))
+    else {
+        return Vec::new();
+    };
+    match crate::disk::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// How a drill asks the classifier's automatic pausing of logins to be set:
+/// each line of the file `FASTCTX_LAB_AUTO_FROM` names a login's id, its
+/// agent, its directory and `off` or `on`, apart by tabs; none where it names
+/// none or that file is not there.
+pub fn autos_asked() -> Vec<(String, String, std::path::PathBuf, bool)> {
+    static FROM: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(path) = FROM.get_or_init(|| std::env::var_os("FASTCTX_LAB_AUTO_FROM").map(std::path::PathBuf::from))
+    else {
+        return Vec::new();
+    };
+    let Ok(bytes) = crate::disk::read(path) else { return Vec::new() };
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().split('\t');
+            let (login, agent, dir, set) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            Some((login.to_string(), agent.to_string(), std::path::PathBuf::from(dir), set == "off"))
+        })
+        .collect()
 }
 
 /// Passes the slow point `point`: how long the work there is to take this

@@ -305,7 +305,7 @@ async fn prepare_sent(
         let call = RemoteCall::ReserveAttachment { target, file, operation, composer };
         match node.call(acting, machine, Purpose::Agents, call).await.map_err(broke)?? {
             RemoteReply::Uploaded(attachment)
-                if attachment.owner.machine == node.machine()
+                if node.is_me(&attachment.owner.machine)
                     && node
                         .locate(machine)?
                         .iter()
@@ -425,7 +425,7 @@ pub(super) async fn upload(
 ) -> Result<Uploaded, Failure> {
     let from = node.machine();
     if node.is_here(&machine) {
-        check_project(node, acting, &target).await?;
+        check_project(node, acting, &target, &file).await?;
     }
     let (scope, resident) = (composer.clone(), resident_of(&target));
     let mut prepared =

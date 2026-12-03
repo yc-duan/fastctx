@@ -20,7 +20,12 @@
 // `history-side-project-doc` a document of it read from there.
 //
 // `drawer` is the front page with the sidebar pulled out as a drawer;
-// `about` is a conversation with its head's "⋯" open; a name
+// `about` is a conversation with its head's "⋯" open; `sealed`,
+// `sealed-archive`, `stopped-good` and `paused` a conversation sealed for
+// good (its archive open), stopped with it, and held by a pause;
+// `quota-pauses`, `login-assist` and `login-pauses` the agents' pages where
+// uses of a login stand paused: its row, those it assists, and the events
+// (`--query as=paused` shows them as the paused account sees them); a name
 // ending in `-2` is its page logged in to two accounts on two hubs.
 
 import { spawn } from "node:child_process";
@@ -154,18 +159,18 @@ for (const session of sessions) {
       const loaded = once("Page.loadEventFired");
       const two = session.endsWith("-2");
       const named = two ? session.slice(0, -2) : session;
-      const shown = named.startsWith("machine-manage") || named === "machine-net" || named.startsWith("copies-") || named.startsWith("move-login") ? "machine" : named.startsWith("start-") ? "codex" : named.startsWith("history-side") ? (named.startsWith("history-side-project") ? "claude" : "solo") : named === "strain" || named === "strain-list" || named.startsWith("alerts") || named.startsWith("rollout") ? "machines" : named === "strain-machine" || named === "health" ? "machine" : named.startsWith("patrol") ? "trips" : named.startsWith("invite-") ? "invite" : named === "stop" || named === "stop-overdue" || named === "program" || named === "read-card" || named === "late" ? "claude" : named === "late-straight" ? "voice" : named === "drawer" || named === "palette" ? "home" : named === "service" || named.startsWith("remove-") ? "settings" : named === "slash" || named === "mention" || named === "find" || named === "attach" || named === "rewind" || named === "usage" ? "codex" : named.startsWith("asks") ? "asks" : named === "new-codex" || named === "new-attach" || named === "new-lent" || named === "new-pick" ? "new" : named === "manage" ? "about" : named === "welcome" || named === "create" || named === "created" ? "login" : named === "share" || named === "relays" ? "machines" : named === "lend" || named.startsWith("ledger") ? "home" : named === "queue" ? "codex" : named.startsWith("panel") && named !== "panel-agent" ? "claude" : named.startsWith("team") || named === "panel-agent" ? "stream" : named.startsWith("repair-") ? "home" : named === "updates-repair" ? "machines" : named === "journal-edit" || named === "journal-versions" ? "journal" : named === "project-write" || named === "project-history" ? "project" : named.startsWith("feature-") || named.startsWith("prefs-") || named.startsWith("activity") || named === "sidebar-drag" ? "home" : named;
+      const shown = named === "sealed-archive" ? "sealed" : named.startsWith("machine-manage") || named === "machine-net" || named.startsWith("copies-") || named.startsWith("move-login") ? "machine" : named.startsWith("start-") ? "codex" : named.startsWith("history-side") ? (named.startsWith("history-side-project") ? "claude" : "solo") : named === "strain" || named === "strain-list" || named.startsWith("alerts") || named.startsWith("rollout") ? "machines" : named === "strain-machine" || named === "health" ? "machine" : named.startsWith("patrol") ? "trips" : named.startsWith("invite-") ? "invite" : named === "stop" || named === "stop-overdue" || named === "program" || named === "read-card" || named === "late" ? "claude" : named === "late-straight" ? "voice" : named === "drawer" || named === "palette" ? "home" : named === "service" || named.startsWith("remove-") ? "settings" : named === "slash" || named === "mention" || named === "find" || named === "attach" || named === "rewind" || named === "usage" ? "codex" : named.startsWith("asks") ? "asks" : named === "new-codex" || named === "new-attach" || named === "new-lent" || named === "new-pick" ? "new" : named === "manage" ? "about" : named === "welcome" || named === "create" || named === "created" ? "login" : named === "share" || named === "relays" ? "machines" : named === "lend" || named.startsWith("ledger") ? "home" : named === "queue" ? "codex" : named.startsWith("panel") && named !== "panel-agent" ? "claude" : named.startsWith("team") || named === "panel-agent" ? "stream" : named.startsWith("repair-") ? "home" : named === "updates-repair" ? "machines" : named === "journal-edit" || named === "journal-versions" ? "journal" : named === "project-write" || named === "project-history" ? "project" : named.startsWith("feature-") || named.startsWith("prefs-") || named.startsWith("activity") || named === "sidebar-drag" ? "home" : named;
       // `welcome` and `create` are a computer's first open, in no World yet.
       const alone = named === "welcome" || named === "create" || named === "created";
       // A conversation at rest woken by words: its host starting, in line,
       // or tried again after failed starts.
       const starts = { "start-launching": "&starting=launching", "start-connecting": "&starting=connecting", "start-queued": "&turnline=2", "start-retry": "&starting=retrying,2" };
       const ask = (starts[named] ?? "") + (named.startsWith("machine-manage") || named.startsWith("copies-") || named.startsWith("move-login") ? "&m=server" : "") + (named === "machine-net" ? "&m=desktop" : "") + (named.startsWith("strain") ? `&strain${named === "strain-machine" ? "&m=server" : ""}` : "") + (named === "alerts-none" ? "&troubles=0" : "") + (named === "health" ? "&health=strained" : "") + (named === "rollout" || named === "rollout-page" ? "&rollout=stopped" : "") + (session.startsWith("asks-") ? `&ask=${session.slice(5)}` : "") + (named === "late" || named === "late-straight" ? "&slow=200,6000,999999&late=1500" : "") + (two ? "&accounts=2" : "") + (alone ? "&accounts=0" : "") + (named.startsWith("team") || named === "panel-agent" ? "&start=agents" : "") + (named.startsWith("repair-") ? `&repair=${named === "repair-broken" ? "broken" : "failed"}` : "") + (named.startsWith("panel-goal-") ? `&goal=${named.slice("panel-goal-".length)}` : "") + (named.startsWith("panel-goalpage-") ? `&goal=${named.slice("panel-goalpage-".length).replace(/-typed$/, "")}` : "") + (named.startsWith("panel-plan-") ? `&plan=${named.slice("panel-plan-".length)}` : "") + (named === "feature-history" ? "&history=off" : "");
-      const specimen = named === "mapcanvas" ? "mapcanvas-specimen.html" : named === "longview" ? "longview-specimen.html" : null;
+      const specimen = named === "mapcanvas" ? "mapcanvas-specimen.html" : named === "longview" ? "longview-specimen.html" : named === "login-pauses" || named === "login-assist" || named === "quota-pauses" ? "agents-specimen.html" : null;
       // `startup-failed` and the like are the page shown until Fastctx opens.
       const startup = named.startsWith("startup-") ? named.slice("startup-".length) : null;
       const url = specimen
-        ? `${base}/${specimen}?theme=${theme}${extra ? `&${extra}` : ""}`
+        ? `${base}/${specimen}?theme=${theme}${extra ? `&${extra}` : ""}${named === "login-pauses" ? "#/login/max/risk" : named === "login-assist" ? "#/login/max/assist" : ""}`
         : startup
           ? `${base}/?startup=${startup}&theme=${theme}${extra ? `&${extra}` : ""}`
           : `${base}/?s=${shown}${ask}&theme=${theme}${extra ? `&${extra}` : ""}`;
@@ -176,8 +181,20 @@ for (const session of sessions) {
         awaitPromise: true,
         expression: startup
             ? "new Promise((r) => { const look = () => (document.querySelector('.su-page') ? setTimeout(r, 600) : setTimeout(look, 30)); look(); })"
+            : specimen === "agents-specimen.html"
+            ? "new Promise((r) => { const look = () => (document.querySelector('.lg-main > *') ? setTimeout(r, 800) : setTimeout(look, 30)); look(); })"
             : "new Promise((r) => { const look = () => (document.querySelector('.shell') ? r(true) : setTimeout(look, 30)); look(); })",
       });
+      // `sealed-archive` is a sealed conversation with its archive open, as a
+      // holder of its machine reads it.
+      if (session === "sealed-archive") {
+        await send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise((r) => { document.querySelector('.composer-archive')?.click(); setTimeout(r, 1500); })" });
+      }
+      // `login-assist` is a login's 「协助」 with the row of one whose use is
+      // paused opened.
+      if (session === "login-assist") {
+        await send("Runtime.evaluate", { awaitPromise: true, expression: "new Promise((r) => { document.querySelector('[data-act=\\'edit-grant\\'][data-person=\\'ada\\']')?.click(); setTimeout(r, 700); })" });
+      }
       if (session === "drawer") {
         await send("Runtime.evaluate", { expression: "document.querySelector('.menu-button')?.click()" });
       }

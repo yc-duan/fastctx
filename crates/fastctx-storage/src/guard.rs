@@ -242,6 +242,9 @@ unsafe extern "C" fn changing(
             _ => Action::Update,
         };
         let change = Change { table, action, db, call: PhantomData };
+        if fastctx_platform::real_order::on() {
+            crate::real::changing(&change);
+        }
         let checked = if VALIDATING.get() {
             Err(Error::new("operation validation cannot write rows"))
         } else if let Some(purpose) = MIGRATION.get() {

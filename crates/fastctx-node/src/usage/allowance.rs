@@ -46,6 +46,17 @@ pub(crate) enum UsedUp {
         allowance: Usd,
         until: Timestamp,
     },
+    /// A pause of the use of the login it holds, every model, until the pause
+    /// is let go (`risk`): one an event of Claude's safety classifier set, or
+    /// a holder.
+    Paused {
+        event: bool,
+    },
+    /// The conversation is sealed: every model, for good (`risk`).
+    Sealed,
+    /// The conversation's work stopped for good, the conversation it worked
+    /// for sealed: every model, for good (`risk`).
+    Stopped,
 }
 impl UsedUp {
     pub(super) fn until(&self) -> Timestamp {
@@ -55,7 +66,7 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable => Timestamp::MAX,
+            Self::Unavailable | Self::Paused { .. } | Self::Sealed | Self::Stopped => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -77,6 +88,15 @@ impl UsedUp {
                 dollars(allowance),
                 until.strftime("%Y-%m-%d %H:%M UTC")
             );
+        }
+        if let Self::Paused { event } = self {
+            return crate::risk::said(account, *event);
+        }
+        if matches!(self, Self::Sealed) {
+            return format!("this conversation {}", crate::risk::SEALED);
+        }
+        if matches!(self, Self::Stopped) {
+            return format!("this conversation {}", crate::risk::STOPPED);
         }
         let Some(account) = account else {
             return "this login's usage holds this conversation; what is for it waits".into();
@@ -112,7 +132,12 @@ impl UsedUp {
             Self::FiveHour { share, .. } => {
                 format!("this login's five-hour window is past the {share}% it assists {} up to", account.account)
             }
-            Self::Fable { .. } | Self::FableLine { .. } | Self::Unavailable => unreachable!(),
+            Self::Fable { .. }
+            | Self::FableLine { .. }
+            | Self::Unavailable
+            | Self::Paused { .. }
+            | Self::Sealed
+            | Self::Stopped => unreachable!(),
         };
         format!("{what} until {}; what is for it waits until then", self.until().strftime("%Y-%m-%d %H:%M UTC"))
     }
@@ -128,12 +153,18 @@ fn assistance(node: &Node, about: &About, account: &HubAccount) -> Result<Option
     crate::homes::assistance(node, &view, &account.account, &here, &about.host.agent, about.home.as_deref())
 }
 
-pub(super) fn login(node: &Node, about: &About) -> Option<PathBuf> {
-    about.home.clone().or_else(|| match about.host.agent.as_str() {
+/// The directory of the login `about` is in.
+pub(crate) fn login(node: &Node, about: &About) -> Option<PathBuf> {
+    about.home.clone().or_else(|| default_login(node, about.host.agent.as_str()))
+}
+
+/// The login a conversation of `agent` that names none works in.
+pub(crate) fn default_login(node: &Node, agent: &str) -> Option<PathBuf> {
+    match agent {
         "claude" => super::claude_default(),
         "codex" => Some(node.codex.default().config_home().to_path_buf()),
         _ => None,
-    })
+    }
 }
 
 /// With a model, considers only restrictions on that next request. Without one,
@@ -348,6 +379,14 @@ fn rolling(costs: &[(Timestamp, Usd)], allowance: Usd, span: SignedDuration, now
     Some(now + span)
 }
 
+/// Looks at the holds of the login `dir` of `agent` again, as a pause of a
+/// subject's use of it was set or let go: heavy work, done on a thread that
+/// may block.
+pub(crate) async fn recheck(node: &Arc<Node>, agent: &fastctx_types::AgentName, dir: &std::path::Path) {
+    let (node, agent, dir) = (node.clone(), agent.to_string(), dir.to_path_buf());
+    fastctx_platform::task::blocking(move || super::hold::refresh(&node, Some((&agent, &dir)))).await;
+}
+
 /// All conversations are checked, including idle roots with busy background
 /// agents: heavy work, done on a thread that may block.
 pub(crate) async fn after_reading(node: &Arc<Node>, agent: &str, dir: &std::path::Path) {
@@ -369,6 +408,17 @@ impl Restrictions {
     /// The restriction on `about`, a conversation of the login these are for,
     /// with the account it holds; none where it holds the machine's own.
     pub(super) fn of(&mut self, node: &Node, about: &About) -> Option<(Option<HubAccount>, UsedUp)> {
+        // A sealed conversation is held for good, and a pause holds every
+        // model with no end, before any allowance.
+        if node.residents.sealed(&about.id).is_some() {
+            return Some((None, UsedUp::Sealed));
+        }
+        if node.residents.stopped(&about.id).is_some() {
+            return Some((None, UsedUp::Stopped));
+        }
+        if let Some(holding) = crate::risk::holding(node, about) {
+            return Some((holding.account, UsedUp::Paused { event: holding.event }));
+        }
         let Acting::Accounts { accounts } = &about.acting else {
             let line = self.0.entry((None, about.home.clone())).or_insert_with(|| fable_line(node, about));
             return line.clone().map(|used| (None, used));

@@ -2,7 +2,7 @@
 //! `fastctx doctor checks` (`fastctx_types::checks`): what this process
 //! counted of itself, added to what the processes before it on this
 //! machine counted (`self-checks.json`), and the files where the start, the
-//! owners of conversations and each login's ledger count their own.
+//! reconcilers of conversations and each login's ledger count their own.
 //!
 //! Each process writes its counts down under its own key ten seconds after a
 //! fault or a broken rule, and every ten minutes besides; one not written for
@@ -10,16 +10,20 @@
 //! the others that ended. A process that ends without warning loses what came
 //! in its last ten seconds, and what it held through gates by design in its
 //! last ten minutes; two writing at once can lose one another's latest.
+//! Each write also adds what the process measured of its work since its last
+//! one to the day it is (`days`).
 //! Nothing of it leaves this machine but to an account that may work on it.
+
+mod days;
 
 use crate::Node;
 use fastctx_net::link::CallFailure;
 use fastctx_platform::Permissions;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::access::{Acting, Purpose, Written};
-use fastctx_types::checks::{Checks, Faults, LATEST};
+use fastctx_types::checks::{Checks, DAYS, Day, Faults, LATEST};
 use fastctx_types::ipc::Failure;
-use fastctx_types::readings::Violation;
+use fastctx_types::readings::{Readings, Violation};
 use fastctx_types::remote::{RemoteCall, RemoteReply};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -49,6 +53,10 @@ struct Kept {
     /// What each process still running counted when it last wrote, by its
     /// key.
     running: BTreeMap<String, Running>,
+    /// The upper bounds of the buckets of the days' timings.
+    bounds_us: Vec<u64>,
+    /// What the processes measured of their work, a day at a time.
+    days: Vec<Day>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,9 +75,8 @@ struct Counts {
 }
 
 impl Counts {
-    /// What this process counted since it started.
-    fn now() -> Self {
-        let readings = fastctx_platform::readings::snapshot();
+    /// What this process counted since it started, as `readings` of it tell.
+    fn of(readings: &Readings) -> Self {
         let count = |name: &str| readings.counts.iter().find(|count| count.name == name).map_or(0, |count| count.value);
         let mut broken = BTreeMap::new();
         for violation in &readings.violations {
@@ -86,12 +93,14 @@ impl Counts {
                 lost: count("tasks.lasting_lost"),
                 restarted: count("tasks.restarted"),
                 locks_left: fastctx_platform::sync::left(),
+                usage_index_differed: count("usage.day_index.differed"),
             },
             broken,
             held_outside: readings
                 .violations
-                .into_iter()
+                .iter()
                 .filter(|violation| violation.kind == "held-outside")
+                .cloned()
                 .collect(),
             held_through,
         }
@@ -103,6 +112,7 @@ impl Counts {
         faults.lost += more.lost;
         faults.restarted += more.restarted;
         faults.locks_left += more.locks_left;
+        faults.usage_index_differed += more.usage_index_differed;
         for (kind, count) in &other.broken {
             *self.broken.entry(kind.clone()).or_default() += count;
         }
@@ -138,6 +148,9 @@ fn this_process() -> &'static (Timestamp, String) {
 
 /// One writer of the file at a time within the process.
 static WRITING: Mutex<()> = Mutex::new(());
+/// This process's readings when its measures were last written down: what
+/// it gained since is added to the day at the next write.
+static MEASURED: Mutex<Option<Readings>> = Mutex::new(None);
 /// The World's directory, for the counts written down as the process ends.
 static WORLD: OnceLock<PathBuf> = OnceLock::new();
 
@@ -183,9 +196,17 @@ fn write(world: &Path) -> std::io::Result<()> {
             kept.ended.add(&running.counts);
         }
     }
-    kept.running.insert(key.clone(), Running { written: now, counts: Counts::now() });
+    let readings = fastctx_platform::readings::snapshot();
+    kept.running.insert(key.clone(), Running { written: now, counts: Counts::of(&readings) });
+    let mut measured = MEASURED.lock();
+    days::add(&mut kept.days, measured.as_ref(), &readings, &days::today());
+    kept.bounds_us.clone_from(&readings.bounds_us);
     let bytes = serde_json::to_vec(&kept).map_err(std::io::Error::other)?;
-    fastctx_platform::publish(&world.join(FILE), &bytes, Permissions::Private)
+    fastctx_platform::publish(&world.join(FILE), &bytes, Permissions::Private)?;
+    // Only what was written down is taken as measured: a write that failed
+    // leaves its gains to the next one.
+    *measured = Some(readings);
+    Ok(())
 }
 
 /// Writes this process's counts down as it ends, if they can be at once:
@@ -226,15 +247,21 @@ pub(crate) fn start(node: &Arc<Node>) {
 fn here(node: &Node) -> Checks {
     let kept = read(node.world.path()).unwrap_or_default();
     let key = &this_process().1;
+    let readings = fastctx_platform::readings::snapshot();
     let mut counts = kept.ended.clone();
     for (other, running) in &kept.running {
         if other != key {
             counts.add(&running.counts);
         }
     }
-    counts.add(&Counts::now());
+    counts.add(&Counts::of(&readings));
     let mut held_outside = counts.held_outside;
     held_outside.truncate(LATEST);
+    // What this process gained since it last wrote is told with the rest.
+    let mut measured_days = kept.days;
+    days::add(&mut measured_days, MEASURED.lock().as_ref(), &readings, &days::today());
+    let told = measured_days.len().saturating_sub(DAYS);
+    measured_days.drain(..told);
     Checks {
         version: env!("CARGO_PKG_VERSION").to_string(),
         started: Some(this_process().0),
@@ -244,16 +271,18 @@ fn here(node: &Node) -> Checks {
         held_outside,
         held_through: counts.held_through,
         start: crate::start_faults::told(&node.world),
-        owners: crate::owners::checks(node),
+        reconcilers: crate::reconciler::checks(node),
         logins: crate::usage::login_checks(node),
+        bounds_us: readings.bounds_us,
+        days: measured_days,
     }
 }
 
 /// What `checks` tells one who is not this machine's user: which
-/// conversations the owners found work of and what the holders of gates said
+/// conversations the reconcilers found work of and what the holders of gates said
 /// they did are left out, as they may be another account's; the counts stay.
 pub(crate) fn for_others(mut checks: Checks) -> Checks {
-    for finding in &mut checks.owners.latest {
+    for finding in &mut checks.reconcilers.latest {
         finding.conversation.clear();
     }
     for place in &mut checks.held_outside {

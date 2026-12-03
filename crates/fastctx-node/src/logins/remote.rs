@@ -39,14 +39,19 @@ pub(crate) async fn query(
             // What each sees of compacting idle conversations is what the
             // accounts it works for set, not this computer's own.
             Ok(mut logins) if works_here => {
-                super::idle::fill(node, &super::idle::accounts_of(node, acting), &mut logins);
+                let accounts = super::idle::accounts_of(node, acting);
+                super::idle::fill(node, &accounts, &mut logins);
+                crate::risk::pauses_seen_by(node, acting, &mut logins);
                 MachineLoginsHeard::Answered { observation: None, logins: Box::new(logins) }
             }
             Ok(mut logins) => MachineLoginsHeard::Answered {
                 observation: None,
                 logins: Box::new({
-                    super::idle::fill(node, &super::idle::accounts_of(node, acting), &mut logins);
-                    crate::admission::local::logins(node, acting, logins)
+                    let accounts = super::idle::accounts_of(node, acting);
+                    super::idle::fill(node, &accounts, &mut logins);
+                    let mut logins = crate::admission::local::logins(node, acting, logins);
+                    crate::risk::pauses_seen_by(node, acting, &mut logins);
+                    logins
                 }),
             },
             Err(error) => {
@@ -461,9 +466,16 @@ pub(crate) async fn usage(
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
+    lean: bool,
 ) -> Result<UsageReport, Failure> {
+    let told = |mut report: UsageReport| {
+        if lean {
+            report.lean();
+        }
+        report
+    };
     if node.is_here(&machine) {
-        return here_usage(node, agent, dir, crate::usage::Reader::WHOLE).await;
+        return here_usage(node, agent, dir, crate::usage::Reader::WHOLE).await.map(told);
     }
     // The machine, which tells all of it as the asker may see it; from the
     // copies here where it is away or does not answer (§28.58): they hold
@@ -478,13 +490,16 @@ pub(crate) async fn usage(
     if crate::timeline::copy::away(node, &machine.name)
         && let Ok(Some(report)) = copied().await
     {
-        return Ok(report);
+        return Ok(told(report));
     }
-    match ask(node, &machine, Purpose::Look, RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone() }).await {
-        Ok(RemoteReply::AgentUsage(report)) => Ok(*report),
+    // A machine of a release before answers whole, and is made lean here.
+    match ask(node, &machine, Purpose::Look, RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean })
+        .await
+    {
+        Ok(RemoteReply::AgentUsage(report)) => Ok(told(*report)),
         Ok(_) => Err(other(&machine)),
         Err(failure) => match copied().await {
-            Ok(Some(report)) => Ok(report),
+            Ok(Some(report)) => Ok(told(report)),
             _ => Err(failure),
         },
     }
@@ -581,7 +596,11 @@ pub(crate) async fn answer(
     let asking = [HubAccount { hub: asker.hub.clone(), account: asker.account.clone() }];
     let logins = |mut logins: MachineLogins| {
         super::idle::fill(node, &asking, &mut logins);
-        RemoteReply::AgentLogins(Box::new(seen(view, asker, logins)))
+        let mut logins = seen(view, asker, logins);
+        // Of the pauses on each login, only a holder of this machine sees
+        // every one.
+        crate::risk::pauses_seen(node, &asking, &mut logins);
+        RemoteReply::AgentLogins(Box::new(logins))
     };
     match call {
         RemoteCall::AgentLogins => super::here(node).await.map(logins),
@@ -641,7 +660,7 @@ pub(crate) async fn answer(
             }
             super::submitted::read_limits(node, agent, dir, true).await.map(logins)
         }
-        RemoteCall::AgentUsage { agent, dir } => {
+        RemoteCall::AgentUsage { agent, dir, lean } => {
             let record = super::here(node).await?;
             let side = record.of(agent.as_str()).ok_or_else(|| Failure::not_run(format!("{agent} keeps no logins")))?;
             let login = side
@@ -662,9 +681,12 @@ pub(crate) async fn answer(
                 owner: crate::placement::owned(view.member(&view.me), &asker.account),
                 may_reset: asker.hands,
             };
-            here_usage(node, agent, login.dir.clone(), reader)
-                .await
-                .map(|report| RemoteReply::AgentUsage(Box::new(report)))
+            here_usage(node, agent, login.dir.clone(), reader).await.map(|mut report| {
+                if lean {
+                    report.lean();
+                }
+                RemoteReply::AgentUsage(Box::new(report))
+            })
         }
         RemoteCall::AgentCalls { agent, dir, query } => {
             let record = super::here(node).await?;

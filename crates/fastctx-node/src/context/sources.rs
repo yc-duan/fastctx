@@ -44,6 +44,10 @@ fn local_part(
     part: super::parts::Part,
 ) -> io::Result<()> {
     use super::parts::Part;
+    // A sealed conversation, or one whose work stopped, is told nothing new.
+    if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
+        return Ok(());
+    }
     match part {
         Part::User => {
             let agent =
@@ -58,20 +62,30 @@ fn local_part(
             )
         }
         Part::Project => {
-            let (text, author, version, by) = match town {
+            let (text, author, version, by, moved) = match town {
                 Some(town) => match crate::town::instructions::current(node, town, acting)? {
                     Some((text, record)) => {
                         let version = format!("{town}:{}", record.version);
                         let writer = fastctx_hands::town::writer(&record.by, record.on.as_ref());
+                        // Its description's place, this session's own: one
+                        // that moved is told as no one's change. While it is
+                        // first looked for, as after the node started, a
+                        // session told this very block but for its place
+                        // keeps what it was told.
+                        let rendered = text;
+                        let (text, moved, looking) = crate::town::described::told(node, id, town, &rendered);
+                        if looking && but_for_place(node, id, &version, &rendered)? {
+                            return Ok(());
+                        }
                         let by = match record.by {
-                            Writer::Resident { address } => Some(address),
+                            Writer::Resident { address } if !moved => Some(address),
                             _ => None,
                         };
-                        (text, by, version, writer)
+                        (text, by, version, writer, moved)
                     }
-                    None => (String::new(), None, String::new(), words::USER.into()),
+                    None => (String::new(), None, String::new(), words::USER.into(), false),
                 },
-                None => (String::new(), None, String::new(), words::USER.into()),
+                None => (String::new(), None, String::new(), words::USER.into(), false),
             };
             storage::set(
                 &node.world,
@@ -79,10 +93,16 @@ fn local_part(
                 "project",
                 &text,
                 Change { by: author.as_ref(), version: &version, fact: &words::changed("project", &by), full: true },
-            )
+            )?;
+            if moved {
+                crate::town::described::written(node, id);
+            }
+            Ok(())
         }
         Part::Focus => {
-            let focus = crate::focus::text(&node.world.conversation(id))?;
+            // Told only of what this conversation may see now.
+            let focus = crate::focus::shown(node, id, &node.world.conversation(id), acting)?
+                .unwrap_or_else(|| crate::focus::READING_AGAIN.to_string());
             storage::set(
                 &node.world,
                 id,
@@ -93,6 +113,17 @@ fn local_part(
         }
         _ => unreachable!("not a local context source"),
     }
+}
+
+/// Whether the project block `id` keeps is of `version` and says what
+/// `rendered` says, all but the place of its description.
+fn but_for_place(node: &Node, id: &ResidentId, version: &str, rendered: &str) -> io::Result<bool> {
+    let Some((before, after)) = rendered.split_once(crate::town::instructions::ELSEWHERE.as_str()) else {
+        return Ok(false);
+    };
+    Ok(storage::kept_block(&node.world, id, "project")?.is_some_and(|(kept, text)| {
+        kept == version && text.len() >= before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
+    }))
 }
 
 pub(crate) async fn prepare(
@@ -113,6 +144,13 @@ pub(crate) async fn prepare(
     if node.residents.about(id).is_some() {
         crate::focus::refresh(node, id).await?;
     }
+    // A place told by a computer slow to answer is told by the background
+    // once found: the start goes on meanwhile.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::town::described::find(node, id, town, origin, acting),
+    )
+    .await;
     let (local_town, local_acting) = (town.cloned(), acting.clone());
     super::blocking::with(node, id, move |node, id| local(node, id, local_town.as_ref(), &local_acting))
         .await
@@ -132,7 +170,9 @@ pub(crate) async fn prepare(
     {
         node.log.line(format_args!("registering the records of {id}: {}", failure.message));
     }
-    plan_guide(node, id, origin, acting).await.map_err(|error| Failure::new(error.to_string()))?;
+    if !plan_guide(node, id, origin, acting).await.map_err(|error| Failure::new(error.to_string()))? {
+        node.contexts.owe_guide(id);
+    }
     crate::plan::context(node, id, acting).await?;
     map(node, id, town, origin, acting).await?;
     super::blocking::with(node, id, |node, id| storage::opening(&node.world, id, &node.context_bodies))
@@ -144,29 +184,80 @@ pub(crate) async fn prepare(
 /// works for, as the "skills" block (`crate::skills`); kept as it was where
 /// the hub cannot be asked now.
 pub(crate) async fn skills(node: &Arc<Node>, id: &ResidentId, acting: &Acting) -> Result<(), Failure> {
-    let Some((text, version)) = crate::skills::context(node, acting).await else { return Ok(()) };
-    super::blocking::set_account(
-        node,
-        id,
-        "skills",
-        &text,
-        Change { by: None, version: &version, fact: &words::changed("skills", words::USER), full: true },
-    )
+    let Some((text, version, current, account)) = crate::skills::context(node, acting).await else { return Ok(()) };
+    super::blocking::with(node, id, move |node, id| {
+        // An index newer than this one, which the skills followed for the
+        // account write as they read it, is not written over.
+        if !current.holds() {
+            return Ok(());
+        }
+        write_skills(node, id, account.as_ref(), &text, &version)
+    })
     .await
     .map_err(crate::record_migration::failure)
 }
 
-/// The skills block, as `version` of the account's index has it.
-pub(crate) fn set_skills(node: &Node, id: &ResidentId, text: &str, version: &str) -> Result<(), Failure> {
+/// The skills block, as `version` of `account`'s index has it.
+pub(crate) fn set_skills(
+    node: &Node,
+    id: &ResidentId,
+    account: &fastctx_types::access::HubAccount,
+    text: &str,
+    version: &str,
+) -> Result<(), Failure> {
+    write_skills(node, id, Some(account), text, version).map_err(|error| Failure::new(error.to_string()))
+}
+
+/// The skills written last for each conversation: whose index, and which of
+/// its versions.
+type SkillsWritten = std::collections::HashMap<ResidentId, (fastctx_types::access::HubAccount, u64)>;
+static SKILLS_WRITTEN: std::sync::LazyLock<fastctx_platform::sync::Mutex<SkillsWritten>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Writes the skills block where the two that write it meet: what a refresh
+/// read, and what the skills followed for the account read. An index of the
+/// same account older than the one written does not go over it, whichever
+/// finished last.
+fn write_skills(
+    node: &Node,
+    id: &ResidentId,
+    account: Option<&fastctx_types::access::HubAccount>,
+    text: &str,
+    version: &str,
+) -> io::Result<()> {
+    let gate = SOURCES.get(node.world.conversation(id).path());
+    let _writing = gate.lock();
+    let number = version.parse::<u64>().ok();
+    if let (Some(account), Some(number)) = (account, number)
+        && SKILLS_WRITTEN.lock().get(id).is_some_and(|(kept, at)| kept == account && *at > number)
+    {
+        return Ok(());
+    }
     let change = Change { by: None, version, fact: &words::changed("skills", words::USER), full: true };
-    super::set_account(node, id, "skills", text, change).map_err(|error| Failure::new(error.to_string()))
+    super::set_account(node, id, "skills", text, change)?;
+    let mut written = SKILLS_WRITTEN.lock();
+    match (account, number) {
+        (Some(account), Some(number)) => {
+            written.insert(id.clone(), (account.clone(), number));
+        }
+        _ => {
+            written.remove(id);
+        }
+    }
+    Ok(())
 }
 
 /// The single working-copy path for this turn. Every conversation the World
 /// holds, a colleague as much as the one that asked it, keeps its own plan.
-pub(crate) async fn plan_guide(node: &Arc<Node>, id: &ResidentId, origin: &Origin, acting: &Acting) -> io::Result<()> {
+/// Read between turns alone: false where a turn runs, and it was not read.
+pub(crate) async fn plan_guide(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    origin: &Origin,
+    acting: &Acting,
+) -> io::Result<bool> {
     if node.residents.now(id).is_some_and(|now| now.turn.is_some()) {
-        return Ok(());
+        return Ok(false);
     }
     let own = node.residents.about(id).is_some_and(|(about, _)| !about.world_managed());
     let asker = match origin {
@@ -176,6 +267,8 @@ pub(crate) async fn plan_guide(node: &Arc<Node>, id: &ResidentId, origin: &Origi
     let (text, fact) = if own {
         (String::new(), String::new())
     } else {
+        // Where it moves at all, it moves between turns alone
+        // (`placement::location::prepare_for`); the guide tells of where it is.
         let placed = crate::placement::location::prepare(node, id, origin, acting).await;
         // A failure is logged when it starts or changes, not at every refresh.
         let failure = placed.as_ref().err().map(|error| error.message.as_str());
@@ -212,6 +305,7 @@ pub(crate) async fn plan_guide(node: &Arc<Node>, id: &ResidentId, origin: &Origi
         }
     })
     .await
+    .map(|()| true)
 }
 
 /// Refreshes the history block through the shared context delivery path.
@@ -244,14 +338,43 @@ pub(crate) async fn plan(
         fastctx_types::plan::Author::User | fastctx_types::plan::Author::Elsewhere => None,
     });
     let who = by.map(|by| by.resident.to_string()).unwrap_or_else(|| words::USER.into());
-    super::blocking::set_account(
-        node,
-        id,
-        "plan",
-        page.body.as_ref().map(|body| body.markdown.as_str()).unwrap_or_default(),
-        Change { by, version, fact: &words::changed("plan", &who), full: true },
-    )
+    let (by, version, fact) = (by.cloned(), version.to_string(), words::changed("plan", &who));
+    let text = page.body.as_ref().map(|body| body.markdown.clone()).unwrap_or_default();
+    super::blocking::with(node, id, move |node, id| {
+        let gate = SOURCES.get(node.world.conversation(id).path());
+        let _writing = gate.lock();
+        // Two readers of the plan may finish out of order: a page older than
+        // the one kept, of the same plan, does not go over it.
+        if older_than_kept(node, id, &version)? {
+            return Ok(());
+        }
+        super::set_account(
+            node,
+            id,
+            "plan",
+            &text,
+            Change { by: by.as_ref(), version: &version, fact: &fact, full: true },
+        )
+    })
     .await
+}
+
+/// Whether the page `version` names is older than the one the plan block
+/// keeps, of the same account and owner; a page not yet written is older
+/// than any written.
+fn older_than_kept(node: &Node, id: &ResidentId, version: &str) -> io::Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        account: fastctx_types::access::HubAccount,
+        owner: ResidentId,
+        version: Option<u64>,
+    }
+    let Ok(incoming) = serde_json::from_str::<Shown>(version) else { return Ok(false) };
+    let kept = crate::records::read(&node.world.conversation(id), |rows| storage::current_version(rows, "plan"))?;
+    let Some(kept) = kept.and_then(|kept| serde_json::from_str::<Shown>(&kept).ok()) else { return Ok(false) };
+    Ok(kept.account == incoming.account
+        && kept.owner == incoming.owner
+        && kept.version.is_some_and(|kept| incoming.version.is_none_or(|incoming| incoming < kept)))
 }
 
 pub(crate) async fn plan_unavailable(node: &Arc<Node>, id: &ResidentId) -> io::Result<()> {

@@ -10,8 +10,8 @@ const features: Feature[] = ["conversations", "collaboration", "sentinels", "his
 const sections: AgentSection[] = ["claude", "codex", "prompt", "skills", "mcp"];
 
 /** A login's page's views but the first (`ledger/login-page.ts`). */
-export type LoginTab = "calls" | "assist" | "settings";
-const loginTabs: LoginTab[] = ["calls", "assist", "settings"];
+export type LoginTab = "calls" | "assist" | "risk" | "settings";
+const loginTabs: LoginTab[] = ["calls", "assist", "risk", "settings"];
 
 export type Place =
   | { kind: "home" }

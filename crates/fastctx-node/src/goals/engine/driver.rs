@@ -59,6 +59,13 @@ pub(super) async fn current(node: &Arc<Node>, id: &ResidentId) -> Result<Option<
 }
 
 pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
+    // What the account opted into is read before the gates are taken, and
+    // kept a while (`account_features::read`): they are not held while its
+    // hub is asked.
+    let account = node.goals.views.lock().get(id).map(|view| view.account.clone());
+    if let Some(account) = account {
+        let _ = crate::account_features::read(node, &account).await;
+    }
     let gate = crate::control_queue::gate(node, id);
     let _action = gate.lock().await;
     let _place = node.places.using(id.as_str()).await;

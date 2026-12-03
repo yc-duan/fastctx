@@ -22,7 +22,18 @@ use std::{
 };
 
 const PIECE: usize = 32 * 1024;
+/// How many pieces a projection staged in one write holds at most: a larger
+/// one is staged in parts, each a bounded transaction.
+const WHOLE: usize = 4;
 const LIMIT: usize = 64 * 1024 * 1024;
+/// Whether every projection is staged in parts, as before
+/// (`earlier-ways.json`, `payloads_in_parts`).
+static IN_PARTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Has every projection staged in parts, as before, where `in_parts`.
+pub(crate) fn stage_in_parts(in_parts: bool) {
+    IN_PARTS.store(in_parts, std::sync::atomic::Ordering::Relaxed);
+}
 const MANIFEST: usize = (LIMIT / PIECE) * 68 + 2;
 pub(crate) const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS record_payload_chunks(conversation TEXT NOT NULL,hash TEXT NOT NULL,body BLOB NOT NULL,PRIMARY KEY(conversation,hash)) WITHOUT ROWID;
@@ -94,27 +105,25 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
     if body.len() > MANIFEST {
         return Err(Error::new("projection manifest exceeded its bound"));
     }
+    // A projection of a few pieces is staged in one write: its pin, its
+    // manifest and its pieces appear together, the manifest complete.
+    if bytes.len() <= PIECE * WHOLE && !IN_PARTS.load(std::sync::atomic::Ordering::Relaxed) {
+        let pieces: Vec<_> =
+            bytes.chunks(PIECE).zip(&manifest).map(|(body, digest)| (digest.clone(), body.to_vec())).collect();
+        let (scope, kept) = (scope.to_string(), staged.clone());
+        database.write_now_at(priority, body.len() + bytes.len() + 512, move |db| {
+            let kept = kept;
+            pin_manifest(db, &scope, &kept, &body)?;
+            put_pieces(db, &scope, &kept, pieces)?;
+            completed(db, &scope, &kept)
+        })?;
+        return Ok(staged);
+    }
     let (scope, kept) = (scope.to_string(), staged.clone());
     let registering = scope.clone();
     database.write_now_at(priority, body.len() + 256, move |db| {
         let kept = kept;
-        db.execute(
-            "INSERT INTO record_payload_leases(conversation,identity,hash) VALUES(?1,?2,?3)",
-            (&registering, &kept.lease, &kept.reference.hash),
-        )?;
-        db.execute(
-            "INSERT OR IGNORE INTO record_payload_manifests(conversation,hash,bytes,body) VALUES(?1,?2,?3,?4)",
-            params![registering, kept.reference.hash, kept.reference.bytes as i64, body],
-        )?;
-        let matches: bool = db.query_row(
-            "SELECT bytes=?3 AND body=?4 FROM record_payload_manifests WHERE conversation=?1 AND hash=?2",
-            params![registering, kept.reference.hash, kept.reference.bytes as i64, body],
-            |row| row.get(0),
-        )?;
-        if !matches {
-            return Err(corrupt("record projection manifest differs from its digest"));
-        }
-        changed(db, &registering)
+        pin_manifest(db, &registering, &kept, &body)
     })?;
     for (group, hashes) in bytes.chunks(PIECE * 4).zip(manifest.chunks(4)) {
         let pieces: Vec<_> =
@@ -122,36 +131,65 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
         let (scope, pin) = (scope.clone(), staged.clone());
         database.write_now_at(priority, group.len() + 512, move |db| {
             let pin = pin;
-            let mut insert = db.prepare_cached(
-                "INSERT OR IGNORE INTO record_payload_chunks(conversation,hash,body) VALUES(?1,?2,?3)",
-            )?;
-            let mut verify =
-                db.prepare_cached("SELECT CASE WHEN length(body)<=32768 THEN body=?3 ELSE 0 END FROM record_payload_chunks WHERE conversation=?1 AND hash=?2")?;
-            let mut member = db.prepare_cached(
-                "INSERT OR IGNORE INTO record_payload_members(conversation,manifest,chunk) VALUES(?1,?2,?3)",
-            )?;
-            for (digest, body) in pieces {
-                // Recheck and reuse in the same transaction as the dependency.
-                // A preflight read alone can race with an orphan chunk sweep.
-                insert.execute(params![scope, digest, body])?;
-                if !verify.query_row(params![scope, digest, body], |row| row.get::<_, bool>(0))? {
-                    return Err(corrupt("record projection piece differs from its digest"));
-                }
-                member.execute((&scope, &pin.reference.hash, digest))?;
-            }
-            Ok(())
+            put_pieces(db, &scope, &pin, pieces)
         })?;
     }
     let (scope, pin) = (scope.clone(), staged.clone());
     database.write_now_at(priority, 128, move |db| {
         let pin = pin;
-        db.execute(
-            "UPDATE record_payload_manifests SET complete=1 WHERE conversation=?1 AND hash=?2 AND complete=0",
-            (scope, &pin.reference.hash),
-        )?;
-        Ok(())
+        completed(db, &scope, &pin)
     })?;
     Ok(staged)
+}
+
+/// Pins a projection being staged and writes its manifest, not complete yet.
+fn pin_manifest(db: &Connection, scope: &str, kept: &Staged, body: &[u8]) -> Result<()> {
+    db.execute(
+        "INSERT INTO record_payload_leases(conversation,identity,hash) VALUES(?1,?2,?3)",
+        (scope, &kept.lease, &kept.reference.hash),
+    )?;
+    db.execute(
+        "INSERT OR IGNORE INTO record_payload_manifests(conversation,hash,bytes,body) VALUES(?1,?2,?3,?4)",
+        params![scope, kept.reference.hash, kept.reference.bytes as i64, body],
+    )?;
+    let matches: bool = db.query_row(
+        "SELECT bytes=?3 AND body=?4 FROM record_payload_manifests WHERE conversation=?1 AND hash=?2",
+        params![scope, kept.reference.hash, kept.reference.bytes as i64, body],
+        |row| row.get(0),
+    )?;
+    if !matches {
+        return Err(corrupt("record projection manifest differs from its digest"));
+    }
+    changed(db, scope)
+}
+
+/// Writes pieces of a projection being staged, each a member of its manifest.
+fn put_pieces(db: &Connection, scope: &str, pin: &Staged, pieces: Vec<(String, Vec<u8>)>) -> Result<()> {
+    let mut insert =
+        db.prepare_cached("INSERT OR IGNORE INTO record_payload_chunks(conversation,hash,body) VALUES(?1,?2,?3)")?;
+    let mut verify =
+        db.prepare_cached("SELECT CASE WHEN length(body)<=32768 THEN body=?3 ELSE 0 END FROM record_payload_chunks WHERE conversation=?1 AND hash=?2")?;
+    let mut member = db
+        .prepare_cached("INSERT OR IGNORE INTO record_payload_members(conversation,manifest,chunk) VALUES(?1,?2,?3)")?;
+    for (digest, body) in pieces {
+        // Recheck and reuse in the same transaction as the dependency.
+        // A preflight read alone can race with an orphan chunk sweep.
+        insert.execute(params![scope, digest, body])?;
+        if !verify.query_row(params![scope, digest, body], |row| row.get::<_, bool>(0))? {
+            return Err(corrupt("record projection piece differs from its digest"));
+        }
+        member.execute((scope, &pin.reference.hash, digest))?;
+    }
+    Ok(())
+}
+
+/// Marks a staged projection's manifest complete: every piece is written.
+fn completed(db: &Connection, scope: &str, pin: &Staged) -> Result<()> {
+    db.execute(
+        "UPDATE record_payload_manifests SET complete=1 WHERE conversation=?1 AND hash=?2 AND complete=0",
+        (scope, &pin.reference.hash),
+    )?;
+    Ok(())
 }
 
 /// Read in the same SQLite transaction that read the owning record and root.

@@ -433,7 +433,11 @@ pub async fn turn_ended(
         next.settled_through = order;
     }
     if settles_queue && newer && !later_turn {
-        if *how == TurnHow::Completed {
+        // A turn a pause stopped leaves what is queued to go as after a turn
+        // that ended well: it waits for the pause to be let go as any words
+        // for the conversation do, not for the user.
+        let paused = *how != TurnHow::Completed && node.risk.was_stopped(id, turn);
+        if *how == TurnHow::Completed || paused {
             next.opportunity = Some(turn.into());
         } else {
             next.opportunity = None;

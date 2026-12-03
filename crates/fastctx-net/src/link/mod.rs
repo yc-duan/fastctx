@@ -1191,6 +1191,9 @@ impl Inner {
         self.change_membership(|kept| kept.name = name.clone());
         self.node.log(format!("the hub calls this machine {name} now, no longer {before}"));
         self.node.renamed(&before, &name);
+        // Every direct link was made under the name it had: each other end
+        // would refuse what this machine says now.
+        self.close_direct(&format!("this machine is named {name} now, no longer {before}"));
     }
 
     fn connection(&self) -> Option<Connection> {

@@ -110,6 +110,7 @@ pub(crate) async fn leave_kept(
     node: &Arc<Node>,
     id: &fastctx_types::ResidentId,
 ) -> Result<(), fastctx_types::ipc::Failure> {
+    let _life = crate::reconciler::doing(node, id, crate::reconciler::Work::Life("leaving its project"));
     let gate = node.residents.management(id)?;
     let _exclusive = crate::gate_waits::alone(node, id, &gate).await?;
     node.residents
@@ -155,15 +156,19 @@ pub(super) async fn remove_copy(node: &Arc<Node>, town: &TownName) -> io::Result
     let directory = node.world.town(town);
     let changed = node.topics.clone();
     let topic = format!("{}{town}", fastctx_types::topics::MAP_PREFIX);
+    let (world, name) = (node.world.clone(), town.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let _map_changed = changed.writing(topic);
         super::remove(&directory.signed())?;
         for folder in COPY {
             super::remove(&directory.path().join(folder))?;
+            // Its description goes as soon as its records have, as its
+            // writes judge, whatever else is not removed after.
+            if folder == "ledger" {
+                crate::town::description::forget(&world, &name)?;
+            }
         }
-        for file in
-            ["refused.json", fastctx_types::project::DESCRIPTION_FILE, super::projected::FROM, super::projected::FOR]
-        {
+        for file in ["refused.json", super::projected::FROM, super::projected::FOR] {
             match fastctx_platform::disk::remove_file(directory.path().join(file)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
@@ -180,6 +185,7 @@ pub(super) async fn remove(node: &Arc<Node>, town: &TownName) -> io::Result<()> 
     let directory = node.world.town(town);
     let changed = node.topics.clone();
     let topic = format!("{}{town}", fastctx_types::topics::MAP_PREFIX);
+    let (world, name) = (node.world.clone(), town.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let _map_changed = changed.writing(topic);
         // The signed entries go first: without them the folder is no
@@ -187,6 +193,7 @@ pub(super) async fn remove(node: &Arc<Node>, town: &TownName) -> io::Result<()> 
         super::remove(&directory.signed())?;
         super::remove(&directory.projected())?;
         super::remove(&directory.ledger())?;
+        crate::town::description::forget(&world, &name)?;
         super::remove(&directory.path().join(super::projected::NEXT.0))?;
         super::remove(&directory.path().join(super::projected::NEXT.1))?;
         super::remove(&directory.attachments())?;
@@ -199,7 +206,6 @@ pub(super) async fn remove(node: &Arc<Node>, town: &TownName) -> io::Result<()> 
             "index.json",
             "projection-through.json",
             "ledger-import.json",
-            fastctx_types::project::DESCRIPTION_FILE,
             super::projected::FROM,
             super::projected::FOR,
         ] {

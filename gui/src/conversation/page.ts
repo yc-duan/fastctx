@@ -107,6 +107,10 @@ async function keptLines(lines: (machine: string, path: string, decoding: Decodi
   }
 }
 
+/** How a conversation stands apart from talking to it: archived, deleted,
+ *  out of reach, or sealed or stopped for good (`agent-pause-risk-control`). */
+export type Away = "removed" | "deleted" | "away" | "unreached" | "stopped" | "sealed" | "ended" | null;
+
 export interface Someone {
   /** "Claude" or "Codex": the agent by the name it goes by. */
   agent: string;
@@ -157,6 +161,13 @@ export interface PageOptions {
     words: { more: string; archived: string; restore: string; deleted: string };
     open(anchor: HTMLElement): void;
     restore(): void;
+  };
+  /** Reading the archive of a sealed conversation, for a holder of its
+   *  machine (`agent-pause-risk-control`): whether the reader may, and
+   *  opening it. */
+  archive?: {
+    readable(): boolean;
+    read(): void;
   };
   /** What the conversation offers, and doing it: its commands, its
    *  model, its usage. */
@@ -393,6 +404,7 @@ export class ConversationPage {
         <button class="to-latest" type="button" hidden aria-label="${escape(words.toLatest)}" title="${escape(words.toLatest)}">${glyph("chevron", 18)}</button>
         <div class="steps-back" hidden><button class="steps-back-go" type="button">${glyph("chevron", 14)}<span></span></button><button class="steps-back-x" type="button">${glyph("close", 12)}</button></div>
         <p class="composer-gone" hidden></p>
+        <p class="composer-paused" hidden></p>
         <div class="composer-queue"></div>
         <form class="composer">
           <div class="composer-menus"><div class="composer-menu usage-pop" hidden></div><div class="composer-menu said-pop" role="dialog" hidden></div><div class="jobs-pop" role="dialog" hidden></div></div>
@@ -485,6 +497,12 @@ export class ConversationPage {
       toggle.addEventListener("click", () => manage.open(toggle));
       this.element.querySelector(".composer-gone")!.addEventListener("click", (event) => {
         if ((event.target as HTMLElement).closest(".composer-restore")) manage.restore();
+      });
+    }
+    if (options.archive) {
+      const { archive } = options;
+      this.element.querySelector(".composer-gone")!.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest(".composer-archive")) archive.read();
       });
     }
     const main = this.element.querySelector<HTMLElement>(".conversation")!;
@@ -3011,14 +3029,16 @@ export class ConversationPage {
     this.jobs.update(jobs, now);
   }
 
-  private away: "removed" | "deleted" | "away" | "unreached" | "stopped" | null = null;
+  private away: Away = null;
+  /** Whether a pause holds it, said where its composer was. */
+  private pausedShown = false;
   /** Says nothing more is heard of it once it stayed out of reach so long. */
   private unheardLater: ReturnType<typeof setTimeout> | null = null;
 
   /** Whether the user archived it, or deleted it, as the World last listed
    *  it. Archived, it is kept to read and can be brought back where the
    *  composer was; deleted, what is shown is all that is left of it here. */
-  presence(away: "removed" | "deleted" | "away" | "unreached" | "stopped" | null): void {
+  presence(away: Away): void {
     if (this.away === away) return;
     this.away = away;
     // Its shared input is no one's now.
@@ -3028,7 +3048,10 @@ export class ConversationPage {
       void this.session?.close();
       this.session = null;
     }
-    this.element.querySelector<HTMLElement>(".composer")!.hidden = away !== null;
+    this.element.querySelector<HTMLElement>(".composer")!.hidden = away !== null || this.pausedShown;
+    // Sealed, or stopped with it, for good: none of its turns is done again
+    // or forked from.
+    this.element.querySelector(".conversation")?.classList.toggle("taking-nothing", away === "sealed" || away === "ended");
     // Nothing more is heard of it: no turn is said to go on, and its goal's
     // bar, whose acts would reach nothing, steps aside. A moment's loss of
     // the way to it says nothing of whether its model works: what was last
@@ -3066,10 +3089,41 @@ export class ConversationPage {
             ? `${glyph("lock", 16)}<span>${escape(this.options.someone.assistFrom ? this.options.words.assistEndedNote : this.options.words.departedNote)}</span>`
             : away === "unreached" || away === "stopped"
               ? `${glyph("link", 16)}<span>${escape(away === "stopped" ? this.options.words.notConnected : this.options.words.watchInterrupted(null))}</span>`
-              : "";
+              : away === "sealed"
+                ? `${glyph("lock", 16)}<span>${escape(this.options.words.sealedNote)}</span>${
+                    this.options.archive?.readable()
+                      ? `<button class="text-button composer-archive" type="button">${glyph("archive", 16)}<span>${escape(this.options.words.readArchive)}</span></button>`
+                      : ""
+                  }`
+                : away === "ended"
+                  ? `${glyph("lock", 16)}<span>${escape(this.options.words.stoppedForGoodNote)}</span>`
+                  : "";
     this.element.querySelector<HTMLElement>(".talk-menu-toggle")?.toggleAttribute("hidden", away === "deleted");
     this.drawState();
     this.update();
+  }
+
+  /** A subject it works for is paused on its login, as its node says why
+   *  (`said`): nothing more is said to it here, the composer giving way to
+   *  the note as a sealed one's does, and what was said before waits; all of
+   *  it back once the pause is let go. */
+  paused(said: string | null): void {
+    const line = this.element.querySelector<HTMLElement>(".composer-paused")!;
+    const shown = said !== null && this.away === null;
+    line.hidden = !shown;
+    if (this.pausedShown !== shown) {
+      this.pausedShown = shown;
+      this.element.querySelector<HTMLElement>(".composer")!.hidden = this.away !== null || shown;
+      // Its goal is paused with it, and the goal's bar, whose acts would
+      // reach nothing, steps aside: the goal is read in the side panel.
+      this.element.toggleAttribute("data-use-paused", shown);
+    }
+    if (!shown) return;
+    if (line.dataset.said !== this.options.words.pausedNote) {
+      line.dataset.said = this.options.words.pausedNote;
+      line.innerHTML = `${glyph("pause", 16)}<span>${escape(this.options.words.pausedNote)}</span>`;
+    }
+    line.title = said;
   }
 
   /** Who it is, as the World lists it: a conversation opened before then,
@@ -3328,7 +3382,11 @@ export class ConversationPage {
               ? words.notConnected
               : this.away === "unreached"
                 ? words.watchInterrupted(null)
-                : words.removed
+                : this.away === "sealed"
+                  ? words.sealed
+                  : this.away === "ended"
+                    ? words.stoppedForGood
+                    : words.removed
         : waiting
           ? words.waitingForYou
           : working

@@ -31,9 +31,13 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
     if node.residents.now(id).is_some_and(|now| now.title.is_some()) {
         return;
     }
-    // Naming asks OpenAI: only with the workbench open in the login.
+    // Naming asks OpenAI: only with the workbench open in the login, never
+    // for a subject whose use of the login is paused, and never for a
+    // conversation that takes nothing new.
     if !crate::logins::codex_auto_title(node, about.home.as_deref())
         || !crate::logins::workbench::is_open(node, &about.acting, "codex", about.home.as_deref())
+        || crate::risk::holding(node, about).is_some()
+        || node.residents.active(id).is_err()
     {
         return;
     }
@@ -58,7 +62,19 @@ pub(crate) fn maybe(node: &Arc<Node>, id: &ResidentId, about: &About) {
     fastctx_platform::lasting::spawn(move || {
         let (codex, thread, words, node, id) = (codex.clone(), thread.clone(), words.clone(), node.clone(), id.clone());
         async move {
-            match codex.make_title(&thread, &words).await {
+            // Asked again as the model is to be asked: a pause set meanwhile,
+            // or a seal or a stop, asks it nothing.
+            let may_ask = {
+                let (node, id) = (node.clone(), id.clone());
+                move || {
+                    node.residents.active(&id).is_ok()
+                        && node
+                            .residents
+                            .about(&id)
+                            .is_some_and(|(about, _)| crate::risk::holding(&node, &about).is_none())
+                }
+            };
+            match codex.make_title(&thread, &words, &may_ask).await {
                 // Named by the user, or by its host, while the title was being
                 // made: that name stays.
                 Ok(Some(_)) if node.residents.now(&id).is_some_and(|now| now.title.is_some()) => {

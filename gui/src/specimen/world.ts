@@ -54,7 +54,45 @@ function resident(
     last_action: state.last_action ?? null,
     moved: state.moved ?? null,
     ...(state.openedBy ? { openedBy: state.openedBy } : {}),
+    ...(state.sealed ? { sealed: state.sealed } : {}),
+    ...(state.stopped ? { stopped: state.stopped } : {}),
+    ...(state.paused ? { paused: state.paused } : {}),
   };
+}
+
+/** `?s=sealed`, `?s=stopped-good` and `?s=paused`: a conversation Claude's
+ *  safety classifier stopped, sealed for good; a colleague whose work
+ *  stopped with it; and one held by a pause of its subject on its login
+ *  (`agent-pause-risk-control`). */
+function risking(): ResidentNow[] {
+  const shown = new URLSearchParams(location.search).get("s");
+  if (shown !== "sealed" && shown !== "stopped-good" && shown !== "paused") return [];
+  const idle = (since: string, title: string | null) => ({
+    owed: {},
+    answering: [],
+    activity: "idle" as const,
+    since: at(since),
+    turn: null,
+    trouble: null,
+    desk: false,
+    waiting_for_user: false,
+    title,
+  });
+  return [
+    resident("claude-5ea1", "desktop", claude(), null, "claude-opus-5-5", "11:10:00", {
+      now: idle("11:42:00", "整理导出脚本"),
+      sealed: { at: at("11:42:00"), event: "ev-5ea1", login: "l-desktop-claude" },
+    }),
+    resident("codex-5t0p", "desktop", codex(), null, "gpt-6.1-sol", "11:20:00", {
+      origin: { kind: "colleague", asked_by: address("desktop", "claude-5ea1"), label: "核对导出格式" },
+      now: idle("11:42:05", null),
+      stopped: { at: at("11:42:05"), source: address("desktop", "claude-5ea1") },
+    }),
+    resident("claude-pa05", "desktop", claude(), null, "claude-opus-5-5", "12:10:00", {
+      now: idle("12:31:00", "周报草稿"),
+      paused: "your words wait until a holder of the machine lets the pause go",
+    }),
+  ];
 }
 
 const action = (time: string, machine: string, hand: string, what: string, result: string): Action => ({
@@ -625,6 +663,7 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
             resident("claude-ag3nts", "desktop", claude(), null, "claude-opus-5-5", "12:40:00", {
               now: { owed: {}, answering: [], activity: "idle", since: at("12:52:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: "子代理分头查 Q16" },
             }),
+            ...risking(),
             ...hubbing("desktop"),
           ],
           jobs: [],

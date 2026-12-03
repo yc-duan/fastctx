@@ -15,7 +15,7 @@ static BYTES: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> 
 
 const QUEUE: &str = "facts-queue";
 const PARTS: &str = "facts-frames";
-const MAX_PARTS: usize = 4096;
+pub(super) const MAX_PARTS: usize = 4096;
 
 #[derive(Serialize, Deserialize)]
 struct Queue {
@@ -75,6 +75,8 @@ pub(super) fn drain(job: &Job, mut send: impl FnMut(&JobFacts) -> io::Result<()>
         let Some((queue, frame)) = next else { return Ok(()) };
         send(&frame)?;
         SENT.add(1);
+        // A lab kill point: a frame sent, not taken off its queue.
+        fastctx_platform::lab::die_at("facts-queued", "");
         let parts = parts.clone();
         job.change(QUEUE, 512, move |rows, family| {
             let key = format!("{:020}", queue.next);
@@ -95,6 +97,19 @@ pub(super) fn drain(job: &Job, mut send: impl FnMut(&JobFacts) -> io::Result<()>
             Ok(())
         })?;
     }
+}
+
+/// Clears frames staged and never published, as an earlier program may have
+/// left them for a job whose facts now go straight to their owner.
+pub(super) fn clear_unpublished(job: &Job) -> io::Result<()> {
+    let any = job.read(PARTS, |rows, family| {
+        Ok(rows.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM conversation_records WHERE conversation=?1 AND family=?2)",
+            (rows.conversation(), family),
+            |row| row.get::<_, bool>(0),
+        )?)
+    })?;
+    if any { clear_staging(job) } else { Ok(()) }
 }
 
 fn clear_staging(job: &Job) -> io::Result<()> {

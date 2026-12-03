@@ -127,6 +127,11 @@ pub enum RemoteCall {
         /// Unique to this dispatch, so a delayed stop cannot interrupt a later turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dispatch: Option<crate::NoticeId>,
+        /// Words wait for the resident already: the run answers as soon as
+        /// its job runs, as one where it lives would. Older callers omit it,
+        /// and older receivers answer when the job ends or the wait is over.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        words_waiting: bool,
     },
     /// Words came for a resident of the calling machine: a `Run` of it
     /// waiting there answers now, as one here would.
@@ -346,6 +351,32 @@ pub enum RemoteCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         swing: Option<u8>,
     },
+    /// Pause an account's use of a login there, or the machine's own use of
+    /// it, or let such a pause go; only for those who hold the machine.
+    RiskPause {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        ask: crate::risk::PauseAsk,
+    },
+    /// Read the archive of a conversation sealed there, about the event that
+    /// sealed it; only for those who hold the machine.
+    RiskArchive {
+        resident: crate::ResidentId,
+    },
+    /// Turn the automatic pausing Claude's safety classifier sets off on a
+    /// login there, or on again; only for those who hold the machine.
+    RiskAuto {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        off: bool,
+    },
+    /// Read the pauses Claude's safety classifier set on a login there, each
+    /// with the conversations sealed in it; only for those who hold the
+    /// machine.
+    RiskEvents {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+    },
     /// Reset what everyone has used of this week of a login there, or take
     /// such a reset back; only for those who hold the machine.
     ResetAgentUsage {
@@ -416,6 +447,10 @@ pub enum RemoteCall {
     AgentUsage {
         agent: AgentName,
         dir: std::path::PathBuf,
+        /// Only what the usage pages draw (`crate::usage::UsageReport::lean`);
+        /// a machine of a release before answers whole.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lean: bool,
     },
     /// Up to one hundred request records, newest first, redacted for this reader.
     AgentCalls {
@@ -772,6 +807,10 @@ impl RemoteCall {
             | RemoteCall::SetAgentResetInPlace { .. }
             | RemoteCall::SetAgentWeek { .. }
             | RemoteCall::ResetAgentUsage { .. }
+            | RemoteCall::RiskPause { .. }
+            | RemoteCall::RiskArchive { .. }
+            | RemoteCall::RiskEvents { .. }
+            | RemoteCall::RiskAuto { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
@@ -895,6 +934,17 @@ pub enum RemoteReply {
     Since(crate::since::SinceReply),
     Agents(AgentsReply),
     AgentLogins(Box<crate::logins::MachineLogins>),
+    /// How each subject's use of the login stands, once a pause was set or
+    /// let go there.
+    RiskPauses {
+        pauses: Vec<crate::risk::PauseState>,
+    },
+    /// What a holder reads of the archive of a conversation sealed there.
+    RiskArchive(Box<crate::risk::ArchiveRead>),
+    /// What a holder reads of the pauses the classifier set on a login there.
+    RiskEvents {
+        events: Vec<crate::risk::PauseEvent>,
+    },
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -983,13 +1033,18 @@ impl RemoteCall {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             // What a machine's node holds its own work to.
             Self::Checks => Some(Purpose::Observation),
+            // A sealed conversation's archive, and the pauses the classifier
+            // set on a login, read by a holder of their machine.
+            Self::RiskArchive { .. } | Self::RiskEvents { .. } => Some(Purpose::Observation),
             // The asset lines, and what a machine's owner asks of the copies its
             // library holds.
             Self::Assets | Self::Copies { .. } => Some(Purpose::AssetSync),
             Self::ConversationRetention { .. } => Some(Purpose::ExecutionControl),
-            Self::SetAgentWeek { .. } | Self::ResetAgentUsage { .. } | Self::SetIdleCompaction { .. } => {
-                Some(Purpose::ExecutionControl)
-            }
+            Self::SetAgentWeek { .. }
+            | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
+            | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
             Self::AddAgentLogin { .. }
             | Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
@@ -1090,7 +1145,8 @@ impl RemoteReply {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::RiskArchive(_) | Self::RiskEvents { .. } => Some(Purpose::Observation),
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentChangePreview { .. }
@@ -1205,4 +1261,30 @@ pub enum Letter {
     Left {
         resident: ResidentId,
     },
+    /// The work of the resident `resident` of the sending machine stopped for
+    /// good, as the conversation `source` it worked for, at the root of its
+    /// askers, was sealed: what it asked for here stops, and asks nothing
+    /// more. Sent only to machines advertising `source_stops`.
+    SourceStopped {
+        resident: ResidentId,
+        source: crate::Address,
+    },
+}
+
+impl Letter {
+    /// What a letter is for, kept the way the calls' purposes are: those of
+    /// releases before the data foundation have none.
+    pub fn letter_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
+        use crate::sync::transfer::Purpose;
+        match self {
+            Self::Control { .. }
+            | Self::ControlResult { .. }
+            | Self::JobFacts { .. }
+            | Self::Fragment { .. }
+            | Self::Notice { .. }
+            | Self::Speak { .. }
+            | Self::Left { .. } => None,
+            Self::SourceStopped { .. } => Some(Purpose::ExecutionControl),
+        }
+    }
 }

@@ -262,6 +262,10 @@ pub async fn ask_here(
         crate::goals::colleagues::ready(node)?;
     }
     let Requester { address: asker, turn: requester_turn } = requester;
+    // One whose work stopped for good asks no colleague here.
+    if node.risk.stopped_source(node, &asker) {
+        return Err(Failure::refused(format!("{asker} {}", crate::risk::STOPPED)));
+    }
     node.residents
         .set_departed(&node.world, &asker, false, None)
         .map_err(|error| Failure::not_run(format!("recording that {asker} returned: {error}")))?;
@@ -396,6 +400,8 @@ pub async fn ask_here(
         .map_err(std::io::Error::other)
         .and_then(|result| result)
         .map_err(|error| Failure::new(format!("recording the colleague: {error}")))?;
+    // Its asker's work stopped for good as it was being born: it stops too.
+    crate::risk::born_for(node, &id, &asker).await?;
     crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
     if goal && let Err(failure) = crate::goals::colleagues::open(node, &id, &asker, &prompt).await {
         troubled(node, &id, failure.message.clone()).await?;
@@ -501,8 +507,22 @@ pub async fn thread_spec(
     acting: &Acting,
     home: Option<&std::path::Path>,
 ) -> Result<(ThreadSpec, Heard), Failure> {
-    let here = node.machine();
     crate::profile::session::ready(node, acting).await?;
+    thread_spec_settled(node, id, origin, town, acting, home).await
+}
+
+/// `thread_spec` once the hubs of `acting` gave their word on it
+/// (`crate::profile::session::ready`): nothing of it waits for a hub, so
+/// one holding the conversation's gate holds it over no wait outside.
+pub(crate) async fn thread_spec_settled(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    origin: &Origin,
+    town: Option<&TownName>,
+    acting: &Acting,
+    home: Option<&std::path::Path>,
+) -> Result<(ThreadSpec, Heard), Failure> {
+    let here = node.machine();
     let (preparing, resident, scope, login, project) =
         (node.clone(), id.clone(), acting.clone(), home.map(std::path::Path::to_path_buf), town.cloned());
     let (assisting, cwd) = fastctx_platform::task::spawn_blocking(move || {
@@ -697,7 +717,10 @@ pub async fn message(
     login: Option<&fastctx_types::collab::Caller>,
 ) -> Result<(Address, Landed), Failure> {
     if let Some((asker, _)) = crate::voice::asker_of(node, &from) {
-        if to != asker.resident || to_machine.as_ref().is_some_and(|machine| machine.name != asker.machine) {
+        // Its asker's machine under any name it had or has: renamed since the
+        // colleague was asked for, it is named as it is now.
+        let elsewhere = |machine: &Written| !node.every_name(&asker.machine).contains(&machine.name);
+        if to != asker.resident || to_machine.as_ref().is_some_and(elsewhere) {
             return Err(Failure::not_run(fastctx_types::collab_prompt::only_asker(&asker.resident)));
         }
         let at = Timestamp::now();
@@ -856,8 +879,12 @@ pub fn left(node: &Arc<Node>, resident: ResidentId) {
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
         let address = Address { machine: node.machine(), resident: resident.clone() };
-        if let Err(error) = node.residents.sleep_colleagues(&node.world, &address) {
-            node.log.line(format_args!("putting {address}'s idle colleagues to sleep: {error}"));
+        // Its colleagues were asked for under the name this machine had then.
+        for machine in node.every_name(&address.machine) {
+            let named = Address { machine, resident: resident.clone() };
+            if let Err(error) = node.residents.sleep_colleagues(&node.world, &named) {
+                node.log.line(format_args!("putting {named}'s idle colleagues to sleep: {error}"));
+            }
         }
         let Some((about, _)) = node.residents.about(&resident) else { return };
         let acting = about.acting;

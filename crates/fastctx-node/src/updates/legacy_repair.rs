@@ -143,6 +143,7 @@ async fn run(node: &Arc<Node>, acting: &Acting, machine: &Written, script: Strin
     let call = RemoteCall::Run {
         answer_receipts: false,
         dispatch: None,
+        words_waiting: false,
         resident: ResidentId::try_from(fastctx_types::repair::JOBS).expect("system job identity"),
         town: None,
         request: RunRequest {

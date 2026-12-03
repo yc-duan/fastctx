@@ -37,13 +37,41 @@ fn pending_path(node: &Node, owner: &Address, dispatch: &NoticeId) -> PathBuf {
     node.world.owner(&node.names(), owner).book("run-stops").join(format!("{dispatch}.json"))
 }
 
-fn incoming_path(node: &Node, owner: &Address, dispatch: &NoticeId) -> PathBuf {
-    node.world.owner(&node.names(), owner).book("run-requests").join(format!("{dispatch}.json"))
+/// Where a run request kept for `dispatch` is, or its stop kept before it
+/// came: under whichever room of the conversation holds either, made or not,
+/// as one made under another name of its machine may (`WorldDir::rooms`), so
+/// a stop asked under one name finds a run kept under another, and a run
+/// asked after it finds the stop. Kept nowhere yet, one room whichever name
+/// it was asked by: of the rooms made, the first by path; else the room the
+/// conversation is given. Both are records (`records::items`), not files; a
+/// lookup that fails says so rather than guess a room.
+fn incoming_path(node: &Node, owner: &Address, dispatch: &NoticeId) -> io::Result<PathBuf> {
+    let names = node.names();
+    let name = format!("{dispatch}.json");
+    let rooms = node.world.room_candidates(&names, owner);
+    let kept = |room: &fastctx_types::layout::ConversationDir| room.book("run-requests").join(&name);
+    for path in rooms.iter().map(kept) {
+        if items::exists(&path)? {
+            return Ok(path);
+        }
+    }
+    for path in rooms.iter().map(kept) {
+        if items::exists(&path.with_extension("stopped"))? {
+            return Ok(path);
+        }
+    }
+    Ok(rooms
+        .iter()
+        .filter(|room| fastctx_platform::disk::is_there(room.path()))
+        .min_by(|one, other| one.path().cmp(other.path()))
+        .map(kept)
+        .unwrap_or_else(|| kept(&node.world.owner(&names, owner))))
 }
 
-/// Held from registration until the supervisor has been spawned.
-pub(crate) fn starting(node: &Node, owner: &Address, dispatch: &NoticeId) -> crate::job_files::Gate {
-    dispatch_gate(node, &incoming_path(node, owner, dispatch))
+/// Held from registration until the supervisor has been spawned. Where the
+/// run's place cannot be told, registering it fails and it does not start.
+pub(crate) fn starting(node: &Node, owner: &Address, dispatch: &NoticeId) -> io::Result<crate::job_files::Gate> {
+    Ok(dispatch_gate(node, &incoming_path(node, owner, dispatch)?))
 }
 
 fn dispatch_gate(node: &Node, path: &Path) -> crate::job_files::Gate {
@@ -339,7 +367,7 @@ pub(crate) fn register(node: &Arc<Node>, path: &Path, dispatch: &NoticeId) -> Re
         let mut record = fastctx_hands::run::record::read(path)?;
         let owner = record.owner.resident().ok_or_else(|| io::Error::other("a dispatch needs a resident"))?;
         let scope = record.account.clone().ok_or_else(|| io::Error::other("a dispatch needs its account"))?;
-        let incoming = incoming_path(node, owner, dispatch);
+        let incoming = incoming_path(node, owner, dispatch)?;
         if read::<Incoming>(&incoming)?.is_some() {
             return Err(io::Error::other(
                 "this dispatch was already accepted; its previous execution was not repeated",
@@ -386,7 +414,7 @@ pub(crate) async fn serve(
 ) -> Result<(), Failure> {
     let (keeping, whose, which, account) = (node.clone(), owner.clone(), dispatch.clone(), scope.clone());
     let path = fastctx_platform::task::blocking(move || {
-        let incoming = incoming_path(&keeping, &whose, &which);
+        let incoming = incoming_path(&keeping, &whose, &which).map_err(|error| Failure::new(error.to_string()))?;
         let gate = dispatch_gate(&keeping, &incoming);
         let _dispatch = gate.lock();
         let known: Option<Incoming> = read(&incoming).map_err(|error| Failure::new(error.to_string()))?;
@@ -395,7 +423,14 @@ pub(crate) async fn serve(
         }
         write(&incoming.with_extension("stopped"), &account)
             .map_err(|error| Failure::new(format!("keeping the turn's cancellation: {error}")))?;
-        Ok(known.map(|known| keeping.world.owner(&keeping.names(), &whose).job_record(&known.job)))
+        Ok(known.map(|known| {
+            keeping.world.job_record(
+                &keeping.names(),
+                None,
+                &fastctx_types::run::JobOwner::Resident(whose.clone()),
+                &known.job,
+            )
+        }))
     })
     .await?;
     let Some(path) = path else {
@@ -404,7 +439,8 @@ pub(crate) async fn serve(
     let request = stop_request();
     loop {
         let (looking, whose, which, account) = (path.clone(), owner.clone(), dispatch.clone(), scope.clone());
-        if !fastctx_platform::task::blocking(move || running(&looking, &whose, &which, &account)).await? {
+        let names = node.names();
+        if !fastctx_platform::task::blocking(move || running(&looking, &whose, &which, &account, &names)).await? {
             return Ok(());
         }
         crate::jobs::stop(node, &path, &request.by, &request.reason).await?;
@@ -412,14 +448,22 @@ pub(crate) async fn serve(
     }
 }
 
-/// Whether the job whose record is at `path` still runs for this dispatch.
-fn running(path: &Path, owner: &Address, dispatch: &NoticeId, scope: &HubAccount) -> Result<bool, Failure> {
+/// Whether the job whose record is at `path` still runs for this dispatch:
+/// of its owner under any name the owner's machine had or has (`names`).
+fn running(
+    path: &Path,
+    owner: &Address,
+    dispatch: &NoticeId,
+    scope: &HubAccount,
+    names: &fastctx_types::layout::Names,
+) -> Result<bool, Failure> {
     let record = match fastctx_hands::run::record::read(path) {
         Ok(record) => record,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(Failure::new(error.to_string())),
     };
-    if record.owner.resident() != Some(owner) || record.account.as_ref() != Some(scope) {
+    let owned = record.owner.resident().is_some_and(|recorded| names.same_address(recorded, owner));
+    if !owned || record.account.as_ref() != Some(scope) {
         return Err(Failure::refused("the run dispatch no longer names this owner's job"));
     }
     if record.end.is_some() {

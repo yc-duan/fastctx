@@ -131,15 +131,21 @@ pub(crate) async fn change_agent_login(
         .map_err(|error| error.to_string())
 }
 
-/// What a login on a machine was used for.
+/// What a login on a machine was used for; `lean`, only what the usage pages
+/// draw, which a page of a release before does not ask for.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_usage(
     shell: tauri::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
+    lean: Option<bool>,
 ) -> Result<fastctx_types::usage::UsageReport, String> {
-    shell.world().agent_usage(machine(machine_name)?, agent(agent_name)?, dir).await.map_err(|error| error.to_string())
+    shell
+        .world()
+        .agent_usage(machine(machine_name)?, agent(agent_name)?, dir, lean.unwrap_or(false))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Request records as this caller may see them.

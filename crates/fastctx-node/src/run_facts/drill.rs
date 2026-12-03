@@ -170,13 +170,13 @@ pub fn run(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let count =
         database.read_now(|db| Ok(db.query_row("SELECT count(*) FROM run_steps", [], |row| row.get::<_, i64>(0))?))?;
     assert_eq!(count, 100001, "older progress lost its unique step");
+    // Facts naming another turn than their call's apply to nothing there.
     let mut invalid = late.clone();
     invalid.turn = Some("another-turn".into());
     invalid.steps[0].id = "rejected-step".into();
-    assert!(
-        super::acceptance::receive(&database, "conversation", &invalid, |_| panic!("rejected frame was published"))
-            .is_err()
-    );
+    assert!(!super::acceptance::receive(&database, "conversation", &invalid, |_| panic!(
+        "rejected frame was published"
+    ))?);
     assert_eq!(
         database.read_now(|db| Ok(db.query_row(
             "SELECT count(*) FROM run_steps WHERE id='rejected-step'",

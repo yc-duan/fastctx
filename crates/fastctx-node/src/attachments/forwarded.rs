@@ -68,6 +68,18 @@ impl Input {
     }
 }
 
+/// Whether `a` and `b` name one machine: the same name, or names, now and
+/// before, of one member of a network `b` reaches.
+fn same_target(node: &Node, a: &Written, b: &Written) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.hub.is_some() && b.hub.is_some() && a.hub != b.hub {
+        return false;
+    }
+    node.locate(b).is_ok_and(|links| links.iter().any(|link| link.view().same(&a.name, &b.name)))
+}
+
 fn mapping(node: &Node, attachment: &Attachment) -> PathBuf {
     node.world
         .conversation(&attachment.conversation().resident)
@@ -148,7 +160,9 @@ async fn forward(
 ) -> Result<Uploaded, Failure> {
     let selected = (target_machine.clone(), acting.clone());
     match references::optional::<(Written, Acting)>(&choice)? {
-        Some(kept) if kept != selected => {
+        // The same machine under a name it had, or has now, is the same
+        // destination: a rename since it was chosen leaves the choice good.
+        Some((machine, kept)) if kept != acting || !same_target(node, &machine, &target_machine) => {
             return Err(failure("this upload was already assigned to another destination or account"));
         }
         Some(_) => {}
@@ -191,7 +205,7 @@ async fn forward(
         Ok(Ok(RemoteReply::Uploaded(receipt)))
             if receipt.id == expected.id
                 && receipt.file == expected.file
-                && receipt.owner.machine == target_machine.name =>
+                && link.view().same(&receipt.owner.machine, &target_machine.name) =>
         {
             receipt
         }

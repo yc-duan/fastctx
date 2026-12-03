@@ -18,6 +18,7 @@ use fastctx_types::{AccountName, AgentName, MachineName};
 use jiff::Timestamp;
 use tokio::sync::mpsc;
 
+mod asset_answers;
 pub(crate) mod diagnostics;
 mod encoding;
 mod sending;
@@ -1121,29 +1122,7 @@ fn handle(
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let (_held, _reservation) = (held, reservation);
-                // It waits its turn, taking no thread meanwhile; its member
-                // gone by then, nobody hears the answer and none is made.
-                let turn = tokio::select! {
-                    turn = hub.assets.work.turn(&origin.name) => turn,
-                    () = out.closed() => return,
-                };
-                let _turn = match turn {
-                    Ok(turn) => turn,
-                    Err(why) => {
-                        let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
-                        return;
-                    }
-                };
-                let (answer, pushes) = hub
-                    .blocking(move |hub| {
-                        crate::assets::answering::answer(&hub, &origin, request, crate::assets::serve::Room::Control)
-                    })
-                    .await;
-                let answer = answer.map(|reply| Told::Assets { reply });
-                let _ = out.send(Out::Frame(Down::Told { id, answer }));
-                for (machine, push) in pushes {
-                    hub.tell(&machine, Down::Assets { push });
-                }
+                asset_answers::answer(&hub, &out, &origin, id, request).await;
             });
         }
         Up::Ask { id, question: Question::PlanCopies { account, request }, .. } => {

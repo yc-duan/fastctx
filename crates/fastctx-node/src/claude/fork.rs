@@ -156,6 +156,8 @@ pub async fn fork(
     if let Some(town) = &town {
         crate::town::access::check(node, &about.acting, town)?;
     }
+    // A source sealed meanwhile is forked no more.
+    node.residents.active(resident)?;
     node.residents.create(&node.world, about, town.clone(), now).map_err(failure)?;
 
     let completion = async {
@@ -179,6 +181,7 @@ pub async fn fork(
         let mcp = crate::profile::session::load_claude(node, &id, true).await?;
         let plugin = claude::plugin_dir(node.world.path());
         let world = node.world.path().to_path_buf();
+        node.residents.active(resident)?;
         let snapshot = checkpoint
             .as_ref()
             .map(|point| super::fork_source::prefix(node, &session, directory.path(), point, &mut checkpoints))
@@ -207,7 +210,17 @@ pub async fn fork(
                 }
             }
         };
-        node.residents.active(resident)?;
+        if let Err(refusal) = node.residents.active(resident) {
+            // Sealed meanwhile: nothing of it goes into the fork.
+            if let Some(snapshot) = &snapshot {
+                let removed = fastctx_platform::disk::remove_file(snapshot)
+                    .and_then(|()| snapshot.parent().map_or(Ok(()), fastctx_platform::disk::remove_dir));
+                if let Err(error) = removed {
+                    node.log.line(format_args!("removing the copy {} of {resident}: {error}", snapshot.display()));
+                }
+            }
+            return Err(refusal);
+        }
         if let Some(town) = &town {
             crate::town::access::check(node, &source.acting, town)?;
         }

@@ -18,14 +18,18 @@
 //! - `fable_in_logins: false` leaves the week a Claude Code login's ledger
 //!   reckons out of the login's record (`crate::usage::told`): the pages
 //!   fetch the login's usage and reckon it themselves, as before.
-//! - `owners: "off"` starts no owner of conversations (`crate::owners`):
+//! - `reconcilers: "off"` (earlier `owners`) starts no reconciler of conversations (`crate::reconciler`):
 //!   nothing looks for work that waits with no one to do it.
-//! - `shadow: "off"` has the owners hold no conversation's state against its
-//!   records (`crate::owners::shadow`).
+//! - `shadow: "off"` has the reconcilers hold no conversation's state against its
+//!   records (`crate::reconciler::shadow`).
 //! - `wait_for_disk` names the records whose commits wait for the disk
-//!   again, `"job_facts"` (the facts of jobs whose owner lives here) and
+//!   again, `"job_facts"` (the facts of jobs whose owner lives here),
 //!   `"own_calls"` (what a conversation's own adapter tells of its calls),
-//!   or is `"all"`.
+//!   `"call_records"` (the scratch places and the action a `run` call
+//!   records before it answers), `"receipts"` (each record of a host's
+//!   confirmation that it took an answer, rather than all at once) and
+//!   `"tool_times"` (a conversation's `now` written again as each of its
+//!   tools runs, rather than only as the first does), or is `"all"`.
 //! - `remake_tasks: false` has a task that serves as long as the process
 //!   runs end on a fault rather than be made again
 //!   (`fastctx_platform::lasting`).
@@ -40,6 +44,49 @@
 //!   uploader's next piece, bash's check of a script, PowerShell's list of a
 //!   package and the end of a turn an archive stopped wait as long as they
 //!   take.
+//! - `plan_read: "earlier"` reads a conversation's plan with its management
+//!   gate held while the hub is asked, as before (`crate::plan`).
+//! - `profile_held: true` brings a Codex thread's configuration up to date
+//!   with its conversation's gate held while its hubs are waited for, as
+//!   before (`crate::profile::session`).
+//! - `goal_view_held: true` reads a conversation's goal from its hub with
+//!   the conversation's action and place gates held, as before
+//!   (`crate::goals::watching`).
+//! - `usage_days: "earlier"` reads every past day of a usage ledger from its
+//!   file once in each life of the node, as before, and keeps no index of
+//!   them beside it (`crate::usage::day_index`).
+//! - `reconciler_ledger: "off"` (earlier `owner_ledger`) keeps no ledger of what each conversation has
+//!   under way where it is done (`crate::reconciler::doing`): the reconcilers' laws
+//!   read the jobs alone, and nothing is told as stuck.
+//! - `reconciler_continues: "earlier"` (earlier `owner_continues`) has a long control's end ask for what
+//!   waited for it itself, as before, rather than leave it to the owner
+//!   (`crate::reconciler::continue_after`).
+//! - `collect_held` has the answer of a World tool hold its conversation's
+//!   management gate alone and bring every part of its context up to date,
+//!   its hubs waited for (`crate::server`). This is the way by default:
+//!   races were found in the new one, and the conversations' new core is to
+//!   take its place; `collect_held: false` asks for the new one.
+//! - `turn_context_held` has the first words of a Codex turn wait for every
+//!   part of the conversation's context to be read afresh, its plan from its
+//!   hub (`crate::context::turn`); by default, as `collect_held`;
+//!   `turn_context_held: false` asks for the new way.
+//! - `words_came` "earlier" remembers no words that came while no `run`
+//!   call waited: they wait for the next call's command to end
+//!   (`crate::signals`); by default, as `collect_held`; `words_came: "new"`
+//!   asks for the new way.
+//! - `payloads_in_parts: true` stages every projection of a record in three
+//!   writes, as before, a small one included (`crate::record_payloads`).
+//! - `job_facts_queued: true` sends the facts of a job whose owner lives here
+//!   through the queue that carries them to another machine, as before,
+//!   rather than straight into the owner's records (`crate::run_facts`).
+//! - `settings_read: "earlier"` reads what an account opted into from its
+//!   hub at each asking, as before, rather than keep it a while
+//!   (`crate::account_features`).
+//! - `context_refresh` "earlier" has a refresh of a conversation's context in
+//!   the background hold its management gate shared to its end, rather than
+//!   give way between its parts to what waits to hold the gate alone
+//!   (`crate::context`); by default, as `collect_held`;
+//!   `context_refresh: "new"` asks for the new way.
 
 use fastctx_jobs::{Jobs, Kind, Run};
 use fastctx_types::layout::WorldDir;
@@ -57,7 +104,8 @@ pub(crate) struct Ways {
 struct Asked {
     jobs_in_table: Kinds,
     fable_in_logins: Option<bool>,
-    owners: Option<String>,
+    #[serde(alias = "owners")]
+    reconcilers: Option<String>,
     shadow: Option<String>,
     wait_for_disk: Kinds,
     remake_tasks: Option<bool>,
@@ -65,13 +113,28 @@ struct Asked {
     passes_in_table: Option<bool>,
     delivery: Option<String>,
     waits: Option<String>,
+    plan_read: Option<String>,
+    profile_held: Option<bool>,
+    goal_view_held: Option<bool>,
+    usage_days: Option<String>,
+    #[serde(alias = "owner_ledger")]
+    reconciler_ledger: Option<String>,
+    #[serde(alias = "owner_continues")]
+    reconciler_continues: Option<String>,
+    collect_held: Option<bool>,
+    turn_context_held: Option<bool>,
+    words_came: Option<String>,
+    payloads_in_parts: Option<bool>,
+    job_facts_queued: Option<bool>,
+    settings_read: Option<String>,
+    context_refresh: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Kinds {
     Named(Vec<String>),
-    /// `"all"`; any other word names nothing.
+    /// `"all"`, or one of them by its name.
     Word(String),
 }
 
@@ -86,7 +149,7 @@ impl Kinds {
     fn names(&self, one: &str) -> bool {
         match self {
             Kinds::Named(names) => names.iter().any(|name| name == one),
-            Kinds::Word(word) => word == "all",
+            Kinds::Word(word) => word == "all" || word == one,
         }
     }
 }
@@ -110,17 +173,39 @@ impl Ways {
         let ways = Self { asked };
         for (earlier, said) in [
             (!ways.ledger_in_logins(), "Claude Code logins' records leave out their ledger's week"),
-            (!ways.owners(), "no owner of conversations starts"),
-            (ways.owners() && !ways.shadows(), "the owners hold no conversation's state against its records"),
+            (!ways.reconcilers(), "no reconciler of conversations starts"),
+            (ways.reconcilers() && !ways.shadows(), "the reconcilers hold no conversation's state against its records"),
             (ways.waits_for_disk("job_facts"), "the facts of jobs owned here wait for the disk"),
             (ways.waits_for_disk("own_calls"), "what conversations' adapters tell of their calls waits for the disk"),
+            (ways.waits_for_disk("call_records"), "what a run call records before it answers waits for the disk"),
+            (ways.waits_for_disk("receipts"), "each record of an answer's confirmation waits for the disk"),
             (!ways.remakes_tasks(), "a task that stops on a fault is not made again"),
             (ways.vital_start_earlier(), "the node stays up where its start stops on a fault"),
             (ways.passes_in_table(), "passes are jobs in the table of jobs"),
             (ways.delivery_earlier(), "words are kept as before this release"),
             (ways.waits_earlier(), "what this release set a limit to wait for waits as long as it takes"),
+            (ways.plan_read_earlier(), "plans are read with the conversation's gate held while the hub is asked"),
+            (ways.profile_held(), "Codex threads' configuration waits for the hubs with the conversation's gate held"),
+            (ways.goal_view_held(), "goals are read from their hubs with the conversation's gates held"),
+            (ways.usage_days_earlier(), "usage ledgers' past days are read from their files, and not indexed"),
+            (!ways.reconciler_ledger(), "the reconcilers keep no ledger of the work under way"),
+            (!ways.reconciler_continues(), "a long control's end asks for what waited for it itself"),
+            (ways.payloads_in_parts(), "records' projections are staged in three writes, small ones too"),
+            (ways.job_facts_queued(), "the facts of jobs owned here go through the queue for other machines"),
+            (ways.settings_read_earlier(), "what accounts opted into is read from their hubs at each asking"),
         ] {
             if earlier {
+                log.line(format_args!("{said}, as {FILE} asks"));
+            }
+        }
+        // The ways held back by default: said where the file asks otherwise.
+        for (new, said) in [
+            (!ways.collect_held(), "a tool's answer no longer holds its conversation alone while its context is read"),
+            (!ways.turn_context_held(), "a Codex turn's first words wait for its context at most briefly"),
+            (!ways.words_came_earlier(), "words that came between two run calls end the next one's wait"),
+            (!ways.context_refresh_earlier(), "a context refresh gives way between its parts"),
+        ] {
+            if new {
                 log.line(format_args!("{said}, as {FILE} asks"));
             }
         }
@@ -132,12 +217,12 @@ impl Ways {
         self.asked.jobs_in_table.names(kind)
     }
 
-    /// Whether the owners of conversations start.
-    pub(crate) fn owners(&self) -> bool {
-        self.asked.owners.as_deref() != Some("off")
+    /// Whether the reconcilers of conversations start.
+    pub(crate) fn reconcilers(&self) -> bool {
+        self.asked.reconcilers.as_deref() != Some("off")
     }
 
-    /// Whether the owners hold their conversations' state against its
+    /// Whether the reconcilers hold their conversations' state against its
     /// records.
     pub(crate) fn shadows(&self) -> bool {
         self.asked.shadow.as_deref() != Some("off")
@@ -175,6 +260,85 @@ impl Ways {
     /// takes, as before.
     pub(crate) fn waits_earlier(&self) -> bool {
         self.asked.waits.as_deref() == Some("earlier")
+    }
+
+    /// Whether a conversation's goal is read from its hub with the
+    /// conversation's action and place gates held, as before.
+    pub(crate) fn goal_view_held(&self) -> bool {
+        self.asked.goal_view_held == Some(true)
+    }
+
+    /// Whether a Codex thread's configuration is brought up to date with
+    /// its conversation's gate held while its hubs are waited for.
+    pub(crate) fn profile_held(&self) -> bool {
+        self.asked.profile_held == Some(true)
+    }
+
+    /// Whether the reconcilers keep a ledger of what each conversation has under
+    /// way where it is done.
+    pub(crate) fn reconciler_ledger(&self) -> bool {
+        self.asked.reconciler_ledger.as_deref() != Some("off")
+    }
+
+    /// Whether what waited for a long control is asked for by the
+    /// conversation's owner as the control ends.
+    pub(crate) fn reconciler_continues(&self) -> bool {
+        self.asked.reconciler_continues.as_deref() != Some("earlier")
+    }
+
+    /// Whether the answer of a World tool holds its conversation's
+    /// management gate alone and brings all of its context up to date, as
+    /// before.
+    pub(crate) fn collect_held(&self) -> bool {
+        self.asked.collect_held != Some(false)
+    }
+
+    /// Whether the first words of a Codex turn wait for every part of its
+    /// context to be read afresh, as before.
+    pub(crate) fn turn_context_held(&self) -> bool {
+        self.asked.turn_context_held != Some(false)
+    }
+
+    /// Whether the facts of a job whose owner lives here go through the
+    /// queue for other machines, as before.
+    pub(crate) fn job_facts_queued(&self) -> bool {
+        self.asked.job_facts_queued == Some(true)
+    }
+
+    /// Whether a refresh of a conversation's context in the background holds
+    /// its management gate to its end, as before.
+    pub(crate) fn context_refresh_earlier(&self) -> bool {
+        self.asked.context_refresh.as_deref() != Some("new")
+    }
+
+    /// Whether what an account opted into is read from its hub at each
+    /// asking, as before.
+    pub(crate) fn settings_read_earlier(&self) -> bool {
+        self.asked.settings_read.as_deref() == Some("earlier")
+    }
+
+    /// Whether every projection of a record is staged in three writes, as
+    /// before.
+    pub(crate) fn payloads_in_parts(&self) -> bool {
+        self.asked.payloads_in_parts == Some(true)
+    }
+
+    /// Whether words that came while no `run` call waited are forgotten, as
+    /// before.
+    pub(crate) fn words_came_earlier(&self) -> bool {
+        self.asked.words_came.as_deref() != Some("new")
+    }
+
+    /// Whether a usage ledger's past days are read from their files alone,
+    /// as before.
+    pub(crate) fn usage_days_earlier(&self) -> bool {
+        self.asked.usage_days.as_deref() == Some("earlier")
+    }
+
+    /// Whether a conversation's plan is read with its management gate held
+    /// while the hub is asked, as before.
+    pub(crate) fn plan_read_earlier(&self) -> bool {
+        self.asked.plan_read.as_deref() == Some("earlier")
     }
 
     /// Whether a Claude Code login's record tells the week its ledger

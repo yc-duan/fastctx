@@ -25,7 +25,11 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
     let gate = crate::control_queue::gate(node, id);
     let action = gate.lock().await;
     let place = node.places.using(id.as_str()).await;
-    if node.residents.deleted(id).is_some() || node.residents.removed(id).is_some() {
+    if node.residents.deleted(id).is_some()
+        || node.residents.removed(id).is_some()
+        || node.residents.sealed(id).is_some()
+        || node.residents.stopped(id).is_some()
+    {
         store.complete(timer).await.map_err(failure)?;
         return Ok(());
     }
@@ -254,7 +258,7 @@ async fn tell(node: &Arc<Node>, view: &View, work: &Work, timer: &Timer, text: &
     let result = crate::speech::tell_here_locked(node, id, delivery, crate::speech::Owed::Nobody).await;
     drop(_reading);
     if let Err(error) = result {
-        if crate::lifecycle::refused::reported(&error) {
+        if crate::lifecycle::refused::settled(&error) {
             return commit(node, view, policy::host_refused(goal.clone(), error.message)).await;
         }
         return Err(error);

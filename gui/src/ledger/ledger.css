@@ -681,7 +681,7 @@
 
 /* 「额度」: the logins one works with, under the agent each is a login of. */
 .lg-quota {
-  --cols: minmax(10em, 1fr) repeat(3, minmax(14em, 16em)) 4.6em;
+  --cols: minmax(10em, 1fr) repeat(3, minmax(11.5em, 16em)) 5.8em;
 }
 /* A group's head names the agent and, over its rows, what each column
    holds. */
@@ -709,6 +709,20 @@
 }
 .lg-quota .lg-row {
   min-height: var(--lg-two);
+}
+/* A login whose use is paused (`agent-pause-risk-control`): the whole row
+   is washed in the colour of a warning, and where a conversation would begin
+   its end says it is paused. Nothing of it is drawn faint, which is how a
+   machine that is away looks. */
+.lg-quota .lg-row.lg-paused,
+.lg-quota .lg-row.lg-paused:hover {
+  background: color-mix(in srgb, var(--wrong) 11%, transparent);
+}
+/* A window's bar gives way before its figure does, so a row fits a narrow
+   window with its end in sight. */
+.lg-quota .lg-row .lg-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) 3.2em;
 }
 /* On a narrow screen the columns give way: a login's windows stack under
    its name, each named, and the group's heads go. */
@@ -769,6 +783,43 @@
 .lg-row:hover .lg-row-end,
 .lg-row:focus-within .lg-row-end {
   visibility: visible;
+}
+/* A row's end that says how its login stands is always there; only the deed
+   beside it waits for the pointer. */
+.lg-row-end.rk-stays {
+  visibility: visible;
+}
+.lg-row-end.rk-stays > .lg-word {
+  display: none;
+}
+.lg-row:hover .lg-row-end.rk-stays > .lg-word {
+  display: inline-flex;
+}
+.lg-row:hover .lg-row-end.rk-stays > .rk-count {
+  display: none;
+}
+.lg-row:focus-within .lg-row-end.rk-stays > .lg-word {
+  display: inline-flex;
+}
+.lg-row:focus-within .lg-row-end.rk-stays > .rk-count {
+  display: none;
+}
+/* The mark of a use paused: two strokes and a word, in the colour of a
+   warning. */
+.rk-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wrong);
+  white-space: nowrap;
+}
+.rk-mark .glyph {
+  flex: none;
+}
+/* How many uses of a login its holder paused by hand: said quietly; one the
+   classifier paused keeps the mark's own colour. */
+.rk-count.rk-quiet {
+  color: var(--text-3);
 }
 
 /* A page with nothing to list says so in a drawing's place. */
@@ -1465,6 +1516,9 @@
   margin: 8px 0 0;
   color: var(--text-3);
 }
+.lg-edit-note.lg-wrong {
+  color: var(--wrong);
+}
 .lg-mine {
   margin: -12px 12px 22px;
   color: var(--text-3);
@@ -1520,6 +1574,134 @@
 .lg-set-note {
   margin-top: 2px;
   color: var(--text-3);
+}
+/* 「风控」 (`agent-pause-risk-control`): the pauses Claude's safety classifier
+   set on the login, a row each; opened, the conversations sealed in it, each
+   of which opens its archive. */
+.rk-events {
+  --cols: minmax(8em, 1fr) 11em 6em minmax(10em, 1fr) 2em;
+  max-width: 62em;
+}
+.rk-events .lg-row {
+  min-height: var(--lg-two);
+}
+.rk-when {
+  color: var(--text-3);
+}
+/* When a pause was let go: in full where there is room, in a word on a
+   narrow screen. */
+.rk-lifted > :last-child {
+  display: none;
+}
+/* How an event that stands is said, and the way to let it go beside it. */
+.rk-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+/* The conversations sealed in an event stand on its own columns, each name
+   set in a step under the account's. */
+.rk-sealed {
+  padding-bottom: 10px;
+}
+.rk-events .rk-seal {
+  min-height: var(--lg-row);
+}
+.rk-seal > .rk-name {
+  padding-left: 20px;
+}
+.rk-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-name small {
+  margin-left: 12px;
+  color: var(--text-3);
+}
+.rk-see {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.rk-seal.lg-still .rk-see {
+  color: var(--text-3);
+}
+.rk-seal:hover:not(.lg-still) .rk-see {
+  color: var(--text-strong);
+}
+.rk-seal .lg-chevron {
+  --turn: -90deg;
+}
+.rk-nothing {
+  margin: 0;
+  padding: 10px 12px 10px 32px;
+  color: var(--text-3);
+}
+/* On a narrow screen an event is its account and how it stands, when under
+   them; the heads go, and a conversation's time goes under its name. */
+@media (max-width: 760px) {
+  :is(.lg, .lg-app) .rk-events .lg-heads {
+    display: none;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row {
+    grid-template-columns: minmax(0, 1fr) auto 1.5em;
+    grid-template-areas: "who state mark" "when count mark";
+    row-gap: 2px;
+    padding-block: 10px;
+    white-space: normal;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(1) {
+    grid-area: who;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(2) {
+    white-space: nowrap;
+  }
+  :is(.lg, .lg-app) .rk-lifted > :first-child {
+    display: none;
+  }
+  :is(.lg, .lg-app) .rk-lifted > :last-child {
+    display: inline;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(2) {
+    grid-area: when;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(3) {
+    grid-area: count;
+    justify-self: end;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(4) {
+    grid-area: state;
+    justify-self: end;
+  }
+  :is(.lg, .lg-app) .rk-events .lg-item > .lg-row > :nth-child(5) {
+    grid-area: mark;
+  }
+  :is(.lg, .lg-app) .rk-events .rk-seal {
+    grid-template-columns: minmax(0, 1fr) auto 1.5em;
+    grid-template-areas: "name see mark" "when see mark";
+    row-gap: 2px;
+    padding-block: 8px;
+  }
+  :is(.lg, .lg-app) .rk-seal > :nth-child(3) {
+    display: none;
+  }
+  :is(.lg, .lg-app) .rk-seal .rk-name {
+    grid-area: name;
+  }
+  :is(.lg, .lg-app) .rk-seal .rk-when {
+    grid-area: when;
+    padding-left: 20px;
+  }
+  :is(.lg, .lg-app) .rk-seal .rk-see {
+    grid-area: see;
+  }
+  :is(.lg, .lg-app) .rk-seal .lg-mark-end {
+    grid-area: mark;
+  }
 }
 .lg-resets {
   display: grid;

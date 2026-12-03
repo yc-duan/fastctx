@@ -166,7 +166,7 @@ fn settle_later(node: Arc<Node>, id: ResidentId, row: PendingControl, result: Re
             let mut again = crate::again::Again::default();
             loop {
                 tokio::time::sleep(again.next()).await;
-                if node.residents.active(&id).is_err() {
+                if node.residents.settles(&id).is_err() {
                     return;
                 }
                 if settled(&node, &id, &row, &result, ran).await.is_ok() {
@@ -251,7 +251,7 @@ pub(crate) async fn waiting_for_host(node: &Arc<Node>, id: &ResidentId) -> Resul
 /// The first control that could begin now, by its id: one waits, none runs,
 /// and the conversation is not at work nor its queue being recovered. None
 /// where there is none or the queue cannot be read. What the conversation's
-/// owner holds against a drain being set (`crate::owners`).
+/// reconciler holds against a drain being set (`crate::reconciler`).
 pub(crate) async fn startable(node: &Arc<Node>, id: &ResidentId) -> Option<String> {
     if RECOVERING.lock().contains(id) || busy(node, id).await.unwrap_or(true) {
         return None;
@@ -353,7 +353,7 @@ fn after_compaction(node: Arc<Node>, id: ResidentId, row: PendingControl) {
             .await;
             if held && until_written(&node, &id, "telling how its compaction ended", || finish(&node, &id, &row)).await
             {
-                schedule(&node, &id);
+                crate::reconciler::continue_after(&node, &id, true, false);
             }
         }
     });
@@ -372,7 +372,7 @@ where
     loop {
         match write().await {
             Ok(()) => return true,
-            Err(_) if node.residents.active(id).is_err() => return false,
+            Err(_) if node.residents.settles(id).is_err() => return false,
             Err(error) => {
                 node.log.line(format_args!(
                     "{id}'s controls, {what}: {}; trying again in {} s",
@@ -421,6 +421,14 @@ pub(crate) fn busy_now(node: &Node, id: &ResidentId) -> Result<bool, Failure> {
     if about.host.agent.as_str() == "codex"
         && let Some(thread) = about.session.as_deref()
     {
+        // A thread the user opened on their own is served by no app-server
+        // of the World's: the World runs no turn in it and controls nothing
+        // there, so nothing of the World's keeps it busy. What comes for it
+        // all the same, the end of a job it started, is kept for its next
+        // call of a World tool.
+        if !about.world_managed() {
+            return Ok(false);
+        }
         return Ok(node.codex.of(node, &about)?.busy(thread));
     }
     Ok(false)
@@ -488,9 +496,21 @@ pub(crate) fn drain<'a>(
     node: &'a Arc<Node>,
     id: &'a ResidentId,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Failure>> + Send + 'a>> {
-    // The queue goes on to its end if the action that drains it goes away.
+    // The queue goes on to its end if the action that drains it goes away,
+    // and is under way until then.
     let (node, id) = (node.clone(), id.clone());
-    Box::pin(crate::to_end::run(async move { drain_now(&node, &id).await }))
+    let doing = crate::reconciler::doing(&node, &id, crate::reconciler::Work::Drain);
+    // Its caller holds the conversation's actions while what waits in the
+    // queue asks its host, by design, as a control given directly does.
+    let through = fastctx_platform::doing::held_through("control");
+    let draining = crate::to_end::run(async move {
+        let _doing = doing;
+        drain_now(&node, &id).await
+    });
+    Box::pin(async move {
+        let _through = through;
+        draining.await
+    })
 }
 
 fn drain_now<'a>(
@@ -502,11 +522,31 @@ fn drain_now<'a>(
         // actions, by design, as a control given directly does.
         let _through = fastctx_platform::doing::held_through("control");
         loop {
-            node.residents.active(id)?;
-            if RECOVERING.lock().contains(id) || busy(node, id).await? {
+            // A conversation sealed, or whose work stopped, settles what ended
+            // and begins nothing: what waits is refused.
+            node.residents.settles(id)?;
+            let closed = match node.residents.active(id) {
+                Ok(()) => None,
+                Err(failure) if failure.is_refused() => Some(failure),
+                Err(failure) => return Err(failure),
+            };
+            if RECOVERING.lock().contains(id) || (closed.is_none() && busy(node, id).await?) {
                 return Ok(());
             }
-            let rows = pending(node, id).await?;
+            let mut rows = pending(node, id).await?;
+            // A conversation sealed, or whose work stopped, whose turn ended
+            // and whose work is all stopped hears no more of what ran: how a
+            // control running then ended is not known, and it holds back no
+            // other.
+            if closed.is_some()
+                && node.residents.now(id).is_none_or(|now| now.turn.is_none())
+                && node.risk.all_stopped(node, id)
+            {
+                for row in rows.iter_mut().filter(|row| row.state == ControlState::Running) {
+                    row.state = ControlState::Uncertain;
+                    row.error = Some("the conversation was sealed, or its work stopped, as it ran".into());
+                }
+            }
             // Startup recovery settles abandoned attempts before admission opens.
             // A running row here belongs to this process, including a compaction
             // whose TurnStarted or completion notification has not arrived yet.
@@ -530,6 +570,15 @@ fn drain_now<'a>(
                     .then(|| row.error.as_deref().unwrap_or("how it ended is not known"));
                 crate::composer::forget_command(node, id, &row.id, failed).await?;
                 continue;
+            }
+            if let Some(refusal) = closed {
+                for mut row in rows {
+                    row.state = ControlState::Failed;
+                    row.error = Some(refusal.message.clone());
+                    finish(node, id, &row).await?;
+                    crate::composer::forget_command(node, id, &row.id, Some(&refusal.message)).await?;
+                }
+                return Ok(());
             }
             // Words before it in the one order go first; it waits for
             // their turn to end.
@@ -567,9 +616,9 @@ fn drain_now<'a>(
                 defer_host(node, id, first, &error.message).await?;
                 return Ok(());
             }
+            // Told as running in the same commit that took it (`ready`).
             let mut row = first.clone();
             row.state = ControlState::Running;
-            event(node, id, &row).await?;
             // A long one runs on its own as one given directly does: the
             // gate let go, words and other controls waiting for it, the rest
             // of the queue taken up as it ends (`crate::control_long`).
@@ -620,15 +669,15 @@ static FAILING: std::sync::LazyLock<
 /// Asked while a drain waits to be tried again, that one is due now; asked
 /// while one runs, another follows it.
 pub(crate) fn schedule(node: &Arc<Node>, id: &ResidentId) {
-    crate::owners::tell(node, id);
+    crate::reconciler::tell(node, id);
     // A drill loses askings, to see the work found and asked for again.
     if !fastctx_platform::lab::drop_at("ask") {
         ask(node, id);
     }
 }
 
-/// Asks for the drain without telling the conversation's owner: what
-/// `schedule` asks with, and the owner itself.
+/// Asks for the drain without telling the conversation's reconciler: what
+/// `schedule` asks with, and the reconciler itself.
 pub(crate) fn ask(node: &Arc<Node>, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: DRAINING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
     if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
@@ -658,7 +707,7 @@ pub(crate) fn register(node: &Arc<Node>) {
             let failed = {
                 let gate = gate(&node, &id);
                 let _action = gate.lock().await;
-                match node.residents.active(&id) {
+                match node.residents.settles(&id) {
                     Ok(()) => drain(&node, &id).await.err(),
                     Err(_) => None,
                 }

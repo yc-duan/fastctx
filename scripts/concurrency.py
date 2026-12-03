@@ -29,10 +29,12 @@ builds itself as it starts: it must end, and is started again as its service wou
 With --drops, every EVERY-th thing told to a conversation is not handed over at once but left to
 the handing over that is asked for, and every EVERY-th asking for a conversation's waiting work is
 lost (`FASTCTX_LAB_DROP_AT`): 1 is all of them. Everything above must hold all the same, the work
-found and asked for again by its conversation's owner (`fastctx-node/src/owners.rs`); words left
-waiting so go with a conversation deleted meanwhile. With 1 and no restarts the owners must have
-found work, as nothing else hands it over. Without --drops and without --panics, they must have
-found none.
+found and asked for again by its conversation's reconciler (`fastctx-node/src/reconciler.rs`);
+words left waiting so go with a conversation deleted meanwhile, and so does the end of a command
+left running. Turns are then as few as the reconcilers' looks, too few to promise any number of
+ends heard: instead every end of a command left running in a conversation kept must reach the
+model. With 1 and no restarts the reconcilers must have found work, as nothing else hands it over.
+Without --drops and without --panics, they must have found none.
 
 With --swap, each restart puts the other of the two programs in the lab's place, OTHER first:
 another release takes the World as it was left at that moment, and this one takes it back, as a
@@ -79,9 +81,13 @@ RESTARTED_WITHIN = 5.0
 RECOVERY_OBSERVATION = 300 + 180
 # How long words said to be taken may still reach the model once every conversation is idle. Words
 # waiting are kept in the node's records, which no file of a conversation shows; one whose asking was
-# lost goes in at its owner's next look, ten seconds on and then at doubling waits
-# (fastctx-node/src/owners/laws.rs).
+# lost goes in at its reconciler's next look, ten seconds on and then at doubling waits
+# (fastctx-node/src/reconciler/laws.rs).
 WORDS_ARRIVE = 180
+# A command the drill leaves running (`[[later: …]]`, model_mock.py): its end comes back as a notice.
+LEFT_RUNNING = re.compile(r"echo l\d+; sleep \d")
+# A command's end as the model is told it.
+ENDED = re.compile(r"=== (j-\w+) on \S+ ended \(")
 # What the node's log must never say.
 BAD_LINES = re.compile(r"lock order:|stuck for \d+ s|in a circle|held outside:|panicked at", re.I)
 # Where the panic the drill asked for is raised: the only one the log may tell of.
@@ -950,6 +956,88 @@ def halfway(lab):
                   if present(directory / "deleting") or present(directory / "host-deleted"))
 
 
+# A node ended between writing a command's record and starting its
+# supervisor holds that command, and its conversation's deletion, until the
+# machine restarts (history `conversation-deletion`): known for one such
+# command in a run, a failure for two.
+HALF_STARTED = "its supervisor was gone when the node started"
+
+
+def half_started(lab, undeleted):
+    """The deletions whose last refusal says nothing but one reason, a command a node ended as it
+    started it, and the line closing every refusal, with the commands that were."""
+    known, commands = [], set()
+    for entry in undeleted:
+        name = entry[0]
+        lines = [line.rstrip("\r") for line in str(entry[-1]).splitlines() if line.strip()]
+        lines = [line for line in lines if line != "fastctx: not everything named was deleted"]
+        found = re.fullmatch(rf"{re.escape(name)}: not deleted: (j-\w+), a command it started, still runs here; "
+                             r"stop it first \(fastctx stop \1\)", lines[0]) if len(lines) == 1 else None
+        if not found:
+            continue
+        record = lab.home / "world" / "conversations" / name / "jobs" / f"{found.group(1)}.json"
+        try:
+            job = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        how = (job.get("end") or {}).get("how") or {}
+        if job.get("supervisor") is None and job.get("pid") is None and how.get("reason") == HALF_STARTED:
+            known.append(entry)
+            commands.add((name, found.group(1)))
+    return known, commands
+
+
+def left_running(lab, deleted):
+    """The commands the drill left running that ended, in the conversations kept: (conversation, job)."""
+    ended = []
+    for path in sorted(lab.conversations().glob("*/jobs/*.json")):
+        talk = path.parent.parent.name
+        if talk in deleted:
+            continue
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if job.get("end") and LEFT_RUNNING.match(job.get("script") or ""):
+            ended.append((talk, job.get("id")))
+    return ended
+
+
+def told_ends(requests):
+    """The commands whose ends a request to the model told."""
+    return {job for request in list(requests) for job in ENDED.findall(json.dumps(request))}
+
+
+def history_ends(lab, thread):
+    """The commands whose ends Codex's own record of the thread holds, as a notice or with a tool's
+    answer: one taken into a turn whose request to the model failed is read at the next turn."""
+    try:
+        paths = thread_files(lab, thread)
+    except (OSError, ValueError):
+        return set()
+    held = set()
+    for path in paths:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "ended (" not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("type") == "response_item":
+                held.update(ENDED.findall(json.dumps(row.get("payload"), ensure_ascii=False)))
+    return held
+
+
+def unheard_ends(lab, deleted, threads, requests):
+    """Of those, the ones whose end neither a request to the model nor the conversation's own record
+    holds."""
+    told = told_ends(requests)
+    unheard = [(talk, job) for talk, job in left_running(lab, deleted) if job not in told]
+    held = {talk: history_ends(lab, threads[talk]) for talk in {talk for talk, _ in unheard} if talk in threads}
+    return [(talk, job) for talk, job in unheard if job not in held.get(talk, set())]
+
+
 def check_empty(label, probe):
     try:
         left = probe()
@@ -1045,11 +1133,16 @@ def main():
         opened = sum(1 for outcome in drill.outcomes if outcome[0] == "opened")
         failures = [outcome for outcome in drill.outcomes if outcome[0] == "open failed"]
         check("conversations opened and were spoken to", opened > 0 and len(mock.requests) > 0, failures[:3])
-        ends = sum(1 for request in mock.requests if re.search(r"=== j-\w+ on \S+ ended \(", json.dumps(request)))
-        check("commands left running ended and their ends went in as notices", ends > 0, f"{ends} ends heard")
+        if not args.drops:
+            ends = sum(1 for request in mock.requests if ENDED.search(json.dumps(request)))
+            check("commands left running ended and their ends went in as notices", ends > 0, f"{ends} ends heard")
         check("deletion was actually attempted while a conversation was working", drill.deleted_while_busy > 0)
+        known, commands = half_started(lab, drill.undeleted)
+        for name, command in sorted(commands):
+            say(f"KNOWN {name} is not deleted: a node ended as it started its command {command}")
+        undeleted = [entry for entry in drill.undeleted if entry not in known] + (known if len(commands) > 1 else [])
         check("every deletion went through within two minutes of stopping what its conversation ran",
-              bool(drill.deleted) and not drill.undeleted, drill.undeleted[:5] or "no deletion completed")
+              bool(drill.deleted) and not undeleted, undeleted[:5] or "no deletion completed")
         if args.restarts:
             check("the node was restarted", any(outcome[0] == "restarted" for outcome in drill.outcomes))
             say(f"  restarts answered again after {', '.join(f'{seconds:.1f}' for seconds in lab.restart_seconds)} s")
@@ -1105,6 +1198,25 @@ def main():
             check("every conversation settled: none working", True)
         except RuntimeError as error:
             check("every conversation settled: none working", False, error)
+        if args.drops:
+            # With every asking lost, the end of a command left running goes in at its conversation's
+            # reconciler's look, ten seconds on or later, and turns are as few as those looks: one
+            # deleted meanwhile takes the end along, as it takes the words waiting with it. Every end
+            # in a conversation kept reaches the model.
+            try:
+                until("every end of a command left running reaches the model",
+                      lambda: not unheard_ends(lab, drill.deleted, drill.threads, mock.requests), limit=WORDS_ARRIVE,
+                      every=1)
+                until("every conversation settles once their turns end", lambda: settled(lab, list(drill.talks)),
+                      limit=180, every=2)
+            except RuntimeError:
+                pass
+            ended, told = left_running(lab, drill.deleted), told_ends(mock.requests)
+            unheard = unheard_ends(lab, drill.deleted, drill.threads, mock.requests)
+            recorded = sum(1 for _, job in ended if job not in told) - len(unheard)
+            check(f"commands left running ended and their ends went in as notices ({len(ended)} ended in "
+                  f"conversations kept, {recorded} of them only in their record after a turn that failed; "
+                  f"{len(told)} ends told the model in all)", not unheard, unheard[:20])
         try:
             until("no deletion is left halfway", lambda: not halfway(lab), limit=RECOVERY_OBSERVATION, every=2)
             check("deletions a stopped node began were finished: no deletion is left halfway", True)
@@ -1127,24 +1239,28 @@ def main():
               f"twice: {twice[:20]}; taken and never asked of the model: {lost[:20]}")
         if args.swap:
             say(f"  the other program was put in place {lab.swaps} times")
-        # What the conversations' owners counted: their looks, and the work they found waiting with
-        # nothing set to do it. A release before owners keeps no such count.
-        try:
-            counted = record(lab.home / "world" / "owner-checks.json")
-        except FileNotFoundError:
-            counted = {}
+        # What the conversations' reconcilers counted: their looks, and the work they found waiting with
+        # nothing set to do it. A release before them keeps no such count, and one before their name changed keeps it as owner-checks.json.
+        counted = {}
+        for name in ("reconciler-checks.json", "owner-checks.json"):
+            try:
+                counted = record(lab.home / "world" / name)
+                break
+            except FileNotFoundError:
+                continue
         found = counted.get("found", {})
-        say(f"  owners looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
+        say(f"  reconcilers looked {counted.get('looks', 0)} times and found {found or 'nothing'}"
             + (f"; the latest: {counted.get('latest', [])[-5:]}" if found else ""))
-        owners = not args.earlier_ways or json.loads(args.earlier_ways).get("owners") != "off"
+        ways = json.loads(args.earlier_ways) if args.earlier_ways else {}
+        owners = "off" not in (ways.get("reconcilers"), ways.get("owners"))
         if not owners:
-            say("  the lab asked for no owners: nothing they would count is held to")
+            say("  the lab asked for no reconcilers: nothing they would count is held to")
         elif args.drops == 1 and not args.restarts:
             # With every asking lost and no node started anew, which asks for everything once more,
-            # nothing but the owners hands over what waits.
+            # nothing but the reconcilers hands over what waits.
             check("work whose asking was lost was found and asked for again", bool(found), counted)
         elif not args.drops and not args.panics:
-            check("the owners found no work left with nothing set to do it", not found, counted)
+            check("the reconcilers found no work left with nothing set to do it", not found, counted)
         check_empty("the node's log has no lock out of order, nothing stuck, no circle, no panic but the drill's",
                     lambda: [line for line in lab.node_log().splitlines()
                              if BAD_LINES.search(line) and not (args.panics and LAB_PANIC.search(line))])

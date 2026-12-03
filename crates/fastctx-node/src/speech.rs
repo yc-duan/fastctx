@@ -206,13 +206,19 @@ async fn receive_here_locked(
     // no more; words for it are refused.
     let deleting = node.residents.is_deleting(to);
     let removed = deleting || node.residents.removed(to).is_some();
-    if !removed
+    if (!removed
         || matches!(
             delivery.notice,
             Notice::Words { goal_report: None, goal_question: None, told: None, .. } | Notice::Attached { .. }
-        )
+        ))
+        && let Err(failure) = node.residents.active(to)
     {
-        node.residents.active(to)?;
+        // A conversation sealed, or whose work stopped, answers for what it
+        // was handed before as it did then: only what is new to it is
+        // refused.
+        if !failure.is_refused() || !known_before(node, to, &delivery.id).await? {
+            return Err(failure);
+        }
     }
     let (about, _) = node
         .residents
@@ -295,6 +301,9 @@ async fn receive_here_locked(
             .map_err(|error| Failure::new(format!("keeping it: {error}")))?
     };
     if kept {
+        if let Some(refused) = closed_since_kept(node, to, &pending.delivery.id).await {
+            return refused;
+        }
         node.idle_probes.touched(to);
         crate::goals::engine::input_changed(node, to);
         if words {
@@ -330,7 +339,14 @@ async fn receive_here_locked(
     // The end of the resident's own job waits for whatever call is waiting
     // now; words for it end the wait (`world-run.md`).
     if !matches!(pending.delivery.notice, Notice::JobEnded { .. }) {
-        node.words.raise(&fastctx_types::Address { machine: node.machine(), resident: to.clone() });
+        node.words.came(
+            &fastctx_types::Address { machine: node.machine(), resident: to.clone() },
+            pending.delivery.id.as_str(),
+        );
+        // A call of it begun under a name this machine had listens under it.
+        for was in node.machine_names().was {
+            node.words.nudge(&fastctx_types::Address { machine: was, resident: to.clone() });
+        }
     }
     // A drill leaves what would go in at once to the handing over that is
     // asked for, to see it found where that asking is lost as well.
@@ -379,7 +395,13 @@ pub async fn hand_over(
     pending: Pending,
 ) -> Result<Landed, Failure> {
     let (node, to, about, directory) = (node.clone(), to.clone(), about.clone(), directory.clone());
-    crate::to_end::run(async move { hand_over_now(&node, &to, &about, &directory, pending).await }).await
+    // Under way until the task doing it ends, whoever waits for it.
+    let doing = crate::reconciler::doing(&node, &to, crate::reconciler::Work::HandOver);
+    crate::to_end::run(async move {
+        let _doing = doing;
+        hand_over_now(&node, &to, &about, &directory, pending).await
+    })
+    .await
 }
 
 /// What waits as `id` in `directory`, read where reading may block.
@@ -484,6 +506,13 @@ async fn hand_over_locked(
     directory: &ConversationDir,
     pending: Pending,
 ) -> Result<Landed, Failure> {
+    // Under way while it hands over, whichever way it was reached: words told
+    // here at once, words that ride with a turn, the handing over job.
+    let _doing = crate::reconciler::doing(node, to, crate::reconciler::Work::HandOver);
+    // A drill makes every handing over take long, to see it told as stuck.
+    if let Some(took) = fastctx_platform::lab::slow_at("hand-over") {
+        tokio::time::sleep(took).await;
+    }
     // Background delivery can load a thread before it submits a turn. Keep
     // that opening and its durable outcome inside the handover boundary too.
     let Some(_answering) = node.handoff.call() else {
@@ -524,15 +553,37 @@ async fn hand_over_locked(
     if let Some(error) = refusal {
         return crate::lifecycle::refused::reject(node, to, &pending.delivery.id, error).await;
     }
-    if let Err(error) = crate::lifecycle::wake::check(node, to, about).await {
-        return crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error).await;
+    // A Codex session of the user's own is never woken: what reaches it
+    // waits for its next call of a World tool, whether or not its login is
+    // one the World could wake.
+    let woken = about.world_managed() || about.host.agent.as_str() == "claude";
+    if woken && let Err(error) = crate::lifecycle::wake::check(node, to, about).await {
+        return crate::lifecycle::retry::unavailable(node, to, &pending.delivery.id, error, false).await;
+    }
+    // How waking it went, as a version before kept it, is nothing to look at
+    // again: kept, it would have the words looked at every few seconds.
+    if !woken && matches!(crate::lifecycle::retry::progress(node, to, &pending.delivery.id).await, Ok(Some(_))) {
+        crate::lifecycle::retry::clear(node, to, &pending.delivery.id)
+            .await
+            .map_err(|error| Failure::new(format!("letting go of how waking it went: {error}")))?;
     }
     if pending.delivery.notice.along().is_none() {
-        if node.residents.now(to).is_none_or(|now| now.turn.is_none())
-            && crate::control_queue::pending(node, to).await?.iter().any(|row| {
-                row.state == fastctx_types::session::control::ControlState::Waiting && row.at < pending.delivery.at
-            })
-        {
+        // A command kept before these words goes first, where nothing runs;
+        // but words the composer sends ahead of a command it placed behind
+        // them go first, as it ordered them, whenever each was kept.
+        let mut behind = false;
+        if node.residents.now(to).is_none_or(|now| now.turn.is_none()) {
+            for row in crate::control_queue::pending(node, to).await? {
+                if row.state == fastctx_types::session::control::ControlState::Waiting
+                    && row.at < pending.delivery.at
+                    && !crate::composer::words_before(node, to, &pending.delivery.id, &row.id).await?
+                {
+                    behind = true;
+                    break;
+                }
+            }
+        }
+        if behind {
             crate::lifecycle::retry::kick(node, to);
             return Ok(Landed::Waiting { why: None, answered: answered(node, to, about) });
         }
@@ -634,6 +685,41 @@ fn answered(node: &Node, to: &ResidentId, about: &About) -> bool {
     }
 }
 
+/// Whether `input` was handed to `to` before: it waits, went in, or was
+/// refused.
+async fn known_before(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Result<bool, Failure> {
+    let (directory, input) = (node.world.conversation(to), input.clone());
+    fastctx_platform::task::spawn_blocking(move || {
+        Ok::<_, std::io::Error>(
+            crate::inbox::knows(&directory, &input)? || crate::lifecycle::refused::contains(&directory, &input)?,
+        )
+    })
+    .await
+    .map_err(|error| Failure::new(error.to_string()))?
+    .map_err(crate::record_migration::failure)
+}
+
+/// Refuses `input`, just kept for `to`, where `to` was sealed or its work
+/// stopped meanwhile and it still waits, as what waits for it is refused
+/// (`seals::sweep`): the seal's sweep and this keep each see the other. One
+/// a tool's answer took meanwhile is that answer's to settle; one gone on
+/// otherwise is left to its own receipt; a refusal that failed is made again
+/// by the sweep.
+async fn closed_since_kept(node: &Arc<Node>, to: &ResidentId, input: &NoticeId) -> Option<Result<Landed, Failure>> {
+    let refusal = node.residents.active(to).err().filter(Failure::is_refused)?;
+    if node.taking.lock().contains(&(to.clone(), input.clone())) {
+        return Some(Ok(Landed::Waiting { why: None, answered: false }));
+    }
+    match crate::lifecycle::refused::reject_if_waiting(node, to, input, refusal).await {
+        Ok(Some(refused)) => Some(Err(refused)),
+        Ok(None) => Some(Ok(Landed::Waiting { why: None, answered: false })),
+        Err(failure) => {
+            node.risk.refuse_again(to, input);
+            Some(Err(failure))
+        }
+    }
+}
+
 /// Puts what is kept into the thread of a Codex resident the World holds:
 /// what waited for a way in first, in order, with `pending`. Whoever each
 /// is for is owed the turn they go into.
@@ -694,6 +780,9 @@ pub async fn send_composer(
             }
         }
         if keep(&directory, &pending).await? {
+            if let Some(refused) = closed_since_kept(node, id, &pending.delivery.id).await {
+                return refused.map(Some);
+            }
             node.idle_probes.touched(id);
             crate::goals::engine::input_changed(node, id);
             if crate::timeline::words::is_words(&pending.delivery) {
@@ -740,12 +829,22 @@ async fn submit_thread(
             && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn(thread).is_some())
         {
             withdraw(directory, &pending.delivery.id).await?;
+            let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+            node.words.gone_in(&here, [pending.delivery.id.as_str()]);
             return Ok(None);
         }
         if keep(directory, &pending).await? {
+            if let Some(refused) = closed_since_kept(node, id, &pending.delivery.id).await {
+                return refused.map(Some);
+            }
             node.idle_probes.touched(id);
             crate::goals::engine::input_changed(node, id);
         }
+    }
+    // A paused subject's words wait before they take any room in the login.
+    if let Some(said) = crate::risk::refusal(node, &about) {
+        let refused = crate::lifecycle::wake::WakeFailure::from(Failure::not_run(said));
+        return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, refused, false).await.map(Some);
     }
     // A turn these words would start waits for room in its login
     // (`turn_slots`); words for a running turn go in with it.
@@ -767,7 +866,7 @@ async fn submit_thread(
     {
         Ok(missing) => missing,
         Err(error) => {
-            return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, error).await.map(Some);
+            return crate::lifecycle::retry::unavailable(node, id, &pending.delivery.id, error, false).await.map(Some);
         }
     };
     let speaking = node.residents.speaking(id).ok_or_else(|| Failure::new(format!("{id} has no record here")))?;
@@ -778,6 +877,8 @@ async fn submit_thread(
             || codex.running_turn(thread).is_some())
     {
         withdraw(directory, &pending.delivery.id).await?;
+        let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+        node.words.gone_in(&here, [pending.delivery.id.as_str()]);
         return Ok(None);
     }
     // A node handing the World on starts no turn; the words wait for its
@@ -848,13 +949,11 @@ async fn submit_thread(
     let opening = !along_only
         && node.residents.now(id).is_none_or(|now| now.turn.is_none())
         && codex.running_turn(thread).is_none();
-    let (notes, context) = if opening {
-        let (notes, receipt) = crate::context::turn::prepare(node, id).await?;
-        let receipt = (!notes.is_empty()).then_some(receipt);
-        (notes, receipt)
-    } else {
-        (Vec::new(), None)
-    };
+    // The context a new turn's words carry, read afresh for it, and held for
+    // it until its words went in: an answer of the turn leaves it out
+    // meanwhile, as answers leave out what another holds.
+    let (notes, context, held_opening) =
+        if opening { crate::context::turn::for_turn(node, id).await? } else { (Vec::new(), None, None) };
     let (kept, stamp, held) = (
         batch.clone(),
         crate::context::input::stamp(&notes),
@@ -945,7 +1044,10 @@ async fn submit_thread(
         }
         Err(SendError::Unknown(why)) => {
             // Whether they went in is not known, and a turn they went into
-            // ended as the app-server stopped: each reader hears that.
+            // ended as the app-server stopped: each reader hears that. They
+            // make no call answer at once (`signals`).
+            let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+            node.words.gone_in(&here, batch.iter().map(|kept| kept.delivery.id.as_str()));
             crate::turns::unresolved(node, id, directory, &mut handover, TurnHow::Failed, why.clone(), None)
                 .await
                 .map_err(|error| Failure::new(error.to_string()))?;
@@ -961,6 +1063,18 @@ async fn submit_thread(
             "{} accepted the words in {}; its durable receipt awaits reconciliation: {error}",
             id, sent.turn
         ));
+    }
+    // What the turn's words held of the context is acknowledged with them;
+    // answers may hold it now (`context::Opening::release`).
+    if let Some(opening) = held_opening {
+        opening.release().await;
+    }
+    // The words that started this turn went in with it; those that went into
+    // one under way go in with its next answer (`signals`).
+    {
+        let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+        let words = batch.iter().map(|kept| kept.delivery.id.as_str());
+        if sent.joined { node.words.steered(&here, words) } else { node.words.gone_in(&here, words) }
     }
     if let Some(missing) = missing {
         let health = Health { kind: HealthKind::ToolsMissing, text: missing };

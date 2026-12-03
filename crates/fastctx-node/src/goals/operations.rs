@@ -144,6 +144,18 @@ pub(crate) async fn call_held(
         }
         return finish(node, &mut intent).await;
     }
+    // Taken up only once a pause of its login's use is let go: taken up
+    // before, it would be paused again at once (`lifecycle`). One asked and
+    // done before is answered as it was, above.
+    if node.is_me(&resident.machine)
+        && matches!(&request, Request::Change { change: UserChange::Open { .. } | UserChange::Resume, .. })
+        && node
+            .residents
+            .about(&resident.resident)
+            .is_some_and(|(about, _)| crate::risk::refusal(node, &about).is_some())
+    {
+        return Err(Failure::not_run(words::USE_PAUSED));
+    }
     let current = read(node, &resident, &account).await?;
     let mut proposed = current.goal.clone();
     let at = Timestamp::now();

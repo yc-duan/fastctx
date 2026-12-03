@@ -40,16 +40,24 @@ struct Kept {
     unlisted: Option<String>,
 }
 
+/// The exchange directories of every Claude session `resident` has had, and
+/// what could not be read of any.
+pub(crate) fn of_resident(node: &crate::Node, resident: &ResidentId) -> (Vec<PathBuf>, Vec<String>) {
+    node.claude.aliases.of(&fastctx_hosts::claude::exchange::sessions(node.world.path()), resident)
+}
+
+/// The conversation the directory of the Claude session `session` names, if
+/// it names one.
+pub(crate) fn resident_of_session(node: &crate::Node, session: &str) -> Option<ResidentId> {
+    node.claude.aliases.naming(&fastctx_hosts::claude::exchange::sessions(node.world.path()), session)
+}
+
 impl Aliases {
     /// The directories under `root` that name `resident`, and what could
     /// not be read of any.
     pub(super) fn of(&self, root: &Path, resident: &ResidentId) -> (Vec<PathBuf>, Vec<String>) {
         let mut kept = self.0.lock();
-        let changed = fastctx_platform::disk::metadata(root).and_then(|metadata| metadata.modified()).ok();
-        let stands = kept.listed.is_some_and(|(at, was)| was.is_some() && was == changed && at.elapsed() < LISTED_FOR);
-        if !stands {
-            kept.list(root, changed);
-        }
+        kept.fresh(root);
         let mut directories: Vec<PathBuf> =
             kept.named.iter().filter(|(_, (named, _))| named == resident).map(|(name, _)| root.join(name)).collect();
         directories.sort();
@@ -60,6 +68,13 @@ impl Aliases {
         (directories, problems)
     }
 
+    /// The conversation the directory `session` under `root` names.
+    pub(super) fn naming(&self, root: &Path, session: &str) -> Option<ResidentId> {
+        let mut kept = self.0.lock();
+        kept.fresh(root);
+        kept.named.get(session).map(|(resident, _)| resident.clone())
+    }
+
     /// `session`'s directory was just written to name `resident`.
     pub(super) fn named(&self, session: &str, resident: &ResidentId) {
         // Read again at the next listing, as written by then.
@@ -68,6 +83,15 @@ impl Aliases {
 }
 
 impl Kept {
+    /// Lists the directories again where the listing kept no longer stands.
+    fn fresh(&mut self, root: &Path) {
+        let changed = fastctx_platform::disk::metadata(root).and_then(|metadata| metadata.modified()).ok();
+        let stands = self.listed.is_some_and(|(at, was)| was.is_some() && was == changed && at.elapsed() < LISTED_FOR);
+        if !stands {
+            self.list(root, changed);
+        }
+    }
+
     fn list(&mut self, root: &Path, changed: Option<SystemTime>) {
         let settled = changed
             .filter(|changed| SystemTime::now().duration_since(*changed).is_ok_and(|since| since >= SETTLED_AFTER));

@@ -1,6 +1,7 @@
 //! Call facts survive their large artifacts and are attached by explicit host identity only.
 
 mod cursor;
+mod direct;
 #[cfg(feature = "storage-drill")]
 pub(crate) mod drill;
 #[cfg(feature = "storage-drill")]

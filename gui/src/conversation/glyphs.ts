@@ -23,7 +23,7 @@ type Frame =
   | "logout" | "shield" | "lock" | "unlock" | "signup" | "relay" | "save" | "link" | "launch"
   | "context" | "cache" | "clock" | "tree" | "rows" | "update" | "bell"
   | "note" | "plug" | "tune" | "skill"
-  | "goal" | "pause" | "resume" | "panel" | "repair" | "journal" | "spec" | "sentinel" | "steps" | "dock-right" | "dock-bottom" | "dock-left" | "dock-out" | "split"
+  | "goal" | "pause" | "warning" | "resume" | "panel" | "repair" | "journal" | "spec" | "sentinel" | "steps" | "dock-right" | "dock-bottom" | "dock-left" | "dock-out" | "split"
   | "unfold" | "fold"
   | Marks;
 
@@ -130,6 +130,8 @@ const paths: Record<Named, string> = {
   /* A pennant on its staff: a goal the conversation keeps working at. */
   goal: '<path d="M6 16.25V3.75"/><path d="M6 4.5h8.5l-2 3.25 2 3.25H6"/>',
   pause: '<path d="M7.5 5.5v9M12.5 5.5v9"/>',
+  /* A warning's sign: what was stopped for good, and wants a look. */
+  warning: '<path d="M10 4l6.5 11.5h-13z"/><path d="M10 8.5v3.25"/><path d="M10 13.9v.05"/>',
   resume: '<path d="M7 5.1v9.8l7.6-4.9z"/>',
   /* An eye kept open: a sentinel watching for something. */
   sentinel: '<path d="M2.9 10c1.7-3 4.1-4.75 7.1-4.75s5.4 1.75 7.1 4.75c-1.7 3-4.1 4.75-7.1 4.75S4.6 13 2.9 10z"/><circle cx="10" cy="10" r="2.1"/>',

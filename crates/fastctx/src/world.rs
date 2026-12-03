@@ -988,7 +988,9 @@ pub fn hub(command: HubCommand) -> anyhow::Result<()> {
                 for line in lines {
                     println!("{line}");
                 }
-                crate::world::confirm("Reopen the hub's assets as they are now? Type yes to set the history above aside: ")
+                crate::world::confirm(
+                    "Reopen the hub's assets as they are now? Type yes to set the history above aside: ",
+                )
             })?;
             match reopened {
                 None => println!("the hub's assets are not sealed: there is nothing to reopen"),
@@ -1158,7 +1160,7 @@ fn change(hub: Option<HubName>, account: AccountName, change: AccountChange) -> 
 
 /// The account a change is made as: the one named, or the one that holds
 /// `machine` among this computer's logins, or this computer's one login.
-fn account_or_owner(
+pub(crate) fn account_or_owner(
     hub: Option<&HubName>,
     named: Option<AccountName>,
     machine: Option<&MachineName>,

@@ -23,6 +23,8 @@ pub(crate) fn release(root: &Path, conversation: &str, fingerprint: &str) -> io:
     let world = WorldDir::under(&root);
     let _owner = fastctx_platform::FileLock::try_acquire(&world.node_lock())?
         .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "stop the node before letting a conversation go"))?;
+    // Sealed, by any way that keeps it: not moved, looked at holding the lock.
+    crate::risk::not_moved_sealed(&world, conversation)?;
     if !world.kept()?.iter().any(|kept| kept.name == conversation) {
         return Err(io::Error::new(io::ErrorKind::NotFound, "the conversation is not kept on this node"));
     }

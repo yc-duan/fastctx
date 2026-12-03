@@ -3,7 +3,8 @@
 //! the `goal_past` account record beside the current goal's, oldest first and
 //! the latest few. Written before the goal it follows is replaced, keyed by
 //! the goal's id, so writing it again changes nothing; a reader leaves out the
-//! one that is current.
+//! one that is current. The conversation they are of is known under any name
+//! its machine had (`Names::same_address`): a rename since leaves them its own.
 
 use std::sync::Arc;
 
@@ -30,7 +31,12 @@ pub(crate) async fn read(node: &Arc<Node>, resident: &Address, account: &HubAcco
     let record = bounded(node.goals.records.read(account, KIND, resident.resident.as_str())).await?;
     let past: GoalPast =
         record.and_then(|record| record.body).and_then(|body| serde_json::from_value(body).ok()).unwrap_or_default();
-    Ok(if past.resident.as_ref().is_none_or(|owner| owner == resident) { past } else { GoalPast::default() })
+    let names = node.names();
+    Ok(if past.resident.as_ref().is_none_or(|owner| names.same_address(owner, resident)) {
+        past
+    } else {
+        GoalPast::default()
+    })
 }
 
 /// Forgets the earlier goals of a conversation being deleted; called again
@@ -41,7 +47,7 @@ pub(crate) async fn forget(node: &Arc<Node>, account: &HubAccount, resident: &Ad
         let Some(record) = bounded(node.goals.records.read(account, KIND, key)).await? else { return Ok(()) };
         let Some(body) = record.body else { return Ok(()) };
         let past: GoalPast = serde_json::from_value(body).unwrap_or_default();
-        if past.resident.as_ref().is_some_and(|owner| owner != resident) {
+        if past.resident.as_ref().is_some_and(|owner| !node.names().same_address(owner, resident)) {
             return Ok(());
         }
         match bounded(node.goals.records.exchange(account, KIND, key, Some(record.version), None)).await? {
@@ -78,7 +84,7 @@ pub(crate) async fn keep(node: &Arc<Node>, goal: &Goal, at: Timestamp) -> Result
         }
         // Another machine's conversation of the same short name had them:
         // this conversation's begin anew.
-        if past.resident.as_ref().is_some_and(|owner| owner != &goal.resident) {
+        if past.resident.as_ref().is_some_and(|owner| !node.names().same_address(owner, &goal.resident)) {
             past.goals.clear();
         }
         past.resident = Some(goal.resident.clone());

@@ -102,13 +102,20 @@ async fn look(node: &Arc<Node>) -> (usize, Vec<String>) {
         if !about.world_managed() || about.host.agent.as_str() != "claude" {
             continue;
         }
+        // A sealed conversation's originals stay until its archive is whole.
+        if node.risk.keeps(&node.residents, &owner).is_some() {
+            continue;
+        }
         // A conversation at work, or one whose state cannot be read, is left
         // alone this time.
         if crate::lifecycle::held(node, &owner).await.unwrap_or(true) {
             continue;
         }
         let most = AT_ONCE - gone;
-        match fastctx_platform::task::blocking(move || clear(&directory, most)).await {
+        // Looked at again before each goes: sealed meanwhile, the rest stay.
+        let (working, whose) = (node.clone(), owner.clone());
+        let kept = move || working.risk.keeps(&working.residents, &whose).is_some();
+        match fastctx_platform::task::blocking(move || clear(&directory, most, kept)).await {
             Ok((went, failed)) => {
                 gone += went;
                 failures.extend(failed.map(|failed| format!("{owner}: {failed}")));
@@ -138,8 +145,9 @@ fn sessions(root: &Path) -> std::io::Result<Vec<(std::path::PathBuf, ResidentId)
 
 /// Lets go of at most `most` pictures five days old beside the record of the
 /// session whose exchange directory is `directory`, of those the record
-/// holds too; how many went, and the first that could not.
-fn clear(directory: &Path, most: usize) -> std::io::Result<(usize, Option<String>)> {
+/// holds too, none once `kept` says its originals are kept; how many went,
+/// and the first that could not.
+fn clear(directory: &Path, most: usize, kept: impl Fn() -> bool) -> std::io::Result<(usize, Option<String>)> {
     let Some(transcript) = exchange::transcript(directory)? else { return Ok((0, None)) };
     let folder = transcript.with_extension("").join("tool-results");
     let entries = match fastctx_platform::disk::read_dir(&folder) {
@@ -182,6 +190,9 @@ fn clear(directory: &Path, most: usize) -> std::io::Result<(usize, Option<String
         }
         if !held.contains(&name) {
             continue;
+        }
+        if kept() {
+            break;
         }
         match fastctx_platform::disk::remove_file(&path) {
             Ok(()) => {

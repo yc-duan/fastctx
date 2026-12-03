@@ -25,6 +25,14 @@ pub async fn prepare(root: &Path, digest: &str) -> anyhow::Result<()> {
         ensure!(build.digest == digest, "prepared delivery differs from its plan");
         let node_entry = fastctx_install::placement::node_activation(&root)?;
         let identity = current_identity()?;
+        // Let go before the node serving is asked to yield: what an earlier
+        // release handed down in the service's cgroups would have systemd
+        // refuse the node it starts as that one leaves (`cpu_share`).
+        if let Some(group) = service_group(&root)
+            && let Err(error) = fastctx_platform::cpu_share::before_restart(Some(&group))
+        {
+            eprintln!("fastctx: letting go of the processor shares before the service starts anew: {error}");
+        }
         store::write_json(&witness(&root, &digest), &identity)?;
         store::write_json(&store::directory(&root).join(format!("prepared-{digest}.json")), &identity)?;
         let world = WorldDir::under(&root);
@@ -142,4 +150,21 @@ pub(crate) fn validate(root: &Path, digest: &str, parent: &ProcessIdentity) -> a
         "replacement must start from the stable World program"
     );
     Ok(())
+}
+
+/// The cgroup of the world's node service, as systemd names it or else
+/// where it keeps the unit: never this process's own, which may be another
+/// service's; none off Linux.
+fn service_group(root: &Path) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let service =
+            fastctx_install::service::Service::new(fastctx_install::service::Kind::Node, store::installed(root), root);
+        service.group().ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = root;
+        None
+    }
 }

@@ -132,6 +132,10 @@ pub(crate) fn still_born_as(
             "the right it was opened by no longer stands: the assistance or the account it was opened under has changed since",
         ));
     }
+    // Nor is one made for a subject whose use of the login is paused.
+    if let Some(said) = crate::risk::born_refusal(node, acting, agent, home, born) {
+        return Err(Failure::not_run(said));
+    }
     Ok(())
 }
 
@@ -212,6 +216,23 @@ impl Still {
 /// seventh look). An error otherwise, the denial of a hub that has not said
 /// again where that is why.
 pub(crate) fn may_still_start(node: &Node, about: &About, isolated: Option<bool>) -> Result<(), Failure> {
+    // Sealed, or its work stopped, meanwhile: it starts no host ever again.
+    if let Err(refusal) = node.residents.active(&about.id)
+        && refusal.is_refused()
+    {
+        return Err(refusal);
+    }
+    born_still(node, about, isolated)?;
+    // A paused subject's conversation starts no host on its login: what is
+    // for it waits until the pause is let go.
+    if let Some(said) = crate::risk::refusal(node, about) {
+        return Err(Failure::not_run(said));
+    }
+    Ok(())
+}
+
+/// `may_still_start`, a pause aside: what refuses it for good.
+fn born_still(node: &Node, about: &About, isolated: Option<bool>) -> Result<(), Failure> {
     let Some(born) = &about.born_as else { return Ok(()) };
     // Nor where an assistance it was born by was closed here for good: what
     // was born by it is being deleted (`purges`).
@@ -323,6 +344,28 @@ impl From<Failure> for TurnRefusal {
 
 /// Only immutable birth properties justify abandoning an unsubmitted input.
 pub(crate) fn check_turn(node: &Node, id: &fastctx_types::ResidentId, about: &About) -> Result<(), TurnRefusal> {
+    // A sealed conversation never starts a turn again, nor one whose work
+    // stopped for good.
+    if node.residents.sealed(id).is_some() {
+        return Err(TurnRefusal { failure: crate::residents::sealed_refusal(id), permanent: true });
+    }
+    if node.residents.stopped(id).is_some() {
+        return Err(TurnRefusal { failure: crate::residents::stopped_refusal(id), permanent: true });
+    }
+    let checked = check_allowed(node, id, about);
+    // One paused subject it works for holds it, and what is for it waits;
+    // what may never start a turn here is refused as ever.
+    match checked {
+        Err(refusal) if refusal.permanent => Err(refusal),
+        checked => match crate::risk::refusal(node, about) {
+            Some(said) => Err(Failure::not_run(said).into()),
+            None => checked,
+        },
+    }
+}
+
+/// `check_turn`, a pause aside.
+fn check_allowed(node: &Node, id: &fastctx_types::ResidentId, about: &About) -> Result<(), TurnRefusal> {
     let Acting::Accounts { accounts } = &about.acting else {
         // The machine's own turns are held by the login's Fable line alone.
         if let Some(line) = crate::usage::fable_line(node, about) {

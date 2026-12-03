@@ -155,5 +155,7 @@ pub(super) async fn one(
         workbench: integration == Integration::In && workbench,
         ledger: None,
         mine: None,
+        pauses: Vec::new(),
+        auto_off: false,
     })
 }

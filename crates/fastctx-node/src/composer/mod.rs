@@ -35,7 +35,7 @@ pub(crate) mod uploads;
 mod watching;
 mod withdrawing;
 
-pub use commands::{forget_command, next_command, place_command};
+pub use commands::{forget_command, next_command, place_command, words_before};
 use fastctx_types::access::Written;
 pub use storage::prepare_recovery;
 pub(crate) use storage::restore_before_delivery;

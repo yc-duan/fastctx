@@ -437,6 +437,11 @@ impl Inner {
         }
         self.direct.mark(&conn.name, true, None);
         self.ways_changed();
+        // Renamed as the link was being made, after the roster was last
+        // followed: let go as following it would (`follow_links`).
+        if let Some(member) = self.view().member(&conn.name).filter(|member| member.name != conn.name) {
+            conn.close(format!("{} is named {} now", conn.name, member.name));
+        }
     }
 
     fn direct_down(&self, conn: &Arc<PeerConn>, reason: &str) {

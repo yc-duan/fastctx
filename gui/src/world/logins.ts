@@ -4,6 +4,7 @@
 // happens only when asked. A login is a directory; the World lists exactly
 // the logins its tools are put into.
 
+import type { PauseState } from "./risk";
 import type { AgentLimits, AgentModel, Fact, Integration } from "./agents";
 import type { DiffLine } from "./run-facts";
 import type { AgentName, MachineName, Timestamp } from "./wire";
@@ -106,6 +107,12 @@ export interface Login {
   /** Claude Code: what the reader used of the login's week, where an
    *  assistance holds them to a part of it. */
   mine?: MyWeek;
+  /** The pauses in force on it: every one for a holder of the machine, the
+   *  reader's own for one it assists; absent from a node of before. */
+  pauses?: PauseState[];
+  /** A holder of the machine turned off the automatic pausing Claude's
+   *  safety classifier sets on it; told to those who hold the machine. */
+  auto_off?: boolean;
   /** What bringing the World's tools in it up to date waits for: none
    *  when they are as this fastctx writes them. */
   drift?: Drift;

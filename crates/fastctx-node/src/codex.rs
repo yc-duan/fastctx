@@ -496,14 +496,27 @@ pub async fn moved(node: &Arc<Node>, id: &ResidentId) {
 }
 
 pub(crate) async fn refresh_spec(node: &Arc<Node>, id: &ResidentId) -> Result<(), fastctx_types::ipc::Failure> {
+    refresh_spec_as(node, id, false).await
+}
+
+/// `refresh_spec` once the hubs of the conversation's accounts gave their
+/// word on it: nothing of it waits for a hub.
+pub(crate) async fn refresh_spec_settled(node: &Arc<Node>, id: &ResidentId) -> Result<(), fastctx_types::ipc::Failure> {
+    refresh_spec_as(node, id, true).await
+}
+
+async fn refresh_spec_as(node: &Arc<Node>, id: &ResidentId, settled: bool) -> Result<(), fastctx_types::ipc::Failure> {
     let Some((about, town)) = node.residents.about(id) else { return Ok(()) };
     if !about.world_started || about.host.agent.as_str() != "codex" {
         return Ok(());
     }
     let Some(thread) = &about.session else { return Ok(()) };
-    let (spec, _) =
-        crate::colleagues::thread_spec(node, id, &about.origin, town.as_ref(), &about.acting, about.home.as_deref())
-            .await?;
+    let (origin, acting, home) = (&about.origin, &about.acting, about.home.as_deref());
+    let (spec, _) = if settled {
+        crate::colleagues::thread_spec_settled(node, id, origin, town.as_ref(), acting, home).await?
+    } else {
+        crate::colleagues::thread_spec(node, id, origin, town.as_ref(), acting, home).await?
+    };
     node.codex.of(node, &about)?.adopt(thread, spec);
     Ok(())
 }

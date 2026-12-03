@@ -14,6 +14,7 @@ use fastctx_types::{
     residents::About,
 };
 mod observed;
+mod read;
 pub(crate) mod selection;
 use observed::{Seen, keep as keep_seen, read as seen};
 
@@ -83,6 +84,23 @@ pub(crate) async fn here_selected(
 }
 
 async fn work(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    options: (Option<&HubName>, Option<&AccountName>, Option<&HubAccount>),
+    operation: Operation,
+    of: Option<plan::Of>,
+    fixed: Option<(&selection::Scope, Option<&crate::placement::location::selection::Selected>)>,
+) -> Result<plan::Result, Failure> {
+    if matches!(operation, Operation::Read) && !node.earlier.plan_read_earlier() {
+        return read::read(node, id, options, of, fixed.map(|(scope, _)| scope)).await;
+    }
+    work_held(node, id, options, operation, of, fixed).await
+}
+
+/// Reads or answers a write of the plan with the conversation's management
+/// gate held throughout, the hub's answer awaited within it: how a write is
+/// answered, and how a read goes where `earlier-ways.json` asks for it.
+async fn work_held(
     node: &Arc<Node>,
     id: &ResidentId,
     options: (Option<&HubName>, Option<&AccountName>, Option<&HubAccount>),

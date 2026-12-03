@@ -84,7 +84,9 @@ fn answered(
                 return None;
             }
             let goal: Goal = serde_json::from_value(record.body).ok()?;
-            if goal.resident.resident != *resident || goal.resident.machine != *machine {
+            // Of the machine asked of under any name it had or has: renamed
+            // since, its goal is kept under the name it had.
+            if goal.resident.resident != *resident || !node.every_name(machine).contains(&goal.resident.machine) {
                 return None;
             }
             Some((record.metadata.version, goal))
@@ -104,9 +106,10 @@ fn answered(
         }
         Request::Past => {
             let owner = Address { machine: machine.clone(), resident: resident.clone() };
+            let names = node.names();
             let mut past = record(super::past::KIND)?
                 .and_then(|record| serde_json::from_value::<GoalPast>(record.body).ok())
-                .filter(|past| past.resident.as_ref().is_none_or(|whose| *whose == owner))
+                .filter(|past| past.resident.as_ref().is_none_or(|whose| names.same_address(whose, &owner)))
                 .unwrap_or_default();
             // The current goal is never among the earlier ones.
             if let Some((_, goal)) = &goal {

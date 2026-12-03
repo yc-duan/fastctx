@@ -79,6 +79,13 @@ pub(super) async fn start(
         };
         super::trust(&[world.as_path(), cwd.as_path()], &env)
             .map_err(|message| background::CommandFailure { message, started: false })?;
+        // Sealed, or its work stopped, since it was asked to go on: it does
+        // not.
+        if let Err(refusal) = node.residents.active(&resident)
+            && refusal.is_refused()
+        {
+            return Err(unstarted(refusal.message));
+        }
         super::wake_command::run(
             &node,
             &super::Command { program, cwd, env },

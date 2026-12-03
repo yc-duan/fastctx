@@ -14,7 +14,8 @@
 
 use super::answering::answer;
 use super::objects;
-use super::serve::Room;
+use super::pace;
+use super::serve::{Room, Whole};
 use crate::origin::Origin;
 use crate::updates::transfer::put as write;
 use crate::{Hub, Socket, WsMessage, refuse, send};
@@ -258,14 +259,22 @@ impl Io {
 
     /// Says `value`, however long its JSON.
     async fn tell(&mut self, value: &impl Serialize) -> Result<(), String> {
+        self.tell_counted(value).await.map(|_| ())
+    }
+
+    /// `tell`, saying how many bytes what was said went in.
+    async fn tell_counted(&mut self, value: &impl Serialize) -> Result<usize, String> {
         let json = serde_json::to_vec(value).expect("what is said on a line serializes");
         if json.len() <= runs::SHORT {
+            let sent = json.len();
             let text = String::from_utf8(json).expect("JSON is UTF-8");
-            return self.put(WsMessage::Text(text.into())).await;
+            return self.put(WsMessage::Text(text.into())).await.map(|()| sent);
         }
         let (head, packed) = runs::long(&json);
-        self.put(WsMessage::Text(serde_json::to_string(&head).expect("a head serializes").into())).await?;
-        self.pieces(packed.as_deref().unwrap_or(&json)).await
+        let head = serde_json::to_string(&head).expect("a head serializes");
+        let sent = head.len() + packed.as_ref().map_or(json.len(), Vec::len);
+        self.put(WsMessage::Text(head.into())).await?;
+        self.pieces(packed.as_deref().unwrap_or(&json)).await.map(|()| sent)
     }
 
     /// The value `text` is, or is the head of.
@@ -344,7 +353,9 @@ async fn blocked<T: Send + 'static>(
 }
 
 /// Answers `request` as the control connection would, with `room`, and
-/// tells whom the answer gives something to be told.
+/// tells whom the answer gives something to be told; with its device's turn
+/// where it gives a stream's succession whole, as on the control connection
+/// (`pace`), to be counted once the answer is told.
 async fn answered(
     hub: &Arc<Hub>,
     io: &mut Io,
@@ -352,20 +363,70 @@ async fn answered(
     request: Request,
     room: Room,
     taken: Option<tokio::sync::OwnedSemaphorePermit>,
-) -> Result<Result<Reply, String>, String> {
+) -> Result<(Result<Reply, String>, Option<pace::Turn>), String> {
+    let by = std::time::Instant::now() + pace::WITHIN;
+    let succession = pace::succession(&request);
+    let again = succession.is_some().then(|| request.clone());
     let asker = origin.clone();
-    let (reply, pushes) = blocked(hub, io, origin, taken, move |hub| answer(&hub, &asker, request, room)).await?;
+    let (reply, pushes) =
+        blocked(hub, io, origin, taken, move |hub| answer(&hub, &asker, request, room, Whole::Waits, None)).await?;
+    tell_pushes(hub, pushes);
+    let (Some(request), Some(asked_after)) = (again, succession) else { return Ok((reply, None)) };
+    if !matches!(&reply, Err(why) if why == pace::WHOLE) {
+        return Ok((reply, None));
+    }
+    let turn = match io.working(hub.assets.pace.turn(origin.key.as_bytes(), &asked_after, by)).await? {
+        Ok(turn) => turn,
+        Err(why) => return Ok((Err(why), None)),
+    };
+    // Its turn at the work is waited for no later than its time, as on the
+    // control connection: the device's turn is held meanwhile.
+    let Some(held) = crate::moving::Moving::enter(hub) else { return Err(MOVING.into()) };
+    let work = match io.working(hub.assets.work.turn_by(&origin.name, by)).await? {
+        Ok(work) => work,
+        Err(why) => return Ok((Err(why), None)),
+    };
+    let asker = origin.clone();
+    let (reply, pushes) = io
+        .working(hub.blocking(move |hub| {
+            let _kept = (work, held);
+            answer(&hub, &asker, request, room, Whole::Turned, None)
+        }))
+        .await?;
+    tell_pushes(hub, pushes);
+    Ok((reply, Some(turn)))
+}
+
+/// Tells each machine what an answer gave it to be told.
+fn tell_pushes(hub: &Hub, pushes: Vec<(MachineName, fastctx_types::assets::Push)>) {
     for (machine, push) in pushes {
         hub.tell(&machine, Down::Assets { push });
     }
-    Ok(reply)
 }
 
-/// Says what a request was answered.
-async fn told(io: &mut Io, reply: Result<Reply, String>) -> Result<(), String> {
+/// Whether `reply` is a stream's succession a line carries only without the
+/// mark of its facts; read whole only where it is anywhere near that long.
+fn mark_overflows(reply: &Reply) -> bool {
+    let Reply::Succession { epochs, gaps, mark: Some(_), .. } = reply else { return false };
+    let rough: u64 =
+        epochs.iter().chain(gaps).map(|fact| (fact.fact.0.len() + fact.word.0.len()) as u64 * 2 + 32).sum();
+    rough > runs::LONGEST / 2 && serde_json::to_vec(reply).map_or(true, |json| json.len() as u64 + 64 > runs::LONGEST)
+}
+
+/// Says what a request was answered, and in how many bytes. A stream's
+/// succession too long for a line only with the mark of its facts goes
+/// without it, as to an asker of a release before.
+async fn told(io: &mut Io, reply: Result<Reply, String>) -> Result<usize, String> {
     match reply {
-        Ok(reply) => io.tell(&Told::Reply { reply }).await,
-        Err(why) => io.tell(&Told::Failed { why }).await,
+        Ok(mut reply) => {
+            if mark_overflows(&reply)
+                && let Reply::Succession { mark, .. } = &mut reply
+            {
+                *mark = None;
+            }
+            io.tell_counted(&Told::Reply { reply }).await
+        }
+        Err(why) => io.tell_counted(&Told::Failed { why }).await,
     }
 }
 
@@ -391,7 +452,7 @@ async fn take(
         let (within, kept) = (scope.clone(), taken.clone());
         let (reply, pushes) = blocked(hub, io, origin, None, move |hub| {
             let _room = kept;
-            answer(&hub, &asker, Request::TakeMany { scope: within, frames: some }, Room::Line)
+            answer(&hub, &asker, Request::TakeMany { scope: within, frames: some }, Room::Line, Whole::Turned, None)
         })
         .await?;
         for (machine, push) in pushes {
@@ -422,12 +483,20 @@ async fn run(hub: &Arc<Hub>, io: &mut Io, origin: &Origin) -> Result<(), String>
         let Some(ask) = io.ask().await? else { return Ok(()) };
         match ask {
             Ask::Request { request } => {
-                let reply = answered(hub, io, origin, request, Room::Control, None).await?;
-                told(io, reply).await?;
+                let (reply, turn) = answered(hub, io, origin, request, Room::Control, None).await?;
+                let (whole, unchanged) = (pace::whole(&reply), pace::unchanged(&reply));
+                let began = std::time::Instant::now();
+                let bytes = told(io, reply).await?;
+                if unchanged {
+                    pace::told_unchanged();
+                }
+                if let (Some(facts), Some(turn)) = (whole, turn) {
+                    turn.gave(facts, bytes, began);
+                }
             }
             Ask::Frames { scope, stream, from, frames } => {
                 let request = Request::Frames { scope: scope.clone(), stream, from, limit: frames };
-                match answered(hub, io, origin, request, Room::Line, None).await? {
+                match answered(hub, io, origin, request, Room::Line, None).await?.0 {
                     Ok(Reply::Frames { mut frames, .. }) => {
                         let mut bodies = Vec::with_capacity(frames.iter().map(|frame| frame.body.0.len()).sum());
                         for frame in &mut frames {
@@ -450,7 +519,9 @@ async fn run(hub: &Arc<Hub>, io: &mut Io, origin: &Origin) -> Result<(), String>
                         // A frame's records are compressed as they are kept.
                         io.give(&bodies, true).await?;
                     }
-                    reply => told(io, reply).await?,
+                    reply => {
+                        told(io, reply).await?;
+                    }
                 }
             }
             Ask::Take { scope, mut frames } => {

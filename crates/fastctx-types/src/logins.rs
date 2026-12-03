@@ -257,6 +257,16 @@ pub struct Login {
     /// told to one the login assists with a part of it, who sees no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mine: Option<MyWeek>,
+    /// The pauses in force on it (`agent-pause-risk-control`): every one for
+    /// those who hold the machine, the asking account's own for one it
+    /// assists; none from a node that does not tell them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<crate::risk::PauseState>,
+    /// Whether a holder of the machine turned off the automatic pausing
+    /// Claude's safety classifier sets on it; told to those who hold the
+    /// machine alone, and never by a node that does not tell it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_off: bool,
 }
 
 /// A Claude Code login's week as its ledger reckons it, rounded to what the

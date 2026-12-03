@@ -58,6 +58,10 @@ impl Held {
     }
 }
 
+/// How a refusal of a call that names a sender other than the machine its
+/// direct link was made with begins, as every release words it.
+pub(super) const STALE_NAME: &str = "it says it is from ";
+
 /// Checks a call from another machine, and does what it asks.
 pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelope, mut stop: Answer) {
     if message.kind != Kind::Call {
@@ -67,7 +71,7 @@ pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelop
     if let Replier::Peer(conn, _) = &replier
         && message.from != conn.name
     {
-        let reason = format!("it says it is from {}, on the direct link of {}", message.from, conn.name);
+        let reason = format!("{STALE_NAME}{}, on the direct link of {}", message.from, conn.name);
         inner.node.log(format!("refused a direct call: {reason}"));
         reply(&inner, &replier, &message, Kind::Refused, None, serde_json::Value::String(reason)).await;
         return;
@@ -302,6 +306,12 @@ async fn work(
     }
     if matches!(remote, RemoteCall::Plan { .. }) && crate::message::plan_request(message).is_none() {
         return Some(refused(fastctx_types::plan::words::CONTROL.into()));
+    }
+    // A holder's pausing is vouched for by the hub's word on who asks it.
+    if matches!(remote, RemoteCall::RiskPause { .. } | RemoteCall::RiskAuto { .. })
+        && matches!(endpoint, Endpoint::Peer(..))
+    {
+        return Some(refused("a holder's pausing from another machine must come through its hub".into()));
     }
     let contract = remote.contract();
     held.deadline = contract.within.map(|within| came + within);

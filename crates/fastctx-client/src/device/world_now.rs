@@ -149,7 +149,7 @@ impl Device {
                         && crate::timeline_copy::read_by(&view.directory, scope, logins, None)
                 })
                 .collect();
-            crate::timeline_copy::listed(library, &scopes, machine)
+            crate::timeline_copy::listed(library, &scopes, machine, |_, named| view.directory.same(named, machine))
         })
     }
 

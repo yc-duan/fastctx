@@ -137,6 +137,19 @@ pub(crate) async fn directory(
         };
         let id = match known {
             Some(id) => {
+                // A conversation sealed, or whose work stopped, keeps which
+                // session it is, so its archive finds the session's records;
+                // it takes nothing else of it.
+                if let Err(refusal) = node.residents.active(&id)
+                    && refusal.is_refused()
+                {
+                    let path = source.join("resident.json");
+                    if !fastctx_platform::disk::exists(&path)? {
+                        publish_new(&path, &serde_json::to_vec(&id).map_err(io::Error::other)?, Permissions::Private)?;
+                        node.claude.aliases.named(&registration.session, &id);
+                    }
+                    return Err(io::Error::other(refusal.message));
+                }
                 crate::gather::claude_room(&node.world, &id, &registration.session)?;
                 let path = source.join("resident.json");
                 match fastctx_platform::disk::read(&path) {

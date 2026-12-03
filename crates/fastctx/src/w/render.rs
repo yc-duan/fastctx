@@ -4,7 +4,14 @@ use fastctx_types::town::CurrentTool;
 /// How many of a project's machines the list of projects names.
 const PROJECT_MACHINES: usize = 6;
 
-pub(super) fn overview(view: &TownView, you: Option<&Address>, all: bool, now: Timestamp, local_only: bool, sentinels: &[fastctx_types::sentinel_control::Summary]) -> String {
+pub(super) fn overview(
+    view: &TownView,
+    you: Option<&Address>,
+    all: bool,
+    now: Timestamp,
+    local_only: bool,
+    sentinels: &[fastctx_types::sentinel_control::Summary],
+) -> String {
     let mut text = super::head::line(view, now, local_only);
     if let Scope::Town { town, record: None } = &view.scope {
         text.push_str(&format!("{} has no record of {town}; every reachable machine was asked.\n", view.machine));
@@ -112,7 +119,9 @@ pub(super) fn overview(view: &TownView, you: Option<&Address>, all: bool, now: T
         }
     }
     for sentinel in sentinels {
-        if matches!(view.scope, Scope::Town { .. }) && view.known(&sentinel.definition.owner).is_none() { continue; }
+        if matches!(view.scope, Scope::Town { .. }) && view.known(&sentinel.definition.owner).is_none() {
+            continue;
+        }
         running.push((sentinel.definition.home.clone(), fastctx_types::sentinel_words::row(sentinel)));
     }
     running.sort_by(|a, b| a.0.cmp(&b.0));
@@ -133,8 +142,9 @@ pub(super) fn overview(view: &TownView, you: Option<&Address>, all: bool, now: T
                 .works_for_in(&resident.about.machine, resident.about.id.as_str(), resident.source.as_ref())
                 .map(|accounts| format!(" for {accounts}"))
                 .unwrap_or_default();
+            let paused = resident.paused.as_ref().map(|said| format!("; paused: {said}")).unwrap_or_default();
             let line = format!(
-                "  {}{mark}  {}  {}{whom}{}  {}",
+                "  {}{mark}  {}  {}{whom}{}  {}{paused}",
                 resident.about.id,
                 resident.written(),
                 host(&resident.about.host),
@@ -148,8 +158,17 @@ pub(super) fn overview(view: &TownView, you: Option<&Address>, all: bool, now: T
             // what it did is in the history, and `w ID` finds it.
             left += 1;
         } else if all {
-            let state = if let Some(at) = resident.removed {
+            let state = if let Some(sealed) = &resident.sealed {
+                format!(
+                    "sealed {} ago: Claude's safety classifier stopped it, and it takes nothing new",
+                    ago(sealed.at, now)
+                )
+            } else if let Some(stopped) = &resident.stopped {
+                format!("stopped {} ago: the conversation it worked for was sealed", ago(stopped.at, now))
+            } else if let Some(at) = resident.removed {
                 format!("removed {} ago", ago(at, now))
+            } else if let Some(said) = &resident.paused {
+                format!("paused: {said}")
             } else if let Some(moved) = &resident.moved {
                 format!("moved to {} {} ago", moved.to.as_ref().map_or("outside", |t| t.as_str()), ago(moved.at, now))
             } else if let Some(state) = &resident.now {

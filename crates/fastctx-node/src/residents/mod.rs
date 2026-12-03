@@ -23,8 +23,8 @@ mod records;
 mod removal;
 pub(crate) mod speaking;
 mod tombstones;
-pub(crate) use removal::Takes;
 pub use removal::removal;
+pub(crate) use removal::{Takes, sealed_refusal, stopped_refusal};
 pub use tombstones::Tombstone;
 
 use fastctx_platform::sync::Mutex;
@@ -40,9 +40,25 @@ use fastctx_types::{Address, AgentName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 
 pub use records::{
-    append_message, last_action, last_action_before, read_about, read_now, read_places, read_removed, record_action,
-    record_owned_action, record_seen,
+    append_message, last_action, last_action_before, read_about, read_now, read_places, read_removed, read_sealed,
+    read_stopped, record_action, record_owned_action, record_seen, write_sealed, write_stopped,
 };
+
+/// How often the residents' lock is taken, and of that how often for one
+/// resident's `now` alone: what reading `now` without it would spare.
+static LOCKS: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.locks"));
+static NOW_READS: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.now_reads"));
+/// How often the residents' lock was held by another as it was asked for,
+/// and how long those askings waited, in microseconds.
+static CONTENDED: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.contended"));
+static WAITED_US: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.waited_us"));
+/// Conversations whose `now` could not be read as the node started.
+static NOW_SET_ASIDE: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
+    std::sync::LazyLock::new(|| fastctx_platform::readings::counter("residents.now_set_aside"));
 
 pub struct Residents {
     state: Mutex<State>,
@@ -222,6 +238,13 @@ impl Heard {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Live {
     removed: Option<Timestamp>,
+    /// Sealed for good: it takes nothing new again (`risk`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed: Option<fastctx_types::risk::Sealed>,
+    /// Its work stopped for good, the conversation it worked for sealed: it
+    /// takes nothing new again (`risk::stops`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<fastctx_types::risk::Stopped>,
     /// Invalidates background eligibility after an archive or restore in this process.
     #[serde(default)]
     availability_revision: u64,
@@ -261,6 +284,8 @@ impl Live {
             .collect();
         Self {
             removed: None,
+            sealed: None,
+            stopped: None,
             availability_revision: 0,
             about,
             places,
@@ -283,6 +308,8 @@ impl Live {
 /// One resident on record, as `fastctx w` needs it.
 pub struct OnRecord {
     pub removed: Option<Timestamp>,
+    pub sealed: Option<fastctx_types::risk::Sealed>,
+    pub stopped: Option<fastctx_types::risk::Stopped>,
     pub id: ResidentId,
     pub town: Option<TownName>,
     pub here: bool,
@@ -295,7 +322,9 @@ impl Residents {
         self.lock_for(id).live.get(id).is_some_and(|live| live.host_present || live.connections > 0)
     }
     /// Reads every resident this machine has a record of. A record that
-    /// cannot be read is reported and left as it is.
+    /// cannot be read is reported and left as it is, but for a `now`: that
+    /// one is set aside and its conversation starts from no state, so that
+    /// one conversation's file keeps none of the others from loading.
     pub fn load(world: &WorldDir) -> io::Result<(Self, Vec<(PathBuf, io::Error)>)> {
         let departed = departures::Departures::load(world)?;
         let root = cache::prepare(world.path())?;
@@ -354,7 +383,32 @@ impl Residents {
                     continue;
                 }
             };
-            let now = records::read_now(directory)?;
+            let sealed = match records::read_sealed(directory) {
+                Ok(sealed) => sealed,
+                Err(error) => {
+                    problems.push((directory.sealed(), error));
+                    continue;
+                }
+            };
+            let stopped = match records::read_stopped(directory) {
+                Ok(stopped) => stopped,
+                Err(error) => {
+                    problems.push((directory.stopped(), error));
+                    continue;
+                }
+            };
+            let now = match records::read_now(directory) {
+                Ok(now) => now,
+                Err(error) => {
+                    NOW_SET_ASIDE.add(1);
+                    let told = match records::set_aside_now(directory) {
+                        Ok(aside) => format!("{error}; set aside as {}", aside.display()),
+                        Err(moving) => format!("{error}; setting it aside: {moving}"),
+                    };
+                    problems.push((directory.now(), io::Error::new(error.kind(), told)));
+                    None
+                }
+            };
             if let Some(session) = &about.session {
                 state.threads.insert(session.clone(), about.id.clone());
                 state.record_session(None, session);
@@ -368,7 +422,10 @@ impl Residents {
                 // conversation. Preserve its last activity time during migration.
                 if about.world_started && matches!(about.origin, Origin::User) && now.activity == Activity::Asleep {
                     now.activity = Activity::Idle;
-                    records::write_now(directory, now)?;
+                    // Made again at the next start where it cannot be written.
+                    if let Err(error) = records::write_now(directory, now) {
+                        problems.push((directory.now(), error));
+                    }
                 }
                 // A departure may have been committed before the node stopped
                 // halfway through putting its idle colleagues to sleep.
@@ -378,13 +435,17 @@ impl Residents {
                     && departed.get(asked_by)
                 {
                     now.activity = Activity::Asleep;
-                    records::write_now(directory, now)?;
+                    if let Err(error) = records::write_now(directory, now) {
+                        problems.push((directory.now(), error));
+                    }
                 }
             }
             // Who is owed the turns the node stopped under: they are told how
             // those turns ended once the node is up (`unfinished`).
             let mut live = Live::new(about, places, now);
             live.removed = removed;
+            live.sealed = sealed;
+            live.stopped = stopped;
             state.admit(live);
             state.live.release();
         }
@@ -522,7 +583,15 @@ impl Residents {
     }
 
     fn lock(&self) -> StateGuard<'_> {
-        StateGuard(self.state.lock(), &self.changed)
+        LOCKS.add(1);
+        if let Some(state) = self.state.try_lock() {
+            return StateGuard(state, &self.changed);
+        }
+        CONTENDED.add(1);
+        let began = std::time::Instant::now();
+        let state = self.state.lock();
+        WAITED_US.add(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
+        StateGuard(state, &self.changed)
     }
 
     /// The residents' lock, with `id` in memory: one put aside on disk is
@@ -579,6 +648,13 @@ impl Residents {
         if let Some(resident) = hints.resident {
             return match state.live.get_mut(&resident) {
                 Some(live) => {
+                    // Refused for good before for now, as `Residents::active` does.
+                    if live.sealed.is_some() {
+                        return Err(removal::sealed_refusal(&resident));
+                    }
+                    if live.stopped.is_some() {
+                        return Err(removal::stopped_refusal(&resident));
+                    }
                     if live.removed.is_some() {
                         return Err(removal::refused(&resident));
                     }
@@ -600,6 +676,13 @@ impl Residents {
             && let Some(resident) = state.threads.get::<ResidentId>(thread)
             && let Some(live) = state.live.get_mut(&resident)
         {
+            // Refused for good before for now, as `Residents::active` does.
+            if live.sealed.is_some() {
+                return Err(removal::sealed_refusal(&resident));
+            }
+            if live.stopped.is_some() {
+                return Err(removal::stopped_refusal(&resident));
+            }
             if live.removed.is_some() {
                 return Err(removal::refused(&resident));
             }
@@ -613,6 +696,13 @@ impl Residents {
                     "the session's previous resident is not registered",
                 )
             })?;
+            // Refused for good before for now, as `Residents::active` does.
+            if live.sealed.is_some() {
+                return Err(removal::sealed_refusal(&resident));
+            }
+            if live.stopped.is_some() {
+                return Err(removal::stopped_refusal(&resident));
+            }
             if live.removed.is_some() {
                 return Err(removal::refused(&resident));
             }
@@ -921,6 +1011,7 @@ impl Residents {
     }
 
     pub fn now(&self, id: &ResidentId) -> Option<Now> {
+        NOW_READS.add(1);
         self.lock_for(id).live.get(id).and_then(|live| live.now.clone())
     }
 
@@ -968,6 +1059,8 @@ impl Residents {
         state.live.get(id).map(|live| OnRecord {
             id: id.clone(),
             removed: live.removed,
+            sealed: live.sealed.clone(),
+            stopped: live.stopped.clone(),
             town: live.town(),
             here: here(live),
             about: self.placed(live.about.clone()),
@@ -1043,6 +1136,25 @@ impl Residents {
         self.change_live(world, id, |_, now| change(now), false)
     }
 
+    /// A tool of `id` ran at `at`. That one ran is written at once; a later
+    /// one's time goes to the disk with the next change of its `now`, unless
+    /// `each` asks for every one at once: who lists conversations reads only
+    /// whether one ran (`who`), and losing the latest time to a power cut
+    /// costs nothing.
+    pub fn tool_ran(&self, world: &WorldDir, id: &ResidentId, at: Timestamp, each: bool) -> io::Result<()> {
+        if !each {
+            let mut state = self.lock();
+            if let Some(live) = state.live.get_mut(id)
+                && let Some(now) = live.now.as_mut()
+                && let Some(prior) = now.last_tool_at
+            {
+                now.last_tool_at = Some(prior.max(at));
+                return Ok(());
+            }
+        }
+        self.change_now(world, id, |now| now.last_tool_at = Some(now.last_tool_at.map_or(at, |prior| prior.max(at))))
+    }
+
     /// The session runs `turn`: what was told about an earlier one is not
     /// told about it.
     pub fn turn_started(&self, world: &WorldDir, id: &ResidentId, turn: &str, at: Timestamp) -> io::Result<()> {
@@ -1109,7 +1221,7 @@ impl Residents {
         world: &WorldDir,
         id: &ResidentId,
         turn: &str,
-        here_machine: &MachineName,
+        names: &fastctx_types::layout::Names,
         trouble: Option<Trouble>,
         heard_user: bool,
     ) -> io::Result<Vec<Address>> {
@@ -1125,7 +1237,8 @@ impl Residents {
         // this resident's writing, as a departure puts its colleagues to
         // sleep under theirs (`sleep_colleagues`).
         let requester_here = |state: &mut State| match &origin {
-            Origin::Colleague { asked_by, .. } if asked_by.machine == *here_machine => {
+            // Asked for by one of this machine under any name it had.
+            Origin::Colleague { asked_by, .. } if fastctx_types::layout::Here::is_here(names, &asked_by.machine) => {
                 state.live.get(&asked_by.resident).is_some_and(here)
             }
             Origin::Colleague { asked_by, .. } => !self.departed.get(asked_by),

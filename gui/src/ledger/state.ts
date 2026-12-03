@@ -4,7 +4,7 @@
 
 import { deeds, type Outcome, type Source, type Split } from "./data";
 
-export type Tab = "usage" | "calls" | "assist" | "settings";
+export type Tab = "usage" | "calls" | "assist" | "risk" | "settings";
 export type Place = { kind: "quota" } | { kind: "attach"; machine: string } | { kind: "login"; id: string; tab: Tab };
 /** How a drawing comes, which says where the reader came from: the first
  *  page; into a login, or back out of one; to the view on the right or on
@@ -38,7 +38,7 @@ export const state = {
   fresh: null as string | null,
 };
 
-const tabs: Tab[] = ["usage", "calls", "assist", "settings"];
+const tabs: Tab[] = ["usage", "calls", "assist", "risk", "settings"];
 
 /** Where a place is reached: the specimen's own address, or the app's
  *  (`page.ts`). */

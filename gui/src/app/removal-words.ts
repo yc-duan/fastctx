@@ -71,6 +71,7 @@ export function groupOf(kind: string): RemovalGroup {
     case "claude-trust":
       return "agents";
     case "data":
+    case "risk-archive":
     case "legacy":
     case "user-files":
     case "unrecognized":
@@ -123,6 +124,7 @@ export const zhRemoval: RemovalWords = {
     path: "PATH 条目",
     app: "Fastctx 应用",
     data: "记录与登录",
+    "risk-archive": "风控留档",
     legacy: "旧版归档",
     logout: "退出中枢服务器",
     runtime: "运行中的进程",
@@ -212,6 +214,7 @@ export const enRemoval: RemovalWords = {
     path: "PATH entry",
     app: "Fastctx app",
     data: "Records and logins",
+    "risk-archive": "Risk archives",
     legacy: "Old version archives",
     logout: "Sign out of hub",
     runtime: "Running processes",

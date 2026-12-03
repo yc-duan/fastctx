@@ -134,7 +134,7 @@ async fn apply(node: &Arc<Node>, resident: &ResidentId, turn: &str, inputs: &[No
         if node.residents.now(resident).and_then(|now| now.turn).as_deref() != Some(turn) {
             return Err(Failure::new("the consuming turn has not become current or settled yet"));
         }
-        node.interrupts.raise(&fastctx_types::Address { machine: node.machine(), resident: resident.clone() });
+        node.raise_for(&node.interrupts, &node.machine(), resident);
         drop(guard);
         let (about, _) = node.residents.about(resident).ok_or_else(crate::authorization::no_subject)?;
         let session = about.session.as_deref().ok_or_else(|| Failure::new("the consuming session is unknown"))?;

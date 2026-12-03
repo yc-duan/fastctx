@@ -65,6 +65,7 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
         // made here are written into it again.
         assets.looked.lock().remove(hub);
         assets.forget_listing(hub);
+        assets.proofs.forget_hub(hub);
         crate::timeline::joined_anew(node);
     }
     super::upkeep::wake(node);
@@ -82,6 +83,7 @@ pub(crate) async fn left(node: &Arc<Node>, hub: &HubId, link: Option<&Link>) {
     // Joined again, its scopes are looked at whole from the first.
     assets.looked.lock().remove(hub);
     assets.forget_listing(hub);
+    assets.proofs.forget_hub(hub);
     let (theirs, device) = (hub.as_str().to_string(), assets.device());
     let stays = super::standing::kept_here_of(link);
     match blocking(&assets.library, move |library| library.leave_but(&theirs, &device, stays)).await {

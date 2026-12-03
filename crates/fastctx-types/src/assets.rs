@@ -471,8 +471,18 @@ pub enum Request {
     },
     /// Up to `limit` frames of a stream, from the one holding `from` (§6.6).
     Frames { scope: String, stream: String, from: u64, limit: u32 },
-    /// A stream's signed epochs and gap facts (§8).
-    Succession { scope: String, stream: String },
+    /// A stream's signed epochs and gap facts (§8). An asker that keeps the
+    /// mark of what it takes says so (`marks`) and gives the mark of what it
+    /// last took whole (`same`): where the facts are still those, the hub
+    /// answers so in a word and gives none of them again.
+    Succession {
+        scope: String,
+        stream: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        same: Option<Bytes>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        marks: Option<bool>,
+    },
     /// A stream's newest items as they stand at its head, with the hub's
     /// word on them (§9, §28.2).
     Window { scope: String, stream: String },
@@ -1044,6 +1054,13 @@ pub enum Reply {
     Succession {
         epochs: Vec<Fact>,
         gaps: Vec<Fact>,
+        /// The mark of the facts given, for an asker that keeps marks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<Bytes>,
+        /// The hub's word that the stream's facts are those of the mark the
+        /// asker gave, none of them given again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unchanged: Option<Fact>,
     },
     /// A scope's descriptor, as JSON, and the hub's word on it.
     Described {

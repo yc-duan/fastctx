@@ -91,6 +91,9 @@ impl Rank {
     pub const SPEAKING: Rank = Rank(300);
     /// Paying out its answers.
     pub const PAYING: Rank = Rank(320);
+    /// Reading what its context says for one answer or one turn's words,
+    /// and holding it for them.
+    pub const COLLECTING: Rank = Rank(330);
     /// Refreshing its context: one refresh at a time, whoever asks.
     pub const REFRESHING: Rank = Rank(350);
     /// Its shared input.

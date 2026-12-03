@@ -95,6 +95,9 @@ pub fn who(
             moved: None,
             removed: resident.removed,
             benched: false,
+            sealed: resident.sealed,
+            stopped: resident.stopped,
+            paused: None,
         });
     }
     // What is kept of conversations gone from here goes with them.
@@ -145,6 +148,9 @@ pub fn who(
                 removed: crate::residents::removal(world, &former.id)?,
                 moved: Some(Moved { to: former.to, at: former.at }),
                 benched: false,
+                sealed: None,
+                stopped: None,
+                paused: None,
             });
         }
     }

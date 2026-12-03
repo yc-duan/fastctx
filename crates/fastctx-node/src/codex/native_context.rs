@@ -49,6 +49,9 @@ pub(crate) async fn observe(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fai
     if node.codex.of(node, &about)?.loaded(thread) {
         return Ok(());
     }
+    // Its rollout is found by its app-server, holding what its answer holds
+    // of the conversation, by design.
+    let _through = fastctx_platform::doing::held_through("codex-observe");
     let gate = super::working(node, thread);
     let _observing = gate.lock().await;
     let path = node.codex.home(about.home.as_deref())?.rollout(thread).await.map_err(Failure::new)?;

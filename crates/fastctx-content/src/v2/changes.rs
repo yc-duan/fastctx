@@ -16,7 +16,7 @@ use fastctx_storage::rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// The stamp the library's generation is kept under.
-const GENERATION: &str = "generation";
+pub(super) const GENERATION: &str = "generation";
 /// The stamp the library's latest change number is kept under.
 const CHANGE: &str = "change";
 
@@ -165,7 +165,8 @@ impl Library {
             return Ok(None);
         }
         let Some(generation) = self.stamped(GENERATION)? else { return Ok(None) };
-        let generation = String::from_utf8(generation).map_err(|_| crate::Error::Invalid("a malformed library generation".into()))?;
+        let generation = String::from_utf8(generation)
+            .map_err(|_| crate::Error::Invalid("a malformed library generation".into()))?;
         let (change, at): (i64, i64) = self.database().read_now(|db| {
             Ok(db
                 .prepare_cached("SELECT change, at FROM stream_changes ORDER BY change DESC LIMIT 1")?

@@ -132,7 +132,6 @@ mod on_steps;
 mod on_stop;
 mod outbox;
 mod own_collab;
-mod owners;
 mod passes;
 mod placement;
 mod plan;
@@ -144,7 +143,9 @@ mod proxy_setting;
 mod purges;
 mod ranked;
 mod reach;
+mod real;
 mod received;
+mod reconciler;
 mod record_access;
 mod record_changes;
 mod record_database;
@@ -165,6 +166,7 @@ pub mod replacement;
 mod replicas;
 mod residents;
 mod retention;
+mod risk;
 mod run_facts;
 mod run_receipts;
 mod run_stops;
@@ -181,12 +183,12 @@ mod signals;
 mod since;
 mod skills;
 mod speech;
+mod start_faults;
 mod startup;
 mod stats;
 mod step_command;
 mod stop;
 mod stops;
-mod start_faults;
 mod stuck;
 mod submission_fallback;
 mod submitted;
@@ -251,8 +253,8 @@ pub(crate) struct Node {
     earlier: earlier_ways::Ways,
     /// The sorts of passes the node makes over what it keeps.
     passes: passes::Passes,
-    /// The owners of the conversations at work.
-    owners: owners::Owners,
+    /// The reconcilers of the conversations at work.
+    reconcilers: reconciler::Reconcilers,
     submission_kinds: submission_fallback::Started,
     workers: workers::Pools,
     /// The content database: what this machine holds of conversations and
@@ -380,6 +382,8 @@ pub(crate) struct Node {
     stuck: stuck::Stuck,
     /// What the agents' logins here were used for (`usage`).
     usage: usage::Usage,
+    /// The subjects whose use of a login here is paused (`risk`).
+    risk: risk::Risk,
     /// When this machine first saw each account as it is now (`incarnations`).
     incarnations: incarnations::Incarnations,
     /// Held while the projects' ledgers are taken or written, one at a time.
@@ -509,19 +513,82 @@ impl Node {
 
     /// The names machines answer to, as this computer knows them: its own,
     /// and the names the machines on its hubs had (`world-network.md`, 机器的
-    /// 名字).
+    /// 名字). Another machine is known by its key, one machine however many
+    /// hubs it is on, by every name it has or had on any of them but this
+    /// computer's own: one renamed on one hub that another hub knows by
+    /// another name alone, its former names not kept there, is one machine
+    /// all the same. A name two machines had may name either
+    /// (`Names::names_of`): an address written by name alone, which no hub
+    /// disambiguates here, is looked for under both rather than missed under
+    /// the one it was written for.
     pub(crate) fn names(&self) -> fastctx_types::layout::Names {
         let own = self.machine.read().clone();
-        let mut renamed: Vec<Vec<MachineName>> = Vec::new();
-        for link in self.links() {
-            for member in link.view().members.iter().filter(|member| !member.was.is_empty()) {
-                if own.is(&member.name) || renamed.iter().any(|names| names.contains(&member.name)) {
-                    continue;
+        let views: Vec<_> = self.links().iter().map(|link| (link.view(), link.public())).collect();
+        // Each other machine's first name and any further ones, borrowed from
+        // the views: most have one, and only those with more are made a group.
+        let mut keys: Vec<fastctx_net::sign::PublicKey> = Vec::new();
+        let mut by_key: std::collections::HashMap<fastctx_net::sign::PublicKey, (&MachineName, Vec<&MachineName>)> =
+            std::collections::HashMap::new();
+        for (view, mine) in &views {
+            for member in view.members.iter().filter(|member| member.key != *mine) {
+                let (first, more) = by_key.entry(member.key).or_insert_with(|| {
+                    keys.push(member.key);
+                    (&member.name, Vec::new())
+                });
+                for name in std::iter::once(&member.name).chain(member.was.iter()) {
+                    if name != *first && !more.contains(&name) {
+                        more.push(name);
+                    }
                 }
-                renamed.push(std::iter::once(member.name.clone()).chain(member.was.iter().cloned()).collect());
             }
         }
+        let renamed = keys
+            .iter()
+            .filter_map(|key| {
+                let (first, more) = &by_key[key];
+                if more.is_empty() {
+                    return None;
+                }
+                let names: Vec<MachineName> =
+                    std::iter::once(*first).chain(more.iter().copied()).filter(|name| !own.is(name)).cloned().collect();
+                (names.len() > 1).then_some(names)
+            })
+            .collect();
         fastctx_types::layout::Names { me: own.name, was: own.was, renamed }
+    }
+
+    /// This computer's own names alone, now and before: what tells whether
+    /// a name is this machine's (`Here::is_here`), no other machine's looked
+    /// up.
+    pub(crate) fn own_names(&self) -> fastctx_types::layout::Names {
+        let own = self.machine.read().clone();
+        fastctx_types::layout::Names { me: own.name, was: own.was, renamed: Vec::new() }
+    }
+
+    /// Every name `machine` goes by here, `machine` itself among them: this
+    /// machine's own names, or another's names now and before.
+    pub(crate) fn every_name(&self, machine: &MachineName) -> Vec<MachineName> {
+        use fastctx_types::layout::Here as _;
+        let own = self.own_names();
+        let mut names = if own.is_here(machine) { own.names_of(machine) } else { self.names().names_of(machine) };
+        if !names.contains(machine) {
+            names.push(machine.clone());
+        }
+        names
+    }
+
+    /// Raises the signal of `signals` for `resident` of `machine` under every
+    /// name the machine goes by: a call of it waiting here listens under the
+    /// name it had as it began, which a rename since leaves behind.
+    pub(crate) fn raise_for(
+        &self,
+        signals: &signals::Signals,
+        machine: &MachineName,
+        resident: &fastctx_types::ResidentId,
+    ) {
+        for name in self.every_name(machine) {
+            signals.raise(&fastctx_types::Address { machine: name, resident: resident.clone() });
+        }
     }
 }
 
@@ -801,6 +868,9 @@ pub async fn run_prepared(
             }
             let fastctx = world_program::prepare(&fastctx_root).context("preparing the stable World program")?;
 
+            // What is paused here holds from the first moment, before anything
+            // recovered could go to a host (`risk`).
+            let risk = risk::Risk::load(&world, &log);
             // An older World's records go into one directory per conversation before
             // anything reads them.
             recovery::prepare(&world, &log);
@@ -808,6 +878,8 @@ pub async fn run_prepared(
 
             let (residents, problems) = residents::Residents::load(&world)?;
             residents.set_here(machine.name.clone());
+            // Sealed as the sidecar keeps, before any conversation is recovered.
+            risk.seal_loaded(&residents);
             let startup = startup::Recovery::new(&residents);
             for (path, error) in &problems {
                 log.line(format_args!("could not read {}: {error}", path.display()));
@@ -887,6 +959,10 @@ pub async fn run_prepared(
             let record_migration =
                 record_database::register(&world, &database).context("opening the node record database")?;
             record_migration.report_to(log.clone());
+            // What the ledger holds is taken in once it can be read, before
+            // any conversation is recovered (`risk`).
+            crate::risk::clear_readings(&world, &log);
+            risk.settle(&world, &log, &residents, &machine);
             if let Err(error) = residents.seal(&database) {
                 log.line(format_args!("reading the conversations deleted before: {error}"));
             }
@@ -905,13 +981,15 @@ pub async fn run_prepared(
             let earlier = earlier_ways::Ways::read(&world, &log);
             fastctx_platform::lasting::remaking(earlier.remakes_tasks());
             fastctx_platform::waits::as_before(earlier.waits_earlier());
+            let words_remembered = !earlier.words_came_earlier();
+            record_payloads::stage_in_parts(earlier.payloads_in_parts());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
                 durable_jobs: fastctx_jobs::Jobs::new(database.clone()),
                 earlier,
                 passes: Default::default(),
-                owners: Default::default(),
+                reconcilers: Default::default(),
                 submission_kinds: submission_fallback::Started::default(),
                 workers: Default::default(),
                 database,
@@ -988,6 +1066,7 @@ pub async fn run_prepared(
                 forget_asks: forget::Asks::default(),
                 stuck: Default::default(),
                 usage: usage::Usage::default(),
+                risk,
                 incarnations: Default::default(),
                 syncing: Default::default(),
                 ledger_updates: Default::default(),
@@ -997,7 +1076,7 @@ pub async fn run_prepared(
                 job_ends: gates::Gates::new(fastctx_platform::doing::Rank::JOB_END, "job end"),
                 copying: gates::Gates::new(fastctx_platform::doing::Rank::COPYING, "copying"),
                 learned: Default::default(),
-                words: Default::default(),
+                words: signals::Signals::remembering(words_remembered),
                 interrupts: Default::default(),
                 births: Default::default(),
                 on_deliveries: Default::default(),
@@ -1045,6 +1124,7 @@ pub async fn run_prepared(
             node.log.line(format_args!("could not finish a ledger entry: {problem}"));
         }
         town::guard::start(&node).context("watching the towns' ledgers")?;
+        town::description::start(&node);
         // The asset library is on the networks whose memberships stand and
         // off every other before any link writes for one: what a network
         // this computer left, and stopped before it was let go, goes now.
@@ -1088,107 +1168,112 @@ pub async fn run_prepared(
     // What follows names the node's kinds of work, recovers each
     // conversation and starts what serves them: a node whose start stopped
     // part way would take in words and never hand them over.
-    fastctx_platform::task::spawn_vital("starting the node's work", async move {
-        let node = recovering;
-        // A drill has the start stop on a fault here, to see the process end
-        // and be started anew.
-        fastctx_platform::lab::panic_at("node-start", String::new);
-        // The queue starts whatever becomes of recovery: controls, answers
-        // and waking a host wait on it, and what runs them waits for its
-        // conversation to be ready itself. What is started with recovered
-        // work below names its own kinds then.
-        timeline::register(&node);
-        attachments::kept_here::clear_left(&node);
-        job_assets::start(&node);
-        assets::logs::start(&node);
-        claude::tool_results::start(&node);
+    fastctx_platform::task::spawn_vital(
+        "starting the node's work",
+        async move {
+            let node = recovering;
+            // A drill has the start stop on a fault here, to see the process end
+            // and be started anew.
+            fastctx_platform::lab::panic_at("node-start", String::new);
+            // The queue starts whatever becomes of recovery: controls, answers
+            // and waking a host wait on it, and what runs them waits for its
+            // conversation to be ready itself. What is started with recovered
+            // work below names its own kinds then.
+            timeline::register(&node);
+            attachments::kept_here::clear_left(&node);
+            job_assets::start(&node);
+            assets::logs::start(&node);
+            claude::tool_results::start(&node);
 
-        sentinels::wakes::start(&node);
-        management::register(&node);
-        record_changes::register(&node);
-        record_writes::register(&node);
-        control::submission::register(&node);
-        talk::submission::register(&node);
-        goals::submission::register(&node);
-        sentinels::submission::register(&node);
-        logins::submitted::register(&node);
-        content_upkeep::register(&node);
-        outbox::register(&node);
-        control_queue::register(&node);
-        composer::compaction::register(&node);
-        lifecycle::retry::register(&node);
-        claude::register(&node);
-        if node.earlier.owners() {
-            owners::start(&node);
-        }
-        let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
-        fastctx_platform::lasting::spawn(move || {
-            let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
-            async move {
-                let (mut again, mut said) = (crate::again::Again::default(), String::new());
-                while let Err(error) = durable_jobs.start().await {
-                    let error = error.to_string();
-                    if error != said {
-                        log.line(format_args!("starting durable jobs; trying again: {error}"));
-                        said = error;
-                    }
-                    tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
-                }
+            sentinels::wakes::start(&node);
+            management::register(&node);
+            record_changes::register(&node);
+            record_writes::register(&node);
+            control::submission::register(&node);
+            talk::submission::register(&node);
+            goals::submission::register(&node);
+            sentinels::submission::register(&node);
+            logins::submitted::register(&node);
+            content_upkeep::register(&node);
+            outbox::register(&node);
+            control_queue::register(&node);
+            composer::compaction::register(&node);
+            lifecycle::retry::register(&node);
+            claude::register(&node);
+            if node.earlier.reconcilers() {
+                reconciler::start(&node);
             }
-        });
-        if let Err(error) = node.record_migration.wait_started().await {
-            node.log.line(format_args!("record recovery remains unavailable: {error}"));
+            let (durable_jobs, log) = (node.durable_jobs.clone(), node.log.clone());
+            fastctx_platform::lasting::spawn(move || {
+                let (durable_jobs, log) = (durable_jobs.clone(), log.clone());
+                async move {
+                    let (mut again, mut said) = (crate::again::Again::default(), String::new());
+                    while let Err(error) = durable_jobs.start().await {
+                        let error = error.to_string();
+                        if error != said {
+                            log.line(format_args!("starting durable jobs; trying again: {error}"));
+                            said = error;
+                        }
+                        tokio::time::sleep(again.next().max(std::time::Duration::from_secs(1))).await;
+                    }
+                }
+            });
+            if let Err(error) = node.record_migration.wait_started().await {
+                node.log.line(format_args!("record recovery remains unavailable: {error}"));
+                node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
+                node.effects_changed.notify_waiters();
+                return;
+            }
+            startup::recover(&node).await;
             node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
             node.effects_changed.notify_waiters();
-            return;
-        }
-        startup::recover(&node).await;
-        node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
-        node.effects_changed.notify_waiters();
-        if node.database.fault().is_some() {
-            node.log.line("record recovery is unavailable; durable work remains pending until storage is repaired");
-            return;
-        }
-        let log = node.log.clone();
-        if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
-            stops::recover(&node);
-            delivery::work::recover(&node);
-            composer::resume(&node);
-            composer::keep(&node);
-            lifecycle::start(&node);
-            idle_compaction::start(&node);
-            conversation_retention::expiry::start(&node);
-            recovery::start(&node, jobs_reconciled);
-            goals::start(&node);
-            sentinels::start(&node);
-            skills::follow(&node);
-            on_delivery::resume(&node);
-            received::resume(&node);
-            control_letters::resume(&node);
-            job_receipts::start(&node);
-            obligations::start(&node);
-            placement::copies::start(&node);
-            skills::copies::start(&node);
-            plan_file::start(&node);
-            profile::session::start(&node);
-            context::start(&node);
-            turn_evidence::submitted::start(&node);
-            network_changes::start(&node);
-            logins::sign_in_refresh::register(&node);
-            updates::start(&node);
-            afoot::start(&node);
-            usage::watch(&node);
-            forget::start(&node);
-        })
-        .await
-        {
-            log.line(format_args!("starting recovered work: {error}"));
-            // Stopped on a fault, it left what comes after it unstarted.
-            if let Ok(fault) = error.try_into_panic() {
-                std::panic::resume_unwind(fault);
+            if node.database.fault().is_some() {
+                node.log.line("record recovery is unavailable; durable work remains pending until storage is repaired");
+                return;
             }
-        }
-    }, stays);
+            let log = node.log.clone();
+            if let Err(error) = fastctx_platform::task::spawn_blocking(move || {
+                stops::recover(&node);
+                delivery::work::recover(&node);
+                composer::resume(&node);
+                composer::keep(&node);
+                lifecycle::start(&node);
+                idle_compaction::start(&node);
+                conversation_retention::expiry::start(&node);
+                recovery::start(&node, jobs_reconciled);
+                goals::start(&node);
+                sentinels::start(&node);
+                skills::follow(&node);
+                on_delivery::resume(&node);
+                received::resume(&node);
+                control_letters::resume(&node);
+                job_receipts::start(&node);
+                obligations::start(&node);
+                placement::copies::start(&node);
+                skills::copies::start(&node);
+                plan_file::start(&node);
+                profile::session::start(&node);
+                context::start(&node);
+                turn_evidence::submitted::start(&node);
+                network_changes::start(&node);
+                logins::sign_in_refresh::register(&node);
+                updates::start(&node);
+                afoot::start(&node);
+                usage::watch(&node);
+                risk::observe(&node);
+                forget::start(&node);
+            })
+            .await
+            {
+                log.line(format_args!("starting recovered work: {error}"));
+                // Stopped on a fault, it left what comes after it unstarted.
+                if let Ok(fault) = error.try_into_panic() {
+                    std::panic::resume_unwind(fault);
+                }
+            }
+        },
+        stays,
+    );
     // The job runners sleep until the earliest job falls due by the clock
     // they slept by: a machine that wakes from sleep, or whose ways changed
     // as it does, has them look again at once (codex-8cc17361).
@@ -1316,6 +1401,11 @@ pub async fn run_prepared(
 pub use storage_drill::{migration as record_migration_drill, run as record_drill, transfer as record_transfer_drill};
 #[cfg(feature = "storage-drill")]
 mod storage_drill;
+/// Holds a copy of a usage ledger's days' index against its day files (the
+/// drill `usage_days_drill`).
+#[cfg(feature = "storage-drill")]
+#[doc(hidden)]
+pub use usage::day_index_drill::run as usage_days_drill;
 
 /// A reader holding a line source leaves the rest of it going (the release
 /// test `line_sources`).
@@ -1383,6 +1473,7 @@ pub fn export_conversation(
                     "stop the source node before exporting a conversation",
                 )
             })?;
+            risk::not_moved_sealed(&world, conversation)?;
             assets::release::export(&world, &directory, conversation, to)?
         }
         // Held there as a replica: what an earlier export released goes
@@ -1403,6 +1494,7 @@ pub fn release_conversation(
     conversation: &str,
     fingerprint: &str,
 ) -> std::io::Result<std::path::PathBuf> {
-    world_format::check(&WorldDir::under(root))?;
+    let world = WorldDir::under(root);
+    world_format::check(&world)?;
     conversation_store::transfer::release::release(root, conversation, fingerprint)
 }

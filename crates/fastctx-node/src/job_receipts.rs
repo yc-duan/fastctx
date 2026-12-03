@@ -138,7 +138,9 @@ fn enqueue(node: &Node, sending: Sending) -> io::Result<()> {
         ],
     );
     let directory = node.world.owner(&node.names(), &sending.owner).book("job-deliveries");
-    queue(&directory.join(format!("{key}.json")), sending)?;
+    // What goes to another machine waits for the disk before it goes, as
+    // part of a confirmation that does not (`crate::server`'s `taken`).
+    fastctx_storage::waited(|| queue(&directory.join(format!("{key}.json")), sending))?;
     forward::changed(node);
     Ok(())
 }
@@ -326,6 +328,9 @@ fn received_in(
             create(&marker, &confirmed)?;
         }
         crate::completion_debt::paid(path)?;
+        // The files that tell of the delivery come after the records of it
+        // are on the disk, however they were committed (`unwaited`).
+        crate::job_metadata::settle(path)?;
         crate::jobs::retain_scratch(path, confirmed.at)?;
         if confirmed.shown_whole {
             node.job_files.due.lock().insert(path.clone());

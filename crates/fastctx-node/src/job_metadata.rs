@@ -274,6 +274,13 @@ pub(crate) fn raw(marker: &Path) -> io::Result<Option<Vec<u8>>> {
 pub(crate) fn exists(marker: &Path) -> io::Result<bool> {
     raw(marker).map(|bytes| bytes.is_some())
 }
+/// Takes the relaxed commits of the database that holds `record`'s job to the
+/// disk: before a file outside it tells of what they wrote.
+pub(crate) fn settle(record: &Path) -> io::Result<()> {
+    let (directory, ..) = crate::record_database::item(record)?;
+    records::settle(&directory)
+}
+
 pub(crate) fn put(marker: &Path, value: &impl Serialize) -> io::Result<()> {
     put_raw(marker, &serde_json::to_vec(value)?)
 }

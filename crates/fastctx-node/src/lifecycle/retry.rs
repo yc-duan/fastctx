@@ -195,13 +195,22 @@ pub(crate) fn started(node: &Node, id: &ResidentId, progress: &Progress) {
     ));
 }
 
+/// The conversation `id` could not be woken for the words `input`, as
+/// `error` says; `waking`, where they were claimed to wake it, and so never
+/// went to its host.
 pub(crate) async fn unavailable(
     node: &Arc<Node>,
     id: &ResidentId,
     input: &NoticeId,
     error: super::wake::WakeFailure,
+    waking: bool,
 ) -> Result<Landed, Failure> {
     if error.permanent {
+        // Sealed, or its work stopped, as they waited: settled as all that
+        // waits for it then is, whichever way comes to them first.
+        if !waking && (node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some()) {
+            return super::refused::reject_closed(node, id, input, error.failure).await;
+        }
         super::refused::reject(node, id, input, error.failure).await
     } else if crate::claude::wake_in_flight(node, id, &error.failure) {
         // A wake already on its way is no failure of these words: they wait
@@ -233,6 +242,16 @@ pub(crate) async fn unavailable(
 /// now, where they wait for what has settled (their last try said `why`):
 /// words put off for a failure of their own wait out their time.
 pub(crate) async fn due_now(node: &Arc<Node>, id: &ResidentId, why: &'static str) {
+    due_now_where(node, id, move |reason| reason == why).await;
+}
+
+/// `due_now`, of words whose last try said what `why` tells.
+pub(crate) async fn due_now_where(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    why: impl Fn(&str) -> bool + Send + Sync + 'static,
+) {
+    let why = Arc::new(why);
     let (working, resident) = (node.clone(), id.clone());
     let made = fastctx_platform::task::blocking(move || {
         let (node, id) = (working, resident);
@@ -246,8 +265,9 @@ pub(crate) async fn due_now(node: &Arc<Node>, id: &ResidentId, why: &'static str
         })
         .map_err(failure)?;
         for next in waiting {
+            let why = why.clone();
             let waited = update(&node, &id, &next.delivery.id, false, move |row| {
-                let waited = !row.attempted && row.reason.as_deref() == Some(why);
+                let waited = !row.attempted && row.reason.as_deref().is_some_and(|reason| why(reason));
                 if waited && row.next > Timestamp::now() {
                     row.next = Timestamp::now();
                 }
@@ -393,15 +413,15 @@ pub(crate) fn clear_now(node: &Node, id: &ResidentId, input: &NoticeId) -> io::R
 /// Asks for the conversation's waiting work to be handed to its host, as a
 /// job (`fastctx_jobs`): one for the conversation however often it is asked.
 pub(crate) fn kick(node: &Node, id: &ResidentId) {
-    crate::owners::tell(node, id);
+    crate::reconciler::tell(node, id);
     // A drill loses askings, to see the work found and asked for again.
     if !fastctx_platform::lab::drop_at("ask") {
         ask(node, id);
     }
 }
 
-/// Asks for the handing over without telling the conversation's owner: what
-/// `kick` asks with, and the owner itself.
+/// Asks for the handing over without telling the conversation's reconciler: what
+/// `kick` asks with, and the reconciler itself.
 pub(crate) fn ask(node: &Node, id: &ResidentId) {
     let job = fastctx_jobs::Job { kind: HANDING, key: id.to_string(), unit: id.to_string(), payload: Vec::new() };
     if node.durable_jobs.ask_unkept(&job, fastctx_jobs::When::Now) {
@@ -480,7 +500,13 @@ async fn step(node: &Arc<Node>, id: &ResidentId) -> Option<Duration> {
     match node.residents.takes(id) {
         crate::residents::Takes::Now => {}
         crate::residents::Takes::Later => return Some(LOOKS_AGAIN),
-        crate::residents::Takes::Never => return None,
+        crate::residents::Takes::Never => {
+            // What waits for one sealed, or whose work stopped, is refused.
+            if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
+                node.risk.sweep_again(id);
+            }
+            return None;
+        }
     }
     let (about, _) = node.residents.about(id)?;
     let directory = node.world.conversation(id);
@@ -553,8 +579,8 @@ async fn first_ready(node: &Arc<Node>, about: &About, directory: &ConversationDi
 
 /// The first of the conversation's waiting words that may go in now, by its
 /// id; none where there is none or what waits cannot be read. What the
-/// conversation's owner holds against a handing over being set
-/// (`crate::owners`).
+/// conversation's reconciler holds against a handing over being set
+/// (`crate::reconciler`).
 pub(crate) async fn ready(node: &Arc<Node>, about: &About) -> Option<String> {
     let directory = node.world.conversation(&about.id);
     first_ready(node, about, &directory).await.ok().flatten().map(|input| input.delivery.id.to_string())

@@ -385,6 +385,11 @@ pub enum Call {
         resident: ResidentId,
         request: RunRequest,
         node: Option<Written>,
+        /// Whether the call is one of the conversation's subagents', as its
+        /// session arrived: the conversation's words that came before it
+        /// answer only a call of its own agent at once. Older callers omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<bool>,
     },
     StoreRunFacts {
         resident: ResidentId,
@@ -689,6 +694,44 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         holder: Option<String>,
     },
+    /// Pauses an account's use of the login `dir` of `agent` on `machine`, or
+    /// the machine's own use of it, or lets such a pause go. Only a holder of
+    /// that machine, asking as `by`: an account logged in on this one.
+    RiskPause {
+        machine: Written,
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        by: crate::access::HubAccount,
+        ask: crate::risk::PauseAsk,
+    },
+    /// Reads the archive of the conversation `resident`, sealed on
+    /// `machine`, about the event that sealed it. Only a holder of that
+    /// machine, asking as `by`: an account logged in on this one.
+    RiskArchive {
+        machine: Written,
+        resident: crate::ResidentId,
+        by: crate::access::HubAccount,
+    },
+    /// Turns the automatic pausing Claude's safety classifier sets off on the
+    /// login `dir` of `agent` on `machine`, or on again. Only a holder of
+    /// that machine, asking as `by`: an account logged in on this one.
+    RiskAuto {
+        machine: Written,
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        by: crate::access::HubAccount,
+        off: bool,
+    },
+    /// Reads the pauses Claude's safety classifier set on the login `dir` of
+    /// `agent` on `machine`, the newest first, each with the conversations
+    /// sealed in it. Only a holder of that machine, asking as `by`: an
+    /// account logged in on this one.
+    RiskEvents {
+        machine: Written,
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        by: crate::access::HubAccount,
+    },
     /// Changes the models the World offers in the Claude Code login `dir` on
     /// `machine`; changed by whoever may manage the login, offered to
     /// everyone who uses it, those it assists too (`world-gui.md`, 对话).
@@ -757,6 +800,10 @@ pub enum Call {
         machine: Written,
         agent: AgentName,
         dir: std::path::PathBuf,
+        /// Only what the usage pages draw (`crate::usage::UsageReport::lean`);
+        /// a node of a release before answers whole.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lean: bool,
     },
     /// Up to one hundred request records, newest first, redacted for this reader.
     AgentCalls {
@@ -1320,6 +1367,17 @@ pub enum Reply {
     Agents(WorldAgents),
     AgentLogins(crate::logins::WorldLogins),
     MachineAgentLogins(Box<crate::logins::MachineLogins>),
+    /// How each subject's use of a login stands, once a pause was set or let go.
+    RiskPauses {
+        pauses: Vec<crate::risk::PauseState>,
+    },
+    /// What a holder reads of a sealed conversation's archive.
+    RiskArchive(Box<crate::risk::ArchiveRead>),
+    /// What a holder reads of the pauses Claude's safety classifier set on a
+    /// login.
+    RiskEvents {
+        events: Vec<crate::risk::PauseEvent>,
+    },
     AgentUsage(Box<crate::usage::UsageReport>),
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
@@ -1688,9 +1746,14 @@ impl Call {
             Self::ConversationRetention { .. } => Some(Purpose::ExecutionControl),
             Self::HistoryDelete { .. } => Some(Purpose::ExecutionControl),
             // Sets what a login's assistances and its Fable line are held to.
-            Self::SetAgentWeek { .. } | Self::ResetAgentUsage { .. } | Self::SetIdleCompaction { .. } => {
-                Some(Purpose::ExecutionControl)
-            }
+            Self::SetAgentWeek { .. }
+            | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
+            | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
+            // Reads a sealed conversation's archive, or the pauses the
+            // classifier set on a login, as a holder of the machine.
+            Self::RiskArchive { .. } | Self::RiskEvents { .. } => Some(Purpose::Observation),
         }
     }
 }
@@ -1794,7 +1857,8 @@ impl Reply {
             | Self::WorldNow { .. }
             | Self::Written { .. } => None,
             Self::Timeline(_) | Self::MachineCopies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::RiskArchive(_) | Self::RiskEvents { .. } => Some(Purpose::Observation),
             Self::Topics(_) | Self::RemoteTopics(_) | Self::SyncStatus { .. } => Some(Purpose::Observation),
             Self::DoctorChecks { .. } => Some(Purpose::Observation),
         }

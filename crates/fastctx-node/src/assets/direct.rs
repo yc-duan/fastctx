@@ -860,6 +860,20 @@ pub(super) async fn announce(
         {
             continue;
         }
+        // A drill's way to give a stream many epochs (lab point `renew`): one
+        // about to be told is renewed where it stands first, as a refusal at
+        // its head renews it.
+        if epoch_now.is_some() {
+            let times = fastctx_platform::lab::often_at("renew");
+            if times > 0
+                && let Err(why) = super::session::renew_at_head(assets, hub, link, key, scope, &stream, times).await
+            {
+                if why.starts_with(REVOKED) {
+                    return Err(why);
+                }
+                failed.get_or_insert(format!("renewing {stream}: {why}"));
+            }
+        }
         let stirred = |fact: EpochFact| Request::Stirred {
             scope: scope.to_string(),
             stream: stream.clone(),

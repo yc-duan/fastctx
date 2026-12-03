@@ -439,6 +439,7 @@ impl Watchers {
     }
 
     pub fn publish(&self, id: &ResidentId, event: &SessionEvent) {
+        crate::real::shown(id, event);
         if matches!(
             event.happened,
             fastctx_types::session::Happened::Finished { .. }

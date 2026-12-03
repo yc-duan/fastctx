@@ -22,7 +22,20 @@ pub struct Location {
 pub enum Resource {
     Directory,
     Plan,
-    History { scope: crate::history::Scope },
-    Skill { name: String, version: u64 },
-    Files { key: String, files: Vec<crate::skill_files::File> },
+    History {
+        scope: crate::history::Scope,
+    },
+    Skill {
+        name: String,
+        version: u64,
+    },
+    Files {
+        key: String,
+        files: Vec<crate::skill_files::File>,
+    },
+    /// A project's description file, on a computer that keeps the project,
+    /// for a session not told one where it lives.
+    Description {
+        project: crate::TownName,
+    },
 }

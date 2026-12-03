@@ -220,6 +220,7 @@ pub(crate) async fn prepare_copy(
             fastctx_types::placement::Resource::Plan
                 | fastctx_types::placement::Resource::Directory
                 | fastctx_types::placement::Resource::History { .. }
+                | fastctx_types::placement::Resource::Description { .. }
         ) {
             return crate::replicas::location::prepare_here(node, asker, &owner, &resource).await;
         }
@@ -228,6 +229,9 @@ pub(crate) async fn prepare_copy(
     match resource {
         fastctx_types::placement::Resource::History { .. } => {
             return Err(Failure::not_run("update the hub to use history"));
+        }
+        fastctx_types::placement::Resource::Description { .. } => {
+            return Err(Failure::not_run("update the hub to keep project descriptions on other computers"));
         }
         fastctx_types::placement::Resource::Plan => {
             copies::activate(node, asker, owner, placement).await?;

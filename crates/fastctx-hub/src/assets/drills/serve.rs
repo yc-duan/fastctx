@@ -304,12 +304,43 @@ fn asks_behind_the_gate() {
         panic!()
     };
     assert!(streams[0].agrees);
-    let Reply::Succession { epochs, gaps } =
-        ask(&store, &m1, &k1, Request::Succession { scope: conv1.into(), stream: "timeline".into() }).unwrap()
-    else {
+    let Reply::Succession { epochs, gaps, .. } = ask(
+        &store,
+        &m1,
+        &k1,
+        Request::Succession { scope: conv1.into(), stream: "timeline".into(), same: None, marks: None },
+    )
+    .unwrap() else {
         panic!()
     };
     assert_eq!((epochs.len(), gaps.len()), (1, 0));
+    // Asked after with the mark of what was given whole, the same facts are
+    // not given again: the hub's word says they stand. Another mark, as a
+    // device holds once the facts changed, is answered whole.
+    let succession = |same: Option<Vec<u8>>| {
+        let request = Request::Succession {
+            scope: conv1.into(),
+            stream: "timeline".into(),
+            same: same.map(Into::into),
+            marks: Some(true),
+        };
+        match ask(&store, &m1, &k1, request).unwrap() {
+            Reply::Succession { epochs, gaps, mark, unchanged } => (epochs.len(), gaps.len(), mark, unchanged),
+            _ => panic!(),
+        }
+    };
+    let (given, _, mark, unchanged) = succession(None);
+    let mark = mark.expect("a mark for whoever keeps marks").0;
+    assert!(given == 1 && unchanged.is_none());
+    let (given, none, again, unchanged) = succession(Some(mark.clone()));
+    let word = unchanged.expect("the hub's word that the facts stand");
+    assert!(given == 0 && none == 0 && again.is_none());
+    assert_eq!(word.fact.0, fastctx_content::v2::same_statement(&mark));
+    // One that gives a mark of other facts is given the whole at its
+    // device's pace: once what it was just given has had its time.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let (given, _, other, unchanged) = succession(Some(vec![7; 32]));
+    assert!(given == 1 && unchanged.is_none() && other.is_some_and(|other| other.0 == mark));
 
     // Sharing m1 whole to bob makes the conversation bob's to read too, from his machine.
     store.book.directory.shares.push(Arc::new(fastctx_net::directory::Share {

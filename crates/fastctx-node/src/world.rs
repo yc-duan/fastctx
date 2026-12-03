@@ -704,6 +704,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         inspects: true,
         completion_receipts: true,
         control_letters: true,
+        source_stops: true,
         run_stops: true,
         job_fact_deltas: true,
         upload_resumes: true,
@@ -717,6 +718,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         memory_folders: false,
         plan_copies: true,
         replicated_records: true,
+        described: true,
         collaboration_tree: true,
         collaboration_watch: true,
         timeline_reads: true,
@@ -775,12 +777,23 @@ fn submitted_before() -> Failure {
 /// Windows with forward slashes. Windows hands out some paths, such as the
 /// temporary directory, in their short 8.3 form, which resolving undoes.
 pub(crate) fn native(path: &std::path::Path) -> String {
-    let resolved = fastctx_platform::disk::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut text = resolved.to_string_lossy().into_owned();
+    written(&fastctx_platform::disk::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// `path` as the World writes it, links and all, unlike `native`: of a file
+/// a session is to name as the World's own path names it.
+pub(crate) fn written(path: &std::path::Path) -> String {
+    let mut text = path.to_string_lossy().into_owned();
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
             text = format!(r"\\{rest}");
         } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            // A volume named by its id, not by a letter, keeps its prefix:
+            // without it, it is no path.
+            let lettered = rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes()[0].is_ascii_alphabetic();
+            if !lettered {
+                return text;
+            }
             text = rest.to_string();
         }
         text = text.replace('\\', "/");
@@ -934,10 +947,20 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Relay { made } => crate::devices::relay(&node, &asker, made).await,
                     // A resident of the calling machine works here (`world-run.md`,
                     // 这里).
-                    RemoteCall::Run { resident, town, request, answer_receipts, dispatch } => {
+                    RemoteCall::Run { resident, town, request, answer_receipts, dispatch, words_waiting } => {
+                        // One whose work stopped for good starts no command here.
+                        let owner = Address { machine: from.clone(), resident: resident.clone() };
+                        if node.risk.stopped_source(&node, &owner) {
+                            return Err(Failure::refused(format!("{owner} {}", crate::risk::STOPPED)));
+                        }
                         let account = HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::here::serve(&node, from, account, resident, town, request, answer_receipts, dispatch)
-                            .await
+                        let listening = if words_waiting {
+                            crate::signals::Listening::Waiting
+                        } else {
+                            crate::signals::Listening::FromNow
+                        };
+                        let served = crate::here::Served { answer_receipts, dispatch, listening };
+                        crate::here::serve(&node, from, account, resident, town, request, served).await
                     }
                     RemoteCall::WordsCame { resident } => Ok(crate::here::words_came(&node, from, resident)),
                     RemoteCall::TurnInterrupted { resident, dispatch } => match dispatch {
@@ -1120,6 +1143,16 @@ impl fastctx_net::link::Node for Handler {
                     }
                     RemoteCall::Homes { change } => {
                         crate::homes::change(&node, change).await.map(|()| RemoteReply::Set)
+                    }
+                    RemoteCall::RiskPause { agent, dir, ask } => {
+                        crate::risk::answer(&node, &asker, agent, dir, ask).await
+                    }
+                    RemoteCall::RiskAuto { agent, dir, off } => {
+                        crate::risk::answer_auto(&node, &asker, agent, dir, off).await
+                    }
+                    RemoteCall::RiskArchive { resident } => crate::risk::answer_archive(&node, &asker, resident).await,
+                    RemoteCall::RiskEvents { agent, dir } => {
+                        crate::risk::answer_events(&node, &asker, agent, dir).await
                     }
                     call @ (RemoteCall::AgentLogins
                     | RemoteCall::ScanAgents { .. }
@@ -1498,7 +1531,7 @@ impl fastctx_net::link::Node for Handler {
                             .map(RemoteReply::AttachmentPlaces)
                     }
                     RemoteCall::ReserveAttachment { target, file, operation, composer } => {
-                        crate::attachments::check_project(&node, &acting, &target).await?;
+                        crate::attachments::check_project(&node, &acting, &target, &file).await?;
                         crate::attachments::sent::reserve(
                             &node, &from, &from, &acting, target, file, operation, composer,
                         )
@@ -1519,7 +1552,7 @@ impl fastctx_net::link::Node for Handler {
                             .map(RemoteReply::Uploaded)
                     }
                     RemoteCall::Upload { target, file, composer, resumes } => {
-                        crate::attachments::check_project(&node, &acting, &target).await?;
+                        crate::attachments::check_project(&node, &acting, &target, &file).await?;
                         let stream = stream.ok_or_else(|| Failure::new("an upload requires its data connection"))?;
                         crate::attachments::receive(&node, &from, &acting, target, file, composer, resumes, stream)
                             .await
@@ -1660,6 +1693,14 @@ impl fastctx_net::link::Node for Handler {
                             (hub.as_str(), &identity),
                         )?;
                         Ok(Ok(()))
+                    }
+                    // Its resident's work stops for good: kept before the
+                    // letter is taken, stopped here after.
+                    Letter::SourceStopped { resident, source } => {
+                        match crate::risk::source_stopped(&node, Address { machine: from, resident }, source).await {
+                            Ok(()) => Ok(Ok(())),
+                            Err(failure) => Err(io::Error::other(failure.message)),
+                        }
                     }
                 }
             }

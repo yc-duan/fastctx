@@ -13,6 +13,10 @@ use fastctx_types::{
 };
 use std::{io, sync::Arc};
 
+/// How long a turn's settling waits for a refusal it ended in to pause and
+/// seal before what its end lets go on goes on.
+const REFUSAL_HELD: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) async fn settle_terminal_locked(
     node: &Arc<Node>,
     id: &ResidentId,
@@ -41,7 +45,7 @@ pub(crate) async fn settle_terminal_locked(
     }
     let (working, resident, key, identity) = (node.clone(), id.clone(), turn.to_string(), about.clone());
     let held = node.residents.keep_speaking(id)?;
-    let (header, end, recorded, current, inputs) = fastctx_platform::task::spawn_blocking(move || {
+    let (header, end, recorded, current, began, inputs) = fastctx_platform::task::spawn_blocking(move || {
         let _held = held;
         let directory = working.world.conversation(&resident);
         let (header, end) =
@@ -51,10 +55,16 @@ pub(crate) async fn settle_terminal_locked(
             crate::usage::record_terminal(&working, &directory, &key, usage)?;
         }
         let accepted = delivery::handovers::for_turn(&directory, &key)?;
-        let current = working.residents.now(&resident).is_some_and(|now| {
+        let now = working.residents.now(&resident);
+        let current = now.as_ref().is_some_and(|now| {
             now.turn.as_deref() == Some(&key)
                 || (key.is_empty() && now.turn.is_none() && now.activity == fastctx_types::residents::Activity::Busy)
         });
+        // When the turn began, where it is the one running: what a refusal
+        // it ended in is joined to the records of by.
+        let began = now
+            .filter(|now| now.turn.as_deref() == Some(&key) && now.activity == fastctx_types::residents::Activity::Busy)
+            .map(|now| now.since);
         let trouble = match (&end.how, &end.reason) {
             (TurnHow::Completed, _) => None,
             (TurnHow::Interrupted, _) if crate::stops::requested_turn(&working, &resident, &key)? => None,
@@ -65,9 +75,9 @@ pub(crate) async fn settle_terminal_locked(
             matches!(input.delivery.notice, Notice::Words { from: Speaker::User { .. }, .. } | Notice::Attached { .. })
         });
         if current && matches!(end.how, TurnHow::Interrupted) {
-            working.interrupts.raise(&Address { machine: working.machine(), resident: resident.clone() });
+            working.raise_for(&working.interrupts, &working.machine(), &resident);
         }
-        working.residents.take_owed(&working.world, &resident, &key, &working.machine(), trouble, heard_user)?;
+        working.residents.take_owed(&working.world, &resident, &key, &working.own_names(), trouble, heard_user)?;
         if current {
             crate::turn_slots::ended(&working, &resident, &identity, &end);
         }
@@ -86,12 +96,75 @@ pub(crate) async fn settle_terminal_locked(
         if first {
             crate::codex_title::maybe(&working, &resident, &identity);
         }
-        Ok::<_, io::Error>((header, end, recorded, current, inputs))
+        Ok::<_, io::Error>((header, end, recorded, current, began, inputs))
     })
     .await
     .map_err(io::Error::other)??;
     if about.host.agent.as_str() == "claude" {
         crate::claude::turn_facts::settled(&directory, turn).await?;
+        // A turn that ended in a refusal of Claude's safety classifier pauses
+        // the conversation's subjects on its login and seals it at once
+        // (`risk`), before what the turn's end lets go on, as its queue: waited
+        // for a while, and going on to its end however long it takes.
+        if let Some(error) = end.error.as_ref().filter(|error| error["refusal"] == true) {
+            // Of the session the turn ran in, as its own record keeps it: the
+            // conversation may have gone on in another since. Where that
+            // cannot be read now, it is read again as the word is taken in.
+            // When it began, where it is no longer the one running or its
+            // start is not before its end, as its start was kept: the host's
+            // word on a turn is judged by the whole turn where its start is
+            // known (`risk::auto`). Read again a few times as a read fails.
+            let mut about = about.clone();
+            let ended = header.ended_at.unwrap_or(header.at);
+            let began = began.filter(|began| *began <= ended);
+            let (reading, key, log) = (directory.clone(), turn.to_string(), node.log.clone());
+            let looked = fastctx_platform::task::spawn_blocking(move || {
+                let began = match began {
+                    Some(began) => Some(began),
+                    None => {
+                        let mut kept = delivery::started(&reading, &key);
+                        for _ in 0..2 {
+                            if kept.is_ok() {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            kept = delivery::started(&reading, &key);
+                        }
+                        match kept {
+                            Ok(at) => at.filter(|at| *at <= ended),
+                            Err(error) => {
+                                log.line(format_args!("reading when turn {key} began: {error}; judged by its end"));
+                                None
+                            }
+                        }
+                    }
+                };
+                (delivery::session(&reading, &key), began)
+            })
+            .await;
+            let (session, began) = match looked {
+                Ok((session, began)) => (session, began),
+                Err(error) => (Err(io::Error::other(error)), began),
+            };
+            match session {
+                Ok(Some(session)) => about.session = Some(session),
+                Ok(None) => {}
+                Err(_) => about.session = None,
+            }
+            let report = crate::risk::RefusedTurn {
+                resident: id.clone(),
+                about,
+                turn: turn.to_string(),
+                category: error["category"].as_str().map(str::to_owned),
+                began,
+                ended,
+            };
+            let node = node.clone();
+            let held = fastctx_platform::task::spawn(async move {
+                crate::risk::observed_refusal(&node, report).await;
+            });
+            let _ = tokio::time::timeout(REFUSAL_HELD, held).await;
+        }
     }
     crate::turn_evidence::ended(node, id, turn);
     node.idle_probes.touched(id);

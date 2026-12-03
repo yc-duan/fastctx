@@ -145,6 +145,14 @@ fn now(hub: &Hub) -> serde_json::Value {
         "violated": fastctx_platform::conduct::snapshot(),
         // How long tasks waited for a thread on each runtime (`fastctx_platform::task::watch`).
         "runtime": readings.timings.iter().filter(|timing| timing.name.starts_with("runtime.hub")).collect::<Vec<_>>(),
+        // Successions asked after, answered as unchanged, given whole and
+        // put off by their device's pace (`assets::pace`).
+        "succession": readings.counts.iter().filter(|count| count.name.starts_with("hub.succession.")).collect::<Vec<_>>(),
+        // Answers let go unsent, their askers no longer waiting, by what each was (`outq`).
+        "expired": readings.counts.iter().filter(|count| count.name.starts_with("hub.expired")).collect::<Vec<_>>(),
+        // Streams handed on from their last epoch, and of those how many were cut
+        // where that epoch began, nothing in it (`fastctx_content::v2::counted`).
+        "handovers": readings.counts.iter().filter(|count| count.name.starts_with("content.handover.")).collect::<Vec<_>>(),
         "jobs": {
             "counts": readings.counts.iter().filter(|count| count.name.starts_with("job.")).collect::<Vec<_>>(),
             "levels": readings.levels.iter().filter(|level| level.name.starts_with("job.")).collect::<Vec<_>>(),

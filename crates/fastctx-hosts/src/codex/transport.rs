@@ -137,8 +137,14 @@ pub fn spawn(
                     };
                     let Some(message) = message else { break };
                     match message.map_err(|error| format!("reading socket: {error}"))? {
-                        Message::Text(text) => route(text.as_bytes()),
-                        Message::Binary(bytes) => route(&bytes),
+                        Message::Text(text) => {
+                            super::real::received(text.as_bytes());
+                            route(text.as_bytes())
+                        }
+                        Message::Binary(bytes) => {
+                            super::real::received(&bytes);
+                            route(&bytes)
+                        }
                         Message::Ping(bytes) => { let _ = replies.send(Message::Pong(bytes)); }
                         Message::Close(_) => break,
                         _ => {}
@@ -149,6 +155,9 @@ pub fn spawn(
             let write = async {
                 let mut messages = messages;
                 while let Some(message) = messages.recv().await {
+                    if let Message::Text(text) = &message {
+                        super::real::sent(text);
+                    }
                     if let (Some(limit), Message::Text(text)) = (frame_limit, &message)
                         && text.len() > limit {
                         if limit == 0 {

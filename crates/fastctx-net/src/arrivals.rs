@@ -44,6 +44,22 @@ pub fn notice(path: &Path, view: &View) -> io::Result<Vec<Arrival>> {
         let first = !file.seen.contains_key(account);
         let seen = file.seen.entry(account.clone()).or_default();
         for (name, key) in members {
+            if seen.contains(&(name.clone(), key)) {
+                continue;
+            }
+            // One seen before by its key under another name was renamed; it
+            // did not come in. What is told of it from then on names it so.
+            if let Some(before) = seen.iter().find(|(_, seen_key)| *seen_key == key).cloned() {
+                seen.remove(&before);
+                seen.insert((name.clone(), key));
+                for arrival in
+                    file.fresh.iter_mut().filter(|arrival| arrival.account == *account && arrival.name == before.0)
+                {
+                    arrival.name = name.clone();
+                }
+                changed = true;
+                continue;
+            }
             if seen.insert((name.clone(), key)) {
                 changed = true;
                 if !first {

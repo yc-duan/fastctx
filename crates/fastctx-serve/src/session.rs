@@ -280,6 +280,7 @@ impl Session {
                     attachments: Vec::new(),
                 },
                 node: None,
+                subagent: Some(whereabouts.subagent),
             };
             // The node records failures after accepting Run; the one-use host
             // proof must never be consumed again to record the same call.

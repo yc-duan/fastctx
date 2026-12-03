@@ -1,5 +1,5 @@
-//! How often the owners looked and what they found, counted beside the
-//! World's records (`owner-checks.json`): the looks are the comparisons
+//! How often the reconcilers looked and what they found, counted beside the
+//! World's records (`reconciler-checks.json`): the looks are the comparisons
 //! made, and each finding is work that waited with nothing set to do it
 //! (`laws`), or a conversation's state that said other than its records for
 //! a while (`shadow`, the findings named `shadow.…`). With every asking
@@ -11,13 +11,16 @@ use crate::Node;
 use fastctx_platform::Permissions;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
-use fastctx_types::checks::{Finding, OwnerChecks};
+use fastctx_types::checks::{Finding, ReconcilerChecks};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const FILE: &str = "owner-checks.json";
+const FILE: &str = "reconciler-checks.json";
+/// The file's name in releases before the reconcilers were called so: its
+/// counts are taken up once, and go on under the present name.
+const EARLIER_FILE: &str = "owner-checks.json";
 /// The latest findings kept.
 const FOUND_KEPT: usize = 20;
 
@@ -55,24 +58,25 @@ pub(super) fn found(node: &Node, id: &ResidentId, law: &'static str) {
     });
 }
 
-/// Writes the looks counted so far: as an owner ends, so not at each look.
+/// Writes the looks counted so far: as a reconciler ends, so not at each look.
 pub(super) fn keep(node: &Node) {
     write(node, |_| {});
 }
 
 /// What the file counted, with the looks not written yet, for the node's
 /// checks.
-pub(super) fn told(node: &Node) -> OwnerChecks {
+pub(super) fn told(node: &Node) -> ReconcilerChecks {
     // Read as no writer moves looks from memory into the file meanwhile.
     let writing = WRITING.lock();
     let counted: Counted = fastctx_platform::disk::read(node.world.path().join(FILE))
+        .or_else(|_| fastctx_platform::disk::read(node.world.path().join(EARLIER_FILE)))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let unwritten = LOOKS.load(Ordering::Relaxed);
     drop(writing);
     let latest = counted.latest.into_iter().map(|(at, conversation, law)| Finding { at, conversation, law });
-    OwnerChecks {
+    ReconcilerChecks {
         since: counted.since,
         looks: counted.looks + unwritten,
         found: counted.found,
@@ -83,11 +87,15 @@ pub(super) fn told(node: &Node) -> OwnerChecks {
 fn write(node: &Node, change: impl FnOnce(&mut Counted)) {
     let _writing = WRITING.lock();
     let file = node.world.path().join(FILE);
+    let earlier = node.world.path().join(EARLIER_FILE);
     let mut counted: Counted = match fastctx_platform::disk::read(&file) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Counted::default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fastctx_platform::disk::read(&earlier)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default(),
         Err(error) => {
-            node.log.line(format_args!("the owners' counts are not read: {error}"));
+            node.log.line(format_args!("the reconcilers' counts are not read: {error}"));
             return;
         }
     };
@@ -98,9 +106,13 @@ fn write(node: &Node, change: impl FnOnce(&mut Counted)) {
     let written = serde_json::to_vec(&counted)
         .map_err(std::io::Error::other)
         .and_then(|bytes| fastctx_platform::publish(&file, &bytes, Permissions::Private));
-    if let Err(error) = written {
-        // The looks go into the next write; what was found is in the log.
-        LOOKS.fetch_add(looks, Ordering::Relaxed);
-        node.log.line(format_args!("the owners' counts are not written: {error}"));
+    match written {
+        // The earlier file's counts are in the present one now.
+        Ok(()) => drop(fastctx_platform::disk::remove_file(&earlier)),
+        Err(error) => {
+            // The looks go into the next write; what was found is in the log.
+            LOOKS.fetch_add(looks, Ordering::Relaxed);
+            node.log.line(format_args!("the reconcilers' counts are not written: {error}"));
+        }
     }
 }

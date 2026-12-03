@@ -103,6 +103,13 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::SetAgentResetInPlace { .. }
             | RemoteCall::SetAgentWeek { .. }
             | RemoteCall::ResetAgentUsage { .. }
+            | RemoteCall::RiskPause { .. }
+            | RemoteCall::RiskAuto { .. }
+            // A sealed conversation's archive, and the pauses the classifier
+            // set on a login, read by a holder of the machine they are on,
+            // which judges the holder again.
+            | RemoteCall::RiskArchive { .. }
+            | RemoteCall::RiskEvents { .. }
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::SetIdleCompaction { .. }
             | RemoteCall::PreviewAgentChange { .. }

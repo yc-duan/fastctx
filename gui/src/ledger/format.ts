@@ -42,10 +42,26 @@ export function resetsSaid(at: Date, now: Date): string {
   return hours % 24 ? `${Math.floor(hours / 24)} 天 ${hours % 24} 小时后` : `${hours / 24} 天后`;
 }
 
+/** How long ago a moment was, as a note says it: in minutes within the
+ *  hour, in hours within the day, else in days. */
+export function agoSaid(at: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - at) / 60000));
+  if (minutes < 1) return "刚才";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`;
+}
+
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 /** A day as a person says it: the month, the day, the weekday. */
 export function dated(at: Date, weekday = true): string {
   return `${at.getMonth() + 1} 月 ${at.getDate()} 日${weekday ? `　${weekdays[at.getDay()]}` : ""}`;
+}
+/** A moment as a row says it: the month, the day and the time, the year
+ *  before them where it is not this one. */
+export function moment(at: Date, now: Date): string {
+  const year = at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()} 年 `;
+  return `${year}${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 /** Dollars to the whole dollar, as a quota bar says them. */
 export function whole(amount: number): string {

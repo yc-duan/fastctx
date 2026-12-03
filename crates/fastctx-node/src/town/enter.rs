@@ -68,6 +68,7 @@ pub(crate) async fn here(
     town: &TownName,
     requesting: Option<&HubAccount>,
 ) -> Result<MapView, Failure> {
+    let _life = crate::reconciler::doing(node, id, crate::reconciler::Work::Life("entering a project"));
     let gate = node.residents.management(id)?;
     let _writing = crate::gate_waits::alone(node, id, &gate).await?;
     node.residents.active(id)?;

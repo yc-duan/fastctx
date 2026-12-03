@@ -77,6 +77,12 @@ fn read(world: &Path) -> io::Result<Registry> {
     Ok(registry)
 }
 
+/// The directory the login `id` is known in now, where it is known.
+pub(crate) fn dir_of(node: &Node, id: &LoginId) -> io::Result<Option<std::path::PathBuf>> {
+    let _giving = node.logins.giving_ids.lock();
+    Ok(read(node.world.path())?.logins.into_iter().find(|known| &known.id == id).map(|known| known.dir))
+}
+
 /// The id of `agent`'s login in `dir` on this machine, given and kept now
 /// where it had none.
 pub(crate) fn of(node: &Node, agent: &AgentName, dir: &Path) -> io::Result<LoginId> {

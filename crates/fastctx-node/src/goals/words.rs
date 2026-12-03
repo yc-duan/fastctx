@@ -7,6 +7,10 @@ pub(crate) use fastctx_types::goals::words::*;
 pub(crate) const NATIVE_CODEX: &str =
     "Goals are available only in conversations Fastctx started, or that the user brought into Fastctx.";
 pub(crate) const REQUESTER_PAUSED: &str = "The requesting conversation paused the goal.";
+/// Why a goal paused with the use of its conversation's login (`risk`): the
+/// same for every conversation it holds, naming no one.
+pub(crate) const USE_PAUSED: &str = "The use of this conversation's login is paused; the user takes the goal up \
+     again once a holder of the machine lets the pause go.";
 pub(crate) const REPORT_CHANGED: &str = "The goal conclusion differs from its immutable report identity.";
 pub(crate) const REPORT_MISSING: &str = "The settled goal has no conclusion text.";
 pub(crate) const STANDING_NEVER_COMPLETE: &str = "This goal stands and is never complete. Leave what will wake you and \

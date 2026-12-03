@@ -108,11 +108,12 @@ class Model(BaseHTTPRequestHandler):
         blocks = self.answer(request, number)
         model = request.get("model", "claude-fable-5-2")
         usage = {"input_tokens": 10, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0, "output_tokens": 20}
-        stop = "tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"
+        stop, details = self.stop_of(request, blocks)
         message = {"id": f"msg_peak_{number}", "type": "message", "role": "assistant", "model": model, "content": [],
                    "stop_reason": None, "stop_sequence": None, "usage": usage}
+        told = {"stop_details": details} if details else {}
         if not request.get("stream", False):
-            self.reply(json.dumps(dict(message, content=blocks, stop_reason=stop)).encode())
+            self.reply(json.dumps(dict(message, content=blocks, stop_reason=stop, **told)).encode())
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -132,7 +133,8 @@ class Model(BaseHTTPRequestHandler):
                 events.append((0.0, "content_block_delta", {"index": index, "delta": {
                     "type": "input_json_delta", "partial_json": json.dumps(block["input"])}}))
             events.append((0.0, "content_block_stop", {"index": index}))
-        events.append((0.0, "message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 20}}))
+        events.append((0.0, "message_delta", {"delta": dict({"stop_reason": stop, "stop_sequence": None}, **told),
+                                               "usage": {"output_tokens": 20}}))
         events.append((0.0, "message_stop", {}))
         try:
             for wait, kind, body in events:
@@ -143,6 +145,10 @@ class Model(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         self.close_connection = True
+
+    def stop_of(self, request, blocks):
+        """How an answer of `blocks` stops, and what its stop says of itself where it says anything."""
+        return ("tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"), None
 
     def answer(self, request, number):
         """What this request is answered with: a few words, and the calls its words ask for."""
@@ -231,8 +237,23 @@ class Lab:
         if earlier is not None:
             (self.root / "data/world").mkdir(parents=True, exist_ok=True)
             (self.root / "data/world/earlier-ways.json").write_text(json.dumps(earlier))
+        self.node_env = node_env or {}
+        for attempt in range(5):
+            self.start_node()
+            # A command asked of the World while no node serves starts one of its own, without this
+            # lab's node environment (its slow and kill points): the node that serves must be the
+            # one started here, or the drill would test nothing it was asked to.
+            if self.serving() == self.node.pid:
+                break
+            self.end_world()
+        else:
+            raise RuntimeError("a node of the lab's own did not come to serve its World")
+        self.fastctx("apply", "--target", "claude", "--workbench")
+        self.machine = json.loads((self.root / "data/world/machine.json").read_text())["name"]
+
+    def start_node(self):
         output = (self.root / "node-stdio.log").open("a")
-        self.node = subprocess.Popen([self.kernel, "node"], env=dict(self.env, **(node_env or {})), cwd=self.root,
+        self.node = subprocess.Popen([self.kernel, "node"], env=dict(self.env, **self.node_env), cwd=self.root,
                                      stdout=output, stderr=subprocess.STDOUT)
         output.close()
         end = time.monotonic() + 60
@@ -240,8 +261,31 @@ class Lab:
             if time.monotonic() >= end:
                 raise RuntimeError("the node did not start")
             time.sleep(0.2)
-        self.fastctx("apply", "--target", "claude", "--workbench")
-        self.machine = json.loads((self.root / "data/world/machine.json").read_text())["name"]
+
+    def end_world(self):
+        """Ends every process of this lab's World: its node, the World's tools a session runs, the
+        sessions, commands; any of them starts a node when none serves."""
+        home = f"FASTCTX_HOME={self.root / 'data'}".encode()
+        for _ in range(50):
+            found = []
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                    continue
+                try:
+                    if home in (entry / "environ").read_bytes().split(b"\0"):
+                        found.append(int(entry.name))
+                except OSError:
+                    continue
+            if not found:
+                break
+            for pid in found:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.2)
+        if self.node.poll() is None:
+            self.node.wait()
 
     def fastctx(self, *args, timeout=1800, check=True):
         try:
@@ -264,6 +308,39 @@ class Lab:
         if self.node.poll() is None:
             self.node.kill()
             self.node.wait()
+        stop_under(self.root)
+
+
+def stop_under(root):
+    """Stops every process whose command names `root`, as the official Claude Code's daemon a lab started does,
+    and every process under those: a lab leaves nothing running."""
+    parents, named = {}, set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            parent = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        parents[int(entry.name)] = parent
+        if str(root) in command and int(entry.name) != os.getpid():
+            named.add(int(entry.name))
+    found, grown = set(named), True
+    while grown:
+        grown = False
+        for pid, parent in parents.items():
+            if parent in found and pid not in found:
+                found.add(pid)
+                grown = True
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in found:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        if sig == signal.SIGTERM:
+            time.sleep(2)
 
 
 def measured(pid):
@@ -324,6 +401,7 @@ def main():
     parser.add_argument("--conversations", type=int, default=3)
     parser.add_argument("--agents", type=int, default=35)
     parser.add_argument("--steps", type=int, default=4)
+    parser.add_argument("--earlier-ways", help="the World's earlier-ways.json, as JSON, to drill the earlier paths")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() != 0:
@@ -346,7 +424,7 @@ def main():
         print(f"{'PASS' if ok else 'FAIL'} {label}" + (f"\n     {detail}" if detail and not ok else ""), flush=True)
 
     try:
-        lab = Lab(args)
+        lab = Lab(args, earlier=json.loads(args.earlier_ways) if args.earlier_ways else None)
         command = f"on {lab.machine} <<'RUN'\necho made\nRUN"
         serving = lab.serving()
         before, (counted_before, _) = measured(serving), readings(lab)

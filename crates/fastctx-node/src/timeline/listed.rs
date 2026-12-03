@@ -15,5 +15,12 @@ pub(crate) fn of(node: &Node, machine: &MachineName) -> Option<WhoReply> {
     let library = &node.assets.as_ref()?.library;
     let scopes: Vec<_> =
         library.held_scopes().ok()?.into_iter().filter(|scope| super::copy::read_here(node, scope)).collect();
-    fastctx_client::timeline_copy::listed(library, &scopes, machine)
+    // A copy kept under a name its machine had, in that copy's own network.
+    let links = node.links();
+    fastctx_client::timeline_copy::listed(library, &scopes, machine, |scope, named| {
+        links
+            .iter()
+            .find(|link| scope.hub.as_deref() == Some(link.membership().id.as_str()))
+            .is_some_and(|link| link.view().same(named, machine))
+    })
 }

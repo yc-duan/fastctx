@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 /// answers.
 const ANSWER_AFTER_BREAK: std::time::Duration = std::time::Duration::from_secs(5);
 
+use super::answering::STALE_NAME;
 use super::direct::{DataWay, PeerConn, Worked};
 use super::{CallEvent, CallFailure, CallOn, Connection, Feed, Inner, Waiter};
 use crate::data::{Endpoint, Stream};
@@ -272,9 +273,30 @@ impl Inner {
             });
             (message, Side::Sending(task))
         };
+        // The name this machine sent the call under, as the other end quotes
+        // it should it refuse the call for it: a stream's or a large call's
+        // envelope is made anew, after a rename perhaps.
+        let sent_as = message.from.clone();
         // The answer, a large one fetched too, within the one time the call
         // is waited for.
         let reply = self.route(&via, to, n, message, side, &mut feed, soon).await?;
+        if let Via::Peer(conn) = &via
+            && reply.kind == Kind::Refused
+            && sent_as == self.me()
+            && reply.body::<String>().is_ok_and(|reason| reason.starts_with(STALE_NAME))
+        {
+            // Sent under the name this machine has, and refused for it: the
+            // other end holds this machine to a name it had, as a release
+            // before holds a link to the name it was made under. The link is
+            // let go, and made again under the name the other end knows by
+            // then; calls go through the hub meanwhile. The call itself fails
+            // as refused, before it was taken in: asked again under another
+            // route it could be taken as other work than any it began. One
+            // sent under a name this machine had before says nothing of the
+            // link, which serves the calls sent under the name it has.
+            conn.close(format!("{to} holds this machine to a name it had before"));
+            self.direct.note_stale(to);
+        }
         self.answer_of(&via, to, reply).await
     }
 

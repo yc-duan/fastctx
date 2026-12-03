@@ -88,8 +88,14 @@ impl CodexHost {
     }
 
     /// Makes a title for `thread` from `user_text`; `None` when the model
-    /// gave none of the shape asked for. The thread is not named here.
-    pub async fn make_title(self: &Arc<Self>, thread: &str, user_text: &str) -> Result<Option<String>, String> {
+    /// gave none of the shape asked for. The thread is not named here. The
+    /// model is asked only where `may_ask` says so as it is asked.
+    pub async fn make_title(
+        self: &Arc<Self>,
+        thread: &str,
+        user_text: &str,
+        may_ask: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<Option<String>, String> {
         let user_text = user_text.trim();
         if user_text.is_empty() {
             return Ok(None);
@@ -128,6 +134,10 @@ impl CodexHost {
             .and_then(Value::as_str)
             .ok_or("the hidden title thread started without an id")?
             .to_string();
+        if !may_ask() {
+            let _ = server.request("thread/unsubscribe", json!({ "threadId": temp })).await;
+            return Err(NOT_ASKED.to_string());
+        }
         let luna = model.as_deref() == Some(TITLE_MODEL);
         let effort = if luna {
             Some("low".to_string())
@@ -209,6 +219,7 @@ impl CodexHost {
 }
 
 const TIMED_OUT: &str = "the title turn did not finish in time";
+const NOT_ASKED: &str = "the model was not asked for a title: its asker said not to as it was to be asked";
 
 /// The last message of a completed title turn, from the turn's own items.
 pub(super) fn read_turn_message(params: &Value) -> Option<String> {

@@ -202,7 +202,7 @@ pub async fn upload(
         node.settled_for(&acting).await;
         // The account the file is for may use the conversation's project,
         // before anything is kept for it.
-        check_project(node, &acting, &target).await?;
+        check_project(node, &acting, &target, &file).await?;
         if !file.media_type.starts_with("image/")
             && destinations::forward(node, &node.machine(), &target, &acting, None)?
         {
@@ -610,8 +610,19 @@ async fn using_target(node: &Arc<Node>, target: &UploadTarget) -> Option<crate::
 }
 
 /// Checks the upload's authenticated account, or the existing conversation's
-/// accounts, before reserving any project-owned storage.
-pub(crate) async fn check_project(node: &Arc<Node>, acting: &Acting, target: &UploadTarget) -> Result<(), Failure> {
+/// accounts, before reserving any project-owned storage. An image for a new
+/// conversation or its draft needs the account's place in the project alone:
+/// it is bound to the draft and the project by the project's name, and
+/// nothing of the project is read for it. The conversation it opens with
+/// reads the project's record as it opens, once the hub has kept that this
+/// machine acts for the account, which a machine only assisting it has not
+/// before that (`town::access::ready`).
+pub(crate) async fn check_project(
+    node: &Arc<Node>,
+    acting: &Acting,
+    target: &UploadTarget,
+    file: &UploadFile,
+) -> Result<(), Failure> {
     match target.conversation_target() {
         UploadTarget::Resident { resident } => {
             let (about, town) = node.residents.about(resident).ok_or_else(|| crate::forget::gone(node, resident))?;
@@ -621,7 +632,11 @@ pub(crate) async fn check_project(node: &Arc<Node>, acting: &Acting, target: &Up
         }
         UploadTarget::New { town, .. } | UploadTarget::Draft { town, .. } => {
             if let Some(town) = town {
-                crate::town::access::ready(node, acting, town).await?;
+                if file.media_type.starts_with("image/") {
+                    crate::town::access::check(node, acting, town)?;
+                } else {
+                    crate::town::access::ready(node, acting, town).await?;
+                }
             }
         }
         UploadTarget::Sent { .. } => return Err(failure("nested upload policy")),

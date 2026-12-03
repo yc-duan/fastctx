@@ -1,0 +1,72 @@
+/* Pauses, seals and a sealed conversation's archive (`agent-pause-risk-control`). */
+
+/* Paused: the note stands where the composer was, as a sealed one's does. */
+.composer-paused {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: var(--column);
+  min-height: 52px;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-l);
+  background: var(--fill);
+  font-size: var(--size-text);
+  line-height: var(--leading-ui);
+  color: var(--text-2);
+}
+
+.composer-paused > .glyph {
+  flex: none;
+  color: var(--text-3);
+}
+
+.composer-paused[hidden] {
+  display: none;
+}
+
+/* Sealed: the slip says so, and a holder's way to its archive follows the
+   words, on a line of its own where they leave it no room. */
+.composer-gone:has(.composer-archive) {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.composer-gone:has(.composer-archive) > span {
+  flex: 1 1 18em;
+  min-width: 0;
+}
+
+.composer-gone .composer-archive {
+  flex: none;
+  margin-left: auto;
+}
+
+/* A conversation that takes nothing new offers no turn to go back to, do
+   again or fork from. */
+.conversation.taking-nothing [data-turn-act] {
+  display: none;
+}
+
+/* The archive of a sealed conversation, read in a sheet as wide as the
+   conversation's column, its turns scrolling within. */
+.archive-sheet .sheet-body {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--column), calc(100vw - 2 * var(--space-4)));
+  max-height: min(86dvh, 960px);
+}
+
+.archive-note {
+  margin: 0 0 var(--space-3);
+  font-size: var(--size-text);
+  line-height: var(--leading-ui);
+  color: var(--text-2);
+}
+
+.archive-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

@@ -1,6 +1,9 @@
 //! `fastctx doctor checks`: what each node holds its own work to and how it
 //! came out (`fastctx_types::checks`). One line a machine, `ok` where every
-//! count that must be zero is; a machine named alone is told in full.
+//! count that must be zero is; a machine named alone is told in full, with
+//! what it measured of its work a day at a time (`days`).
+
+mod days;
 
 use fastctx_client::World;
 use fastctx_types::access::Written;
@@ -137,9 +140,10 @@ fn exceptions(checks: &Checks) -> Vec<String> {
         ("lasting tasks lost", faults.lost),
         ("made again", faults.restarted),
         ("locks left by a panic", faults.locks_left),
+        ("usage indexes unlike their ledgers", faults.usage_index_differed),
         ("gates held over a wait outside", checks.broken.get("held-outside").copied().unwrap_or_default()),
         ("starts faulted", checks.start.faults),
-        ("owners found", checks.owners.found.values().sum()),
+        ("reconcilers found", checks.reconcilers.found.values().sum()),
         ("told apart from the ledger", told),
     ]
     .into_iter()
@@ -185,8 +189,8 @@ fn details(checks: &Checks) -> String {
     text.push_str(&format!("{}\n", if found.is_empty() { "ok".to_string() } else { found.join(", ") }));
     let faults = &checks.faults;
     text.push_str(&format!(
-        "faults: tasks {}, lasting lost {}, made again {}, locks left {}\n",
-        faults.tasks, faults.lost, faults.restarted, faults.locks_left
+        "faults: tasks {}, lasting lost {}, made again {}, locks left {}, usage indexes unlike their ledgers {}\n",
+        faults.tasks, faults.lost, faults.restarted, faults.locks_left, faults.usage_index_differed
     ));
     if !checks.held_outside.is_empty() {
         text.push_str("held over a wait outside, not by design:\n");
@@ -211,13 +215,13 @@ fn details(checks: &Checks) -> String {
             at(start.latest)
         ));
     }
-    let owners = &checks.owners;
-    text.push_str(&format!("owners: {} looks since {}", owners.looks, at(owners.since)));
-    if owners.found.is_empty() {
+    let reconcilers = &checks.reconcilers;
+    text.push_str(&format!("reconcilers: {} looks since {}", reconcilers.looks, at(reconcilers.since)));
+    if reconcilers.found.is_empty() {
         text.push_str(", nothing found\n");
     } else {
-        text.push_str(&format!(", found {}\n", counts(&owners.found)));
-        for finding in &owners.latest {
+        text.push_str(&format!(", found {}\n", counts(&reconcilers.found)));
+        for finding in &reconcilers.latest {
             let conversation = if finding.conversation.is_empty() { "a conversation" } else { &finding.conversation };
             text.push_str(&format!("  {} {conversation} {}\n", at(Some(finding.at)), finding.law));
         }
@@ -237,6 +241,7 @@ fn details(checks: &Checks) -> String {
             text.push_str(&format!("  {}\n", tally("accounts' parts told against the ledger", shares, "2‰", "10‰", 1)));
         }
     }
+    text.push_str(&days::told(&checks.days, &checks.bounds_us));
     text
 }
 

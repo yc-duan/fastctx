@@ -18,6 +18,7 @@ mod lines;
 pub(crate) mod logs;
 pub(crate) mod membership;
 mod objects;
+mod proofs;
 pub(crate) mod release;
 pub(crate) mod served;
 mod session;
@@ -157,6 +158,9 @@ pub(crate) struct Assets {
     /// stream's descriptors, the takeover's answer lost: what wanted it is
     /// made again by the pass (MM14).
     pub(crate) taken_over: Mutex<Vec<String>>,
+    /// What was last taken whole of each stream's succession, to be taken
+    /// again where the hub says it stands unchanged (`proofs`).
+    pub(crate) proofs: proofs::Proofs,
     /// Scopes the account that opened them adopted here (`takeover`).
     pub(crate) adopting: Mutex<std::collections::BTreeSet<String>>,
     /// The hubs whose wanted objects are being fetched off the passes
@@ -326,6 +330,7 @@ impl Assets {
             more: Mutex::new(std::collections::BTreeSet::new()),
             unreleased: Mutex::new(std::collections::BTreeSet::new()),
             taken_over: Mutex::new(Vec::new()),
+            proofs: proofs::Proofs::default(),
             adopting: Mutex::new(std::collections::BTreeSet::new()),
             fetching: Mutex::new(std::collections::BTreeSet::new()),
             turns: Mutex::new(HashMap::new()),

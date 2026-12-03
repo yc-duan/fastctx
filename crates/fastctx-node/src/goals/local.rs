@@ -181,9 +181,25 @@ pub(super) fn install(
     let bridge = if claude {
         let paused = view.pending.is_some()
             || view.goal.as_ref().is_some_and(|goal| goal.status == Status::Paused && goal.retired.is_none());
-        let held = if !paused {
+        // Paused with its login's use, it holds none of the user's words:
+        // the pause holds every turn while it stands, and what the user said
+        // meanwhile goes once it is let go (`lifecycle`). The stop in force is
+        // the one not yet settled with the account, where there is one: the
+        // user's own stop, or a pause after one such, freezes what waits as
+        // any pause does, and the goal's earlier use pause, applied again
+        // before the account takes that stop, leaves it frozen.
+        let use_paused = !refreeze
+            && match &view.pending {
+                Some(pending) => pending.reason == super::words::USE_PAUSED,
+                None => view.goal.as_ref().and_then(|goal| goal.stop.as_ref()).is_some_and(|stop| {
+                    stop.kind == fastctx_types::goals::StopKind::Assistance && stop.reason == super::words::USE_PAUSED
+                }),
+            };
+        let frozen =
+            |bridge: &Bridge| bridge.paused && matches!(bridge.held, Some(Held::Revision { .. } | Held::Legacy));
+        let held = if !paused || use_paused {
             Some(Held::Empty)
-        } else if !refreeze && previous.as_ref().is_some_and(|bridge| bridge.paused && bridge.held.is_some()) {
+        } else if !refreeze && previous.as_ref().is_some_and(frozen) {
             previous.and_then(|bridge| bridge.held)
         } else {
             Some(Held::Revision { revision: crate::inbox::presence::revision(rows)? })

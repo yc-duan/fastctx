@@ -255,6 +255,22 @@ impl Service {
         linux::main_pid(&self.normalized()?)
     }
 
+    /// The cgroup systemd keeps the service in, as `/system.slice/<unit>`;
+    /// none while it has none.
+    #[cfg(target_os = "linux")]
+    pub fn control_group(&self) -> anyhow::Result<Option<PathBuf>> {
+        self.validate()?;
+        linux::control_group(&self.normalized()?)
+    }
+
+    /// The service's cgroup as systemd says it, or else where systemd keeps
+    /// a unit of no slice of its own; never another service's.
+    #[cfg(target_os = "linux")]
+    pub fn group(&self) -> anyhow::Result<PathBuf> {
+        self.validate()?;
+        Ok(linux::group(&self.normalized()?))
+    }
+
     /// Whether the service's process runs the program `digest` now; none
     /// where that cannot be told, as on macOS.
     pub fn runs(&self, digest: &str) -> anyhow::Result<Option<bool>> {

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use fastctx_net::link::Link;
 use fastctx_types::AccountName;
-use fastctx_types::access::Acting;
+use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::account_records::{Request, Response};
 use fastctx_types::ipc::Failure;
 use fastctx_types::skills::{self, Index, Skill};
@@ -45,16 +45,22 @@ async fn index(link: &Link, account: &AccountName) -> Result<(Index, String), St
     }
 }
 
-/// What a conversation working for `acting` is told of its skills; `None`
-/// when its hub cannot be asked now, and it keeps what it was told.
-pub(crate) async fn context(node: &Node, acting: &Acting) -> Option<(String, String)> {
-    let Some((link, account)) = account_of(node, acting) else { return Some((String::new(), String::new())) };
+/// What a conversation working for `acting` is told of its skills, whether
+/// that is the latest known still as it is written, and whose they are;
+/// `None` when its hub cannot be asked now, and it keeps what it was told.
+pub(crate) async fn context(
+    node: &Node,
+    acting: &Acting,
+) -> Option<(String, String, cache::Current, Option<HubAccount>)> {
+    let none = || Some((String::new(), String::new(), cache::Current::always(), None));
+    let Some((link, account)) = account_of(node, acting) else { return none() };
     // An account its hub no longer has keeps no skills; its hub is not asked.
     if crate::authorization::current_view(&link).is_ok_and(|view| view.account(&account).is_none()) {
-        return Some((String::new(), String::new()));
+        return none();
     }
-    match cache::get(node, &link, &account).await {
-        Ok(held) => Some((held.text, held.version)),
+    let whose = HubAccount { hub: link.membership().id, account: account.clone() };
+    match cache::get_current(node, &link, &account).await {
+        Ok((held, current)) => Some((held.text, held.version, current, Some(whose))),
         Err(failed) => {
             if failed.news {
                 node.log.line(format_args!("reading the skills of {account}: {}", failed.error));

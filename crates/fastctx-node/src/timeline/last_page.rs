@@ -38,7 +38,7 @@ fn identity(node: &Node, machine: &Written, resident: &ResidentId) -> Option<Las
                     .lines()
                     .any(|name| classes.iter().any(|class| class.holders == Holders::Logged && class.prefix == name))
             })
-            || !super::copy::lives_on(library, &scope, &target.name)
+            || !fastctx_client::timeline_copy::lives_on(library, &scope, &target.name, Some(&view.directory))
         {
             continue;
         }

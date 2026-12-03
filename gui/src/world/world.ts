@@ -2,6 +2,7 @@
 // and `nodes` answer (`fastctx_types::town`, `::residents`, `::project`,
 // `::world`). These are serialized replies, before any presentation model.
 
+import type { Sealed, Stopped } from "./risk";
 import type { IdleChoice } from "./logins";
 import type { AccountName, Acting, HubId, HubName, Rights } from "./accounts";
 import type { Speaker, TurnEnd } from "./events";
@@ -144,6 +145,15 @@ export interface ResidentNow {
   /** It rests in a login the workbench is closed in, no turn of it under
    *  way: put away until the workbench opens there again. */
   benched?: boolean;
+  /** Sealed for good, as Claude's safety classifier stopped it: it takes
+   *  nothing new again. */
+  sealed?: Sealed;
+  /** Its work stopped for good, as the conversation it worked for was
+   *  sealed. */
+  stopped?: Stopped;
+  /** Why what is said to it waits: a subject it works for is paused on its
+   *  login, as its node says. */
+  paused?: string;
 }
 
 /** A machine in one network, and how this computer writes it: `name.hub`
@@ -243,6 +253,10 @@ export interface MachineFacts {
   attachment_runs?: boolean;
   /** It takes a colleague's question without being woken by it. */
   goal_questions?: boolean;
+  /** It stops what a sealed conversation's work set going there when told,
+   *  and lets a holder read a sealed conversation's archive
+   *  (`agent-pause-risk-control`); older nodes do not. */
+  source_stops?: boolean;
   /** It reads such a question carried on a colleague's words. */
   goal_question_words?: boolean;
   /** It opens a colleague's goal before its first input. */

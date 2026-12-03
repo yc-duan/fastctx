@@ -59,6 +59,11 @@ export interface PresenceOptions {
   someone(resident: ResidentNow): string;
   /** Stops the turn of the conversation a notification is about. */
   stop(address: Address): Promise<unknown>;
+  /** Whether this device holds the machine `machine`: what is sealed on it
+   *  is called about (`agent-pause-risk-control`). */
+  holds?(machine: string): boolean;
+  /** What a conversation sealed on a machine is called about with. */
+  sealedNotice?(conversation: string, machine: string): { title: string; body: string };
 }
 
 const KEY = "notify";
@@ -108,6 +113,29 @@ function toldTroubles(): Record<string, string[]> {
 function keepTroubles(told: Record<string, string[]>): void {
   try {
     localStorage.setItem(TROUBLES_KEY, JSON.stringify(told));
+  } catch {
+    // Not kept: the next start learns them again without calling.
+  }
+}
+
+/** Where this device keeps the seals it called about. */
+const SEALS_KEY = "risk.sealed.told";
+
+/** A seal as kept: one event of one conversation. */
+const sealKey = (r: ResidentNow) => `${r.about.id}@${r.about.machine}:${r.sealed?.event ?? ""}`;
+
+function toldSeals(): string[] | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(SEALS_KEY) ?? "null") as unknown;
+    return Array.isArray(kept) ? (kept as string[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepSeals(told: string[]): void {
+  try {
+    localStorage.setItem(SEALS_KEY, JSON.stringify(told));
   } catch {
     // Not kept: the next start learns them again without calling.
   }
@@ -213,6 +241,32 @@ export function startPresence(options: PresenceOptions): void {
       }
     }
     if (changed) keepTroubles(told);
+  });
+
+  // A conversation on a machine this device holds, sealed for what
+  // Claude's safety classifier did: each event called about once, kept
+  // across starts; the first look only learns, and one older than a day is
+  // only kept (`agent-pause-risk-control`).
+  effect(() => {
+    const world = store.world.get();
+    if (!world || !options.holds || !options.sealedNotice) return;
+    const sealed = residentsOf(world, true).filter((r) => r.sealed && options.holds!(r.about.machine));
+    const before = toldSeals();
+    const keys = sealed.map(sealKey);
+    if (!before || keys.some((key) => !before.includes(key))) keepSeals([...new Set([...(before ?? []), ...keys])].slice(-512));
+    if (!before || !notifying()) return;
+    const now = Date.now();
+    for (const r of sealed) {
+      if (before.includes(sealKey(r)) || now - Date.parse(r.sealed!.at) > TROUBLE_FRESH_MS) continue;
+      const address = { resident: r.about.id, machine: r.about.machine };
+      const notice = options.sealedNotice(options.someone(r), r.about.machine);
+      void callAlways(`sealed:${sealKey(r)}`, {
+        title: notice.title,
+        body: notice.body,
+        route: talkLink(address),
+        actions: [{ id: "open", title: words.open }],
+      }, () => viewing(address));
+    }
   });
 
   // The networks dissolved, each called about once; the first look only

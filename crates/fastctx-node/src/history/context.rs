@@ -239,6 +239,18 @@ pub(crate) async fn refresh(
     let moved = cursor.location_changed(before.as_ref()) || cursor.location_changed(previous.as_ref());
     let notice = announcement(changed, moved, location.as_ref());
     let version = serde_json::to_string(&cursor).map_err(failure)?;
+    // History closed while its catalog was read is not told of it after all.
+    if !node.residents.about(id).is_some_and(|(about, _)| super::offered::to(node, &about)) {
+        return crate::context::blocking::set_account(
+            node,
+            id,
+            "history",
+            "",
+            Change { by: None, version: "", fact: "History is off for this conversation.", full: false },
+        )
+        .await
+        .map_err(failure);
+    }
     crate::context::blocking::set_account(
         node,
         id,

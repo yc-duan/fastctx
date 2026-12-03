@@ -22,11 +22,23 @@ impl Bodies {
     pub(crate) fn remove(&self, id: &ResidentId) {
         self.0.lock().retain(|(resident, _), _| resident != id);
     }
-    pub(super) fn put(&self, id: &ResidentId, name: &str, source: &str, text: &str) {
-        self.0.lock().insert((id.clone(), name.into()), Body { source: source.into(), text: text.into() });
+    /// Keeps a block's body and what it says changed together: who reads them
+    /// (`with_fact`) finds both or neither of a revision.
+    pub(super) fn put_with_fact(&self, id: &ResidentId, name: &str, source: &str, text: &str, fact: &str) {
+        let mut bodies = self.0.lock();
+        bodies.insert((id.clone(), name.into()), Body { source: source.into(), text: text.into() });
+        bodies.insert((id.clone(), format!("{name}-fact")), Body { source: source.into(), text: fact.into() });
     }
-    pub(super) fn get(&self, id: &ResidentId, name: &str, source: &str) -> Option<String> {
-        self.0.lock().get(&(id.clone(), name.into())).filter(|body| body.source == source).map(|body| body.text.clone())
+    /// A block's body and what it says changed, as kept for `source`.
+    pub(super) fn with_fact(&self, id: &ResidentId, name: &str, source: &str) -> Option<(String, String)> {
+        let bodies = self.0.lock();
+        let text = bodies.get(&(id.clone(), name.into())).filter(|body| body.source == source)?.text.clone();
+        let fact = bodies
+            .get(&(id.clone(), format!("{name}-fact")))
+            .filter(|body| body.source == source)
+            .map(|body| body.text.clone())
+            .unwrap_or_default();
+        Some((text, fact))
     }
 }
 

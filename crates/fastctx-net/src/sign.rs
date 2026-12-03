@@ -82,6 +82,10 @@ impl Domain {
     }
 }
 
+/// The bytes of a hub's word (`hub_word`): the chain's sequence and head it
+/// is bound to, then the signature.
+pub const HUB_WORD_BYTES: usize = 8 + 32 + 64;
+
 /// A hub's word on `statement` under its service key, bound to its chain
 /// head (`seq`, `head`) as it stood (design §6.1): the head, then the
 /// signature over the statement followed by it.
@@ -91,7 +95,7 @@ pub fn hub_word(key: &SecretKey, seq: u64, head: &[u8; 32], statement: &[u8]) ->
     bound.extend_from_slice(&seq.to_le_bytes());
     bound.extend_from_slice(head);
     let signature = key.sign(Domain::AssetHub, &bound);
-    let mut word = Vec::with_capacity(104);
+    let mut word = Vec::with_capacity(HUB_WORD_BYTES);
     word.extend_from_slice(&seq.to_le_bytes());
     word.extend_from_slice(head);
     word.extend_from_slice(&signature.to_bytes());
@@ -101,7 +105,7 @@ pub fn hub_word(key: &SecretKey, seq: u64, head: &[u8; 32], statement: &[u8]) ->
 /// The chain head a hub's word on `statement` is bound to, when the word
 /// is the service key `key`'s.
 pub fn heard_word(key: &PublicKey, statement: &[u8], word: &[u8]) -> Option<(u64, [u8; 32])> {
-    if word.len() != 104 {
+    if word.len() != HUB_WORD_BYTES {
         return None;
     }
     let seq = u64::from_le_bytes(word[..8].try_into().ok()?);

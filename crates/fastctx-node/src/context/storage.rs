@@ -80,8 +80,7 @@ fn with_bodies(
         .into_iter()
         .filter_map(|(name, mut block)| {
             if block.transient {
-                block.text = bodies.get(id, &name, &block.source)?;
-                block.fact = bodies.get(id, &format!("{name}-fact"), &block.source).unwrap_or_default();
+                (block.text, block.fact) = bodies.with_fact(id, &name, &block.source)?;
             }
             Some((name, block))
         })
@@ -172,8 +171,7 @@ fn set_mode(
     })?;
     if written && withdrawn {
         if let Some(bodies) = bodies {
-            bodies.put(id, name, &source, &text);
-            bodies.put(id, &format!("{name}-fact"), &source, &fact);
+            bodies.put_with_fact(id, name, &source, &text, &fact);
         }
         return Ok(());
     }
@@ -184,8 +182,7 @@ fn set_mode(
         super::projection::Selection::Block(key.clone()),
         |_| {
             if let Some(bodies) = bodies {
-                bodies.put(id, name, &source, &text);
-                bodies.put(id, &format!("{name}-fact"), &source, &fact);
+                bodies.put_with_fact(id, name, &source, &text, &fact);
             }
         },
         move |rows| {
@@ -228,6 +225,16 @@ fn set_block(
     }
     if old.is_none() && super::records::blocks(rows)?.len() >= BLOCK_COUNT {
         return Err(fastctx_storage::Error::new(words::TOO_MANY));
+    }
+    // Told otherwise of the same version, it changed as what it is told with
+    // changed, by none of its writers: as a session's own place for its
+    // project's description.
+    if let Some(old) = &old
+        && !incoming.version.is_empty()
+        && old.version == incoming.version
+        && old.source != incoming.source
+    {
+        incoming.by = None;
     }
     incoming.revision = old.map_or(Ok(1), |old| {
         old.revision.checked_add(1).ok_or_else(|| fastctx_storage::Error::new(words::REVISION_EXHAUSTED))
@@ -324,6 +331,7 @@ pub(super) fn collect(
     world: &WorldDir,
     me: &Address,
     bodies: &super::memory::Bodies,
+    withheld: &[&str],
 ) -> io::Result<(Vec<String>, Receipt)> {
     exists(world, &me.resident)?;
     super::records::read(world, &me.resident, |state, blocks| {
@@ -331,6 +339,10 @@ pub(super) fn collect(
         let mut revisions = BTreeMap::new();
         let mut versions = BTreeMap::new();
         for (name, block) in with_bodies(&me.resident, blocks, bodies) {
+            // Left out, it is neither told nor taken as heard.
+            if withheld.contains(&name.as_str()) {
+                continue;
+            }
             revisions.insert(name.clone(), block.revision);
             versions.insert(name.clone(), block.version.clone());
             if (block.text.is_empty() && !state.seen.contains_key(&name) && state.compacted.is_none())
@@ -357,6 +369,17 @@ pub(super) fn collect(
         Ok((notes, Receipt { epoch: state.epoch, revisions, versions, reserved: false, shown }))
     })
 }
+/// The block `name` of `id` as it is kept, where it is: its version and its
+/// text.
+pub(super) fn kept_block(world: &WorldDir, id: &ResidentId, name: &str) -> io::Result<Option<(String, String)>> {
+    exists(world, id)?;
+    let records = super::records::prepare(world, id)?;
+    let name = name.to_string();
+    crate::records::read(&records, move |rows| {
+        Ok(rows.get::<Block>(super::records::BLOCKS, &name)?.map(|block| (block.version, block.text)))
+    })
+}
+
 pub(super) fn current_version(rows: &crate::records::Rows<'_>, name: &str) -> fastctx_storage::Result<Option<String>> {
     Ok(rows.get::<Block>(super::records::BLOCKS, name)?.map(|block| block.version))
 }
@@ -397,8 +420,7 @@ pub(super) fn migrate(node: &crate::Node, id: &ResidentId) -> io::Result<()> {
         super::projection::Selection::All,
         |bodies: &Vec<(String, Block)>| {
             for (name, block) in bodies {
-                node.context_bodies.put(id, name, &block.source, &block.text);
-                node.context_bodies.put(id, &format!("{name}-fact"), &block.source, &block.fact);
+                node.context_bodies.put_with_fact(id, name, &block.source, &block.text, &block.fact);
             }
         },
         |rows| {

@@ -69,10 +69,11 @@ pub mod processes;
 pub mod procfs;
 #[cfg(windows)]
 pub mod protected_directory;
+pub mod read_budget;
 pub mod readings;
+pub mod real_order;
 #[cfg(windows)]
 pub mod registry;
-pub mod read_budget;
 pub mod roles;
 pub mod rolling_log;
 pub mod rooted_path;
@@ -113,8 +114,8 @@ mod windows_user;
 pub mod worker;
 
 pub use atomic::{
-    Permissions, PublishFailure, Staged, mark_new, publish, publish_changed, publish_checked, publish_new, publish_new_unsynced,
-    publish_unsynced,
+    Permissions, PublishFailure, Staged, mark_new, publish, publish_changed, publish_checked, publish_new,
+    publish_new_unsynced, publish_unsynced,
 };
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use child::Child;

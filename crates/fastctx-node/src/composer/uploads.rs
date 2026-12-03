@@ -195,6 +195,17 @@ pub async fn complete(
     if let Outcome::Detached { why } = &record.outcome {
         return Err(Failure::new(why.clone()));
     }
+    // A conversation sealed, or whose work stopped, keeps its draft as it
+    // was: the file is kept, not attached.
+    if let Err(refusal) = node.residents.active(id)
+        && refusal.is_refused()
+    {
+        let outcome = Outcome::Detached { why: refusal.message.clone() };
+        next.uploads
+            .insert(scope.operation.clone(), UploadRecord { attachment: attachment.clone(), outcome, ..record });
+        publish(node, id, &mut cell, next).await?;
+        return Err(refusal);
+    }
     let applied = attach(&mut next, scope, attachment, record);
     publish(node, id, &mut cell, next).await?;
     let composer = cell.as_ref().expect("loaded").view();

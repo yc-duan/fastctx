@@ -11,48 +11,93 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+/// What a hold with no end says it lasts until: a mod of a release before
+/// beta.9 lets a hold with no end through, every release reads this as far
+/// off.
+const FOREVER: &str = "9999-12-31T23:59:59.999Z";
+
+/// How soon a hold that could not be published everywhere is tried again.
+const AGAIN: jiff::SignedDuration = jiff::SignedDuration::from_secs(5);
+
+/// Publishes the conversation's hold in the exchange directory of every
+/// Claude session it has had, or takes it away where nothing holds it: an
+/// error where any of them could not be read or written.
 fn publish(
     node: &Node,
+    id: &ResidentId,
     about: &About,
     restriction: Option<&(Option<fastctx_types::access::HubAccount>, UsedUp)>,
 ) -> std::io::Result<()> {
     if about.host.agent.as_str() != "claude" {
         return Ok(());
     }
-    let Some(session) = &about.session else { return Ok(()) };
-    let directory = fastctx_hosts::claude::exchange::sessions(node.world.path()).join(session);
-    if !fastctx_platform::disk::is_dir(&directory) {
-        return Ok(());
+    let (mut directories, problems) = crate::claude::exchange_directories(node, id);
+    if let Some(session) = &about.session {
+        let current = fastctx_hosts::claude::exchange::sessions(node.world.path()).join(session);
+        if !directories.contains(&current) {
+            directories.push(current);
+        }
     }
-    let path = directory.join("hold.json");
-    let desired = restriction.map(|(account, used)| json!({"until": used.expires(), "said": used.said(account.as_ref()), "models": if used.fable() { Some(["fable"]) } else { None }}));
-    match desired {
-        Some(value) => {
-            let bytes = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
-            if fastctx_platform::disk::read(&path).ok().as_ref() != Some(&bytes) {
-                fastctx_platform::publish(&path, &bytes, fastctx_platform::Permissions::Private)?;
+    let desired = restriction.map(|(account, used)| {
+        let until = used.expires().map_or_else(|| json!(FOREVER), |until| json!(until));
+        json!({"until": until, "said": used.said(account.as_ref()), "models": if used.fable() { Some(["fable"]) } else { None }})
+    });
+    let bytes = desired.map(|value| serde_json::to_vec(&value)).transpose().map_err(std::io::Error::other)?;
+    let mut failed = None;
+    for directory in directories {
+        // One gone is nothing to hold; one that cannot be looked at is told.
+        match fastctx_platform::disk::metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                failed = Some(error);
+                continue;
             }
         }
-        None => match fastctx_platform::disk::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        },
+        let path = directory.join("hold.json");
+        let done = match &bytes {
+            Some(bytes) if fastctx_platform::disk::read(&path).ok().as_ref() != Some(bytes) => {
+                fastctx_platform::publish(&path, bytes, fastctx_platform::Permissions::Private)
+            }
+            Some(_) => Ok(()),
+            None => match fastctx_platform::disk::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        if let Err(error) = done {
+            failed = Some(error);
+        }
     }
-    Ok(())
+    match (failed, problems.into_iter().next()) {
+        (Some(error), _) => Err(error),
+        (None, Some(problem)) => Err(std::io::Error::other(problem)),
+        (None, None) => Ok(()),
+    }
 }
 
 /// Checks the conversations that work for accounts in `login`, or in every
 /// login, each login under its own lock (`world-usage.md`, 守线): only they
 /// can be held, and one login's check waits for no other's.
 pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<Timestamp> {
+    // Each pause first follows its login where it moved.
+    node.risk.follow(node);
+    let paused = node.risk.view().any();
     let defaults = (node.codex.default().config_home().to_path_buf(), super::claude_default());
     let mut logins: BTreeMap<String, Vec<(ResidentId, About)>> = BTreeMap::new();
     for record in node.residents.everyone() {
         let agent = record.about.host.agent.as_str();
         // Those working for accounts may be held by their assistance; the
-        // machine's own Claude Code conversations by the login's Fable line.
-        if record.removed.is_some() || !(matches!(record.about.acting, Acting::Accounts { .. }) || agent == "claude") {
+        // machine's own Claude Code conversations by the login's Fable line;
+        // any conversation by a pause, and a sealed one for good.
+        if record.removed.is_some()
+            || !(paused
+                || record.sealed.is_some()
+                || record.stopped.is_some()
+                || matches!(record.about.acting, Acting::Accounts { .. })
+                || agent == "claude")
+        {
             continue;
         }
         let dir = match (&record.about.home, agent) {
@@ -87,8 +132,10 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
     let mut restrictions = allowance::Restrictions::default();
     for (id, about) in records {
         let restriction = restrictions.of(node, &about);
-        if let Err(error) = publish(node, &about, restriction.as_ref()) {
-            node.log.line(format_args!("publishing {id}'s usage hold: {error}"));
+        if let Err(error) = publish(node, &id, &about, restriction.as_ref()) {
+            node.log.line(format_args!("publishing {id}'s usage hold: {error}; tried again shortly"));
+            let soon = Timestamp::now() + AGAIN;
+            next = Some(next.map_or(soon, |old: Timestamp| old.min(soon)));
         }
         let Some((account, used)) = restriction else { continue };
         next = Some(next.map_or(used.until(), |old: Timestamp| old.min(used.until())));
@@ -102,20 +149,56 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
         }
         let node = node.clone();
         fastctx_platform::lasting::spawn(move || {
-            let (node, id, turn, used, account, key) =
-                (node.clone(), id.clone(), turn.clone(), used.clone(), account.clone(), key.clone());
+            let (node, id, turn, used, account, key, about) =
+                (node.clone(), id.clone(), turn.clone(), used.clone(), account.clone(), key.clone(), about.clone());
             async move {
                 // A report holds its session gate; stopping another session must
-                // never wait beneath that gate (world-concurrency.md).
-                if node.residents.now(&id).is_some_and(|now| now.turn.as_ref() == Some(&turn)) {
-                    if let Err(failure) =
-                        crate::talk::stop_here_as(&node, &id, fastctx_types::turn_evidence::StopSource::Allowance).await
-                    {
-                        node.log.line(format_args!("stopping {id} at its allowance: {}", failure.message));
-                    }
-                    let health = Health { kind: HealthKind::Warning, text: used.said(account.as_ref()) };
-                    if let Err(error) = crate::turns::health(&node, &id, None, health) {
-                        node.log.line(format_args!("recording {id}'s usage hold: {error}"));
+                // never wait beneath that gate (world-concurrency.md). Only the
+                // turn chosen is stopped, and only where a hold still stands:
+                // one let go meanwhile stops nothing. A pause is asked again as
+                // the interrupt goes: any pause holding the conversation then.
+                let holds = {
+                    let (node, about) = (node.clone(), about.clone());
+                    fastctx_platform::task::blocking(move || {
+                        allowance::Restrictions::default()
+                            .of(&node, &about)
+                            .is_some_and(|(_, now)| now.applies(about.model.as_deref()))
+                    })
+                    .await
+                };
+                let paused = matches!(used, UsedUp::Paused { .. });
+                if holds {
+                    // A seal stands for good; a pause only while one holds.
+                    let still = {
+                        let (node, about) = (node.clone(), about.clone());
+                        move || {
+                            !paused
+                                || node.residents.sealed(&about.id).is_some()
+                                || crate::risk::holding(&node, &about).is_some()
+                        }
+                    };
+                    let stopped = crate::talk::stop_turn_while(
+                        &node,
+                        &id,
+                        fastctx_types::turn_evidence::StopSource::Allowance,
+                        &turn,
+                        &still,
+                    )
+                    .await;
+                    match stopped {
+                        Ok(true) => {
+                            if paused {
+                                node.risk.stopped(&id, &turn);
+                            }
+                            let health = Health { kind: HealthKind::Warning, text: used.said(account.as_ref()) };
+                            if let Err(error) = crate::turns::health(&node, &id, None, health) {
+                                node.log.line(format_args!("recording {id}'s usage hold: {error}"));
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(failure) => {
+                            node.log.line(format_args!("stopping {id} at its allowance: {}", failure.message))
+                        }
                     }
                 }
                 node.usage.stopping.lock().remove(&key);
@@ -142,9 +225,11 @@ const QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 pub(crate) fn watch(node: &Arc<Node>) {
     let views = node.views.subscribe();
     let residents = node.residents.changes();
+    let risks = node.risk.changes();
     let weak = Arc::downgrade(node);
     fastctx_platform::lasting::spawn(move || {
-        let (weak, mut views, mut residents) = (weak.clone(), views.clone(), residents.clone());
+        let (weak, mut views, mut residents, mut risks) =
+            (weak.clone(), views.clone(), residents.clone(), risks.clone());
         async move {
             loop {
                 let (delay, mut known, mut seen) = {
@@ -204,6 +289,14 @@ pub(crate) fn watch(node: &Arc<Node>) {
                             if anew {
                                 break;
                             }
+                        }
+                        // What is paused changed: every hold is published again,
+                        // and one that could not be is tried again shortly.
+                        result = risks.changed() => {
+                            if result.is_err() {
+                                return;
+                            }
+                            break;
                         }
                         () = tokio::time::sleep_until(deadline) => break,
                     }

@@ -135,9 +135,8 @@ pub(super) async fn succession(
     stream: &str,
 ) -> Result<(), String> {
     let library = &replica.library;
-    let Reply::Succession { epochs, gaps } =
-        ask(replica, link, Request::Succession { scope: scope.to_string(), stream: stream.to_string() }).await?
-    else {
+    let request = Request::Succession { scope: scope.to_string(), stream: stream.to_string(), same: None, marks: None };
+    let Reply::Succession { epochs, gaps, .. } = ask(replica, link, request).await? else {
         return Err("the hub did not give the stream's succession".into());
     };
     for (fact, is_epoch) in

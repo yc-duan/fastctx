@@ -248,6 +248,8 @@ impl RemoteCall {
             | Self::Folders { .. }
             | Self::Outline { .. }
             | Self::AgentLogins
+            | Self::RiskArchive { .. }
+            | Self::RiskEvents { .. }
             | Self::Canon { .. }
             | Self::Find { .. }
             | Self::Look { .. }
@@ -295,6 +297,8 @@ impl RemoteCall {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }
@@ -512,6 +516,8 @@ impl Call {
             | Self::Since { .. }
             | Self::Agents { .. }
             | Self::AgentLogins { .. }
+            | Self::RiskArchive { .. }
+            | Self::RiskEvents { .. }
             | Self::PreviewAgentChange { .. }
             | Self::ReadAgentLimits { .. }
             | Self::AgentUsage { .. }
@@ -570,6 +576,8 @@ impl Call {
             | Self::SetAgentResetInPlace { .. }
             | Self::SetAgentWeek { .. }
             | Self::ResetAgentUsage { .. }
+            | Self::RiskPause { .. }
+            | Self::RiskAuto { .. }
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }

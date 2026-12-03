@@ -31,6 +31,7 @@ impl Routes {
             Resource::Plan => 0,
             Resource::History { scope: fastctx_types::history::Scope::Project { .. } } => 1,
             Resource::History { .. } => 2,
+            Resource::Description { .. } => 3,
             _ => return,
         };
         self.copies.lock().entry(id.clone()).or_default().insert(key, route);
@@ -52,6 +53,7 @@ impl Routes {
             .filter(|(key, _)| match part {
                 Part::Guide => **key == 0,
                 Part::History => **key == 2 || (**key == 1 && town.is_some()),
+                Part::Project => **key == 3 && town.is_some(),
                 _ => false,
             })
             .map(|(_, route)| route.clone())
@@ -62,13 +64,11 @@ impl Routes {
         let mut signatures = Vec::new();
         for route in routes {
             let ownership = route.ownership.as_ref().map(|owner| (&owner.account, &owner.shared_on));
-            let resource = match &route.resource {
-                Resource::History { scope: fastctx_types::history::Scope::Project { project } } => Some(project),
-                _ => None,
-            };
+            // The resource whole: a project's history and its description are
+            // chosen apart, though of one project.
             let key = hash(&(
                 &route.account,
-                resource,
+                &route.resource,
                 ownership,
                 &about.focus,
                 &route.speaking,
@@ -78,6 +78,14 @@ impl Routes {
             signatures.push(*cache.entry(key).or_insert_with(|| route.signature(node, about)));
         }
         Some(hash(&signatures))
+    }
+
+    /// `id` is told its project's description where it lives: no copy of it
+    /// is chosen for it.
+    pub(crate) fn forget_description(&self, id: &ResidentId) {
+        if let Some(copies) = self.copies.lock().get_mut(id) {
+            copies.remove(&3);
+        }
     }
 
     pub(crate) fn remember_authors(&self, id: &ResidentId, authors: Vec<MachineName>) {

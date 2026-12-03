@@ -4,6 +4,7 @@
 // `inShell` says so.
 
 import type { RetentionAnswer, RetentionAsk } from "./retention";
+import type { ArchiveRead, PauseAsk, PauseEvent, PauseState } from "./risk";
 import type { UsageCallsQuery, UsageCallsPage } from "./usage-calls";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { closeDelivery, observe, retryDeliveries } from "./delivery";
@@ -499,6 +500,35 @@ export function setAgentWeek(machine: MachineName, agent: string, dir: string, w
   return invoke("set_agent_week", { machineName: machine, agentName: agent, dir, week, swing: swing ?? null });
 }
 
+/** Pauses a subject's use of a login on a machine, or lets its pause go, as
+ *  a holder of the machine asking as `by` (`agent-pause-risk-control`): how
+ *  each subject's use of the login stands then. */
+export function riskPause(machine: MachineName, agent: string, dir: string, by: HubAccount, ask: PauseAsk): Promise<PauseState[]> {
+  return invoke("risk_pause", { machineName: machine, agentName: agent, dir, by, ask });
+}
+
+/** Reads the archive of the conversation `resident`, sealed on `machine`,
+ *  as a holder of the machine asking as `by`: read from that machine as it
+ *  is asked, kept nowhere. */
+export function riskArchive(machine: MachineName, resident: string, by: HubAccount): Promise<ArchiveRead> {
+  return invoke("risk_archive", { machineName: machine, resident, by });
+}
+
+/** Turns the automatic pausing Claude's safety classifier sets off on the
+ *  login `dir` of `agent` on `machine`, or on again, as a holder of the
+ *  machine asking as `by`. */
+export function riskAuto(machine: MachineName, agent: string, dir: string, by: HubAccount, off: boolean): Promise<PauseState[]> {
+  return invoke("risk_auto", { machineName: machine, agentName: agent, dir, by, off });
+}
+
+/** Reads the pauses Claude's safety classifier set on the login `dir` of
+ *  `agent` on `machine`, the newest first, each with the conversations
+ *  sealed in it: as a holder of the machine asking as `by`, read from that
+ *  machine as it is asked. */
+export function riskEvents(machine: MachineName, agent: string, dir: string, by: HubAccount): Promise<PauseEvent[]> {
+  return invoke("risk_events", { machineName: machine, agentName: agent, dir, by });
+}
+
 /** Resets what everyone has used of this week of a login to `toTenths` of
  *  the week's figure, in tenths of a percent; with none, takes the reset
  *  `id` back. A reset given twice under one id is made once. */
@@ -518,9 +548,10 @@ export function setIdleCompaction(machine: MachineName, agent: string, dir: stri
 }
 
 /** What a login on a machine was used for, as this device's accounts may
- *  see it. */
-export function agentUsage(machine: MachineName, agent: string, dir: string): Promise<UsageReport> {
-  return invoke("agent_usage", { machineName: machine, agentName: agent, dir });
+ *  see it; `lean`, only what the usage pages draw, which a node of a release
+ *  before answers whole. */
+export function agentUsage(machine: MachineName, agent: string, dir: string, lean = false): Promise<UsageReport> {
+  return invoke("agent_usage", { machineName: machine, agentName: agent, dir, lean });
 }
 
 /** Request records, already filtered and redacted by the login's machine. */

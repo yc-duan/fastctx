@@ -32,7 +32,8 @@ impl Selection<'_> {
                 continue;
             }
             let keeps = match &resource {
-                Resource::History { scope: fastctx_types::history::Scope::Project { project } } => view
+                Resource::History { scope: fastctx_types::history::Scope::Project { project } }
+                | Resource::Description { project } => view
                     .project_named(&account.account, project)
                     .is_some_and(|project| view.member_keeps_project(&member.name, &project.town)),
                 _ => ownership.is_some_and(|conversation| {
@@ -64,8 +65,17 @@ impl Selection<'_> {
         if let Some(speaking) = speaking {
             add(speaking);
         }
-        if candidates.len() == 1 {
+        let described = matches!(resource, Resource::Description { .. });
+        // Other copies are chosen only where nothing else tells which.
+        if !described && candidates.len() == 1 {
             add(&candidates[0].name);
+        }
+        // Any computer that keeps a project gives its description, which is
+        // the project's alone: the rest follow, by name.
+        if described {
+            let mut rest: Vec<_> = candidates.into_iter().filter(|candidate| !ranked.contains(candidate)).collect();
+            rest.sort_by(|a, b| a.name.cmp(&b.name));
+            ranked.extend(rest);
         }
         ranked
     }

@@ -3,10 +3,12 @@
 //! keeping the project has it in `description.md` beside the ledger; `edit`
 //! and `write` on that file write the record's next version, merged with one
 //! written meanwhile, and the file is written again from the record whenever
-//! it is read for a session.
+//! it is read for a session. A computer given only the project's index
+//! keeps no such file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fastctx_types::project::{DESCRIPTION_FILE, MAX_DESCRIPTION_BYTES, Record};
 use fastctx_types::write::{ChangeKind, FileChange, WriteOp, WriteOutcome, WriteResult};
@@ -27,35 +29,238 @@ pub(crate) fn path(world: &fastctx_types::layout::WorldDir, town: &TownName) -> 
     world.town(town).path().join(DESCRIPTION_FILE)
 }
 
-/// Writes the description file of `town` from `record` when it says
-/// otherwise; written empty for a record without one, so that it can be
-/// written.
+/// Of each description file, the project it was last written for, by when
+/// that project was opened, and the version of its record: a version read
+/// before a newer one was written does not put the older text back, and a
+/// project opened again under the same name starts over.
+type Written = HashMap<PathBuf, (jiff::Timestamp, u32)>;
+static WRITTEN: LazyLock<fastctx_platform::sync::Mutex<Written>> = LazyLock::new(Default::default);
+
+/// Writes the description file of `town` from `record`, of the project
+/// opened as `opened` says, when it says otherwise; written empty for a
+/// record without one, so that it can be written.
 pub(crate) fn keep_copy(
     world: &fastctx_types::layout::WorldDir,
     town: &TownName,
     record: &Record,
+    opened: &fastctx_types::project::Stamp,
 ) -> std::io::Result<()> {
-    let file = path(world, town);
-    if !fastctx_platform::disk::is_dir(world.town(town).path()) {
-        return Ok(());
-    }
-    fastctx_platform::publish_changed(&file, record.description.as_bytes(), fastctx_platform::Permissions::Private)
-        .map(|_| ())
+    publish(world, town, (opened.at, record.version), &record.description)
 }
 
-/// The town whose description file `path` is, on this machine.
+/// Writes the description file of `town` as `version` of the record of the
+/// project opened at `opened` says, unless a later version of that project
+/// was written already; only while this computer keeps that very project,
+/// judged again as it is written.
+fn publish(
+    world: &fastctx_types::layout::WorldDir,
+    town: &TownName,
+    (opened, version): (jiff::Timestamp, u32),
+    text: &str,
+) -> std::io::Result<()> {
+    let file = path(world, town);
+    let mut written = WRITTEN.lock();
+    if !kept_here(world, town) {
+        return Ok(());
+    }
+    // Read of a project since gone from here, another now kept under its
+    // name: not put where that one is kept.
+    if super::read::current(world, town)?.is_none_or(|(_, kept)| kept.at != opened) {
+        return Ok(());
+    }
+    // A later version of the same project was written already: an older
+    // one read before it is not put back, though the file be gone meanwhile.
+    if written.get(&file).is_some_and(|last| last.0 == opened && last.1 > version) {
+        return Ok(());
+    }
+    fastctx_platform::publish_changed(&file, text.as_bytes(), fastctx_platform::Permissions::Private)?;
+    written.insert(file, (opened, version));
+    Ok(())
+}
+
+/// Removes the description file of `town` from a computer that does not
+/// keep the project's records, judged again as it is removed: one an
+/// earlier release wrote there from the project's index would be read as
+/// current. Only the World's own: in a project directory this computer
+/// knows the project by, not a link, as to a folder of the user's, and a
+/// file, not a link; where whether the records are kept cannot be told,
+/// nothing is removed.
+fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+    let file = path(world, town);
+    let mut written = WRITTEN.lock();
+    match fastctx_platform::disk::metadata(world.town(town).ledger().join("project")) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let real = |path: &Path, dir: bool| {
+        fastctx_platform::disk::symlink_metadata(path)
+            .is_ok_and(|kind| !kind.file_type().is_symlink() && if dir { kind.is_dir() } else { kind.is_file() })
+    };
+    if !real(world.town(town).path(), true)
+        || !real(&file, false)
+        || crate::ledger::names::place(world, town)?.is_none()
+    {
+        return Ok(());
+    }
+    written.remove(&file);
+    remove_file(&file)
+}
+
+/// Removes the description file of `town` as the project's records go from
+/// this computer, once they are gone: a write of it judged before then
+/// ends before it is removed, and one after writes nothing.
+pub(crate) fn forget(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+    let file = path(world, town);
+    let mut written = WRITTEN.lock();
+    written.remove(&file);
+    remove_file(&file)
+}
+
+fn remove_file(file: &Path) -> std::io::Result<()> {
+    match fastctx_platform::disk::remove_file(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Writes each project's description file again from its record, and
+/// removes those of projects this computer does not keep, off the runtime,
+/// as the node starts: every project directory, as one an earlier release
+/// left with its description beside an index alone is no project to
+/// `WorldDir::towns`.
+pub(crate) fn start(node: &Node) {
+    let (world, log) = (node.world.clone(), node.log.clone());
+    drop(fastctx_platform::task::spawn_blocking(move || {
+        let towns = match fastctx_platform::disk::read_dir(world.path().join("towns")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                log.line(format_args!("listing the projects to keep their descriptions: {error}"));
+                return;
+            }
+        };
+        for entry in towns.flatten() {
+            let Some(town) = entry.file_name().to_str().and_then(|name| TownName::try_from(name).ok()) else {
+                continue;
+            };
+            if let Err(error) = refreshed(&world, &town) {
+                log.line(format_args!("keeping the description of {town}: {error}"));
+            }
+        }
+    }));
+}
+
+/// Whether this computer keeps the ledger of `town` itself: not only the
+/// index an assisting host is given to tell a session of it.
+pub(crate) fn kept_here(world: &fastctx_types::layout::WorldDir, town: &TownName) -> bool {
+    fastctx_platform::disk::is_dir(world.town(town).ledger().join("project"))
+}
+
+/// Whether a session working for `acting` is told the description of
+/// `town` here: it can work on this computer, and this computer keeps the
+/// project. Any other is told a computer it works on that does
+/// (`town::described`).
+pub(crate) fn told_here(node: &Node, acting: &fastctx_types::access::Acting, town: &TownName) -> bool {
+    node.works_here(acting).is_ok() && kept_here(&node.world, town)
+}
+
+/// Writes the description file of `town` again from the record kept here,
+/// off the runtime, once its record changed here: a computer keeping the
+/// project keeps its description beside it, for a session working there to
+/// change it, whether or not any lives there. One given only the project's
+/// index keeps no file of it.
+pub(crate) fn refresh(node: &Node, town: &TownName) {
+    let (world, town, log) = (node.world.clone(), town.clone(), node.log.clone());
+    drop(fastctx_platform::task::spawn_blocking(move || {
+        if let Err(error) = refreshed(&world, &town) {
+            log.line(format_args!("keeping the description of {town}: {error}"));
+        }
+    }));
+}
+
+/// `refresh`, done before it returns.
+pub(crate) async fn refresh_now(node: &Node, town: &TownName) -> std::io::Result<()> {
+    let (world, town) = (node.world.clone(), town.clone());
+    fastctx_platform::task::blocking(move || refreshed(&world, &town)).await
+}
+
+fn refreshed(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+    if !kept_here(world, town) {
+        return let_go(world, town);
+    }
+    match super::read::current(world, town)? {
+        Some((record, opened)) => keep_copy(world, town, &record, &opened),
+        None => Ok(()),
+    }
+}
+
+/// The town whose description file `path` is, on this machine: by where it
+/// is, whether or not the project's record is here, so that a write of one
+/// whose record is not here yet is refused rather than written as a file.
 fn locate(node: &Node, path: &Path) -> Result<Option<TownName>, Failure> {
     let path = fastctx_platform::local_path(path).map_err(failure)?;
-    if path.file_name().is_none_or(|name| name != DESCRIPTION_FILE) {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return Ok(None) };
+    if !name.eq_ignore_ascii_case(DESCRIPTION_FILE) {
         return Ok(None);
     }
     let Some(parent) = path.parent() else { return Ok(None) };
-    for town in node.world.towns().map_err(failure)? {
-        if crate::replicas::state::path_key(node.world.town(&town).path()) == crate::replicas::state::path_key(parent) {
-            return Ok(Some(town));
-        }
+    // A town's name is lowercase: a path that names it otherwise is its own
+    // where the file system ignores case, as `path_key` tells.
+    let Some(town) = parent.file_name().and_then(|name| TownName::try_from(name.to_str()?.to_lowercase()).ok()) else {
+        return Ok(None);
+    };
+    // The directory as the file system tells it, through any link to it and
+    // in whatever case it takes as the same: the place a session is told is
+    // the World's own path. One there that cannot be told so is told by its
+    // name; one not there is another where the project's is there, and else
+    // the same only under the very name, in the same directory.
+    let kept = node.world.town(&town).path().to_path_buf();
+    let by_name = |a: &Path, b: &Path| crate::replicas::state::path_key(a) == crate::replicas::state::path_key(b);
+    let same = match one_file(parent, &kept) {
+        Some(same) => same,
+        None => match (fastctx_platform::disk::is_there(parent), fastctx_platform::disk::is_there(&kept)) {
+            (true, true) => by_name(parent, kept.as_path()),
+            (true, false) | (false, true) => false,
+            (false, false) => {
+                parent.file_name() == kept.file_name()
+                    && parent
+                        .parent()
+                        .zip(kept.parent())
+                        .is_some_and(|(a, b)| one_file(a, b).unwrap_or_else(|| by_name(a, b)))
+            }
+        },
+    };
+    if !same {
+        return Ok(None);
     }
-    Ok(None)
+    // Named otherwise in case, it is the file where the file system takes it
+    // as that: as it is one with the description, through a link too, or as
+    // the directory takes names in any case, which tells it where the
+    // description is written anew as it is looked at.
+    if name != DESCRIPTION_FILE && !one_file(&path, &kept.join(DESCRIPTION_FILE)).unwrap_or(false) && !case_blind(&kept)
+    {
+        return Ok(None);
+    }
+    Ok(Some(town))
+}
+
+/// Whether the project directory `dir` takes names in any case: as an entry
+/// of it that stays while its description is written anew, its ledger or its
+/// record of where it is kept, is the same one named in capitals. Where none
+/// is there to tell by, it is taken as telling case apart.
+fn case_blind(dir: &Path) -> bool {
+    ["ledger", "project.json"]
+        .into_iter()
+        .any(|name| one_file(&dir.join(name), &dir.join(name.to_uppercase())) == Some(true))
+}
+
+/// Whether `a` and `b` are one file or directory, where both are there, as
+/// the file system identifies each (`disk::identity`): a folder that tells
+/// case apart, as one shared from Linux, holds two entries named alike, and
+/// a server's name written in another case is the same server.
+fn one_file(a: &Path, b: &Path) -> Option<bool> {
+    Some(fastctx_platform::disk::identity(a).ok()? == fastctx_platform::disk::identity(b).ok()?)
 }
 
 /// An `edit` or `write` of a project's description file, as the next version
@@ -84,7 +289,14 @@ pub(crate) async fn intercept(
     // Written as the caller, whose accounts must be of the project: this
     // machine's own standing in it is not theirs.
     super::access::check(node, &crate::around::acting_of(node, caller), &project)?;
-    let Some((latest, _)) = read(node, &project).await? else {
+    // Changed only where the project's records are kept.
+    if !kept_here(&node.world, &project) {
+        return Err(Failure::new(format!(
+            "this computer does not keep the records of the project {project}; its description is changed on a \
+             computer that keeps them"
+        )));
+    }
+    let Some((latest, opened)) = read(node, &project).await? else {
         return Err(Failure::new(format!("no record of the project {project} is on this machine")));
     };
     let previous = latest.description.clone();
@@ -117,7 +329,7 @@ pub(crate) async fn intercept(
     .map_err(failure)?;
     let mut current = latest;
     let deadline = tokio::time::Instant::now() + MERGING;
-    let after = loop {
+    let (after, version) = loop {
         let text = if matches!(operation, WriteOp::Write(_)) {
             fastctx_net::plan_merge::try_merge(&previous, &current.description, &proposed).ok_or_else(|| {
                 failure("the description changed elsewhere and this write conflicts with it; view it again")
@@ -146,7 +358,7 @@ pub(crate) async fn intercept(
             ..current.clone()
         };
         match super::project::write(node, &project, &next).await {
-            Ok(()) => break text,
+            Ok(()) => break (text, next.version),
             Err(error) if error.message.contains("already") && tokio::time::Instant::now() < deadline => {
                 current = read(node, &project)
                     .await?
@@ -156,11 +368,11 @@ pub(crate) async fn intercept(
             Err(error) => return Err(error),
         }
     };
-    let file = self::path(&node.world, &project);
+    let (world, name, text) = (node.world.clone(), project.clone(), after.clone());
     if let Err(error) =
-        fastctx_platform::publish_changed(&file, after.as_bytes(), fastctx_platform::Permissions::Private)
+        fastctx_platform::task::blocking(move || publish(&world, &name, (opened.at, version), &text)).await
     {
-        node.log.line(format_args!("keeping {}: {error}", file.display()));
+        node.log.line(format_args!("keeping the description of {project}: {error}"));
     }
     let note = format!("{} {}: saved", operation.tool(), path.display());
     let mut result = WriteResult {

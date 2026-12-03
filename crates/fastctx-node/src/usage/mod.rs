@@ -10,6 +10,9 @@ pub(crate) use calls::calls;
 pub(crate) use checks_here::logins as login_checks;
 mod claude;
 mod codex;
+mod day_index;
+#[cfg(feature = "storage-drill")]
+pub(crate) mod day_index_drill;
 mod health;
 mod history;
 mod hold;
@@ -28,8 +31,7 @@ mod told_checks;
 mod week_read;
 
 use crate::Node;
-pub(crate) use allowance::{after_reading, fable_line, used_up};
-pub(crate) use told::week as ledger_week;
+pub(crate) use allowance::{after_reading, default_login, fable_line, login as login_dir, recheck, used_up};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
@@ -48,6 +50,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub(crate) use told::week as ledger_week;
 const KEPT_DAYS: i64 = 371;
 const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 
@@ -205,6 +208,7 @@ fn with_book<T>(node: &Node, path: &Path, f: impl FnOnce(&mut Book) -> io::Resul
     let result = book.load(path).and_then(|()| {
         // What a write is marked as made under (7965 P08).
         book.sharing = Some(crate::timeline::born_shared::now(node));
+        book.history.lasting = !node.earlier.usage_days_earlier();
         f(&mut book)
     });
     let mut failures = node.usage.failures.lock();

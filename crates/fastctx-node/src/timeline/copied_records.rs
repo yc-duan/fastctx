@@ -86,7 +86,7 @@ pub(crate) fn copy_of(
             continue;
         }
         if let Some(machine) = machine
-            && !super::copy::lives_on(library, &scope, machine)
+            && !super::copy::lives_on(node, library, &scope, machine)
         {
             continue;
         }

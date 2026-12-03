@@ -135,11 +135,12 @@ pub(crate) fn allowed(node: &Node, acting: &Acting, focus: &Focus) -> Focus {
     }
 }
 
-/// What the model is told of the authorized selection, read now.
-pub(crate) async fn note(node: &Arc<Node>, acting: &Acting, focus: &Focus) -> Option<String> {
+/// What the model is told of the authorized selection, read now, and the
+/// selection it tells of: the machines still allowed once all was read.
+pub(crate) async fn note(node: &Arc<Node>, acting: &Acting, focus: &Focus) -> (Option<String>, Focus) {
     let focus = allowed(node, acting, focus);
     if focus.is_empty() {
-        return None;
+        return (None, focus);
     }
     // Every machine is read at once: one slow to answer delays only itself.
     let mut reading = tokio::task::JoinSet::new();
@@ -159,12 +160,12 @@ pub(crate) async fn note(node: &Arc<Node>, acting: &Acting, focus: &Focus) -> Op
     let mut text = String::from(
         "The user pointed this conversation at these machines and folders: they are where its work is. They do not limit which machines you may use. Each folder is shown one level deep, as it was when this was written: folders with how many entries they hold, files with their lines, or their size when not text.",
     );
-    let mut shown = false;
+    let mut told = Focus { machines: Vec::new() };
     for (machine, outlines) in focus.machines.iter().zip(read) {
         if node.authorize_machine(acting, &machine.machine).is_err() {
             continue;
         }
-        shown = true;
+        told.machines.push(machine.clone());
         text.push_str("\n\n");
         text.push_str(&machine.machine.to_string());
         if machine.folders.is_empty() {
@@ -195,7 +196,7 @@ pub(crate) async fn note(node: &Arc<Node>, acting: &Acting, focus: &Focus) -> Op
             }
         }
     }
-    shown.then_some(text)
+    ((!told.machines.is_empty()).then_some(text), told)
 }
 
 fn indent(outline: &str) -> String {
@@ -243,12 +244,13 @@ pub(crate) async fn open(
         let selection = allowed(node, acting, focus);
         let generation =
             task::spawn_blocking(move || storage::begin(&room, &selection)).await.map_err(failed)?.map_err(failed)?;
-        let note = note(node, acting, focus).await;
-        let visible = allowed(node, acting, focus);
-        let opening = Opening { focus: visible.clone(), note: note.clone().unwrap_or_default() };
+        // What is kept as seen is what the words tell of, so a machine no
+        // longer shared once they were written is never told of from them.
+        let (note, told) = note(node, acting, focus).await;
+        let opening = Opening { focus: told.clone(), note: note.clone().unwrap_or_default() };
         let room = directory.clone();
         let kept =
-            task::spawn_blocking(move || storage::keep(&room, generation, note.as_deref(), &visible, Some(&opening)))
+            task::spawn_blocking(move || storage::keep(&room, generation, note.as_deref(), &told, Some(&opening)))
                 .await
                 .map_err(failed)?
                 .map_err(failed)?;
@@ -269,8 +271,40 @@ pub(crate) async fn opening(directory: &ConversationDir) -> Result<Option<Openin
     task::spawn_blocking(move || storage::opening(&directory)).await.map_err(failed)?.map_err(failed)
 }
 
-pub(crate) fn text(directory: &ConversationDir) -> std::io::Result<String> {
-    storage::text(directory)
+/// What the model is told of its selection while the outline kept is not of
+/// what it may see now: the refresh that reads the selection again tells
+/// the rest (`refresh`).
+pub(crate) const READING_AGAIN: &str =
+    "The machines and folders you are pointed at are being read again; what they hold is told once it is read.";
+
+/// The outline kept of `id`'s selection, where it is of what the
+/// conversation may see now; None where the selection, or what may be seen
+/// of it, changed since it was read: a machine no longer shared is never
+/// told of from what was read while it was.
+pub(crate) fn shown(
+    node: &Node,
+    id: &ResidentId,
+    directory: &ConversationDir,
+    acting: &Acting,
+) -> std::io::Result<Option<String>> {
+    let (told, text) = storage::shown(directory)?;
+    // A conversation being made has no record yet: what it opens with was
+    // read just now for `acting` (`open`), and is told while `acting` may
+    // still see every machine it tells of.
+    let Some((about, _)) = node.residents.about(id) else {
+        return Ok(match told {
+            Some(told) if allowed(node, acting, &told) != told => None,
+            _ => Some(text),
+        });
+    };
+    let visible = allowed(node, &about.acting, &about.focus);
+    if visible.is_empty() {
+        return Ok(Some(String::new()));
+    }
+    if told.as_ref() != Some(&visible) {
+        return Ok(None);
+    }
+    Ok(Some(text))
 }
 
 /// Replaces cached context when authority changes, without rewriting the user's selection.
@@ -294,14 +328,14 @@ async fn refresh_selection(node: &Arc<Node>, id: &ResidentId, force: bool) -> Re
     .map_err(failed)?
     .map_err(failed)?;
     let Some((about, visible, generation)) = pending else { return Ok(()) };
-    let note = note(node, &about.acting, &visible).await;
+    let (note, told) = note(node, &about.acting, &visible).await;
     let (working, resident) = (node.clone(), id.clone());
     task::spawn_blocking(move || -> std::io::Result<()> {
         let Some((current, _)) = working.residents.about(&resident) else { return Ok(()) };
         if allowed(&working, &current.acting, &current.focus) != visible {
             return Ok(());
         }
-        if storage::keep(&working.world.conversation(&resident), generation, note.as_deref(), &visible, None)? {
+        if storage::keep(&working.world.conversation(&resident), generation, note.as_deref(), &told, None)? {
             crate::context::sources::refresh_part_now(&working, &resident, crate::context::parts::Part::Focus)?;
         }
         Ok(())

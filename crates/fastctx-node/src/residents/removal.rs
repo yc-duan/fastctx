@@ -26,6 +26,17 @@ pub(super) fn refused(id: &ResidentId) -> Failure {
     ))
 }
 
+/// What a sealed conversation answers whatever is asked of it: for good.
+pub(crate) fn sealed_refusal(id: &ResidentId) -> Failure {
+    Failure::refused(format!("{id} {}", crate::risk::SEALED))
+}
+
+/// What a conversation whose work stopped for good answers whatever is
+/// asked of it.
+pub(crate) fn stopped_refusal(id: &ResidentId) -> Failure {
+    Failure::refused(format!("{id} {}", crate::risk::STOPPED))
+}
+
 /// What a resident takes now (`Residents::takes`).
 pub(crate) enum Takes {
     /// Something new, as `Residents::active` allows.
@@ -58,11 +69,61 @@ impl Residents {
     /// Whether the resident `id` takes something new: words, a turn, a
     /// command, a call of its session. What it refuses was not done.
     pub fn active(&self, id: &ResidentId) -> Result<(), Failure> {
+        // A refusal for good is said before one that passes, so whatever
+        // takes a refusal for good as final takes it whatever else holds.
+        if self.sealed(id).is_some() {
+            return Err(sealed_refusal(id));
+        }
+        if self.stopped(id).is_some() {
+            return Err(stopped_refusal(id));
+        }
         self.stoppable(id)?;
         if self.is_deleting(id) {
             return Err(Failure::not_run(format!("{id} is being deleted")));
         }
         Ok(())
+    }
+
+    /// Whether what `id` was handed before may still be settled: a receipt,
+    /// a result, the end of work begun before. A sealed conversation, or one
+    /// whose work stopped, settles what it was handed before it was; one
+    /// removed settles nothing.
+    pub(crate) fn settles(&self, id: &ResidentId) -> Result<(), Failure> {
+        self.stoppable(id)
+    }
+
+    /// Whether the work of `id` stopped for good, and how.
+    pub(crate) fn stopped(&self, id: &ResidentId) -> Option<fastctx_types::risk::Stopped> {
+        self.lock_for(id).live.get(id).and_then(|live| live.stopped.clone())
+    }
+
+    /// Stops the work of `id` for good in memory, where it lives here: from
+    /// now on it takes nothing new. Whether it was stopped by this.
+    pub(crate) fn mark_stopped(&self, id: &ResidentId, how: &fastctx_types::risk::Stopped) -> bool {
+        let mut state = self.lock();
+        let Some(live) = state.live.get_mut(id) else { return false };
+        if live.stopped.is_some() {
+            return false;
+        }
+        live.stopped = Some(how.clone());
+        true
+    }
+
+    /// Whether `id` was sealed for good, and how.
+    pub(crate) fn sealed(&self, id: &ResidentId) -> Option<fastctx_types::risk::Sealed> {
+        self.lock_for(id).live.get(id).and_then(|live| live.sealed.clone())
+    }
+
+    /// Seals `id` in memory, where it lives here: from now on it takes
+    /// nothing new. Whether it was sealed by this.
+    pub(crate) fn mark_sealed(&self, id: &ResidentId, how: &fastctx_types::risk::Sealed) -> bool {
+        let mut state = self.lock();
+        let Some(live) = state.live.get_mut(id) else { return false };
+        if live.sealed.is_some() {
+            return false;
+        }
+        live.sealed = Some(how.clone());
+        true
     }
 
     /// Whether the turn of the resident `id` can be stopped: it lives here
@@ -101,7 +162,7 @@ impl Residents {
         let deleting = state.deleting.contains_key(id);
         match state.live.get(id) {
             None => Takes::Never,
-            Some(live) if live.removed.is_some() => Takes::Never,
+            Some(live) if live.removed.is_some() || live.sealed.is_some() || live.stopped.is_some() => Takes::Never,
             Some(_) if deleting => Takes::Later,
             Some(_) => Takes::Now,
         }
@@ -131,6 +192,13 @@ impl Residents {
 
     pub(crate) fn archived_revision(&self, id: &ResidentId) -> Option<u64> {
         self.lock().live.get(id).filter(|live| live.removed.is_some()).map(|live| live.availability_revision)
+    }
+
+    /// How many times `id` was archived or brought back: what is read across
+    /// a wait sees by it whether the conversation went away and came back
+    /// meanwhile.
+    pub(crate) fn availability(&self, id: &ResidentId) -> Option<u64> {
+        self.lock().live.get(id).map(|live| live.availability_revision)
     }
 
     pub fn removed(&self, id: &ResidentId) -> Option<Timestamp> {

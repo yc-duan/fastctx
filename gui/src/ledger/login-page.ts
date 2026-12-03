@@ -16,6 +16,7 @@ import {
   admin,
   byId,
   callsOf,
+  daysKeptAt,
   daysOf,
   deeds,
   expectOf,
@@ -43,11 +44,12 @@ import {
   type Source,
   type Split,
 } from "./data";
-import { clock, count, dated, dollars, seconds, tokens, whole } from "./format";
+import { agoSaid, clock, count, dated, dollars, seconds, tokens, whole } from "./format";
 import { allotted, fableSaid, lentSpent, money, official, reckoned } from "./home";
 import { doubleRule, rule } from "./marks";
 import { draw, linkOf, on, say, state, type Tab } from "./state";
 import { chevron, choices, escape, familyMark, figure, gauge, menu, menuUnder, toggle } from "./ui";
+import { autoRow, pausedBeside, pausedMark, pausedSaid, pauseOn, riskView, useLine, usePaused } from "./risk-tab";
 
 const current = (): Login | undefined => byId.get((state.place as { id: string }).id);
 const shared = (login: Login) => grantsOf(login).length > 0 && !login.lent;
@@ -62,22 +64,28 @@ export function loginPage(): string {
   // One who manages it with its owner sets the shares; one it assists, as
   // anyone who uses it, sets compacting their own idle conversations, and
   // nothing else of it.
+  // One who holds its machine pauses its uses and reads what was sealed on
+  // it (`risk-tab.ts`).
+  const risk: [Tab, string][] = login.holds ? [["risk", "风控"]] : [];
   const tabs: [Tab, string][] = login.lent
     ? login.lent.manages
-      ? [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ["settings", "设置"]]
-      : [["usage", "用量"], ["calls", "调用"], ["settings", "设置"]]
-    : [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ["settings", "设置"]];
+      ? [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ...risk, ["settings", "设置"]]
+      : [["usage", "用量"], ["calls", "调用"], ...risk, ["settings", "设置"]]
+    : [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ...risk, ["settings", "设置"]];
   const wanted = (state.place as { tab: Tab }).tab;
   const tab = tabs.some(([id]) => id === wanted) ? wanted : "usage";
-  const body = tab === "usage" ? usage(login) : tab === "calls" ? callsView(login) : tab === "assist" ? assist(login) : settings(login);
+  const body = tab === "usage" ? usage(login) : tab === "calls" ? callsView(login) : tab === "assist" ? assist(login) : tab === "risk" ? riskView(login) : settings(login);
   const plan = login.plan ? `　${escape(login.plan)}` : "";
+  // The reader's own use paused, no conversation begins on it: its head says
+  // so where the way to begin one stands.
+  const paused = usePaused(login);
   return `<div class="lg-page">
     <header class="lg-head lg-head-login">
       <a class="lg-back" href="${linkOf({ kind: "quota" })}" aria-label="返回" title="返回智能体">${glyph("back", 18)}</a>
       <span class="lg-head-mark">${familyMark(login, 28)}</span>
       <div class="lg-ident"><h1 class="lg-title">${escape(login.who)}</h1><p>${escape(familyName(login.family))}　${escape(login.machine)}${plan}${login.token ? "　长期令牌" : ""}${login.lent ? `　来自 ${escape(login.lent.by)}` : ""}</p></div>
       <div class="segmented">${tabs.map(([id, name]) => `<button type="button" class="segment${id === tab ? " chosen" : ""}" data-go="${linkOf({ kind: "login", id: login.id, tab: id })}">${name}</button>`).join("")}</div>
-      <span class="lg-head-end"><button type="button" class="lg-go" data-act="new-talk" data-id="${escape(login.id)}">${glyph("plus", 14)}新对话</button></span>
+      <span class="lg-head-end">${paused ? pausedMark("已暂停", pausedSaid(paused)) : `<button type="button" class="lg-go" data-act="new-talk" data-id="${escape(login.id)}">${glyph("plus", 14)}新对话</button>`}</span>
     </header>
     ${body}
   </div>`;
@@ -161,6 +169,8 @@ function readingOf(days: object): number {
 function usage(login: Login): string {
   const fetched = daysOf(login);
   const days = usable(fetched);
+  const keptAt = days ? daysKeptAt(login) : null;
+  const aged = keptAt === null ? "" : `<p class="lg-soft lg-aged">这是${agoSaid(keptAt, Date.now())}的数，正在读取新的…</p>`;
   const kinds: [typeof state.chart, string][] = [["days", "按日"], ["weeks", "按周"], ["year", "全年"], ["hours", "时段"]];
   const splits = days && (state.chart === "days" || state.chart === "weeks") ? splitsOf(login, days) : [];
   const split = splits.length > 0 && state.split !== "none" && splits.includes(state.split);
@@ -172,6 +182,7 @@ function usage(login: Login): string {
           ${state.chart === "hours" || login.family === "codex" ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="额度美元：请求的 API 价，Fable 另乘倍率">额度</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
         </span>
       </header>
+      ${aged}
       <div class="lg-stats-body" data-kind="${split ? "split" : state.chart}"><div class="lg-chart" data-chart="${readingOf(days)}"></div>${split ? legend(login, days) : ""}</div>
       ${figures(days)}`
     : `<p class="lg-soft lg-wait">${fetched instanceof Error ? `用量读取失败：${escape(fetched.message.slice(0, 120))}` : "正在读取用量…"}</p>`;
@@ -651,6 +662,9 @@ function spent(login: Login): { owner: { week: number; fable: number }; me: { we
 /** The reader, where they are one of those a login assists: named so in
  *  what a press on their own row asks. */
 
+/** The owner's own row, as the one opened to be edited. */
+const OWNER = "@owner";
+
 function assist(login: Login): string {
   const others = grantsOf(login);
   const line = lines[login.id] ?? { fiveStop: null, turns: null };
@@ -658,7 +672,11 @@ function assist(login: Login): string {
   // one who does sets the shares of those it assists, their own among them.
   const owner = !login.lent;
   // One who manages it sets their own share, whoever else it assists.
-  if (!others.length && owner)
+  // One who holds its machine pauses a use, or lets a pause go, in the
+  // row of whose use it is: the owner's row holds their own and the
+  // machine's (`risk-tab.ts`).
+  const holds = !!login.holds;
+  if (!others.length && owner && !holds)
     return `<div class="lg-body lg-empty"><span class="lg-empty-marks">${familyMark(login, 34)}${glyph("colleague", 34)}</span><p>此登录未协助任何人</p>${owner ? `<button type="button" class="lg-go" data-act="add-grant">添加协助</button>` : ""}</div>`;
   const plate = plateOf(login);
   const hasFable = login.family === "claude";
@@ -671,11 +689,25 @@ function assist(login: Login): string {
     const of = used?.owner ?? none;
     const week = pct(of.week);
     const fable = (pct(of.fable) / 50) * 100;
-    return `<div class="lg-item"><div class="lg-row lg-cols lg-still"><span>${who}</span><span class="lg-soft">号主</span>${gauge(`${login.id}-owner-week`, Math.round(week), { under: money(week, plate) })}${hasFable ? gauge(`${login.id}-owner-fable`, Math.round(fable), { under: money(fable, plate / 2) }) : "<span></span>"}<span></span><span></span></div></div>`;
+    const sets = owner && holds;
+    const paused = sets && (!!pauseOn(login, ME) || !!pauseOn(login, null));
+    return `<div class="lg-item${sets && state.editing === OWNER ? " open" : ""}">
+        <div class="lg-row lg-cols${sets ? "" : " lg-still"}"${sets ? ` role="button" tabindex="0" data-act="edit-grant" data-person="${OWNER}"` : ""}><span>${who}</span><span class="lg-soft">号主</span>${gauge(`${login.id}-owner-week`, Math.round(week), { under: money(week, plate) })}${hasFable ? gauge(`${login.id}-owner-fable`, Math.round(fable), { under: money(fable, plate / 2) }) : "<span></span>"}<span class="lg-soft">${paused ? pausedMark() : ""}</span><span class="lg-mark-end">${sets ? chevron() : ""}</span></div>
+        ${sets ? `<div class="lg-fold"><div class="lg-fold-inner"><div class="lg-edit">${useLine(login, ME)}${useLine(login, null, "本机直接使用", "在这台机器上直接启动的会话")}</div></div></div>` : ""}
+      </div>`;
+  };
+  /** An account paused that the login assists no longer: its pause is still
+   *  to be let go. */
+  const besideRow = (person: string) => {
+    const key = escape(person);
+    return `<div class="lg-item${state.editing === key ? " open" : ""}">
+        <div class="lg-row lg-cols" role="button" tabindex="0" data-act="edit-grant" data-person="${key}"><span>${key}</span><span class="lg-soft">未协助</span><span></span><span></span><span class="lg-soft">${pausedMark()}</span><span class="lg-mark-end">${chevron()}</span></div>
+        <div class="lg-fold"><div class="lg-fold-inner"><div class="lg-edit">${useLine(login, person)}</div></div></div>
+      </div>`;
   };
   /** One the login assists: against their share where they have one, the
    *  whole week where they have none; opened, what the reader may set. */
-  const row = (key: string, who: string, given: { limit: number | null; manages?: boolean; until: string | null; paused?: boolean; direct?: boolean }, person: { week: number; fable: number }) => {
+  const row = (key: string, who: string, given: { limit: number | null; manages?: boolean; until: string | null; direct?: boolean }, person: { week: number; fable: number }) => {
     const open = state.editing === key;
     const weekPct = pct(person.week);
     const fablePct = pct(person.fable);
@@ -687,16 +719,19 @@ function assist(login: Login): string {
     // The owner alone gives no limit to another; one who manages may take
     // their own away again.
     const unlimited = !!given.manages && (owner || key === ME);
+    // Their use paused, the row's end says so where their term stands.
+    const paused = holds && !!pauseOn(login, key);
     return `<div class="lg-item${open ? " open" : ""}${state.fresh === key ? " fresh" : ""}">
         <div class="lg-row lg-cols" role="button" tabindex="0" data-act="edit-grant" data-person="${key}">
           <span>${who}</span>
           <span class="lg-soft">${share}</span>
           ${gauge(`${login.id}-${key}-week`, Math.round(usedOf), { near: given.limit !== null && usedOf >= 85, under: money(usedOf, of) })}
           ${hasFable ? gauge(`${login.id}-${key}-fable`, Math.round(fable), { near: given.limit !== null && fable >= 85, under: money(fable, of / 2) }) : "<span></span>"}
-          <span class="lg-soft">${given.paused ? `<span class="lg-caution">已暂停</span>` : escape(given.until ?? "不限期")}</span>
+          <span class="lg-soft">${paused ? pausedMark() : escape(given.until ?? "不限期")}</span>
           <span class="lg-mark-end">${chevron()}</span>
         </div>
         <div class="lg-fold"><div class="lg-fold-inner"><div class="lg-edit">
+          ${holds ? useLine(login, key) : ""}
           ${owner && hasFable ? `<div class="choice-row"><span class="choice-name">身份</span>${choices("grant-role", [["plain", "普通"], ["manage", "共管"]], given.manages ? "manage" : "plain", `data-person="${key}"`)}</div>` : ""}
           <div class="choice-row"><span class="choice-name">份额</span><div>${hasFable ? `${limitRow(given.limit, key, unlimited)}<p class="lg-edit-note">${limitSaid(login, given.limit, given.manages)}</p>` : `<p class="lg-edit-note">Codex 不按人计额度；可用下方通用限制里的 5 小时额度暂停协助。</p>`}</div></div>
           ${owner ? `<div class="choice-row"><span class="choice-name">期限</span>${choices("grant-until", [["none", "不限期"], ["pick", until === "pick" ? escape(given.until!) : "指定…"]], until, `data-person="${key}"`)}</div>
@@ -709,14 +744,14 @@ function assist(login: Login): string {
   const rows = others.map((grant) => row(escape(grant.person), escape(grant.person), grant, used ? used.of(grant.person) : { week: (grant.used / 100) * plate, fable: (grant.fable / 100) * plate })).join("");
   return `<div class="lg-body lg-sheet"><div class="lg-list lg-people" style="--cols:${cols}">
       <div class="lg-heads lg-cols"><span>用户</span><span>份额</span><span>本周</span><span${hasFable ? ` title="${fableSaid}"` : ""}>${hasFable ? "Fable" : ""}</span><span>期限</span><span></span></div>${rule(1)}
-      ${heads}${rows}
+      ${heads}${rows}${holds ? pausedBeside(login).map(besideRow).join("") : ""}
       ${owner ? `<div class="lg-add"><button type="button" class="lg-word lg-accent" data-act="add-grant">${glyph("plus", 14)}添加协助</button></div>` : ""}
     </div>
     ${owner ? `<section class="lg-lines">
       <h3>通用限制</h3>
       <div class="choice-row"><span class="choice-name">5 小时额度</span><div>${choices("line-five", [["none", "不限"], ["60", "60%"], ["70", "70%"], ["80", "80%"], ["90", "90%"]], String(line.fiveStop ?? "none"))}<p class="lg-edit-note">此登录的 5 小时额度达到该比例时，暂停全部协助。</p></div></div>
       <div class="choice-row"><span class="choice-name">并发轮数</span>${choices("line-turns", [["none", "自动"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], String(line.turns ?? "none"))}</div>
-      ${hasFable ? `<div class="choice-row"><span class="choice-name">Fable</span><p>全号 Fable 用量达到本周周额度的 50% 时暂停 Fable（含号主），其他型号不受影响。</p></div>` : ""}
+      ${hasFable ? `<div class="choice-row"><span class="choice-name">Fable</span><p>全号 Fable 用量达到本周周额度的 50% 后，至下次重置前无法使用 Fable（含号主），其他型号不受影响。</p></div>` : ""}
     </section>` : ""}
   </div>`;
 }
@@ -862,13 +897,17 @@ function settings(login: Login): string {
   const compacts = login.standing !== "found" && (login.family === "claude" || login.family === "codex");
   const idle = `${compacts ? set("闲置自动压缩", "对话闲置够久后自动执行一次 /compact，只对你自己的对话生效", toggle("idle-on", !!login.idle?.on, "", `data-id="${id}"`)) : ""}
     ${compacts && login.idle?.on ? set("压缩条件", `闲置 ${login.idle.after_minutes} 分钟后，上下文至少 ${tenThousands(login.idle.min_tokens)}`, word("idle-edit", "编辑")) : ""}`;
-  if (login.lent) return `<div class="lg-body lg-sheet"><div class="lg-sets">${idle}${retentionRow(login, set)}</div></div>`;
+  // One it assists is told of their own pause here too, in a sentence.
+  const paused = login.holds ? undefined : usePaused(login);
+  if (login.lent) return `<div class="lg-body lg-sheet"><div class="lg-sets">${idle}${retentionRow(login, set)}${paused ? set("暂停", pausedSaid(paused), "") : ""}</div></div>`;
   return `<div class="lg-body lg-sheet"><div class="lg-sets">
     ${set("工作台", "在 Fastctx 中对话，记录用量与额度", toggle("bench", login.workbench, "", `data-id="${id}"`))}
     ${set("接入", login.drift ? `已接入　<span class="lg-caution">${escape(login.drift)}</span>` : "已接入 Fastctx", `${login.drift ? word("attach", "更新接入") : ""}${word("detach", "移除", true)}`)}
     ${plan}
     ${claude ? set("模型", `${escape(models)}${login.modelsChanged ? "　已修改" : ""}`, word("models", "编辑")) : set("自动命名对话", "为新对话生成标题，计一次请求", toggle("auto-title", login.autoTitle ?? true, "", `data-id="${id}"`))}
     ${idle}
+    ${paused ? set("暂停", pausedSaid(paused), "") : ""}
+    ${autoRow(login, set)}
     ${claude ? set("周额度", expectLine(login, (days?.weeks ?? []).map((week) => week.value)), word("expect", "编辑")) : ""}
     ${claude ? set("Fable 倍率", `× ${FABLE_TIMES}　其他型号按 API 价计`, "") : set("计量", "按 API 价计", "")}
     ${claude ? set("重置用量", "厂商重置或部分重置额度后，将本周用量调至相应比例", word("reset-usage", "重置")) : ""}

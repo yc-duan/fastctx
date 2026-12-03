@@ -453,10 +453,11 @@ pub fn read_by(directory: &Directory, scope: &HeldScope, logins: &[AccountName],
         return false;
     };
     // A machine as the scope was described: its key and its owner as opened,
-    // so another machine taking its name is not it (AW04).
+    // so another machine taking its name is not it (AW04); renamed since, by
+    // the name it had, as the hub finds it.
     let as_described = |machine: &MachineName| {
         descriptor.born.get(&format!("machine:{machine}")).is_some_and(|was| {
-            directory.members.iter().find(|member| member.name == *machine).is_some_and(|member| {
+            directory.member(machine).is_some_and(|member| {
                 let home = member.home.as_ref().map(|home| {
                     let opened = directory.account(home).map(|account| account.opened.as_millisecond().to_string());
                     format!("{home}@{}", opened.unwrap_or_default())
@@ -509,9 +510,16 @@ pub fn read_by(directory: &Directory, scope: &HeldScope, logins: &[AccountName],
 }
 
 /// Whether the conversation of `scope` lives on `machine` as its copy here
-/// has it, or was born there.
-pub fn lives_on(library: &Library, scope: &HeldScope, machine: &MachineName) -> bool {
-    if scope.key.starts_with(&format!("c/{}/{machine}/", scope.hub.as_deref().unwrap_or_default())) {
+/// has it, or was born there: by any name the machine had or has in
+/// `directory`, the directory of the scope's network, where one is given,
+/// as a machine renamed since keeps its conversations.
+pub fn lives_on(library: &Library, scope: &HeldScope, machine: &MachineName, directory: Option<&Directory>) -> bool {
+    let born = scope
+        .key
+        .strip_prefix(&format!("c/{}/", scope.hub.as_deref().unwrap_or_default()))
+        .and_then(|rest| rest.split_once('/'))
+        .map(|(born, _)| born);
+    if born.is_some_and(|born| names_one(directory, born, machine)) {
         return true;
     }
     library
@@ -519,7 +527,20 @@ pub fn lives_on(library: &Library, scope: &HeldScope, machine: &MachineName) -> 
         .ok()
         .flatten()
         .and_then(|entry| serde_json::from_slice::<serde_json::Value>(&entry.body).ok())
-        .is_some_and(|place| place.get("machine").and_then(serde_json::Value::as_str) == Some(machine.as_str()))
+        .is_some_and(|place| {
+            place
+                .get("machine")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|lives| names_one(directory, lives, machine))
+        })
+}
+
+/// Whether `named` names `machine`: the same name, or, in `directory`, a
+/// name of the same member.
+fn names_one(directory: Option<&Directory>, named: &str, machine: &MachineName) -> bool {
+    named == machine.as_str()
+        || directory
+            .is_some_and(|directory| named.parse::<MachineName>().is_ok_and(|named| directory.same(&named, machine)))
 }
 
 /// The conversations `machine` keeps, as the copies among `scopes` in
@@ -528,10 +549,15 @@ pub fn lives_on(library: &Library, scope: &HeldScope, machine: &MachineName) -> 
 /// design §28.32): each conversation's description, project, title, and
 /// when it was archived; none of them is here or doing anything. None when
 /// no copy says it lives there.
+///
+/// A conversation is listed by any name its machine had or has in its
+/// copy's network, as `same` tells of the scope and the name it was kept
+/// under.
 pub fn listed<'a>(
     library: &Library,
     scopes: impl IntoIterator<Item = &'a HeldScope>,
     machine: &MachineName,
+    same: impl Fn(&HeldScope, &MachineName) -> bool,
 ) -> Option<WhoReply> {
     let mut residents = Vec::new();
     for scope in scopes {
@@ -543,7 +569,9 @@ pub fn listed<'a>(
                 .and_then(|entry| serde_json::from_slice(&entry.body).ok())
         };
         let (Some(mut about), Some(place)) = (item("about"), item("place")) else { continue };
-        if place.get("machine").and_then(|lives| lives.as_str()) != Some(machine.as_str()) {
+        let lives =
+            place.get("machine").and_then(|lives| lives.as_str()).and_then(|lives| lives.parse::<MachineName>().ok());
+        if !lives.is_some_and(|lives| lives == *machine || same(scope, &lives)) {
             continue;
         }
         // Where it lives now, as a list says of each conversation.

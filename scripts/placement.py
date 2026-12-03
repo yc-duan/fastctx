@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,8 +24,16 @@ def arguments():
     parser.add_argument("--root", type=Path)
     parser.add_argument("--earlier", type=Path, help="the earlier release's kernel, to mix job progress between versions")
     parser.add_argument("--scale", action="store_true", help="measure 300 conversations replicated to 20 real nodes")
+    parser.add_argument("--succession", action="store_true",
+                        help="count what real nodes, the earlier release's among them, ask of the successions they follow")
     parser.add_argument("--hub-move", action="store_true", help="move the hub to another machine of its super administrator's, alone")
     parser.add_argument("--hub-move-rate", help="with --hub-move, every connection held to this rate (tc, as 10mbit)")
+    parser.add_argument("--rate", help="with --succession, every connection on loopback held to this rate (tc, as 11mbit)")
+    parser.add_argument("--risk", action="store_true", help="a holder pauses an account's use of a login and lets it go")
+    parser.add_argument("--risk-seal", action="store_true",
+                        help="a conversation sealed stops its work on other machines, and a holder reads its archive")
+    parser.add_argument("--rename", action="store_true",
+                        help="machines renamed while they hold direct links keep calling each other over them")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -33,6 +42,31 @@ def mount_file(base, name, target, body):
     path = base / name
     path.write_text(body)
     subprocess.run(["mount", "--bind", str(path), target], check=True)
+
+
+def verify_risk(requests, expectations):
+    """What the mock model was asked, held against when the drill paused an account and what it said meanwhile:
+    no request of the paused conversation while it was paused, the words held reaching the model only once let
+    go, and the others' going on meanwhile."""
+    stamped = [(request.get("at", 0.0), json.dumps(request["body"], ensure_ascii=False)) for request in requests]
+    paused = expectations["paused"]
+    for start, end in paused["windows"]:
+        within = [at for at, body in stamped if start < at < end and paused["marker"] in body]
+        if within:
+            raise AssertionError(f"{len(within)} requests of the paused conversation reached the model while it was paused "
+                                 f"({start:.1f}..{end:.1f}): at {within[:5]}")
+        print(f"PASS the model was asked nothing of the paused conversation over {end - start:.0f} s paused", flush=True)
+    for held in expectations["held"]:
+        early = [at for at, body in stamped if held["marker"] in body and at < held["after"]]
+        late = [at for at, body in stamped if held["marker"] in body and at >= held["after"]]
+        if early or not late:
+            raise AssertionError(f"{held['marker']}: asked {len(early)} times before it was let go, {len(late)} after")
+        print(f"PASS {held['marker']} reached the model only once the pause was let go", flush=True)
+    for going in expectations["going"]:
+        start, end = going["within"]
+        if not any(start <= at <= end and going["marker"] in body for at, body in stamped):
+            raise AssertionError(f"{going['marker']} did not reach the model while the other was paused")
+        print(f"PASS {going['marker']} reached the model while the other was paused", flush=True)
 
 
 def verify(requests, expectations):
@@ -88,6 +122,13 @@ def verify(requests, expectations):
           "the assisted model received its current history catalog")
     check("ALICE_OBSERVATION_CANARY" in outputs and "ALICE_CONTRACT_CANARY" in outputs,
           "a real model tool read both history documents on the working computer")
+    described = expectations.get("described")
+    if described:
+        asked = [body for body in serialized if "ALICE_DESCRIBE" in body]
+        told = json.dumps(described["told"], ensure_ascii=False)[1:-1]
+        host = json.dumps(described["host"], ensure_ascii=False)[1:-1]
+        check(bool(asked) and any(told in body for body in asked) and all(host not in body for body in serialized),
+              "the assisted model was told its project's description on a computer it works on, never on its host")
     from model_mock import last_user_text
     after_compact = [last_user_text(request["body"].get("input", [])) for request in requests
                      if "HISTORY_AFTER_COMPACT" in (last_user_text(request["body"].get("input", [])) or "")]
@@ -133,15 +174,27 @@ def inside(args):
             environment["FASTCTX_DRILL_EARLIER"] = str(args.earlier)
         # A development kernel run strictly stops at the first rule of its threads broken; one
         # tracing them tells the first at each place and runs on.
-        for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES"):
+        for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES", "FASTCTX_DRILL_SUCCESSION", "FASTCTX_DRILL_BASELINE",
+                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT", "FASTCTX_DRILL_MIXED"):
             if os.environ.get(name):
                 environment[name] = os.environ[name]
-        subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + (["--scale"] if args.scale else []), check=True, timeout=1800 if args.scale else 900,
-                       env=environment)
-        if args.scale:
+        if args.succession and args.rate:
+            environment["FASTCTX_DRILL_LO_QUEUE"] = str(shape(args.rate))
+        if args.risk_seal:
+            environment["FASTCTX_LAB_SEAL_FROM"] = str(base / "lab-seal")
+        alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
+                 else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename else [])
+        subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
+                       timeout=3300 if args.succession else 1800 if alone else 900, env=environment)
+        if args.risk:
+            verify_risk(mock.requests, json.loads((base / "risk-expectations.json").read_text()))
+        if alone:
             passed = True
             return
-        verify(mock.requests, json.loads((base / "expectations.json").read_text()))
+        expectations = json.loads((base / "expectations.json").read_text())
+        if (base / "described.json").exists():
+            expectations["described"] = json.loads((base / "described.json").read_text())
+        verify(mock.requests, expectations)
         if goal.errors:
             raise AssertionError(goal.errors)
         if not goal.world_facts_read:
@@ -166,15 +219,27 @@ def inside(args):
         print("ARTIFACTS", base, flush=True)
 
 
+def shape(rate):
+    """Every connection on loopback held to `rate`: packets as long as a real link's, queued as a
+    provider's shaper queues them. How many bytes its queue holds, as tc reckons it from the rate,
+    the latency and the burst: what a drill's blackout puts back under it (`succession.rs`)."""
+    subprocess.run(["ip", "link", "set", "lo", "mtu", "1500"], check=False)
+    # Handle 1: is where a drill's blackout of loopback goes under the rate (`succession.rs`, `flap`).
+    shaped = subprocess.run(["tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "tbf", "rate", rate,
+                             "burst", "32kb", "latency", "400ms"], capture_output=True, text=True)
+    if shaped.returncode != 0:
+        raise RuntimeError("the rate " + rate + " was not held: " + shaped.stderr.strip())
+    print("RATE", rate, "held", flush=True)
+    number, unit = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(bit|kbit|mbit|gbit)", rate.lower()).groups()
+    bits = float(number) * {"bit": 1, "kbit": 1e3, "mbit": 1e6, "gbit": 1e9}[unit]
+    return int(bits / 8 * 0.4 + 32 * 1024)
+
+
 def hub_move(args, base, path):
     """The hub moved, with no model: every connection on loopback held to the rate asked, as the
     hub's own link holds a move's records and every machine's sessions together."""
     if args.hub_move_rate:
-        # Packets as long as a real link's, queued as a provider's shaper queues them.
-        subprocess.run(["ip", "link", "set", "lo", "mtu", "1500"], check=False)
-        shaped = subprocess.run(["tc", "qdisc", "add", "dev", "lo", "root", "tbf", "rate", args.hub_move_rate,
-                                 "burst", "32kb", "latency", "400ms"], capture_output=True, text=True)
-        print("RATE", args.hub_move_rate, "held" if shaped.returncode == 0 else "not held: " + shaped.stderr.strip(), flush=True)
+        shape(args.hub_move_rate)
     environment = {"PATH": path, "HOME": str(base / "user"), "LANG": "C.UTF-8", "TMPDIR": str(base),
                    "FASTCTX_HOME": str(base / "driver-world"), "FASTCTX_PREVIEW": "1"}
     for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES", "FASTCTX_DRILL_HUB_MOVE_MB", "FASTCTX_DRILL_HUB_MOVE_BIND"):
@@ -209,6 +274,16 @@ def main():
             command.extend(["--" + name, str(getattr(args, name))])
     if args.scale:
         command.append("--scale")
+    if args.risk:
+        command.append("--risk")
+    if args.risk_seal:
+        command.append("--risk-seal")
+    if args.rename:
+        command.append("--rename")
+    if args.succession:
+        command.append("--succession")
+        if args.rate:
+            command.extend(["--rate", args.rate])
     if args.hub_move:
         command.append("--hub-move")
         if args.hub_move_rate:

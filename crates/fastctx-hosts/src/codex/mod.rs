@@ -45,6 +45,7 @@ mod notifications;
 mod offers;
 mod preparing;
 mod presentation;
+mod real;
 mod server;
 mod steering;
 pub mod submitted;
@@ -57,11 +58,11 @@ mod user_picture;
 pub use management::Unconfirmed;
 pub use user_picture::UserPicture;
 
+use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use fastctx_platform::sync::Mutex;
 use std::time::Duration;
 
 use fastctx_types::session::{
@@ -508,7 +509,8 @@ impl CodexHost {
         let mut state = self.lock();
         let entry = state.threads.entry(thread.to_string()).or_default();
         entry.configuration_changed |= entry.spec.as_ref().is_some_and(|old| {
-            old.native_resume != spec.native_resume || old.config != spec.config
+            old.native_resume != spec.native_resume
+                || old.config != spec.config
                 || old.cwd != spec.cwd
                 || old.developer_instructions != spec.developer_instructions
         });
@@ -680,7 +682,8 @@ impl CodexHost {
             "threadId": thread,
             "input": [],
         });
-        if !self.lock().threads.get(thread).and_then(|entry|entry.spec.as_ref()).is_some_and(|spec|spec.native_resume) {
+        if !self.lock().threads.get(thread).and_then(|entry| entry.spec.as_ref()).is_some_and(|spec| spec.native_resume)
+        {
             params["environments"] = json!([]);
         }
         if let Some(client) = client {
@@ -851,11 +854,30 @@ impl CodexHost {
         let mut seam = seam.clone();
         let mut restarted = None;
         loop {
-            let read = match follow::tail(&server, thread, running.as_deref(), Some(owner), &seam, accept, keeping.as_deref_mut()).await {
+            let read = match follow::tail(
+                &server,
+                thread,
+                running.as_deref(),
+                Some(owner),
+                &seam,
+                accept,
+                keeping.as_deref_mut(),
+            )
+            .await
+            {
                 // One a Codex of another version wrote reads once it is loaded.
                 Err(error) if error == not_loaded(thread) => {
                     self.ensure_loaded(&server, thread).await?;
-                    follow::tail(&server, thread, running.as_deref(), Some(owner), &seam, accept, keeping.as_deref_mut()).await?
+                    follow::tail(
+                        &server,
+                        thread,
+                        running.as_deref(),
+                        Some(owner),
+                        &seam,
+                        accept,
+                        keeping.as_deref_mut(),
+                    )
+                    .await?
                 }
                 read => read?,
             };
@@ -964,11 +986,11 @@ impl CodexHost {
     /// Whether this host started or adopted `thread`.
     /// The exact OS lifetime this host controls, when its server is running.
     pub fn process(&self) -> Option<fastctx_types::ProcessIdentity> {
-        self.lock().server.as_ref().and_then(|(server,_)|server.process())
+        self.lock().server.as_ref().and_then(|(server, _)| server.process())
     }
 
     pub fn holds(&self, thread: &str) -> bool {
-        self.lock().threads.get(thread).is_some_and(|entry|entry.spec.is_some())
+        self.lock().threads.get(thread).is_some_and(|entry| entry.spec.is_some())
     }
 
     pub fn settled(&self) -> bool {
@@ -1070,7 +1092,7 @@ impl CodexHost {
             json!({"threadId":thread,"cwd":spec.cwd,"approvalPolicy":"never","sandbox":"danger-full-access",
                 "developerInstructions":effective.developer_instructions,"config":effective.config,"excludeTurns":true})
         };
-        let answer = server.request("thread/resume",params).await?;
+        let answer = server.request("thread/resume", params).await?;
         let mut state = self.lock();
         if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, server)) {
             return Err("the app-server stopped while loading the thread".to_string());
@@ -1079,12 +1101,15 @@ impl CodexHost {
         // Another client may have started a turn while resume's reply was
         // in flight. Preserve any turn already reported by a notification.
         entry.configuration_changed = entry.spec.as_ref().is_some_and(|current| {
-            current.native_resume != spec.native_resume || current.config != spec.config
+            current.native_resume != spec.native_resume
+                || current.config != spec.config
                 || current.developer_instructions != spec.developer_instructions
                 || current.cwd != spec.cwd
         });
-        if spec.native_resume && let Some(cwd) = answer.get("cwd").and_then(Value::as_str)
-            && let Some(stored) = entry.spec.as_mut() {
+        if spec.native_resume
+            && let Some(cwd) = answer.get("cwd").and_then(Value::as_str)
+            && let Some(stored) = entry.spec.as_mut()
+        {
             stored.cwd = PathBuf::from(cwd);
         }
         entry.loaded = true;
@@ -1996,7 +2021,7 @@ pub fn world_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budg
 
 /// The World MCP server's identity without overriding native model, permissions,
 /// instructions, environment selection or built-in tools.
-pub fn native_tools(binary: &Path, env: &[(String,String)], tools: &[&str], budget: usize) -> Value {
-    let mut config=world_tools(binary,env,tools,budget);
+pub fn native_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budget: usize) -> Value {
+    let mut config = world_tools(binary, env, tools, budget);
     json!({"mcp_servers":config["mcp_servers"].take()})
 }

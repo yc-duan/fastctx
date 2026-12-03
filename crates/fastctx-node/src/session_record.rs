@@ -62,6 +62,23 @@ pub(crate) fn contains(directory: &ConversationDir, key: &str) -> io::Result<boo
         .map_err(io::Error::other)
 }
 
+/// The event kept under `key`, where one is.
+pub(crate) fn keyed(directory: &ConversationDir, key: &str) -> io::Result<Option<SessionEvent>> {
+    let (database, conversation) = database(directory)?;
+    let body = database
+        .read_now(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT body FROM session_events WHERE conversation=?1 AND identity=?2",
+                    (&conversation, key),
+                    |row| row.get::<_, Vec<u8>>(0),
+                )
+                .optional()?)
+        })
+        .map_err(io::Error::other)?;
+    body.map(|body| serde_json::from_slice(&body).map_err(io::Error::other)).transpose()
+}
+
 /// One immutable page and the high-water mark of the snapshot it came from.
 pub(crate) struct Page {
     pub latest: u64,

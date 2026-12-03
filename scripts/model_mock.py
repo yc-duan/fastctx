@@ -75,7 +75,7 @@ class Mock:
                 except ValueError:
                     request = {}
                 with mock.lock:
-                    mock.requests.append({"path": self.path, "body": request})
+                    mock.requests.append({"path": self.path, "body": request, "at": time.time()})
                     for mark, times in marks(request.get("input") or []).items():
                         mock.marked[mark] = max(mock.marked.get(mark, 0), times)
                 if not self.path.rstrip("/").endswith("/responses"):

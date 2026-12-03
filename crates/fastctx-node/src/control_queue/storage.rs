@@ -97,10 +97,14 @@ pub(super) async fn put(node: &Node, id: &ResidentId, row: PendingControl) -> Re
     .await
 }
 
-pub(super) async fn running(node: &Node, id: &ResidentId, key: &str) -> Result<(), Failure> {
+/// Takes a waiting control to run, and tells it as running, in one commit: a
+/// control is never left running, with no one to run it, because the telling
+/// failed after it was taken.
+pub(super) async fn running(node: &Arc<Node>, id: &ResidentId, key: &str) -> Result<(), Failure> {
     let key = key.to_string();
+    let (watched, recipient) = (node.clone(), id.clone());
     work(node, id, move |directory| {
-        transaction(directory, key.len(), move |rows| {
+        let (event, changed) = transaction(directory, key.len() + 512, move |rows| {
             let mut row = rows
                 .get::<PendingControl>(FAMILY, &key)?
                 .ok_or_else(|| fastctx_storage::Error::new("the control was withdrawn"))?;
@@ -108,8 +112,15 @@ pub(super) async fn running(node: &Node, id: &ResidentId, key: &str) -> Result<(
                 return Err(fastctx_storage::Error::new("the control is no longer waiting"));
             }
             row.state = ControlState::Running;
-            rows.put(FAMILY, &key, &row)
-        })
+            rows.put(FAMILY, &key, &row)?;
+            let event = event_of(&row);
+            let changed = rows.event(&format!("{}:{:?}", row.id, row.state), &event)?;
+            Ok((event, changed))
+        })?;
+        if changed {
+            watched.watchers.publish(&recipient, &event);
+        }
+        Ok(())
     })
     .await
 }

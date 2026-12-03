@@ -80,7 +80,7 @@ async fn send(node: &Arc<Node>, notification: &Notification) -> Result<(), Strin
     )
     .await;
     match result {
-        Err(error) if crate::lifecycle::refused::reported(&error) => {
+        Err(error) if crate::lifecycle::refused::settled(&error) => {
             super::report(node, &format!("delivery {}", definition.owner.resident), Some(error.message));
             Ok(())
         }

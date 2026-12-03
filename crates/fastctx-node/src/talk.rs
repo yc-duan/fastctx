@@ -1527,7 +1527,22 @@ pub async fn stop_seen(
     words: Option<&[fastctx_types::NoticeId]>,
 ) -> Result<bool, Failure> {
     let words = words.filter(|_| seen.is_none());
-    stop_turn_as(node, resident, fastctx_types::turn_evidence::StopSource::User, seen, words).await
+    stop_turn_as(node, resident, fastctx_types::turn_evidence::StopSource::User, seen, words, None).await
+}
+
+/// Stops `resident`'s turn `turn` for `source`, and no other, only while
+/// `still` says why it is stopped stands, as it is asked and again as the
+/// interrupt goes: false where that turn is not the one running, or why
+/// stands no more. `still` reads memory only; it is asked holding the
+/// resident's speech.
+pub(crate) async fn stop_turn_while(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    source: fastctx_types::turn_evidence::StopSource,
+    turn: &str,
+    still: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<bool, Failure> {
+    stop_turn_as(node, resident, source, Some(turn), None, Some(still)).await
 }
 
 pub(crate) async fn stop_here_as(
@@ -1535,7 +1550,7 @@ pub(crate) async fn stop_here_as(
     resident: &ResidentId,
     source: fastctx_types::turn_evidence::StopSource,
 ) -> Result<bool, Failure> {
-    stop_turn_as(node, resident, source, None, None).await
+    stop_turn_as(node, resident, source, None, None, None).await
 }
 
 async fn stop_turn_as(
@@ -1544,10 +1559,14 @@ async fn stop_turn_as(
     source: fastctx_types::turn_evidence::StopSource,
     seen: Option<&str>,
     words: Option<&[fastctx_types::NoticeId]>,
+    still: Option<&(dyn Fn() -> bool + Send + Sync)>,
 ) -> Result<bool, Failure> {
     node.residents.stoppable(resident)?;
     let targeted = node.residents.now(resident).and_then(|now| now.turn);
     if seen.is_some() && targeted.as_deref() != seen {
+        return Ok(false);
+    }
+    if still.is_some_and(|still| !still()) {
         return Ok(false);
     }
     // Stopped for words on their way: the turn that takes them, now or when
@@ -1567,8 +1586,11 @@ async fn stop_turn_as(
         },
     };
     // Why the turn ended is read from this when its end comes: it is kept
-    // before the host is asked, and does not wait for the disk.
-    if let Some(turn) = &targeted {
+    // before the host is asked, and does not wait for the disk. A stop asked
+    // only while why stands keeps it once that is asked the last time.
+    if still.is_none()
+        && let Some(turn) = &targeted
+    {
         crate::turn_evidence::remember(node, resident, turn, source)
             .await
             .map_err(|error| Failure::new(format!("recording why the turn is stopped: {error}")))?;
@@ -1604,12 +1626,19 @@ async fn stop_turn_as(
         // still the one stopped when the interrupt goes, never a later one.
         let speaking = node.residents.speaking(resident).ok_or_else(crate::authorization::no_subject)?;
         let _speaking = speaking.lock().await;
-        if node.residents.now(resident).and_then(|now| now.turn).as_deref() != Some(turn.as_str()) {
+        if node.residents.now(resident).and_then(|now| now.turn).as_deref() != Some(turn.as_str())
+            || still.is_some_and(|still| !still())
+        {
             return Ok(false);
+        }
+        if still.is_some() {
+            crate::turn_evidence::remember(node, resident, turn, source)
+                .await
+                .map_err(|error| Failure::new(format!("recording why the turn is stopped: {error}")))?;
         }
         // What its run calls wait for stops at once, here and on the machines
         // it works on, not once its host has ended the turn.
-        node.interrupts.raise(&Address { machine: node.machine(), resident: resident.clone() });
+        node.raise_for(&node.interrupts, &node.machine(), resident);
     }
     // What the user sends from now on is for the turn after this one.
     if let Some(turn) = &targeted {

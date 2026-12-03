@@ -58,6 +58,9 @@ fn prepare_now(
         .residents
         .about(&address.resident)
         .ok_or_else(|| Failure::refused("the relay's conversation is unknown"))?;
+    if let Some(refusal) = closed(node, Some(&address.resident)) {
+        return Err(refusal);
+    }
     let Acting::Accounts { accounts } = &about.acting else {
         return Err(Failure::refused("the conversation works for no account"));
     };
@@ -83,6 +86,13 @@ fn prepare_now(
     Ok((link, account, machine.clone()))
 }
 
+/// Why a relay of the conversation `resident` takes no new call: it is
+/// sealed, or its work stopped for good.
+fn closed(node: &Node, resident: Option<&fastctx_types::ResidentId>) -> Option<Failure> {
+    let resident = resident?;
+    node.residents.active(resident).err().filter(Failure::is_refused)
+}
+
 async fn prepare(
     node: &Arc<Node>,
     peer: &Peer,
@@ -104,6 +114,8 @@ pub(crate) async fn serve(
 ) -> std::io::Result<()> {
     let mut changes = node.views.subscribe();
     let mut ways = node.ways.subscribe();
+    // A relay open as its conversation is sealed closes then.
+    let mut risks = node.risk.changes();
     let prepared = prepare(node, peer, &name).await;
     let (link, account, machine) = match prepared {
         Ok(prepared) => prepared,
@@ -119,6 +131,13 @@ pub(crate) async fn serve(
     let local = link.view().is_me(&machine);
     let server =
         if local { Some(super::store::get(node, &link.membership().id, &account, &name).map_err(io)?) } else { None };
+    // Each message the relay is to carry is looked at as it comes: one
+    // that comes once its conversation is sealed, or its work stopped,
+    // closes the relay and goes no further.
+    let resident = match caller::of(node, peer) {
+        Ok(Caller::Resident(address)) => Some(address.resident),
+        _ => None,
+    };
     let revoked = async {
         loop {
             let (now_link, now_account, now_machine) =
@@ -134,6 +153,7 @@ pub(crate) async fn serve(
             tokio::select! {
                 changed = changes.changed() => changed.map_err(|error| error.to_string())?,
                 changed = ways.changed() => changed.map_err(|error| error.to_string())?,
+                changed = risks.changed() => changed.map_err(|error| error.to_string())?,
             }
         }
     };
@@ -143,11 +163,11 @@ pub(crate) async fn serve(
         let mut process = super::process::start(server, &node.fastctx, &node.root).map_err(io)?;
         let incoming = async {
             loop {
-                process
-                    .input
-                    .send(read(&mut reader).await?)
-                    .await
-                    .map_err(|_| "the MCP stopped reading".to_string())?;
+                let line = read(&mut reader).await?;
+                if let Some(refusal) = closed(node, resident.as_ref()) {
+                    return Err(refusal.message);
+                }
+                process.input.send(line).await.map_err(|_| "the MCP stopped reading".to_string())?;
             }
             #[allow(unreachable_code)]
             Ok::<(), String>(())
@@ -168,13 +188,19 @@ pub(crate) async fn serve(
     // The pair is consumed only by the one admitted call. Retrying a failed
     // connection belongs to the relay process, which settles pending IDs.
     let pair = Arc::new(Mutex::new(Some((reader, writer))));
+    let watching = node.clone();
     let feed: fastctx_net::link::Feed = Box::new(move |stream| {
         let (mut reader, mut writer) = pair.lock().take().expect("one data connection");
+        let (node, resident) = (watching.clone(), resident.clone());
         Box::pin(async move {
             let (mut receive, mut send) = stream.split();
             let incoming = async {
                 loop {
-                    super::stream::send(&mut send, &read(&mut reader).await?).await?;
+                    let line = read(&mut reader).await?;
+                    if let Some(refusal) = closed(&node, resident.as_ref()) {
+                        return Err(refusal.message);
+                    }
+                    super::stream::send(&mut send, &line).await?;
                 }
                 #[allow(unreachable_code)]
                 Ok::<(), String>(())
