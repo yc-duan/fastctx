@@ -210,6 +210,27 @@ fn declines_what_cannot_go_or_only_goes_again() {
     }
     assert_eq!(epochs(&stuck), 3);
 
+    // An asking for such an epoch that opens none, its chain value not the
+    // stream's, takes no turn: the next asking, right, is given it.
+    let unlucky = describe("unlucky");
+    commit(&unlucky, vec![record(1, "a", "taken")]);
+    let (_, first) = take(&unlucky, 0);
+    let head = first.chain();
+    commit(&unlucky, vec![record(21, "x", "refused")]);
+    assert!(matches!(take(&unlucky, 1).0, Received::Rejected { from: 1, .. }));
+    producer.rejected(&unlucky, "timeline", 1).unwrap();
+    assert_eq!(renew(&unlucky, 1, head), Ok(1));
+    assert!(producer.resubmit(&unlucky, "timeline", 64, signer.clone()).unwrap() > 0);
+    assert!(matches!(take(&unlucky, 1).0, Received::Rejected { from: 1, .. }));
+    producer.rejected(&unlucky, "timeline", 1).unwrap();
+    let wrong = renew(&unlucky, 1, [7; 32]).unwrap_err();
+    assert!(!wrong.contains("came again as they were"), "{wrong}");
+    assert_eq!(renew(&unlucky, 1, head), Ok(2));
+    assert!(producer.resubmit(&unlucky, "timeline", 64, signer.clone()).unwrap() > 0);
+    assert!(matches!(take(&unlucky, 1).0, Received::Rejected { from: 1, .. }));
+    producer.rejected(&unlucky, "timeline", 1).unwrap();
+    assert!(renew(&unlucky, 1, head).unwrap_err().contains("came again as they were"));
+
     // A device that gives a refused record up and sends other records is
     // given its epoch, refused or not those are.
     let mended = describe("mended");

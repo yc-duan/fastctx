@@ -301,7 +301,7 @@ impl Assets {
             lines: line::Lines::default(),
             work: work::Work::default(),
             pace: pace::Pace::default(),
-            renewals: renewals::Renewals::default(),
+            renewals: renewals::Renewals::open(dir),
             deleted: deleted::Deleted::default(),
             bodies: Arc::new(bodies::Bodies::new(control.clone())),
             standing: standing::Standing::default(),

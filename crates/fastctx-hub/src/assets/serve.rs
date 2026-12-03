@@ -1080,8 +1080,13 @@ pub(crate) fn ask_in(
             // An epoch only to send again, as they were, records refused there
             // twice is opened once in a while, not each time it is asked
             // for: every epoch lengthens the stream's succession for good.
-            if let Some(why) = library.refused_again(&scope, &stream, next).map_err(|error| error.to_string())?
-                && !assets.renewals.lets(&scope, &stream)
+            let repeats = if assets.renewals.every() {
+                None
+            } else {
+                library.refused_again(&scope, &stream, next, key.as_bytes()).map_err(|error| error.to_string())?
+            };
+            if let Some(why) = &repeats
+                && !assets.renewals.may(&scope, &stream)
             {
                 counter_of("hub.succession", "renewals_refused").add(1);
                 return Err(format!(
@@ -1096,6 +1101,10 @@ pub(crate) fn ask_in(
             let (signed, _) = library
                 .handover_from(&scope, &stream, successor, cutoff, seen, kinds(), assets.signer())
                 .map_err(|error| error.to_string())?;
+            // Counted once opened: an asking that opened none takes no turn.
+            if repeats.is_some() {
+                assets.renewals.gave(&scope, &stream);
+            }
             assets.changed(kept.owner.clone(), &scope);
             // In the hub's chain and outside its directory before the device
             // hears of it (design §6.1, §17).
@@ -1310,11 +1319,17 @@ pub(crate) fn ask_in(
             let fastctx_content::v2::MarkedSuccession { epochs, gaps, mark } = library
                 .succession_marked(kept.owner.key().as_bytes(), &scope, &stream)
                 .map_err(|error| error.to_string())?;
+            let unchanged = same.is_some_and(|same| same.0 == mark);
+            // Given whole instead, longer than `most`: refused before its
+            // facts are witnessed or signed.
+            if !unchanged && let Some(most) = most {
+                too_long(super::whole_bytes::whole_bytes(&super::whole_bytes::extent_of(&epochs, &gaps)), most)?;
+            }
             assets.witness_facts(&kept.owner, &scope, &stream, &epochs, &gaps).map_err(|error| error.to_string())?;
             // The asker took these very facts whole before: it is told so,
             // in a word bound to the head as every fact's is, and takes
             // again what it kept of them.
-            if same.is_some_and(|same| same.0 == mark) {
+            if unchanged {
                 let statement = fastctx_content::v2::same_statement(&mark);
                 let word = signer.sign(&statement);
                 return Ok(Reply::Succession {
@@ -1323,9 +1338,6 @@ pub(crate) fn ask_in(
                     mark: None,
                     unchanged: Some(wire::Fact { fact: statement.into(), word: word.into() }),
                 });
-            }
-            if let Some(most) = most {
-                too_long(super::whole_bytes::whole_bytes(&super::whole_bytes::extent_of(&epochs, &gaps)), most)?;
             }
             if whole == Whole::Waits {
                 return Err(super::pace::WHOLE.into());
