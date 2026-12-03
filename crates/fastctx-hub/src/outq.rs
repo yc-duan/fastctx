@@ -44,6 +44,8 @@ use crate::Out;
 
 mod answers;
 
+pub(crate) use answers::too_large_in_parts;
+
 /// The most frames of the first lane that may wait for a member.
 const URGENT: usize = 4096;
 /// The most bytes of the first lane that may wait for a member. A full-size
@@ -250,6 +252,11 @@ impl Outq {
             over: watch::channel(None).0,
             parts,
         }))
+    }
+
+    /// Whether the member reads an answer too large for one frame in parts.
+    pub(crate) fn reads_parts(&self) -> bool {
+        self.0.parts
     }
 
     /// Queues the welcome, which goes before anything else.

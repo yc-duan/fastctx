@@ -25,7 +25,10 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
     let by = Instant::now() + pace::WITHIN;
     let succession = pace::succession(&request);
     let again = succession.is_some().then(|| request.clone());
-    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Waits, by).await else { return };
+    // A succession given whole goes in parts here, if at all: one longer
+    // than parts carry is refused before anything of it is made.
+    let most = out.reads_parts().then_some(fastctx_net::wire::PARTS_AT_MOST);
+    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Waits, most, by).await else { return };
     let (answer, turn, pushes, work) = match (again, succession) {
         (Some(request), Some(asked_after)) if matches!(&answer, Err(why) if why == pace::WHOLE) => {
             drop(work);
@@ -36,7 +39,8 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
             };
             match waited {
                 Ok(turn) => {
-                    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Turned, by).await else {
+                    let Some((answer, pushes, work)) = asked(hub, out, origin, request, Whole::Turned, most, by).await
+                    else {
                         return;
                     };
                     (answer, Some(turn), pushes, work)
@@ -73,6 +77,7 @@ async fn asked(
     origin: &Origin,
     request: Request,
     whole: Whole,
+    most: Option<usize>,
     by: Instant,
 ) -> Option<Answered> {
     let turn = tokio::select! {
@@ -84,8 +89,9 @@ async fn asked(
         Err(why) => return Some((Err(why), Vec::new(), None)),
     };
     let origin = origin.clone();
-    let (answer, pushes) =
-        hub.blocking(move |hub| crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole)).await;
+    let (answer, pushes) = hub
+        .blocking(move |hub| crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole, most))
+        .await;
     Some((answer, pushes, Some(turn)))
 }
 

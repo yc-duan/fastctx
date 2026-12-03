@@ -41,11 +41,7 @@ pub(super) fn frames(id: u64, answer: Result<Told, String>, parts: bool) -> (Vec
         ));
     }
     if text.len() > wire::PARTS_AT_MOST {
-        return too_large(format!(
-            "the hub's answer is {} bytes, more than {} it sends in parts",
-            text.len(),
-            wire::PARTS_AT_MOST
-        ));
+        return too_large(too_large_in_parts(text.len()));
     }
     // The total is not known yet; reserve the widest possible counters.
     let overhead = wire::encode(&Down::Part { id, index: u32::MAX, total: u32::MAX, text: String::new() }).len();
@@ -67,6 +63,12 @@ pub(super) fn frames(id: u64, answer: Result<Told, String>, parts: bool) -> (Vec
             .collect(),
         true,
     )
+}
+
+/// What a member that reads answers in parts is told of one whose JSON came
+/// to `bytes`, more than the hub sends in parts.
+pub(crate) fn too_large_in_parts(bytes: usize) -> String {
+    format!("the hub's answer is {bytes} bytes, more than {} it sends in parts", wire::PARTS_AT_MOST)
 }
 
 /// A UTF-8 prefix whose JSON string contents take at most `room` bytes.

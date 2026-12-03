@@ -49,6 +49,7 @@ mod produced;
 mod proof_mark;
 mod reads;
 mod receipts;
+mod refused_again;
 mod rejected;
 mod schema;
 mod scopes;
@@ -86,7 +87,7 @@ pub use facts::{EpochFact, EpochKind, GapFact};
 pub use file_changes::{ConversationFileChange, FILE_HOWS};
 pub use frame::{FORMAT, Header, KindRecord, Signer, open};
 pub use handback::{HandedBack, Tail, read_handed_back};
-pub use handover::{Cutoff, EpochBounds, Signed, Successor};
+pub use handover::{Cutoff, EpochBounds, Extent, Signed, Successor};
 pub use heads::Head;
 pub use hub::{
     Authorizer, Drained, FrameKey, HubSigner, Received, Refused, Taking, applied_statement, parked_statement,

@@ -15,6 +15,7 @@ use fastctx_content::v2::{
 use fastctx_net::authorization::Lookup as _;
 use fastctx_net::directory_index::Indexed;
 use fastctx_net::sign::{Domain, PublicKey, Signature};
+use fastctx_platform::readings::counter_of;
 use fastctx_storage::rusqlite::{OptionalExtension, params};
 use fastctx_types::MachineName;
 use fastctx_types::assets::{self as wire, Bytes, Reply, Request};
@@ -636,11 +637,23 @@ pub(crate) fn ask(
     key: &PublicKey,
     request: Request,
 ) -> Result<Reply, String> {
-    ask_in(assets, directory, basis, machine, key, request, Room::Control, Whole::Turned)
+    ask_in(assets, directory, basis, machine, key, request, Room::Control, Whole::Turned, None)
+}
+
+/// A succession whose answer given whole comes to `bytes`, refused as the
+/// control connection refuses it once made when that is more than `most`
+/// (`outq::answers::frames`).
+fn too_long(bytes: u64, most: usize) -> Result<(), String> {
+    if bytes <= most as u64 {
+        return Ok(());
+    }
+    counter_of("hub.succession", "too_large").add(1);
+    Err(crate::outq::too_large_in_parts(bytes as usize))
 }
 
 /// `ask`, of a request that came with `room`, a succession given whole only
-/// as `whole` lets it.
+/// as `whole` lets it and only if its JSON comes to no more than `most`
+/// bytes, where the answer goes so.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ask_in(
     assets: &Assets,
@@ -651,6 +664,7 @@ pub(crate) fn ask_in(
     request: Request,
     room: Room,
     whole: Whole,
+    most: Option<usize>,
 ) -> Result<Reply, String> {
     if let Some(why) = assets.sealed() {
         // Sealed for a recovery, a device asks where the hub stands and hands
@@ -1063,6 +1077,18 @@ pub(crate) fn ask_in(
             if last.is_none_or(|(_, device)| &device != key.as_bytes()) {
                 return Err("only the device that orders the stream opens its next epoch".into());
             }
+            // An epoch only to send again, as they were, records refused there
+            // twice is opened once in a while, not each time it is asked
+            // for: every epoch lengthens the stream's succession for good.
+            if let Some(why) = library.refused_again(&scope, &stream, next).map_err(|error| error.to_string())?
+                && !assets.renewals.lets(&scope, &stream)
+            {
+                counter_of("hub.succession", "renewals_refused").add(1);
+                return Err(format!(
+                    "{stream} of {scope}: the records the hub refused at {next} ({why}) came again as they were and \
+                     were refused again; no new epoch opens there for now"
+                ));
+            }
             let successor = Successor { device: *key.as_bytes(), key: *key.as_bytes(), kind: EpochKind::Source };
             let cutoff = Cutoff { next, head: array(&head, "a chain value")? };
             // From the epoch it was judged the orderer of, none later (AG05).
@@ -1244,12 +1270,21 @@ pub(crate) fn ask_in(
             // stand, and only of a mark it gives.
             let marks = marks == Some(true);
             let same = same.filter(|_| marks);
+            let library = scopes::library(assets, &kept)?;
+            // Given whole where an answer longer than `most` cannot go, it is
+            // refused as it would be once made, before any fact is read,
+            // witnessed or signed: one that gives no mark is given it whole.
+            if same.is_none()
+                && let Some(most) = most
+            {
+                let extent = library.succession_extent(&scope, &stream).map_err(|error| error.to_string())?;
+                too_long(super::whole_bytes::whole_bytes(&extent), most)?;
+            }
             // Given whole, it waits its device's turn first: one that gives
             // no mark, before anything is read (`pace`).
             if same.is_none() && whole == Whole::Waits {
                 return Err(super::pace::WHOLE.into());
             }
-            let library = scopes::library(assets, &kept)?;
             let signer = assets.signer();
             let fact = |signed: fastctx_content::v2::Signed| {
                 let word = signer.sign(&signed.fact);
@@ -1288,6 +1323,9 @@ pub(crate) fn ask_in(
                     mark: None,
                     unchanged: Some(wire::Fact { fact: statement.into(), word: word.into() }),
                 });
+            }
+            if let Some(most) = most {
+                too_long(super::whole_bytes::whole_bytes(&super::whole_bytes::extent_of(&epochs, &gaps)), most)?;
             }
             if whole == Whole::Waits {
                 return Err(super::pace::WHOLE.into());

@@ -11,14 +11,16 @@ use fastctx_types::assets::{Push, Reply, Request};
 use std::sync::Arc;
 
 /// Answers `request` of the member `origin`, come with `room`, a succession
-/// given whole only as `whole` lets it; and whom to tell what unasked once it
-/// is answered. Call on a thread that may block.
+/// given whole only as `whole` lets it and only if its JSON comes to no more
+/// than `most` bytes, where the answer goes so; and whom to tell what unasked
+/// once it is answered. Call on a thread that may block.
 pub(crate) fn answer(
     hub: &Arc<Hub>,
     origin: &Origin,
     request: Request,
     room: Room,
     whole: Whole,
+    most: Option<usize>,
 ) -> (Result<Reply, String>, Vec<(MachineName, Push)>) {
     let from = &origin.name;
     // A machine's word that it cleared changes the directory: it is taken
@@ -46,7 +48,7 @@ pub(crate) fn answer(
     let store = hub.store();
     let answer = origin.check(&store.book.directory).and_then(|()| {
         let basis = || store.basis().to_string();
-        serve::ask_in(&hub.assets, &store.indexed(), &basis, from, &origin.key, request, room, whole)
+        serve::ask_in(&hub.assets, &store.indexed(), &basis, from, &origin.key, request, room, whole, most)
     });
     drop(store);
     // Judged again, and told only, by the directory as it stands now, read

@@ -31,12 +31,14 @@ pub(crate) mod pace;
 pub(crate) mod proving;
 mod reclaim;
 pub mod recovery;
+mod renewals;
 pub(crate) mod restores;
 mod retired;
 mod scopes;
 mod sentinel_homes;
 pub(crate) mod serve;
 pub(crate) mod standing;
+mod whole_bytes;
 pub(crate) mod witness;
 
 pub(crate) use owners::Owner;
@@ -230,6 +232,9 @@ pub(crate) struct Assets {
     pub(crate) work: work::Work,
     /// How soon each device is given another whole succession (`pace`).
     pub(crate) pace: pace::Pace,
+    /// When each stream was last given an epoch only to send again what was
+    /// refused (`renewals`).
+    renewals: renewals::Renewals,
     /// The scopes deleted with their conversations (`deleted`).
     deleted: deleted::Deleted,
     /// What several accounts own together, and who they are (design §6.2).
@@ -296,6 +301,7 @@ impl Assets {
             lines: line::Lines::default(),
             work: work::Work::default(),
             pace: pace::Pace::default(),
+            renewals: renewals::Renewals::default(),
             deleted: deleted::Deleted::default(),
             bodies: Arc::new(bodies::Bodies::new(control.clone())),
             standing: standing::Standing::default(),

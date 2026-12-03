@@ -489,6 +489,41 @@ impl Library {
             ))
         })?)
     }
+
+    /// How much `succession` would give of `stream` of `scope`, read from
+    /// the same rows without the facts.
+    pub fn succession_extent(&self, scope: &str, stream: &str) -> Result<Extent> {
+        let (scope, stream) = (scope.to_string(), stream.to_string());
+        Ok(self.database().read_now(move |db| {
+            let extent = |sql: &str| -> fastctx_storage::Result<(u64, u64)> {
+                let (count, text): (i64, i64) =
+                    db.prepare_cached(sql)?.query_row(params![scope, stream], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                Ok((count as u64, text as u64))
+            };
+            let (epochs, epoch_text) = extent(
+                "SELECT COUNT(*), COALESCE(SUM((LENGTH(e.fact) + 2) / 3 * 4), 0) FROM hub_epochs e
+                 JOIN streams s ON s.id = e.stream JOIN scopes c ON c.id = s.scope WHERE c.key = ?1 AND s.name = ?2",
+            )?;
+            let (gaps, gap_text) = extent(
+                "SELECT COUNT(*), COALESCE(SUM((LENGTH(g.fact) + 2) / 3 * 4), 0) FROM gaps g
+                 JOIN streams s ON s.id = g.stream JOIN scopes c ON c.id = s.scope WHERE c.key = ?1 AND s.name = ?2",
+            )?;
+            Ok(Extent { epochs, epoch_text, gaps, gap_text })
+        })?)
+    }
+}
+
+/// How many facts a stream's succession holds and how long their bytes are
+/// in standard base64, padded: what an answer giving them whole comes to is
+/// reckoned from it before any fact is read or signed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extent {
+    pub epochs: u64,
+    /// The epochs' facts in base64, their lengths summed.
+    pub epoch_text: u64,
+    pub gaps: u64,
+    /// The gap facts in base64, their lengths summed.
+    pub gap_text: u64,
 }
 
 impl Library {
