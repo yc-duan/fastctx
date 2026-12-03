@@ -777,12 +777,23 @@ fn submitted_before() -> Failure {
 /// Windows with forward slashes. Windows hands out some paths, such as the
 /// temporary directory, in their short 8.3 form, which resolving undoes.
 pub(crate) fn native(path: &std::path::Path) -> String {
-    let resolved = fastctx_platform::disk::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut text = resolved.to_string_lossy().into_owned();
+    written(&fastctx_platform::disk::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// `path` as the World writes it, links and all, unlike `native`: of a file
+/// a session is to name as the World's own path names it.
+pub(crate) fn written(path: &std::path::Path) -> String {
+    let mut text = path.to_string_lossy().into_owned();
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
             text = format!(r"\\{rest}");
         } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+            // A volume named by its id, not by a letter, keeps its prefix:
+            // without it, it is no path.
+            let lettered = rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes()[0].is_ascii_alphabetic();
+            if !lettered {
+                return text;
+            }
             text = rest.to_string();
         }
         text = text.replace('\\', "/");

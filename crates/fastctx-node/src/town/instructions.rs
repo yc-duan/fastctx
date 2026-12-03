@@ -43,7 +43,8 @@ pub(crate) fn current(
             if let Err(error) = super::description::keep_copy(&node.world, town, &record, &opened) {
                 node.log.line(format_args!("keeping the description of {town}: {error}"));
             }
-            format!("{} on {}", crate::world::native(&super::description::path(&node.world, town)), node.machine())
+            // The World's own path, as a write of it is known by.
+            format!("{} on {}", crate::world::written(&super::description::path(&node.world, town)), node.machine())
         } else {
             ELSEWHERE.clone()
         };

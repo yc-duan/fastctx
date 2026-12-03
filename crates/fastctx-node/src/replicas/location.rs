@@ -76,54 +76,31 @@ pub(crate) async fn prepare(
         )
     };
     remember(None);
-    let subject = Acting::one(account.hub.clone(), account.account.clone());
     // A description is given only where it is kept as the record says: a
     // computer of a release before keeps none, and one that cannot give it
-    // now gives way to the next.
+    // now, or not in a while, gives way to the next.
     let described = matches!(resource, Resource::Description { .. });
     let mut outdated = false;
-    for machine in ranked {
-        if node.is_here(&machine) {
-            let asker = crate::admission::Asker {
-                machine: node.machine(),
-                hub: account.hub.clone(),
-                account: account.account.clone(),
-                hands: true,
-                born: None,
-            };
-            match crate::placement::prepare_copy(node, &asker, owner.clone(), 0, resource.clone()).await {
-                Ok(location) => {
-                    remember(Some(machine.name.clone()));
-                    return Ok(Some(location));
-                }
-                Err(error) if error.message == crate::history::switch::COPIES_OFF || described => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        match node.call(&subject, &machine, Purpose::Look, RemoteCall::Facts).await {
-            Ok(Ok(RemoteReply::Facts(facts))) if facts.replicated_records && (facts.described || !described) => {}
-            Ok(Ok(RemoteReply::Facts(_))) => {
-                outdated = true;
-                continue;
-            }
-            _ => continue,
-        }
-        match crate::record_changes::transport::on(
-            node,
-            &subject,
-            &machine,
-            Purpose::Hands,
-            RemoteCall::WorkingCopy { owner: owner.clone(), placement: 0, resource: resource.clone() },
-        )
-        .await
-        {
-            Ok(RemoteReply::WorkingCopy { location }) => {
+    let count = ranked.len();
+    for (index, machine) in ranked.into_iter().enumerate() {
+        // For a description, one computer slow to make the file ready gives
+        // way to the next after a while; the last, as one alone, is waited
+        // for as long as the looking lasts.
+        let trying = tried(node, account, &owner, &resource, &machine);
+        let came = if described && index + 1 < count {
+            tokio::time::timeout(MACHINE_AT_MOST, trying).await.unwrap_or(Tried::Next)
+        } else {
+            trying.await
+        };
+        match came {
+            Tried::Found(location) => {
                 remember(Some(machine.name.clone()));
                 return Ok(Some(location));
             }
-            Err(error) if error.message == crate::history::switch::COPIES_OFF || described => continue,
-            Err(error) => return Err(error),
-            _ => return Err(failure("the computer did not return the replica location")),
+            Tried::Next => {}
+            Tried::Outdated => outdated = true,
+            Tried::Failed(error) if error.message == crate::history::switch::COPIES_OFF || described => {}
+            Tried::Failed(error) => return Err(error),
         }
     }
     let _ = acting;
@@ -131,6 +108,75 @@ pub(crate) async fn prepare(
         Err(Failure::not_run("update an eligible computer to use replicated plans and history"))
     } else {
         Ok(None)
+    }
+}
+
+/// How long one computer is waited for to say what it can, asked for a
+/// description's place, and to make the file ready too where another is
+/// still to be asked (`town::described`).
+const DESCRIBED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(8);
+const MACHINE_AT_MOST: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What asking one computer for a copy came to.
+enum Tried {
+    Found(Location),
+    /// It cannot give one now: the next is asked.
+    Next,
+    /// Of a release before that keeps none.
+    Outdated,
+    Failed(Failure),
+}
+
+/// Asks `machine` for the copy of `resource` that `owner` works in.
+async fn tried(
+    node: &Arc<Node>,
+    account: &HubAccount,
+    owner: &Address,
+    resource: &Resource,
+    machine: &Written,
+) -> Tried {
+    let described = matches!(resource, Resource::Description { .. });
+    if node.is_here(machine) {
+        let asker = crate::admission::Asker {
+            machine: node.machine(),
+            hub: account.hub.clone(),
+            account: account.account.clone(),
+            hands: true,
+            born: None,
+        };
+        return match crate::placement::prepare_copy(node, &asker, owner.clone(), 0, resource.clone()).await {
+            Ok(location) => Tried::Found(location),
+            Err(error) => Tried::Failed(error),
+        };
+    }
+    let subject = Acting::one(account.hub.clone(), account.account.clone());
+    let asking = node.call(&subject, machine, Purpose::Look, RemoteCall::Facts);
+    // One slow to say what it can gives way to the next, for a description.
+    let facts = if described {
+        match tokio::time::timeout(DESCRIBED_AT_MOST, asking).await {
+            Ok(facts) => facts,
+            Err(_) => return Tried::Next,
+        }
+    } else {
+        asking.await
+    };
+    match facts {
+        Ok(Ok(RemoteReply::Facts(facts))) if facts.replicated_records && (facts.described || !described) => {}
+        Ok(Ok(RemoteReply::Facts(_))) => return Tried::Outdated,
+        _ => return Tried::Next,
+    }
+    match crate::record_changes::transport::on(
+        node,
+        &subject,
+        machine,
+        Purpose::Hands,
+        RemoteCall::WorkingCopy { owner: owner.clone(), placement: 0, resource: resource.clone() },
+    )
+    .await
+    {
+        Ok(RemoteReply::WorkingCopy { location }) => Tried::Found(location),
+        Err(error) => Tried::Failed(error),
+        _ => Tried::Failed(failure("the computer did not return the replica location")),
     }
 }
 
@@ -240,7 +286,13 @@ pub(crate) async fn prepare_here(
             }
         }
     };
-    let path = fastctx_platform::task::blocking(move || crate::world::native(&path)).await;
+    // A description is named by the World's own path, as a write of it is
+    // known by (`town::description`); a copy by the path it resolves to.
+    let given = matches!(resource, Resource::Description { .. });
+    let path = fastctx_platform::task::blocking(move || {
+        if given { crate::world::written(&path) } else { crate::world::native(&path) }
+    })
+    .await;
     Ok(Location { machine: node.machine(), path })
 }
 

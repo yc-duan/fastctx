@@ -107,17 +107,22 @@ pub(crate) fn of_login(world: &fastctx_types::layout::WorldDir, login: &LoginId)
     world.path().join("risk-archive").join(login.as_str())
 }
 
-/// Whether the archive of `seal` is made and whole where it is kept, though
-/// its making may have ended before it was kept as made.
-pub(super) fn finished(world: &fastctx_types::layout::WorldDir, seal: &Seal) -> io::Result<bool> {
-    let done = of_login(world, &seal.login).join(name(seal));
-    if !fastctx_platform::disk::is_dir(&done) {
-        return Ok(false);
+/// Whether the copy at `part` holds any file it copied of its sources; where
+/// that cannot be told, as it does.
+fn copied_any(part: &Path) -> bool {
+    let mut found = Vec::new();
+    let listed = files_under(&part.join("projects"), &mut found);
+    listed.is_err() || !found.is_empty()
+}
+
+/// Puts the copy at `part` in place as `done`, every directory of it and the
+/// two above `root` lasting on disk before the rename, which lasts too.
+fn put_in_place(root: &Path, part: &Path, done: &Path) -> io::Result<()> {
+    sync_tree(part)?;
+    for ancestor in root.ancestors().skip(1).take(2) {
+        fastctx_platform::durable_file::sync_directory(ancestor)?;
     }
-    match holds(&done, seal) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        held => held,
-    }
+    fastctx_platform::durable_file::rename_durably(part, done)
 }
 
 /// The name of the archive of `seal`.
@@ -145,7 +150,10 @@ async fn archive(node: &Arc<Node>, seal: &Seal) {
     loop {
         let made = {
             let Ok(_turn) = MAKING.acquire().await else { return };
-            let (working, kept, patient) = (node.clone(), seal.clone(), began.elapsed() < WAITED_AT_MOST);
+            // What is not there yet is waited for only while its conversation
+            // is: of one gone, nothing more comes.
+            let patient = began.elapsed() < WAITED_AT_MOST && node.residents.about(&seal.resident).is_some();
+            let (working, kept) = (node.clone(), seal.clone());
             fastctx_platform::task::blocking(move || make(&working, &kept, settled, patient)).await
         };
         match made {
@@ -404,9 +412,15 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
     let root = of_login(&node.world, &seal.login);
     let name = name(seal);
     let done = root.join(&name);
+    let part = root.join(format!("{name}.part"));
     if fastctx_platform::disk::exists(&done)? {
         match holds(&done, seal) {
-            Ok(true) => return Ok(Made::Done),
+            // Its rename into place lasts, as a making that ended as it
+            // renamed may not have kept it so.
+            Ok(true) => {
+                fastctx_platform::durable_file::sync_directory(&root)?;
+                return Ok(Made::Done);
+            }
             Ok(false) => {}
             // Its manifest gone, it holds nothing it can say.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -417,13 +431,40 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
         let aside = root.join(format!("{name}.unsure-{}", jiff::Timestamp::now().as_millisecond()));
         fastctx_platform::disk::rename(&done, &aside)?;
     }
+    // A copy an earlier try made, all its manifest says held, its rename into
+    // place not done: put in place where it lacked nothing, or where its
+    // conversation is going or gone, as there may be nothing to copy anew;
+    // one that lacked something, of a conversation still here, is copied
+    // anew. Whether it is going is looked at each time, as it may go meanwhile.
+    let going = || seal.deleting || node.residents.about(&seal.resident).is_none();
+    if fastctx_platform::disk::is_dir(&part) {
+        match holding(&part, seal) {
+            Ok(Some(manifest)) if manifest.whole || going() => {
+                put_in_place(&root, &part, &done)?;
+                return Ok(Made::Done);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
     let sources = sources(node, seal);
     if patient && !sources.unread.is_empty() {
         return Ok(Made::Waiting(format!("not all of it could be read: {} sources", sources.unread.len())));
     }
-    // Each try copies anew: nothing an earlier try left is taken as copied.
-    let part = root.join(format!("{name}.part"));
-    match fastctx_platform::disk::remove_dir_all(&part) {
+    // Each try that takes up nothing copies anew: nothing of an earlier try
+    // not taken up is taken as copied. Of a conversation going or gone, what
+    // such a try copied may be all that is left of it: kept aside, not
+    // removed, where it copied anything.
+    let removed = if fastctx_platform::disk::is_dir(&part) && going() && copied_any(&part) {
+        fastctx_platform::disk::rename(
+            &part,
+            root.join(format!("{name}.cut-{}", jiff::Timestamp::now().as_millisecond())),
+        )
+    } else {
+        fastctx_platform::disk::remove_dir_all(&part)
+    };
+    match removed {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
@@ -486,11 +527,7 @@ fn make(node: &Node, seal: &Seal, settled: bool, patient: bool) -> io::Result<Ma
     )?;
     // Every directory made lasts before the whole is renamed into place, the
     // login's and the archives' own among them.
-    sync_tree(&part)?;
-    for ancestor in root.ancestors().skip(1).take(2) {
-        fastctx_platform::durable_file::sync_directory(ancestor)?;
-    }
-    fastctx_platform::durable_file::rename_durably(&part, &done)?;
+    put_in_place(&root, &part, &done)?;
     Ok(Made::Done)
 }
 
@@ -554,15 +591,21 @@ fn own_id(line: &str) -> Option<String> {
 /// it lists there under a path of its own, of its size and digest, and no
 /// file it does not list.
 fn holds(done: &Path, seal: &Seal) -> io::Result<bool> {
+    Ok(holding(done, seal)?.is_some())
+}
+
+/// The manifest of the archive at `done`, where it holds what it says, as
+/// `holds` tells.
+fn holding(done: &Path, seal: &Seal) -> io::Result<Option<Manifest>> {
     let manifest: Manifest = match fastctx_platform::disk::read(done.join("manifest.json")) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(manifest) => manifest,
-            Err(_) => return Ok(false),
+            Err(_) => return Ok(None),
         },
         Err(error) => return Err(error),
     };
     if manifest.resident != seal.resident || manifest.event != seal.event || manifest.login != seal.login {
-        return Ok(false);
+        return Ok(None);
     }
     // Every path it lists, a link's named too, is one of its own under it, as
     // a reading holds it to.
@@ -571,7 +614,7 @@ fn holds(done: &Path, seal: &Seal) -> io::Result<bool> {
         .iter()
         .any(|entry| Path::new(&entry.path).components().any(|part| !matches!(part, Component::Normal(_))))
     {
-        return Ok(false);
+        return Ok(None);
     }
     let mut listed = HashSet::new();
     for entry in manifest.files.iter().filter(|entry| entry.kind != "link") {
@@ -581,23 +624,23 @@ fn holds(done: &Path, seal: &Seal) -> io::Result<bool> {
         // link to one.
         match fastctx_platform::disk::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_file() => {}
-            Ok(_) => return Ok(false),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         }
         let mut file = match fastctx_platform::disk::open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
         if file.metadata()?.len() != entry.bytes || digest_of(&mut file)?.0 != entry.sha256 {
-            return Ok(false);
+            return Ok(None);
         }
         listed.insert(path);
     }
     let mut present = Vec::new();
     files_under(&done.join("projects"), &mut present)?;
-    Ok(present.iter().all(|path| listed.contains(path)))
+    Ok(present.iter().all(|path| listed.contains(path)).then_some(manifest))
 }
 
 /// Every file under `directory`, where it is.

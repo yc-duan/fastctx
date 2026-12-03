@@ -110,12 +110,46 @@ pub(crate) async fn settle_terminal_locked(
             // Of the session the turn ran in, as its own record keeps it: the
             // conversation may have gone on in another since. Where that
             // cannot be read now, it is read again as the word is taken in.
+            // When it began, where it is no longer the one running or its
+            // start is not before its end, as its start was kept: the host's
+            // word on a turn is judged by the whole turn where its start is
+            // known (`risk::auto`). Read again a few times as a read fails.
             let mut about = about.clone();
-            let (reading, key) = (directory.clone(), turn.to_string());
-            match fastctx_platform::task::spawn_blocking(move || delivery::session(&reading, &key)).await {
-                Ok(Ok(Some(session))) => about.session = Some(session),
-                Ok(Ok(None)) => {}
-                Ok(Err(_)) | Err(_) => about.session = None,
+            let ended = header.ended_at.unwrap_or(header.at);
+            let began = began.filter(|began| *began <= ended);
+            let (reading, key, log) = (directory.clone(), turn.to_string(), node.log.clone());
+            let looked = fastctx_platform::task::spawn_blocking(move || {
+                let began = match began {
+                    Some(began) => Some(began),
+                    None => {
+                        let mut kept = delivery::started(&reading, &key);
+                        for _ in 0..2 {
+                            if kept.is_ok() {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            kept = delivery::started(&reading, &key);
+                        }
+                        match kept {
+                            Ok(at) => at.filter(|at| *at <= ended),
+                            Err(error) => {
+                                log.line(format_args!("reading when turn {key} began: {error}; judged by its end"));
+                                None
+                            }
+                        }
+                    }
+                };
+                (delivery::session(&reading, &key), began)
+            })
+            .await;
+            let (session, began) = match looked {
+                Ok((session, began)) => (session, began),
+                Err(error) => (Err(io::Error::other(error)), began),
+            };
+            match session {
+                Ok(Some(session)) => about.session = Some(session),
+                Ok(None) => {}
+                Err(_) => about.session = None,
             }
             let report = crate::risk::RefusedTurn {
                 resident: id.clone(),
@@ -123,7 +157,7 @@ pub(crate) async fn settle_terminal_locked(
                 turn: turn.to_string(),
                 category: error["category"].as_str().map(str::to_owned),
                 began,
-                ended: header.ended_at.unwrap_or(header.at),
+                ended,
             };
             let node = node.clone();
             let held = fastctx_platform::task::spawn(async move {

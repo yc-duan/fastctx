@@ -50,8 +50,8 @@ pub(crate) fn keep_copy(
 
 /// Writes the description file of `town` as `version` of the record of the
 /// project opened at `opened` says, unless a later version of that project
-/// was written already; only while this computer keeps the project, judged
-/// again as it is written.
+/// was written already; only while this computer keeps that very project,
+/// judged again as it is written.
 fn publish(
     world: &fastctx_types::layout::WorldDir,
     town: &TownName,
@@ -63,9 +63,14 @@ fn publish(
     if !kept_here(world, town) {
         return Ok(());
     }
-    if written.get(&file).is_some_and(|(of, last)| *of == opened && *last > version)
-        && fastctx_platform::disk::is_file(&file)
-    {
+    // Read of a project since gone from here, another now kept under its
+    // name: not put where that one is kept.
+    if super::read::current(world, town)?.is_none_or(|(_, kept)| kept.at != opened) {
+        return Ok(());
+    }
+    // A later version of the same project was written already: an older
+    // one read before it is not put back, though the file be gone meanwhile.
+    if written.get(&file).is_some_and(|last| last.0 == opened && last.1 > version) {
         return Ok(());
     }
     fastctx_platform::publish_changed(&file, text.as_bytes(), fastctx_platform::Permissions::Private)?;
@@ -76,15 +81,44 @@ fn publish(
 /// Removes the description file of `town` from a computer that does not
 /// keep the project's records, judged again as it is removed: one an
 /// earlier release wrote there from the project's index would be read as
-/// current.
+/// current. Only the World's own: in a project directory this computer
+/// knows the project by, not a link, as to a folder of the user's, and a
+/// file, not a link; where whether the records are kept cannot be told,
+/// nothing is removed.
 fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
     let file = path(world, town);
     let mut written = WRITTEN.lock();
-    if kept_here(world, town) {
+    match fastctx_platform::disk::metadata(world.town(town).ledger().join("project")) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let real = |path: &Path, dir: bool| {
+        fastctx_platform::disk::symlink_metadata(path)
+            .is_ok_and(|kind| !kind.file_type().is_symlink() && if dir { kind.is_dir() } else { kind.is_file() })
+    };
+    if !real(world.town(town).path(), true)
+        || !real(&file, false)
+        || crate::ledger::names::place(world, town)?.is_none()
+    {
         return Ok(());
     }
     written.remove(&file);
-    match fastctx_platform::disk::remove_file(&file) {
+    remove_file(&file)
+}
+
+/// Removes the description file of `town` as the project's records go from
+/// this computer, once they are gone: a write of it judged before then
+/// ends before it is removed, and one after writes nothing.
+pub(crate) fn forget(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+    let file = path(world, town);
+    let mut written = WRITTEN.lock();
+    written.remove(&file);
+    remove_file(&file)
+}
+
+fn remove_file(file: &Path) -> std::io::Result<()> {
+    match fastctx_platform::disk::remove_file(file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         removed => removed,
     }
@@ -166,8 +200,8 @@ fn refreshed(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::i
 /// whose record is not here yet is refused rather than written as a file.
 fn locate(node: &Node, path: &Path) -> Result<Option<TownName>, Failure> {
     let path = fastctx_platform::local_path(path).map_err(failure)?;
-    // Named in any case: where the file system ignores it, that is the file.
-    if path.file_name().and_then(|name| name.to_str()).is_none_or(|name| !name.eq_ignore_ascii_case(DESCRIPTION_FILE)) {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return Ok(None) };
+    if !name.eq_ignore_ascii_case(DESCRIPTION_FILE) {
         return Ok(None);
     }
     let Some(parent) = path.parent() else { return Ok(None) };
@@ -176,13 +210,57 @@ fn locate(node: &Node, path: &Path) -> Result<Option<TownName>, Failure> {
     let Some(town) = parent.file_name().and_then(|name| TownName::try_from(name.to_str()?.to_lowercase()).ok()) else {
         return Ok(None);
     };
-    // The directory as it is, through any link to it, where it can be told:
-    // the place a session is told is the world's own path.
-    let real = |path: &Path| fastctx_platform::disk::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // The directory as the file system tells it, through any link to it and
+    // in whatever case it takes as the same: the place a session is told is
+    // the World's own path. One there that cannot be told so is told by its
+    // name; one not there is another where the project's is there, and else
+    // the same only under the very name, in the same directory.
     let kept = node.world.town(&town).path().to_path_buf();
-    let same = crate::replicas::state::path_key(&kept) == crate::replicas::state::path_key(parent)
-        || crate::replicas::state::path_key(&real(&kept)) == crate::replicas::state::path_key(&real(parent));
-    Ok(same.then_some(town))
+    let by_name = |a: &Path, b: &Path| crate::replicas::state::path_key(a) == crate::replicas::state::path_key(b);
+    let same = match one_file(parent, &kept) {
+        Some(same) => same,
+        None => match (fastctx_platform::disk::is_there(parent), fastctx_platform::disk::is_there(&kept)) {
+            (true, true) => by_name(parent, kept.as_path()),
+            (true, false) | (false, true) => false,
+            (false, false) => {
+                parent.file_name() == kept.file_name()
+                    && parent
+                        .parent()
+                        .zip(kept.parent())
+                        .is_some_and(|(a, b)| one_file(a, b).unwrap_or_else(|| by_name(a, b)))
+            }
+        },
+    };
+    if !same {
+        return Ok(None);
+    }
+    // Named otherwise in case, it is the file where the file system takes it
+    // as that: as it is one with the description, through a link too, or as
+    // the directory takes names in any case, which tells it where the
+    // description is written anew as it is looked at.
+    if name != DESCRIPTION_FILE && !one_file(&path, &kept.join(DESCRIPTION_FILE)).unwrap_or(false) && !case_blind(&kept)
+    {
+        return Ok(None);
+    }
+    Ok(Some(town))
+}
+
+/// Whether the project directory `dir` takes names in any case: as an entry
+/// of it that stays while its description is written anew, its ledger or its
+/// record of where it is kept, is the same one named in capitals. Where none
+/// is there to tell by, it is taken as telling case apart.
+fn case_blind(dir: &Path) -> bool {
+    ["ledger", "project.json"]
+        .into_iter()
+        .any(|name| one_file(&dir.join(name), &dir.join(name.to_uppercase())) == Some(true))
+}
+
+/// Whether `a` and `b` are one file or directory, where both are there, as
+/// the file system identifies each (`disk::identity`): a folder that tells
+/// case apart, as one shared from Linux, holds two entries named alike, and
+/// a server's name written in another case is the same server.
+fn one_file(a: &Path, b: &Path) -> Option<bool> {
+    Some(fastctx_platform::disk::identity(a).ok()? == fastctx_platform::disk::identity(b).ok()?)
 }
 
 /// An `edit` or `write` of a project's description file, as the next version

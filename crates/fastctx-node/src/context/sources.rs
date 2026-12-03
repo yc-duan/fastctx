@@ -68,8 +68,15 @@ fn local_part(
                         let version = format!("{town}:{}", record.version);
                         let writer = fastctx_hands::town::writer(&record.by, record.on.as_ref());
                         // Its description's place, this session's own: one
-                        // that moved is told as no one's change.
-                        let (text, moved) = crate::town::described::told(node, id, town, &text);
+                        // that moved is told as no one's change. While it is
+                        // first looked for, as after the node started, a
+                        // session told this very block but for its place
+                        // keeps what it was told.
+                        let rendered = text;
+                        let (text, moved, looking) = crate::town::described::told(node, id, town, &rendered);
+                        if looking && but_for_place(node, id, &version, &rendered)? {
+                            return Ok(());
+                        }
                         let by = match record.by {
                             Writer::Resident { address } if !moved => Some(address),
                             _ => None,
@@ -106,6 +113,17 @@ fn local_part(
         }
         _ => unreachable!("not a local context source"),
     }
+}
+
+/// Whether the project block `id` keeps is of `version` and says what
+/// `rendered` says, all but the place of its description.
+fn but_for_place(node: &Node, id: &ResidentId, version: &str, rendered: &str) -> io::Result<bool> {
+    let Some((before, after)) = rendered.split_once(crate::town::instructions::ELSEWHERE.as_str()) else {
+        return Ok(false);
+    };
+    Ok(storage::kept_block(&node.world, id, "project")?.is_some_and(|(kept, text)| {
+        kept == version && text.len() >= before.len() + after.len() && text.starts_with(before) && text.ends_with(after)
+    }))
 }
 
 pub(crate) async fn prepare(

@@ -43,7 +43,13 @@ struct Place {
     /// that did not come, says now is not taken for good.
     missed: u32,
     again: bool,
+    /// Which looking again is the one waited for: one asked for before is
+    /// let go.
+    wake: u64,
 }
+
+/// The last looking again asked for.
+static WAKES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How long after no computer was found it is looked for again, the first
 /// time; twice as long each time after, to `AGAIN_AT_MOST`.
@@ -64,27 +70,37 @@ impl Places {
     }
 
     /// Keeps `told` as the place of `id` in `town`: how long until it is
-    /// looked for again, where no computer was found and that is not asked
-    /// for already.
-    fn keep(&self, id: &ResidentId, town: &TownName, told: Told) -> Option<Duration> {
+    /// looked for again, and which looking again that is, where no computer
+    /// was found and that is not asked for already. A place first found, as
+    /// after the node started, is told as one that moved: what the session
+    /// was told before is not known.
+    fn keep(&self, id: &ResidentId, town: &TownName, told: Told) -> Option<(Duration, u64)> {
         let mut places = self.0.lock();
         let before = places.get(id);
-        let moved = before.is_some_and(|place| place.moved || place.town != *town || place.told != told);
-        let (mut missed, mut again) = before.map_or((0, false), |place| (place.missed, place.again));
+        let moved = before.is_none_or(|place| place.moved || place.town != *town || place.told != told);
+        // The waits of another project are not this one's.
+        let (mut missed, mut again) =
+            before.filter(|place| place.town == *town).map_or((0, false), |place| (place.missed, place.again));
+        let mut wake = before.map_or(0, |place| place.wake);
         let after = match told {
             Told::Nowhere if !again => {
                 let after = AGAIN_FIRST.saturating_mul(1 << missed.min(5)).min(AGAIN_AT_MOST);
                 missed = missed.saturating_add(1);
                 again = true;
-                Some(after)
+                // Numbered across every session's places, so that a looking
+                // again asked for an entry since forgotten is never this one.
+                wake = WAKES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                Some((after, wake))
             }
             Told::Nowhere => None,
+            // Found, it waits for nothing: a computer gone after is looked
+            // for again from the first wait.
             Told::There(_) => {
-                missed = 0;
+                (missed, again) = (0, false);
                 None
             }
         };
-        places.insert(id.clone(), Place { town: town.clone(), told, moved, missed, again });
+        places.insert(id.clone(), Place { town: town.clone(), told, moved, missed, again, wake });
         after
     }
 }
@@ -105,7 +121,11 @@ pub(crate) async fn find(node: &Arc<Node>, id: &ResidentId, town: Option<&TownNa
         node.contexts.routes.forget_description(id);
         return;
     }
-    let placed = place(node, id, town, origin, acting).await;
+    // Computers slow to answer hold what refreshes the session's context no
+    // longer than this; none found, it is looked for again.
+    let placed = tokio::time::timeout(PLACING_AT_MOST, place(node, id, town, origin, acting))
+        .await
+        .unwrap_or_else(|_| Err(Failure::new("no computer that keeps the project answered in time")));
     if node.said.changed(id, "description", placed.as_ref().err().map(|failure| failure.message.as_str()))
         && let Err(failure) = &placed
     {
@@ -115,17 +135,28 @@ pub(crate) async fn find(node: &Arc<Node>, id: &ResidentId, town: Option<&TownNa
         Ok(Some(location)) => Told::There(location),
         Ok(None) | Err(_) => Told::Nowhere,
     };
-    if let Some(after) = node.contexts.described.keep(id, town, told) {
-        let (node, id) = (node.clone(), id.clone());
+    if let Some((after, wake)) = node.contexts.described.keep(id, town, told) {
+        let (node, id, town) = (node.clone(), id.clone(), town.clone());
         drop(fastctx_platform::task::spawn(async move {
             tokio::time::sleep(after).await;
-            if let Some(place) = node.contexts.described.0.lock().get_mut(&id) {
-                place.again = false;
+            // Only the looking again still waited for, of this project, and
+            // while it is still found nowhere.
+            let still = match node.contexts.described.0.lock().get_mut(&id) {
+                Some(place) if place.town == town && place.wake == wake => {
+                    place.again = false;
+                    place.told == Told::Nowhere
+                }
+                _ => false,
+            };
+            if still {
+                node.contexts.request_project(&id);
             }
-            node.contexts.request_project(&id);
         }));
     }
 }
+
+/// How long finding a session's place waits at most.
+const PLACING_AT_MOST: Duration = Duration::from_secs(30);
 
 async fn place(
     node: &Arc<Node>,
@@ -135,9 +166,9 @@ async fn place(
     acting: &Acting,
 ) -> Result<Option<Location>, Failure> {
     // Asked on the project's own network, as this machine keeps its record,
-    // by an account of the session there: the account of its plan where it
-    // is on that network, else one of its accounts there in the project. A
-    // project of the same name on another network is never the one found.
+    // by each account of the session there in the project in turn, the
+    // account of its plan first, until one finds a computer. A project of
+    // the same name on another network is never the one found.
     let (world, name) = (node.world.clone(), town.clone());
     let Some(kept) = fastctx_platform::task::blocking(move || crate::ledger::names::place(&world, &name))
         .await
@@ -146,35 +177,47 @@ async fn place(
         return Ok(None);
     };
     let Some(link) = node.link_of(&kept.hub) else { return Ok(None) };
-    let planned =
-        crate::plan::load_account(node, id, acting).await.ok().flatten().filter(|account| account.hub == kept.hub);
+    let planned = crate::plan::load_account(node, id, acting)
+        .await
+        .ok()
+        .flatten()
+        .filter(|account| account.hub == kept.hub)
+        .map(|account| account.account);
     let view = link.view();
-    let account = planned.or_else(|| {
-        node.accounts_on(&link, acting)
-            .into_iter()
-            .find(|account| view.in_project(account, &kept.town))
-            .map(|account| HubAccount { hub: kept.hub.clone(), account })
-    });
-    let Some(account) = account else { return Ok(None) };
-    crate::replicas::location::prepare(
-        node,
-        id,
-        origin,
-        acting,
-        &account,
-        Resource::Description { project: town.clone() },
-    )
-    .await
+    let mut accounts: Vec<_> =
+        node.accounts_on(&link, acting).into_iter().filter(|account| view.in_project(account, &kept.town)).collect();
+    if let Some(first) = planned.and_then(|planned| accounts.iter().position(|account| *account == planned)) {
+        accounts[..=first].rotate_right(1);
+    }
+    let mut failed = None;
+    for account in accounts {
+        let account = HubAccount { hub: kept.hub.clone(), account };
+        match crate::replicas::location::prepare(
+            node,
+            id,
+            origin,
+            acting,
+            &account,
+            Resource::Description { project: town.clone() },
+        )
+        .await
+        {
+            Ok(Some(location)) => return Ok(Some(location)),
+            Ok(None) => {}
+            Err(failure) => failed = Some(failure),
+        }
+    }
+    failed.map_or(Ok(None), Err)
 }
 
 /// `text`, the project block of `town` as the session of `id` reads it, with
-/// its own place for the description; and whether that place moved since
-/// the session was last told it, which tells it again whoever wrote the
-/// record last.
-pub(crate) fn told(node: &Node, id: &ResidentId, town: &TownName, text: &str) -> (String, bool) {
+/// its own place for the description; whether that place moved since the
+/// session was last told it, which tells it again whoever wrote the record
+/// last; and whether it is not found yet but looked for.
+pub(crate) fn told(node: &Node, id: &ResidentId, town: &TownName, text: &str) -> (String, bool, bool) {
     let marker = super::instructions::ELSEWHERE.as_str();
     if !text.contains(marker) {
-        return (text.to_string(), false);
+        return (text.to_string(), false, false);
     }
     let found = node
         .contexts
@@ -184,15 +227,15 @@ pub(crate) fn told(node: &Node, id: &ResidentId, town: &TownName, text: &str) ->
         .get(id)
         .filter(|place| place.town == *town)
         .map(|place| (place.told.clone(), place.moved));
-    let (at, moved) = match found {
-        Some((Told::There(location), moved)) => (format!("{} on {}", location.path, location.machine), moved),
-        Some((Told::Nowhere, moved)) => (NOWHERE.to_string(), moved),
+    let (at, moved, looking) = match found {
+        Some((Told::There(location), moved)) => (format!("{} on {}", location.path, location.machine), moved, false),
+        Some((Told::Nowhere, moved)) => (NOWHERE.to_string(), moved, false),
         None => {
             node.contexts.request_project(id);
-            (LOOKING.to_string(), false)
+            (LOOKING.to_string(), false, true)
         }
     };
-    (text.replace(marker, &at), moved)
+    (text.replace(marker, &at), moved, looking)
 }
 
 /// The session of `id` was told its place as it stands.

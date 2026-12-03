@@ -65,17 +65,17 @@ impl Selection<'_> {
         if let Some(speaking) = speaking {
             add(speaking);
         }
-        // Any computer that keeps a project gives its description, which is
-        // the project's alone: the rest follow, by name. Other copies are
-        // chosen only where nothing else tells which.
-        if matches!(resource, Resource::Description { .. }) {
-            let mut rest: Vec<_> = candidates.iter().map(|candidate| candidate.name.clone()).collect();
-            rest.sort();
-            for name in &rest {
-                add(name);
-            }
-        } else if candidates.len() == 1 {
+        let described = matches!(resource, Resource::Description { .. });
+        // Other copies are chosen only where nothing else tells which.
+        if !described && candidates.len() == 1 {
             add(&candidates[0].name);
+        }
+        // Any computer that keeps a project gives its description, which is
+        // the project's alone: the rest follow, by name.
+        if described {
+            let mut rest: Vec<_> = candidates.into_iter().filter(|candidate| !ranked.contains(candidate)).collect();
+            rest.sort_by(|a, b| a.name.cmp(&b.name));
+            ranked.extend(rest);
         }
         ranked
     }

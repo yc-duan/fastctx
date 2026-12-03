@@ -172,6 +172,17 @@ pub(crate) fn has_event(directory: &ConversationDir, key: &str) -> io::Result<bo
     crate::session_record::contains(directory, key.as_str())
 }
 
+/// When `turn` began, as its start was kept (`turns::apply`): the event kept
+/// under its key, where it is the start of that very turn.
+pub(crate) fn started(directory: &ConversationDir, turn: &str) -> io::Result<Option<Timestamp>> {
+    let started = format!("started:{turn}");
+    let key = crate::speech::fixed_id("event", &[started.as_str()]);
+    Ok(crate::session_record::keyed(directory, key.as_str())?.and_then(|event| match &event.happened {
+        fastctx_types::session::Happened::TurnStarted { turn: kept } if kept == turn => Some(event.at),
+        _ => None,
+    }))
+}
+
 pub fn event(directory: &ConversationDir, key: &str, event: &SessionEvent) -> io::Result<bool> {
     let key = crate::speech::fixed_id("event", &[key]);
     crate::session_record::append(directory, key.as_str(), event)

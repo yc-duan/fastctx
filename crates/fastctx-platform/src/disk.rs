@@ -93,6 +93,47 @@ pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     in_place(|| fs::canonicalize(path))
 }
 
+/// What the file or directory at `path` is to its file system, whatever
+/// names lead to it, links followed: its device and inode, or on Windows
+/// its volume and file index. Two paths with one identity are one entry,
+/// however their case or their server's name is written.
+#[track_caller]
+pub fn identity(path: impl AsRef<Path>) -> io::Result<(u64, u64)> {
+    in_place(|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = fs::metadata(path)?;
+            Ok((metadata.dev(), metadata.ino()))
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+                FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+            };
+            // Its attributes alone, sharing everything, a directory opened
+            // as a file is.
+            let file = OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: an owned file handle and a valid output buffer.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok((
+                u64::from(information.dwVolumeSerialNumber),
+                (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+            ))
+        }
+    })
+}
+
 /// Whether `path` is there: as `std::fs::exists`, an error when it cannot
 /// be told.
 #[track_caller]

@@ -350,7 +350,7 @@ pub(crate) struct Risk {
     pub(crate) redo: Mutex<BTreeSet<String>>,
     /// The host's words that could not be taken in whole, told again.
     pub(crate) reports: Mutex<Vec<observe::Report>>,
-    /// The conversations whose archive is being made.
+    /// The conversations whose archive is being made: one making each.
     archiving: Mutex<HashSet<ResidentId>>,
     /// The conversations whose originals are being deleted, a deletion
     /// having gone past its last look (`Deleting`), with how many such.

@@ -271,25 +271,32 @@ impl Risk {
         for seal in self.view().sealed.values() {
             self.sealed_now(node, seal).await;
         }
-        // A seal whose conversation is gone, its archive made though the
-        // making ended before it was kept as made: kept so now, for a holder
-        // to find it.
-        let (world, held) =
-            (node.world.clone(), self.view().sealed.keys().cloned().collect::<std::collections::HashSet<String>>());
-        let made = fastctx_platform::task::blocking(move || -> std::io::Result<()> {
-            for mut seal in ledger::seals(&world)? {
-                if !seal.archived && !held.contains(seal.resident.as_str()) && archive::finished(&world, &seal)? {
-                    seal.archived = true;
-                    ledger::seal(&world, &seal)?;
-                }
-            }
-            Ok(())
-        })
-        .await;
-        if let Err(error) = made {
-            node.log.line(format_args!("keeping which archives of conversations gone are made: {error}"));
-        }
+        keep_gone_made(node);
         stops::resume(node).await;
+    }
+
+    /// The making of each archive the ledger keeps as not made whose
+    /// conversation is gone, as one whose making ended before it was kept as
+    /// made, begun where none goes on: it takes up what was made, or makes
+    /// the archive of what is left. Whether the ledger could be read.
+    async fn gone_made(&self, node: &Arc<Node>) -> bool {
+        let world = node.world.clone();
+        let seals = match fastctx_platform::task::blocking(move || ledger::seals(&world)).await {
+            Ok(seals) => seals,
+            Err(error) => {
+                node.log.line(format_args!("reading which archives of conversations gone are made: {error}"));
+                return false;
+            }
+        };
+        for seal in seals {
+            if !seal.archived
+                && self.sealed(&seal.resident).is_none()
+                && self.archiving.lock().insert(seal.resident.clone())
+            {
+                archive::begin(node, seal);
+            }
+        }
+        true
     }
 
     /// What waits for the sealed or stopped `resident` is to be refused
@@ -378,20 +385,43 @@ impl Risk {
         let resident = &made.resident;
         let Some(mut seal) = self.sealed(resident) else {
             // Its conversation deleted meanwhile, the seal lives in the ledger
-            // alone: kept there as made, for a holder to find it.
+            // alone: kept there as made, for a holder to find it; one the
+            // ledger keeps for another event, or to be made again since, has
+            // its making begun as it stands.
             let (world, made) = (node.world.clone(), made.clone());
-            let kept = fastctx_platform::task::blocking(move || -> std::io::Result<()> {
+            let kept = fastctx_platform::task::blocking(move || -> std::io::Result<Option<Seal>> {
                 match ledger::seal_of(&world, &made.resident)? {
                     Some(mut kept) if !kept.archived && kept.event == made.event && kept.remade == made.remade => {
                         kept.archived = true;
-                        ledger::seal(&world, &kept)
+                        ledger::seal(&world, &kept)?;
+                        Ok(None)
                     }
-                    _ => Ok(()),
+                    Some(kept) if !kept.archived => Ok(Some(kept)),
+                    Some(_) => Ok(None),
+                    // The ledger never kept it, its writing failing as it was
+                    // sealed: kept now, as made, for a holder to find it.
+                    None => {
+                        let mut kept = made.clone();
+                        kept.archived = true;
+                        ledger::seal(&world, &kept)?;
+                        Ok(None)
+                    }
                 }
             })
             .await;
-            self.archiving.lock().remove(resident);
-            return kept.map_err(|error| Failure::new(format!("keeping that {resident}'s archive is made: {error}")));
+            // Its making is done only once that is kept: kept again till then,
+            // no other making begins.
+            return match kept {
+                Ok(Some(next)) => {
+                    archive::begin(node, next);
+                    Ok(())
+                }
+                Ok(None) => {
+                    self.archiving.lock().remove(resident);
+                    Ok(())
+                }
+                Err(error) => Err(Failure::new(format!("keeping that {resident}'s archive is made: {error}"))),
+            };
         };
         // Sealed for another event, or found not to hold what it says and to
         // be made again since this making began: what it made counts for
@@ -497,6 +527,27 @@ pub(crate) async fn sweep(node: &Arc<Node>, resident: &ResidentId, refusal: Fail
         }
     }
     failed.map_or(Ok(()), Err)
+}
+
+/// Begins the making of the archives of conversations gone (`Risk::gone_made`)
+/// apart from what else starts, the ledger read again a while later where
+/// it could not be.
+fn keep_gone_made(node: &Arc<Node>) {
+    let weak = Arc::downgrade(node);
+    drop(fastctx_platform::lasting::spawn(move || {
+        let weak = weak.clone();
+        async move {
+            let mut again = crate::again::Again::default();
+            loop {
+                let Some(node) = weak.upgrade() else { return };
+                if node.risk.gone_made(&node).await {
+                    return;
+                }
+                drop(node);
+                tokio::time::sleep(again.next()).await;
+            }
+        }
+    }));
 }
 
 /// Refuses to move the conversation `conversation` off this stopped node,

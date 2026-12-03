@@ -226,6 +226,16 @@ fn set_block(
     if old.is_none() && super::records::blocks(rows)?.len() >= BLOCK_COUNT {
         return Err(fastctx_storage::Error::new(words::TOO_MANY));
     }
+    // Told otherwise of the same version, it changed as what it is told with
+    // changed, by none of its writers: as a session's own place for its
+    // project's description.
+    if let Some(old) = &old
+        && !incoming.version.is_empty()
+        && old.version == incoming.version
+        && old.source != incoming.source
+    {
+        incoming.by = None;
+    }
     incoming.revision = old.map_or(Ok(1), |old| {
         old.revision.checked_add(1).ok_or_else(|| fastctx_storage::Error::new(words::REVISION_EXHAUSTED))
     })?;
@@ -359,6 +369,17 @@ pub(super) fn collect(
         Ok((notes, Receipt { epoch: state.epoch, revisions, versions, reserved: false, shown }))
     })
 }
+/// The block `name` of `id` as it is kept, where it is: its version and its
+/// text.
+pub(super) fn kept_block(world: &WorldDir, id: &ResidentId, name: &str) -> io::Result<Option<(String, String)>> {
+    exists(world, id)?;
+    let records = super::records::prepare(world, id)?;
+    let name = name.to_string();
+    crate::records::read(&records, move |rows| {
+        Ok(rows.get::<Block>(super::records::BLOCKS, &name)?.map(|block| (block.version, block.text)))
+    })
+}
+
 pub(super) fn current_version(rows: &crate::records::Rows<'_>, name: &str) -> fastctx_storage::Result<Option<String>> {
     Ok(rows.get::<Block>(super::records::BLOCKS, name)?.map(|block| block.version))
 }
