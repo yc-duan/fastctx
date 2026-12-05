@@ -211,7 +211,7 @@ pub(super) fn write(
 #[cfg(unix)]
 fn mode(path: &Path, executable: bool) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    let mut permissions = std::fs::metadata(path)?.permissions();
+    let mut permissions = fastctx_platform::disk::metadata(path)?.permissions();
     let mode = permissions.mode();
     let wanted = if executable { mode | ((mode & 0o444) >> 2) } else { mode & !0o111 };
     if wanted != mode {
