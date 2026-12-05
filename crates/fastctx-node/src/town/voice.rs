@@ -1,11 +1,12 @@
 //! Whether a conversation may ask the World what the user at a screen may
 //! (`design-2` §7, 同权): a conversation asks for the accounts it works for,
 //! never for another account logged in on the same machine; of a machine as
-//! a whole, only where an account it works for holds that machine; and it
-//! asks on the machine it lives on, whose node reaches the others. A
+//! a whole, only where an account it works for holds that machine, and on
+//! one, where such an account may work there, as the person is judged; and
+//! it asks on the machine it lives on, whose node reaches the others. A
 //! colleague, which another conversation asked, acts on itself alone. A few
-//! are the person's alone: a vendor's disclaimer accepted, a sealed
-//! conversation's archive read, a goal set, and the panes of the app itself.
+//! are the person's alone: a sealed conversation's archive read, the user's
+//! own goal control, and the panes of the app itself.
 
 use super::caller::{self, Caller};
 use crate::Node;
@@ -23,6 +24,11 @@ pub(crate) enum Of<'a> {
     /// the caller works for is its owner, the person at its screen; another
     /// where such an account holds it, asked there as that account.
     Machine(Option<&'a Written>),
+    /// Working on a machine, as how it is doing, its folders and its
+    /// updates ask: this computer or another where an account the caller
+    /// works for may work, as the machine asked judges the person (the
+    /// network's super administrator may on its members' machines).
+    Work(Option<&'a Written>),
     /// A conversation: the caller itself; one of this machine working for an
     /// account of the caller's, or any of this machine where such an account
     /// owns it; one elsewhere, which that machine judges, asked as the
@@ -64,7 +70,7 @@ pub(crate) fn may(node: &Node, peer: &Peer, of: Of<'_>) -> Result<Caller, Failur
         {
             Some("a colleague acts on itself alone; another conversation is for those that work for its account".to_string())
         }
-        Of::Account { .. } | Of::Serving(_) | Of::Machine(_) if colleague => Some(
+        Of::Account { .. } | Of::Serving(_) | Of::Machine(_) | Of::Work(_) if colleague => Some(
             "a colleague does the work it was asked; the account's settings and machines are for the conversations that work for it"
                 .to_string(),
         ),
@@ -76,6 +82,8 @@ pub(crate) fn may(node: &Node, peer: &Peer, of: Of<'_>) -> Result<Caller, Failur
             .then(|| "a conversation acts for this computer as a whole only where the account it works for owns it".to_string()),
         Of::Machine(target) => (!holds(node, &acting, target))
             .then(|| "a conversation acts for a machine as a whole only where the account it works for holds it".to_string()),
+        Of::Work(target) => (!works_on(node, &acting, target))
+            .then(|| "a conversation works on a machine only where the account it works for may".to_string()),
         Of::Conversation { resident, machine } => {
             let here = machine.is_none_or(|machine| node.is_here(machine));
             let mine = here && node.residents.about(resident).is_some();
@@ -112,9 +120,10 @@ pub(crate) fn residing(node: &Node, asker: &fastctx_types::Address) -> Result<()
     )))
 }
 
-/// The account a call is for, as the caller may name it: as named for the
-/// user; for a conversation, the one it works for, which a name must match.
-/// Named by none on a computer in no network, it is that computer's own.
+/// The account a call is for, as the caller may name it: for a
+/// conversation, the one it works for, which a name must match; for the
+/// user, as named, or by none in a network as `person`. Named by none on a
+/// computer in no network, it is that computer's own.
 pub(crate) fn account(
     node: &Node,
     peer: &Peer,
@@ -124,13 +133,35 @@ pub(crate) fn account(
     let own = account.is_none() && !node.connected_anywhere();
     let of = if own { Of::Machine(None) } else { Of::Account { hub: hub.as_ref(), account: account.as_ref() } };
     let caller = may(node, peer, of)?;
-    if !matches!(caller, Caller::Resident(_)) || account.is_some() || own {
+    if account.is_some() || own {
         return Ok((caller, hub, account));
     }
-    // Named by none, it is the conversation's own account, never one this
-    // machine is logged in to besides.
-    let (link, account) = crate::profile::scope(node, &caller, hub.as_ref(), None)?;
+    let (link, account) = match &caller {
+        // Named by none, it is the conversation's own account, never one
+        // this machine is logged in to besides.
+        Caller::Resident(_) => crate::profile::scope(node, &caller, hub.as_ref(), None)?,
+        Caller::User => person(node, hub.as_ref())?,
+        Caller::Session(_) => return Ok((caller, hub, None)),
+    };
     Ok((caller, Some(link.hub_name()), Some(account)))
+}
+
+/// The account the person at this computer asks as, naming none in a
+/// network: its owner where the owner is logged in here, else its one login
+/// there, as the command line chooses for the account's other settings.
+pub(crate) fn person(
+    node: &Node,
+    hub: Option<&HubName>,
+) -> Result<(std::sync::Arc<fastctx_net::link::Link>, AccountName), Failure> {
+    let owners: Vec<_> = crate::user_files::owned(node)
+        .into_iter()
+        .filter(|(link, ..)| hub.is_none_or(|hub| link.hub_name() == *hub))
+        .map(|(link, account, _)| (link, account))
+        .collect();
+    match <[_; 1]>::try_from(owners) {
+        Ok([owner]) => Ok(owner),
+        Err(_) => crate::profile::scope(node, &Caller::User, hub, None),
+    }
 }
 
 /// What a conversation may not do to a conversation, whatever it may do to
@@ -151,7 +182,7 @@ pub(crate) fn control_allowed(
     };
     if goal {
         return Err(Failure::refused(format!(
-            "{} runs this: a goal is set by the user; a conversation marks its own with fastctx goal",
+            "{} runs this: a goal is set by the user; a conversation sets itself one or marks its own with fastctx goal",
             asker.resident
         )));
     }
@@ -264,6 +295,26 @@ fn holds(node: &Node, acting: &Acting, target: Option<&Written>) -> bool {
             Some(target) => target.name.clone(),
         };
         node.accounts_on(&link, acting).iter().any(|account| view.holds(account, &machine))
+    })
+}
+
+/// Whether an account `acting` works for may work on `target`, this machine
+/// where none is named.
+fn works_on(node: &Node, acting: &Acting, target: Option<&Written>) -> bool {
+    let links = node.links();
+    if links.is_empty() {
+        return matches!(acting, Acting::Here) && target.is_none_or(|target| node.is_here(target));
+    }
+    links.into_iter().any(|link| {
+        if target.is_some_and(|target| target.hub.as_ref().is_some_and(|hub| *hub != link.hub_name())) {
+            return false;
+        }
+        let view = link.view();
+        let machine: MachineName = match target {
+            None => view.me.clone(),
+            Some(target) => target.name.clone(),
+        };
+        node.accounts_on(&link, acting).iter().any(|account| view.rights(account, &machine).hands)
     })
 }
 

@@ -21,6 +21,7 @@ mod history;
 mod hub_move;
 mod intake;
 mod lifecycle;
+mod matrix;
 mod read_scale;
 mod release_colleague;
 mod resume;
@@ -434,6 +435,9 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--voice") {
         return scene(voice::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--matrix") {
+        return scene(matrix::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--intake") {
         return scene(intake::run(&base)).await;

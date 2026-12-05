@@ -311,7 +311,7 @@ pub(super) async fn said(root: &Path, address: Option<&Address>, args: &[&str], 
 
 /// Whether the conversation `at` on `root` is named `name`, as its host gave
 /// it, within thirty seconds.
-async fn titled(root: &Path, at: &Address, name: &str) -> bool {
+pub(super) async fn titled(root: &Path, at: &Address, name: &str) -> bool {
     for _ in 0..120 {
         if now(root, at.resident.as_str())["title"].as_str() == Some(name) {
             return true;

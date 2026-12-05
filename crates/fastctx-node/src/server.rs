@@ -1842,7 +1842,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             crate::file_search::call(node, &acting, machine, request).await.map(Reply::FilesFound)
         }
         Call::Folders { machine, path, cursor } => {
-            crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(machine.as_ref()))?;
+            crate::town::voice::may(node, peer, crate::town::voice::Of::Work(machine.as_ref()))?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             crate::focus::folders(node, &acting, machine, path, cursor).await.map(Reply::Folders)
         }
@@ -1906,7 +1906,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             })
         }
         Call::Stats { machine, after, seen } => {
-            crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(machine.as_ref()))?;
+            crate::town::voice::may(node, peer, crate::town::voice::Of::Work(machine.as_ref()))?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             crate::stats::query(node, &acting, machine, after, seen).await.map(|stats| Reply::Stats(Box::new(stats)))
         }
@@ -1993,7 +1993,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             Box::pin(crate::updates::submission::local(node, call)).await.map(|state| Reply::Update(Box::new(state)))
         }
         Call::UpdateMachine { machine } => {
-            crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
+            crate::town::voice::may(node, peer, crate::town::voice::Of::Work(Some(&machine)))?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             let update = fastctx_types::update::UpdateCall::Kernel { version: None };
             Box::pin(crate::updates::submission::machine(node, &acting, machine, update))
@@ -2024,7 +2024,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .map(Reply::ConversationRetention)
         }
         Call::MachineUpdates { machine, update } => {
-            crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
+            crate::town::voice::may(node, peer, crate::town::voice::Of::Work(Some(&machine)))?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             Box::pin(crate::updates::submission::machine(node, &acting, machine, update))
                 .await

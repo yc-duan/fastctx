@@ -165,7 +165,17 @@ fn in_network(node: &Node, caller: &Caller) -> bool {
 async fn resolve(node: &Arc<Node>, asked: &Asked) -> Result<Resolved, Failure> {
     let caller = caller::of(node, &asked.peer)?;
     let (hub, account) = selectors(&asked.call);
-    let target = if matches!(&*asked.call, Call::CollabWrite { account: None, .. }) && !in_network(node, &caller) {
+    // The person naming none in a network asks as `voice::person`; outside
+    // one, the settings are this computer's own.
+    let chosen = match (&caller, account) {
+        (Caller::User, None) if matches!(&*asked.call, Call::CollabWrite { .. }) && node.connected_anywhere() => {
+            Some(crate::town::voice::person(node, hub)?.1)
+        }
+        _ => None,
+    };
+    let account = chosen.as_ref().or(account);
+    let target = if matches!(&*asked.call, Call::CollabWrite { .. }) && account.is_none() && !in_network(node, &caller)
+    {
         Resolved::Own
     } else {
         scope::selection(node, hub).await?;
