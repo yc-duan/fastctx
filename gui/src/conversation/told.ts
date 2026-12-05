@@ -32,9 +32,64 @@ export type WorldSaid =
   /** Computer Use here is in another resident's turn. */
   | { kind: "desk_taken"; who: string }
   /** Computer Use here is held by a session outside the World. */
-  | { kind: "desk_outside" };
+  | { kind: "desk_outside" }
+  /** How the goal stands, as its engine told the session (`fastctx-node`'s
+   *  `goals/engine/words.rs` and `goals/words.rs`): what it told beyond the
+   *  fact, and the category an error stopped the turn with. */
+  | { kind: "goal"; fact: GoalFact; detail: string; category: string };
+
+export type GoalFact =
+  | "opened"
+  | "user_stopped"
+  | "requester_paused"
+  | "use_paused"
+  | "compacted"
+  | "context_again"
+  | "standing_remind"
+  | "standing_unwoken"
+  | "waiting_changed"
+  | "review_exhausted"
+  | "review_failed"
+  | "unreviewed"
+  | "retry_limit"
+  | "quota_recovered"
+  | "quota_unknown"
+  | "stopped"
+  | "advice";
+
+/** The goal's facts by the words their engine begins them with. */
+const GOAL_FACTS: readonly (readonly [string, GoalFact])[] = [
+  ["The goal is on.", "opened"],
+  ["The user stopped this turn; the goal is paused.", "user_stopped"],
+  ["The requesting conversation paused the goal.", "requester_paused"],
+  ["The use of this conversation's login is paused;", "use_paused"],
+  ["The previous turn stopped because its context did not fit. The conversation has been compacted.", "compacted"],
+  ["The first turn after compaction could not fit its context.", "context_again"],
+  ["The goal stands, and this stop leaves nothing to wake you.", "standing_remind"],
+  ["The standing goal stopped twice in a row with nothing left to wake it.", "standing_unwoken"],
+  ["The colleague's current goal changed what this conversation is waiting for.", "waiting_changed"],
+  ["Two consecutive sentinel suggestions were delivered; this stop is accepted.", "review_exhausted"],
+  ["The goal's sentinel could not judge this stop after three attempts.", "review_failed"],
+  ["No sentinel checks this goal, so the stop stands for the user to look at.", "unreviewed"],
+  ["The goal has failed for six hours while this machine was online.", "retry_limit"],
+  ["The goal's usage pause has ended.", "quota_recovered"],
+  ["The host has not confirmed that ordinary usage is allowed.", "quota_unknown"],
+];
+
+function goalSaid(body: string): WorldSaid | null {
+  const text = body.replace(/\r\n/g, "\n").trim();
+  const stopped = /^The previous turn stopped with an error \((.+?)\)\.(?: The host said:\n([\s\S]*))?$/.exec(text);
+  if (stopped) return { kind: "goal", fact: "stopped", category: stopped[1]!, detail: (stopped[2] ?? "").trim() };
+  if (text.startsWith("The goal's sentinel, a smaller model that checks this goal")) return { kind: "goal", fact: "advice", category: "", detail: text };
+  for (const [words, fact] of GOAL_FACTS) {
+    if (text.startsWith(words)) return { kind: "goal", fact, category: "", detail: text.slice(words.length).trim() };
+  }
+  return null;
+}
 
 export function worldSaid(body: string): WorldSaid | null {
+  const goal = goalSaid(body);
+  if (goal) return goal;
   const lines = body.replace(/\r\n/g, "\n").split("\n");
   if (lines[0] === "=== World: the user changed your project ===") {
     const to = /^The user set your project to (\S+) through the World interface\./.exec(lines[1] ?? "");

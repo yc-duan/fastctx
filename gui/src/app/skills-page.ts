@@ -90,6 +90,7 @@ export class SkillsPage implements Page {
     clearTimeout(this.saidTimer);
     this.choice.leave();
     this.film?.destroy();
+    this.film?.element.remove();
     this.film = null;
   }
 
@@ -154,16 +155,20 @@ export class SkillsPage implements Page {
     if (!help) return;
     const from = (event as FocusEvent).relatedTarget as Node | null;
     if (from && help.contains(from)) return;
+    // The film before stops and leaves the card: a destroyed film is still
+    // where it was put.
     this.film?.destroy();
+    this.film?.element.remove();
     const s = this.options.words.skills;
     this.film = new Film(() => skillsFilm(s.film), s.help, false, "wide");
     this.placeFilm();
   }
 
-  /** The film in the question mark's card, which a drawing made anew. */
+  /** The film, alone, in the question mark's card, which a drawing made
+   *  anew. */
   private placeFilm(): void {
     const card = this.body.querySelector<HTMLElement>(".skl-help-card");
-    if (card && this.film && this.film.element.parentElement !== card) card.append(this.film.element);
+    if (card && this.film && this.film.element.parentElement !== card) card.replaceChildren(this.film.element);
   }
 
   /** Opens the folder of the skills on this computer, or that of the skill

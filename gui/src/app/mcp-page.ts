@@ -214,32 +214,35 @@ export class McpPage implements Page {
     else if (trial?.kind === "done" && !trial.tested.problem) tag = `<span class="mcp-tag">${escape(trial.tested.tools.length ? words.mcp.tools(trial.tested.tools.length) : words.mcp.noTools)}</span>`;
     else if (trial?.kind === "done" || trial?.kind === "failed") tag = `<span class="mcp-tag wrong">${escape(words.mcp.didNotStart)}</span>`;
     const quiet = away || server.kind === "unknown";
-    const row = `<li class="mcp-row${quiet ? " away" : ""}" data-name="${escape(listed.name)}"${hint ? ` title="${escape(hint)}"` : ""}>
+    const result = this.trialResult(listed.name, trial);
+    return `<li class="mcp-row${quiet ? " away" : ""}${detail ? "" : " bare"}${result ? " tried" : ""}" data-name="${escape(listed.name)}"${hint ? ` title="${escape(hint)}"` : ""}>
         <span class="mcp-kind">${kind}</span>
         <span class="mcp-name">${escape(listed.name)}</span>
         <span class="mcp-detail">${escape(detail)}</span>
         ${tag}
         <button class="mcp-more" type="button" data-more aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.mcp.more)}" title="${escape(words.mcp.more)}">${glyph("more", 18)}</button>
+        ${result}
       </li>`;
-    return row + this.trialLine(listed.name, trial);
   }
 
-  /** Under a server tried: its tools, or why it did not start and, opened,
-   *  the end of what it wrote. */
-  private trialLine(name: string, trial: Trial | undefined): string {
+  /** What trying a server found, in its own card under its name: its
+   *  tools, or why it did not start and, opened, the end of what it wrote. */
+  private trialResult(name: string, trial: Trial | undefined): string {
     const { words } = this.options;
     if (!trial || trial.kind === "running") return "";
-    if (trial.kind === "failed") return `<li class="mcp-trial"><span class="mcp-trial-problem">${escape(trial.detail)}</span></li>`;
+    if (trial.kind === "failed") return `<div class="mcp-trial"><p class="mcp-trial-problem">${escape(trial.detail)}</p></div>`;
     const { tested } = trial;
     if (!tested.problem) {
       if (!tested.tools.length) return "";
       const shown = tested.tools.slice(0, TOOLS_SHOWN);
       const rest = tested.tools.length - shown.length;
-      return `<li class="mcp-trial"><span class="mcp-tools">${shown.map((tool) => `<span class="mcp-tool">${escape(tool)}</span>`).join("")}${rest > 0 ? `<span class="mcp-tool more">+${rest}</span>` : ""}</span></li>`;
+      return `<div class="mcp-trial"><ul class="mcp-tools" aria-label="${escape(words.mcp.tools(tested.tools.length))}">${shown
+        .map((tool) => `<li class="mcp-tool" title="${escape(tool)}">${escape(tool)}</li>`)
+        .join("")}${rest > 0 ? `<li class="mcp-tool more" title="${escape(tested.tools.slice(TOOLS_SHOWN).join("\n"))}">+${rest}</li>` : ""}</ul></div>`;
     }
-    return `<li class="mcp-trial"><span class="mcp-trial-problem">${escape(tested.problem)}</span>${
+    return `<div class="mcp-trial"><p class="mcp-trial-problem">${escape(tested.problem)}</p>${
       tested.log ? `<button class="text-button quiet-button mcp-log-toggle" type="button" data-log="${escape(name)}" aria-expanded="${trial.open}">${escape(words.mcp.log)}${glyph("chevron", 12)}</button>` : ""
-    }${trial.open && tested.log ? `<pre class="mcp-log">${escape(tested.log)}</pre>` : ""}</li>`;
+    }${trial.open && tested.log ? `<pre class="mcp-log">${escape(tested.log)}</pre>` : ""}</div>`;
   }
 
   private listedOf(name: string): Listed | null {

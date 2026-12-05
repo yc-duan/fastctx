@@ -432,6 +432,37 @@
   width: 14px;
 }
 
+/* The goal, in the notices' quiet voice under its flag in the pen's clay:
+   where it was set, the goal itself under the line, as written, its first
+   lines in the quoted ink; how it stands later, a line of its own. */
+.goal-line .notice-mark {
+  width: 14px;
+  color: var(--pen-clay);
+}
+
+.goal-set,
+.goal-told {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.goal-set-objective {
+  display: -webkit-box;
+  margin: 0 0 0 20px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-family: var(--font-reading);
+  line-height: var(--leading-prose);
+  color: var(--text-quote);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.goal-told > .told-more {
+  margin: 0 0 0 20px;
+}
+
 /* A colleague's questions, opened: each, then its choices, what each
    means in a quieter ink beneath it. */
 .gq-asked {
