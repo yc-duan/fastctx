@@ -260,6 +260,19 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
 /// under way, and did not end within `TURN_WAITED`.
 const BUSY: &str = "a turn of the scope is under way";
 
+/// How a stream told moved stands here.
+enum Held {
+    /// Its scope is not held here: nothing of it is taken.
+    Not,
+    /// This machine orders it: it goes up, never down.
+    Own,
+    /// Its scope is not pulled whole, or not all its epochs are here: the
+    /// pass takes it.
+    Pass,
+    /// Held in this holding period, this far.
+    Take(i64, u64),
+}
+
 /// How long what moved waits for a turn of its scope under way to end.
 const TURN_WAITED: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -291,27 +304,30 @@ async fn taken_at_once(
     };
     let (key_text, stream_text, device) = (scope.to_string(), stream.to_string(), assets.device());
     let held = blocking(library, move |library| {
-        let Some(holding) = library.holding(&key_text)? else { return Ok(None) };
+        let Some(holding) = library.holding(&key_text)? else { return Ok(Held::Not) };
+        // A stream this machine orders goes up, never down.
+        if library.orderer(&key_text, &stream_text)? == Some(device) {
+            return Ok(Held::Own);
+        }
         // Not pulled whole yet, a scope is pulled by itself (I01); a stream
-        // this machine orders goes up, never down; one whose epochs are not
-        // all here has them taken by the pass first.
-        if !library.is_pulled(&key_text)?
-            || library.orderer(&key_text, &stream_text)? == Some(device)
-            || library.known_last_epoch(&key_text, &stream_text)?.is_none()
-        {
-            return Ok(None);
+        // whose epochs are not all here has them taken by the pass first.
+        if !library.is_pulled(&key_text)? || library.known_last_epoch(&key_text, &stream_text)?.is_none() {
+            return Ok(Held::Pass);
         }
         let at =
             library.streams(&key_text)?.into_iter().find(|(name, _)| *name == stream_text).map_or(0, |(_, next)| next);
-        Ok(Some((holding, at)))
+        Ok(Held::Take(holding, at))
     })
     .await?;
     // Kept by the machine that orders it (`direct`), a stream is taken from
     // that machine: the hub was told only where it stands. What cannot be
     // taken so now is left to the pass.
     let stays = super::direct::stays(link, scope, stream);
-    let Some((holding, at)) = held else {
-        return if stays { Err("left to the pass".into()) } else { Ok(()) };
+    let (holding, at) = match held {
+        Held::Take(holding, at) => (holding, at),
+        Held::Pass => return Err("left to the pass".into()),
+        Held::Not | Held::Own if stays => return Err("left to the pass".into()),
+        Held::Not | Held::Own => return Ok(()),
     };
     let source = super::direct::source(assets, hub, link, scope, stream).await;
     if stays && source.is_none() {
@@ -331,7 +347,7 @@ const TAKEN_ROUND_AFTER: Duration = Duration::from_secs(30);
 
 /// Why the driver comes round a while from now.
 #[derive(Clone, Copy)]
-enum Later {
+pub(super) enum Later {
     /// Records went up by themselves (`committed`).
     Committed,
     /// Frames told moved were all taken by themselves (`moved`).
@@ -364,7 +380,7 @@ impl Later {
 
 /// Brings the driver of `hub` round as `later` says, once for all that ask
 /// so meanwhile.
-fn wake_later(node: &Arc<Node>, hub: &HubId, later: Later) {
+pub(super) fn wake_later(node: &Arc<Node>, hub: &HubId, later: Later) {
     let Some(assets) = node.assets.as_ref() else { return };
     if !later.waiting(assets).lock().insert(hub.clone()) {
         return;
@@ -681,16 +697,23 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     let (marks, unasked) = if isolated.is_none() && !fresh.is_empty() {
         let _phase = phase(hub, "asking where the owner libraries stand");
         if asks_tops {
-            // Those the hub leaves out are asked a page of their changes, as before.
-            let (mut marks, left, why) = tops_at_once(assets, link, &fresh).await;
-            match why {
-                Some(why) => (marks, Some(why)),
-                None if left.is_empty() => (marks, None),
-                None => {
-                    let (more, why) = tops(assets, link, &left).await;
-                    marks.extend(more);
-                    (marks, why)
+            // Those the hub leaves out, and every one not answered where the
+            // asking failed, are asked a page of their changes, as before, in
+            // this same pass.
+            let (mut marks, left, broke) = tops_at_once(assets, link, &fresh).await;
+            let rest: std::collections::BTreeSet<String> = match broke {
+                Some(_) => {
+                    let answered: std::collections::BTreeSet<&String> = marks.iter().map(|(owner, ..)| owner).collect();
+                    fresh.iter().filter(|owner| !answered.contains(owner)).cloned().collect()
                 }
+                None => left,
+            };
+            if rest.is_empty() {
+                (marks, None)
+            } else {
+                let (more, why) = tops(assets, link, &rest).await;
+                marks.extend(more);
+                (marks, why)
             }
         } else {
             tops(assets, link, &fresh).await

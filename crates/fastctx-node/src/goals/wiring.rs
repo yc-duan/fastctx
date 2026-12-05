@@ -129,8 +129,15 @@ impl Changes for RecordChanges {
                     Ok(rows.into_iter().filter(|row| whole || was.get(&row.key) != Some(&row.version)).collect())
                 }
                 Watched::Changed { metadata } => {
-                    if let Some(given) = self.given.as_mut() {
-                        given.insert(metadata.key.clone(), metadata.version);
+                    let Some(given) = self.given.as_mut() else {
+                        return Ok(vec![Changed { key: metadata.key, version: metadata.version }]);
+                    };
+                    given.insert(metadata.key.clone(), metadata.version);
+                    // Every key given again with the first change after its
+                    // time came, no list having come meanwhile to give them.
+                    if self.whole_at.is_some_and(|at| at.elapsed() >= GIVEN_WHOLE) {
+                        self.whole_at = Some(std::time::Instant::now());
+                        return Ok(given.iter().map(|(key, version)| Changed { key: key.clone(), version: *version }).collect());
                     }
                     Ok(vec![Changed { key: metadata.key, version: metadata.version }])
                 }

@@ -482,7 +482,20 @@ impl Assembly {
     fn image(&mut self, line: u64, image: &super::terminal::Image) -> io::Result<()> {
         use crate::image::fit;
         let (width, height, length) = (image.width, image.height, image.bytes.len());
-        let (bytes, mime, size, scaled_from) = if fit::fits(width, height, length) {
+        // No room left for one more: named, not decoded and scaled for nothing.
+        if fit::ANSWER_MOST - self.image_bytes < length.min(fit::LEAST) {
+            self.pieces.push(OutputPiece::Unreadable {
+                line,
+                reason: format!(
+                    "an image {width}x{height} not given: the images before it take {} of the {} bytes one answer \
+                     carries; the log holds it",
+                    self.image_bytes,
+                    fit::ANSWER_MOST
+                ),
+            });
+            return Ok(());
+        }
+        let (bytes, mime, size, scaled_from) = if fit::given(width, height, length) {
             (image.bytes.to_vec()?, image.mime, (width, height), None)
         } else {
             match fit::fit(&image.bytes.to_vec()?, image.mime) {

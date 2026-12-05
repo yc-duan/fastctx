@@ -42,6 +42,9 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
     // What was left out is told as facts, where it is and how much; how to
     // read it is the model's to choose, so no command is put in its mouth.
     let mut partial = output.sampled.is_some();
+    // The images given in this answer, in bytes: held under one line a host
+    // takes, whatever release assembled them (`image::fit`).
+    let mut given = 0usize;
     for piece in &output.pieces {
         match piece {
             OutputPiece::Text { text, .. } => answer.output_text(text),
@@ -64,6 +67,34 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
                 );
             }
             OutputPiece::Image { mime, width, height, base64, scaled_from } => {
+                // Assembled by a release before images were fitted — a machine
+                // not updated yet — an image is fitted here, the last step
+                // before the host.
+                let fitted;
+                let (mime, width, height, base64, scaled_from) =
+                    if crate::image::fit::given(*width, *height, base64.len() / 4 * 3) {
+                        (mime, width, height, base64, *scaled_from)
+                    } else {
+                        match refit(mime, base64) {
+                            Ok(done) => {
+                                fitted = done;
+                                (&fitted.0, &fitted.1, &fitted.2, &fitted.3, Some([*width, *height]))
+                            }
+                            Err(reason) => {
+                                answer.output_line(&format!("=== image ({mime}, {width}x{height}) not given: {reason} ==="));
+                                continue;
+                            }
+                        }
+                    };
+                let bytes = base64.len() / 4 * 3;
+                if given + bytes > crate::image::fit::ANSWER_MOST {
+                    answer.output_line(&format!(
+                        "=== image ({mime}, {width}x{height}) not given: the images of one answer come to at most {} MiB ===",
+                        crate::image::fit::ANSWER_MOST / (1024 * 1024)
+                    ));
+                    continue;
+                }
+                given += bytes;
                 // A view's head names the image already: as it was, or as
                 // scaled where it was scaled at its source.
                 let named = format!("(image {width}x{height}, {mime}");
@@ -117,6 +148,20 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
         });
     }
     (answer.blocks, answer.regions)
+}
+
+/// An image given as `base64`, fitted (`image::fit::fit`): its type, size and
+/// bytes as base64.
+fn refit(mime: &str, base64: &str) -> Result<(String, u32, u32, String), String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|error| error.to_string())?;
+    let fitted = crate::image::fit::fit(&bytes, mime)?;
+    Ok((
+        fitted.mime.to_string(),
+        fitted.width,
+        fitted.height,
+        base64::engine::general_purpose::STANDARD.encode(&fitted.bytes),
+    ))
 }
 
 /// The facts for the first line.

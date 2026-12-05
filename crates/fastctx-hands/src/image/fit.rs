@@ -8,8 +8,7 @@
 
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage};
+use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Limits, RgbImage};
 use std::io::Cursor;
 
 /// The longest side an image is given at.
@@ -32,8 +31,9 @@ pub const ANSWER_MOST: usize = 10 * 1024 * 1024;
 /// The longest side of an image that is read in to be scaled.
 const READ_SIDE: u32 = 20_000;
 
-/// The most memory reading in one image may take.
-const READ_MEMORY: u64 = 768 * 1024 * 1024;
+/// The most memory reading in one image may take; scaling it takes no more
+/// than the image it makes (`DynamicImage::thumbnail`).
+const READ_MEMORY: u64 = 512 * 1024 * 1024;
 
 /// JPEG qualities tried in turn, best first, for an image given as a JPEG.
 const QUALITIES: [u8; 6] = [85, 75, 65, 55, 45, 35];
@@ -47,9 +47,21 @@ pub struct Fitted {
     pub height: u32,
 }
 
-/// Whether an image this large, in so many bytes, is given as it is.
+/// The fewest bytes an image is given in, as far as an answer's room for one
+/// more is judged before it is made fit.
+pub const LEAST: usize = 16 * 1024;
+
+/// Whether an image this large, in so many bytes, is given as it is where it
+/// is made (`fastctx view`).
 pub fn fits(width: u32, height: u32, length: usize) -> bool {
     width.max(height) <= LONG_SIDE && length <= PREFERRED
+}
+
+/// Whether an image this large, in so many bytes, is passed on as it is by
+/// what assembles an answer: one fitted where it was made is not encoded
+/// again.
+pub fn given(width: u32, height: u32, length: usize) -> bool {
+    width.max(height) <= LONG_SIDE && length <= GIVEN_MOST
 }
 
 /// `bytes`, an image of `mime`, made fit: scaled down to `LONG_SIDE` where
@@ -71,12 +83,14 @@ pub fn fit(bytes: &[u8], mime: &str) -> Result<Fitted, String> {
     limits.max_image_height = Some(READ_SIDE);
     limits.max_alloc = Some(READ_MEMORY);
     reader.limits(limits);
-    let image = reader.decode().map_err(|error| error.to_string())?;
-    let image = if image.width().max(image.height()) > LONG_SIDE {
-        image.resize(LONG_SIDE, LONG_SIDE, FilterType::CatmullRom)
-    } else {
-        image
-    };
+    let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
+    // Turned upright as a camera's photograph says it is held.
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    image.apply_orientation(orientation);
+    // Averaged down by areas: sharp for screenshots of text, and no buffer
+    // beyond the image it makes.
+    let image = if image.width().max(image.height()) > LONG_SIDE { image.thumbnail(LONG_SIDE, LONG_SIDE) } else { image };
     let (width, height) = (image.width(), image.height());
     let png = if format == ImageFormat::Jpeg { None } else { Some(png(&image)?) };
     if let Some(png) = png.as_ref().filter(|png| png.len() <= PREFERRED) {

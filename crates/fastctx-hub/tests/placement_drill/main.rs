@@ -634,10 +634,11 @@ async fn main() -> Result<()> {
     std::fs::set_permissions(&pa, writable)?;
     std::fs::write(&pa, "UNCONTROLLED_TAMPERING")?;
     ask(&alice_pc, json!({"call":"prepare_copies","paths":[pa]})).await?;
+    // Any program may change the plan's file (`design-3`, 收改动): what it
+    // wrote becomes the plan's next version, and the file keeps it.
     record(
-        "uncontrolled edits are restored without a new hub version",
-        file_is(&pa, "# Plan\nALICE_FILE_CANARY\n").await
-            && plan_is(&wa, &sa.to.resident, "# Plan\nALICE_FILE_CANARY\n").await,
+        "a program's edit of the plan file becomes its next version, and stays in the file",
+        plan_is(&wa, &sa.to.resident, "UNCONTROLLED_TAMPERING").await && file_is(&pa, "UNCONTROLLED_TAMPERING").await,
         json!(null),
     );
     let page = wa.plan_read(None, None, sa.to.resident.clone(), Some(machine("host"))).await?;

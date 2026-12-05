@@ -406,8 +406,9 @@ fn image(
         section.partial = true;
         return Ok((section, None));
     }
+    // No more than it was as it was looked at, however it grows meanwhile.
     let mut content = Vec::new();
-    file.read_to_end(&mut content)?;
+    std::io::Read::take(&mut file, length).read_to_end(&mut content)?;
     // Given as a model may be given it, made smaller here at its source
     // where it is too large, so that only what is given travels.
     let (given, facts) = if crate::image::fit::fits(width, height, content.len()) {

@@ -1,6 +1,6 @@
 //! The two-field header is searchable text; the document body is kept verbatim.
 
-use super::MAX_DOCUMENT_BYTES;
+use super::{MAX_DESCRIPTION_BYTES, MAX_DOCUMENT_BYTES};
 
 pub struct Parsed<'a> {
     pub description: String,
@@ -30,7 +30,8 @@ pub fn parse<'a>(name: &str, text: &'a str) -> Result<Parsed<'a>, String> {
     check_name(name)?;
     if text.len() > MAX_DOCUMENT_BYTES {
         return Err(format!(
-            "the document is {} bytes; a history document holds at most {MAX_DOCUMENT_BYTES}",
+            "the document is {} bytes; a history document holds at most {MAX_DOCUMENT_BYTES}, the most an earlier \
+             Fastctx on another machine reads: split it into smaller topics",
             text.len()
         ));
     }
@@ -63,6 +64,13 @@ pub fn parse<'a>(name: &str, text: &'a str) -> Result<Parsed<'a>, String> {
         let value = scalar(value.trim())?;
         if value.trim().is_empty() || value.chars().any(char::is_control) {
             return Err(format!("history {key} must be a nonempty single line"));
+        }
+        if key == "description" && value.len() > MAX_DESCRIPTION_BYTES {
+            return Err(format!(
+                "the description is {} bytes; one holds at most {MAX_DESCRIPTION_BYTES}, so that a whole catalog of \
+                 notes goes as one answer",
+                value.len()
+            ));
         }
         if target.replace(value).is_some() {
             return Err(format!("history header repeats {key}"));

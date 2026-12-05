@@ -133,7 +133,7 @@ impl Jobs {
         dispatch: Option<fastctx_types::NoticeId>,
     ) -> Result<run::Launched, Failure> {
         self.began.store(jiff::Timestamp::now().as_second().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
-        crate::replicas::sync::repair(node).await.map_err(Failure::new)?;
+        crate::replicas::sync::repair_started(node).await;
         let _place = match owner.resident().and_then(|address| crate::data::places::of_owner(node, address)) {
             Some(place) => Some(node.places.using(&place).await),
             None => None,

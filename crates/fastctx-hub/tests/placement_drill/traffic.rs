@@ -108,21 +108,27 @@ fn moving(kinds: &Kinds) -> u64 {
     kinds.iter().filter(|(kind, _)| !ALWAYS.contains(&kind.as_str())).map(|(_, counts)| counts[0]).sum()
 }
 
+/// How many reads three seconds apart what the hub writes must stand still
+/// over to be taken as settled: longer than the thirty seconds a node waits
+/// to come round after what moved was taken (`assets::session::Later`), so a
+/// step's own deferred round is counted in it.
+const STILL_READS: u32 = 12;
+
 /// Waits `at_least`, then until what the hub writes besides heartbeats
-/// stands still over three reads three seconds apart, or three minutes
-/// more have gone: the reading then, and whether it stood still.
+/// stands still over `STILL_READS` reads three seconds apart, or four
+/// minutes more have gone: the reading then, and whether it stood still.
 async fn settle(base: &Path, roots: &[PathBuf], at_least: Duration) -> Result<(Reading, bool)> {
     tokio::time::sleep(at_least).await;
     let began = std::time::Instant::now();
     let mut was = moving(&hub_kinds(base).await?);
     let mut still = 0;
-    while still < 3 && began.elapsed() < Duration::from_secs(180) {
+    while still < STILL_READS && began.elapsed() < Duration::from_secs(240) {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let now = moving(&hub_kinds(base).await?);
         still = if now == was { still + 1 } else { 0 };
         was = now;
     }
-    Ok((read(base, roots).await?, still >= 3))
+    Ok((read(base, roots).await?, still >= STILL_READS))
 }
 
 /// What changed from `before` to `after`: the hub's kinds that moved, most
@@ -143,10 +149,14 @@ fn step(name: &str, before: &Reading, after: &Reading, labels: &[String], settle
         .iter()
         .zip(before.nodes.iter().zip(&after.nodes))
         .map(|(label, (was, now))| {
+            // A node started again counts from nothing: what it counts now is
+            // all it did since.
+            let restarted = was.iter().any(|(name, value)| now.get(name).copied().unwrap_or(0) < *value);
             let moved: serde_json::Map<String, Value> = now
                 .iter()
                 .filter_map(|(name, value)| {
-                    let by = value.saturating_sub(was.get(name).copied().unwrap_or(0));
+                    let since = if restarted { 0 } else { was.get(name).copied().unwrap_or(0) };
+                    let by = value.saturating_sub(since);
                     (by > 0).then(|| (name.clone(), json!(by)))
                 })
                 .collect();

@@ -397,17 +397,36 @@ pub(crate) async fn fetch(node: &Arc<Node>, link: &Link, copy: &mut Copy) -> Res
     Ok(())
 }
 
-/// Takes in what other programs wrote into the documents' files, as a
-/// command begins, ends or is answered (`super::intake`); a machine shared
-/// whole puts them back instead. What this computer may no longer keep is
-/// withdrawn as its views change (`directory_changes`), not here.
+/// Takes in what other programs wrote into the documents' files as a command
+/// ends or is answered, waited for a while (`super::intake::at_end`); a
+/// machine shared whole puts them back instead. What this computer may no
+/// longer keep is withdrawn as its views change (`directory_changes`), not
+/// here. Nothing of it keeps a command from being answered.
 pub(crate) async fn repair(node: &Arc<Node>) -> Result<(), String> {
-    node.replicas.repairs.run(|| repair_now(node.clone())).await
+    standalone(node).await;
+    super::intake::at_end(node).await;
+    Ok(())
 }
 
-async fn repair_now(node: Arc<Node>) -> Result<(), String> {
-    crate::history::local_copy::repair(&node).await.map_err(|error| error.message)?;
-    super::intake::take_in(&node, super::intake::Answering::Command, false).await
+/// As a command begins: what other programs wrote is found and kept, and
+/// sent after it began (`super::intake::at_start`). Nothing of it keeps a
+/// command from beginning.
+pub(crate) async fn repair_started(node: &Arc<Node>) {
+    standalone(node).await;
+    super::intake::at_start(node).await;
+}
+
+/// Puts back what other programs changed in the notes of a world with no hub,
+/// as before; an ask a run begun after it covered is not run again.
+async fn standalone(node: &Arc<Node>) {
+    let repaired = node
+        .replicas
+        .repairs
+        .run(|| async { crate::history::local_copy::repair(node).await.map_err(|failure| failure.message) })
+        .await;
+    if let Err(error) = repaired {
+        node.log.line(format_args!("putting back the notes kept on this computer alone: {error}"));
+    }
 }
 pub(crate) async fn project(
     node: &Arc<Node>,
@@ -513,8 +532,11 @@ pub(crate) async fn record(
 /// Takes in what other programs wrote into the files at `paths` before they
 /// are read (`super::intake`).
 pub(crate) async fn repair_paths(node: &Arc<Node>, paths: &[PathBuf]) -> Result<(), String> {
-    crate::history::local_copy::repair(node).await.map_err(|error| error.message)?;
-    super::intake::take_in_paths(node, paths).await
+    standalone(node).await;
+    if let Err(error) = super::intake::take_in_paths(node, paths).await {
+        node.log.line(format_args!("taking in what other programs wrote before a read: {error}"));
+    }
+    Ok(())
 }
 
 /// Preparing one newly opened conversation does not enumerate every other conversation.

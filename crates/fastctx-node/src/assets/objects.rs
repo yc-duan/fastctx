@@ -398,8 +398,12 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
             if let Some(assets) = node.assets.as_ref() {
                 assets.fetching.lock().remove(&hub);
             }
-            if came {
+            // Where this machine stands is told the hub with the round that
+            // comes for what moved, not one more at once (`session::Later`).
+            if came && node.earlier.moved_round_earlier() {
                 super::wake(&node, &hub, "objects_came");
+            } else if came {
+                super::session::wake_later(&node, &hub, super::session::Later::Taken);
             }
         }
     });

@@ -119,6 +119,13 @@ pub(crate) fn save_now(
     let mut kept = copy.clone();
     // An edit already accepted or queued stays durable when history is paused.
     if publish && super::sync::enabled(node, &copy.account, &copy.head.document) {
+        // What the file is about to show is kept first (design-3, 3.2.12): a
+        // stop between the write and the save after it finds the file holding
+        // what the copy shows, which is no change (`intake::one`), rather than
+        // this computer's own projection taken for an edit made offline.
+        if let Some(warning) = state::save(&node.world, copy).map_err(|error| error.to_string())? {
+            node.log.line(warning);
+        }
         kept.projected = project(node, copy, previous)?;
     }
     if let Some(warning) = state::save(&node.world, &kept).map_err(|error| error.to_string())? {
@@ -147,9 +154,26 @@ fn project(node: &Node, copy: &Copy, previous: Option<&Text>) -> Result<Option<P
     // Other programs write the file, and what they write is taken in; on a
     // machine shared whole it is read-only (`super::intake`).
     let readonly = super::intake::shared_whole(node, &copy.account.hub);
-    super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    let published = super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly)
+        .map_err(|error| error.to_string())?;
+    // What another program wrote there and was not taken in before the
+    // latest version went over it is kept, never lost.
+    if let Some(raced) = published.raced {
+        let said = match super::intake::keep_aside(&node.world, &copy.id(), &copy.path, &raced) {
+            Ok(kept) => format!(
+                "{}: written by another program as the latest version was written over it; what was written is kept at {}",
+                copy.path.display(),
+                kept.display()
+            ),
+            Err(error) => format!(
+                "{}: written by another program as the latest version was written over it, and could not be kept: {error}",
+                copy.path.display()
+            ),
+        };
+        node.log.line(format_args!("{said}"));
+        node.replicas.told.push(&copy.head.document, said);
+    }
+    Ok(Some(published.projected))
 }
 
 /// `repair_now`, where reading and writing the disk may block.

@@ -44,60 +44,71 @@ pub(crate) fn keep_copy(
     town: &TownName,
     record: &Record,
     opened: &fastctx_types::project::Stamp,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<PathBuf>> {
     publish(world, town, (opened.at, record.version), &record.description)
 }
 
 /// Writes the description file of `town` as `version` of the record of the
 /// project opened at `opened` says, unless a later version of that project
 /// was written already; only while this computer keeps that very project,
-/// judged again as it is written.
+/// judged again as it is written. Where what stood there was kept aside,
+/// never written over: what an earlier release's user left, or a program's
+/// save just before.
 fn publish(
     world: &fastctx_types::layout::WorldDir,
     town: &TownName,
     (opened, version): (jiff::Timestamp, u32),
     text: &str,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<PathBuf>> {
     let file = path(world, town);
     let mut written = WRITTEN.lock();
     if !kept_here(world, town) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // Read of a project since gone from here, another now kept under its
     // name: not put where that one is kept.
     if super::read::current(world, town)?.is_none_or(|(_, kept)| kept.at != opened) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // A later version of the same project was written already: an older
     // one read before it is not put back, though the file be gone meanwhile.
     if written.get(&file).is_some_and(|last| last.0 == opened && last.1 > version) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // What another program wrote there and is not taken in yet is not
     // written over: it is taken in first (`description_intake`).
     if !super::description_intake::unchanged(&file) {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    fastctx_platform::publish_changed(&file, text.as_bytes(), fastctx_platform::Permissions::Private)?;
-    super::description_intake::wrote(&file, opened, version, text)?;
+    let mut kept: Vec<PathBuf> = super::description_intake::kept_before_first(world, &file, text)?.into_iter().collect();
+    kept.extend(super::description_intake::write(world, &file, opened, version, text)?);
     written.insert(file, (opened, version));
-    Ok(())
+    Ok(kept)
 }
 
 /// Writes the description file of `town` from its record kept here, over
 /// what another program wrote there and was just kept aside, not taken in
-/// (`description_intake`).
-pub(super) fn put_back(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+/// (`description_intake`): only while the file still holds `read`, what was
+/// kept; a later save is taken in at the next look instead.
+pub(super) fn put_back(
+    world: &fastctx_types::layout::WorldDir,
+    town: &TownName,
+    read: &[u8],
+) -> std::io::Result<Option<PathBuf>> {
     let file = path(world, town);
     let mut written = WRITTEN.lock();
     if !kept_here(world, town) {
-        return Ok(());
+        return Ok(None);
     }
-    let Some((record, opened)) = super::read::current(world, town)? else { return Ok(()) };
-    fastctx_platform::publish_changed(&file, record.description.as_bytes(), fastctx_platform::Permissions::Private)?;
-    super::description_intake::wrote(&file, opened.at, record.version, &record.description)?;
+    match fastctx_platform::disk::read(&file) {
+        Ok(now) if now != read => return Ok(None),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let Some((record, opened)) = super::read::current(world, town)? else { return Ok(None) };
+    let kept = super::description_intake::write(world, &file, opened.at, record.version, &record.description)?;
     written.insert(file, (opened.at, record.version));
-    Ok(())
+    Ok(kept)
 }
 
 /// Removes the description file of `town` from a computer that does not
@@ -168,11 +179,22 @@ pub(crate) fn start(node: &Node) {
             let Some(town) = entry.file_name().to_str().and_then(|name| TownName::try_from(name).ok()) else {
                 continue;
             };
-            if let Err(error) = refreshed(&world, &town) {
-                log.line(format_args!("keeping the description of {town}: {error}"));
+            match refreshed(&world, &town) {
+                Ok(kept) => said_kept(&log, &town, &kept),
+                Err(error) => log.line(format_args!("keeping the description of {town}: {error}")),
             }
         }
     }));
+}
+
+/// Logs where what stood in the description file of `town` was kept aside.
+fn said_kept(log: &crate::log::Log, town: &TownName, kept: &[PathBuf]) {
+    for kept in kept {
+        log.line(format_args!(
+            "the description of {town}: what stood in its file was not the record, and is kept at {}",
+            kept.display()
+        ));
+    }
 }
 
 /// Whether this computer keeps the ledger of `town` itself: not only the
@@ -196,26 +218,27 @@ pub(crate) fn told_here(node: &Node, acting: &fastctx_types::access::Acting, tow
 /// index keeps no file of it.
 pub(crate) fn refresh(node: &Node, town: &TownName) {
     let (world, town, log) = (node.world.clone(), town.clone(), node.log.clone());
-    drop(fastctx_platform::task::spawn_blocking(move || {
-        if let Err(error) = refreshed(&world, &town) {
-            log.line(format_args!("keeping the description of {town}: {error}"));
-        }
+    drop(fastctx_platform::task::spawn_blocking(move || match refreshed(&world, &town) {
+        Ok(kept) => said_kept(&log, &town, &kept),
+        Err(error) => log.line(format_args!("keeping the description of {town}: {error}")),
     }));
 }
 
 /// `refresh`, done before it returns.
 pub(crate) async fn refresh_now(node: &Node, town: &TownName) -> std::io::Result<()> {
-    let (world, town) = (node.world.clone(), town.clone());
-    fastctx_platform::task::blocking(move || refreshed(&world, &town)).await
+    let (world, name) = (node.world.clone(), town.clone());
+    let kept = fastctx_platform::task::blocking(move || refreshed(&world, &name)).await?;
+    said_kept(&node.log, town, &kept);
+    Ok(())
 }
 
-fn refreshed(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+fn refreshed(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<Vec<PathBuf>> {
     if !kept_here(world, town) {
-        return let_go(world, town);
+        return let_go(world, town).map(|()| Vec::new());
     }
     match super::read::current(world, town)? {
         Some((record, opened)) => keep_copy(world, town, &record, &opened),
-        None => Ok(()),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -388,10 +411,9 @@ pub(crate) async fn intercept(
         }
     };
     let (world, name, text) = (node.world.clone(), project.clone(), after.clone());
-    if let Err(error) =
-        fastctx_platform::task::blocking(move || publish(&world, &name, (opened.at, version), &text)).await
-    {
-        node.log.line(format_args!("keeping the description of {project}: {error}"));
+    match fastctx_platform::task::blocking(move || publish(&world, &name, (opened.at, version), &text)).await {
+        Ok(kept) => said_kept(&node.log, &project, &kept),
+        Err(error) => node.log.line(format_args!("keeping the description of {project}: {error}")),
     }
     let note = format!("{} {}: saved", operation.tool(), path.display());
     let mut result = WriteResult {

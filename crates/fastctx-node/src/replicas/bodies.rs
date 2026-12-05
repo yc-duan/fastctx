@@ -81,6 +81,10 @@ pub(crate) fn read_hash(world: &WorldDir, id: &str, hash: &str) -> io::Result<St
 pub(crate) fn tidy(world: &WorldDir, copy: &Copy) -> io::Result<()> {
     let mut named: BTreeSet<&str> = BTreeSet::new();
     named.insert(&copy.body.hash);
+    // What the file was last known to hold is the next edit's baseline.
+    if let Some(projected) = &copy.projected {
+        named.insert(&projected.text.hash);
+    }
     named.extend(copy.observed.values().filter_map(|observed| observed.hash.as_deref()));
     for pending in &copy.pending {
         named.insert(&pending.before.hash);

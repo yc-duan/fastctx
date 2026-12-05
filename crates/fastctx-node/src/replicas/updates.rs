@@ -173,12 +173,16 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
         let mut retry = Pending::default();
         let mut first = None;
         if all {
-            fastctx_platform::readings::counter("replicas.all.done").add(1);
             gathered = false;
         }
-        if all && let Err(error) = super::sync::all(&node, &link).await {
-            retry.all = true;
-            first = Some(error);
+        if all {
+            match super::sync::all(&node, &link).await {
+                Ok(()) => fastctx_platform::readings::counter("replicas.all.done").add(1),
+                Err(error) => {
+                    retry.all = true;
+                    first = Some(error);
+                }
+            }
         }
         if !all || retry.all {
             for project in projects {

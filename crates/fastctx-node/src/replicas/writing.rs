@@ -442,15 +442,18 @@ pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy
             sync::fetch(node, link, copy).await?;
         }
         if copy.head.retired && !copy.head.deleted && !pending.offline {
-            return reject(copy, "the document was retired; restore it in the app before editing");
+            return reject(node, copy, "the document was retired; restore it in the app before editing").await;
         }
         // Edits of a document since deleted for good go with it, those made
         // offline too: the deletion was meant for good. Its file written
         // again after the deletion starts it anew.
         if copy.head.deleted && pending.base != copy.head.version {
             let deletion = copy.head.version;
-            copy.pending.retain(|pending| pending.base == deletion);
-            return Err("this history document was deleted; write its file again to start it anew".into());
+            let why = "this history document was deleted; write its file again to start it anew";
+            let (kept, dropped) = std::mem::take(&mut copy.pending).into_iter().partition(|pending| pending.base == deletion);
+            copy.pending = kept;
+            keep_dropped(node, copy, dropped, why).await;
+            return Err(why.into());
         }
         // Nor are edits of a life of it before its last deletion merged into
         // the one written since.
@@ -459,11 +462,16 @@ pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy
             && let Some(first) = life_from(link, copy).await?
             && base < first
         {
-            copy.pending.retain(|pending| pending.base.is_none_or(|base| base >= first));
-            return Err("this history document was deleted and written anew since these edits; read it again".into());
+            let why = "this history document was deleted and written anew since these edits; read it again";
+            let (kept, dropped) = std::mem::take(&mut copy.pending)
+                .into_iter()
+                .partition(|pending| pending.base.is_none_or(|base| base >= first));
+            copy.pending = kept;
+            keep_dropped(node, copy, dropped, why).await;
+            return Err(why.into());
         }
         if matches!(copy.head.document, Document::Plan { .. }) && copy.head.retired {
-            return reject(copy, "this conversation's plan was deleted");
+            return reject(node, copy, "this conversation's plan was deleted").await;
         }
         let hub = sync::text(node, copy, &copy.body.clone()).await?;
         let written = sync::text(node, copy, &pending.text).await?;
@@ -485,9 +493,11 @@ pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy
             None if pending.offline => written.clone(),
             None => {
                 return reject(
+                    node,
                     copy,
                     "the document changed elsewhere and these edits conflict; read the latest copy before editing again",
-                );
+                )
+                .await;
             }
         };
         let valid = match &copy.head.document {
@@ -498,7 +508,7 @@ pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy
             if pending.offline {
                 text = written;
             } else {
-                return reject(copy, &error);
+                return reject(node, copy, &error).await;
             }
         }
         sync::permitted(node, copy)?;
@@ -534,9 +544,32 @@ async fn life_from(link: &fastctx_net::link::Link, copy: &Copy) -> Result<Option
 }
 
 /// Drops the first waiting edit, which the hub will not take.
-fn reject(copy: &mut Copy, reason: &str) -> Result<(), String> {
-    copy.pending.remove(0);
+async fn reject(node: &Arc<Node>, copy: &mut Copy, reason: &str) -> Result<(), String> {
+    let dropped = copy.pending.remove(0);
+    keep_dropped(node, copy, vec![dropped], reason).await;
     Err(reason.into())
+}
+
+/// Keeps aside the edits `dropped`, which the hub will not take for
+/// `reason`, that a person or another program made (`super::intake`): no
+/// conversation's command waits to be told of them, so each is kept under
+/// `world/unsaved/` and said. A conversation's own edit is told to it by the
+/// command that made it.
+async fn keep_dropped(node: &Arc<Node>, copy: &Copy, dropped: Vec<super::state::Pending>, reason: &str) {
+    for pending in dropped.into_iter().filter(|pending| pending.author.host.is_none()) {
+        let (world, id, path, text) = (node.world.clone(), copy.id(), copy.path.clone(), pending.text.clone());
+        let kept = fastctx_platform::task::blocking(move || {
+            let bytes = super::bodies::read(&world, &id, &text)?;
+            super::intake::keep_aside(&world, &id, &path, bytes.as_bytes())
+        })
+        .await;
+        let said = match kept {
+            Ok(kept) => format!("{}: not taken: {reason}; what was written is kept at {}", copy.path.display(), kept.display()),
+            Err(error) => format!("{}: not taken: {reason}; what was written could not be kept: {error}", copy.path.display()),
+        };
+        node.log.line(format_args!("{said}"));
+        node.replicas.told.push(&copy.head.document, said);
+    }
 }
 
 /// The history scope a replica's scope names.

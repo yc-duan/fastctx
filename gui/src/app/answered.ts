@@ -31,18 +31,23 @@ function loginsThere(world: WorldNow, machine: string): { hub: string; account: 
  *  account reads no more, by the directory's own word (its assistance ended
  *  for good, it left the network, the grant was taken back), keeps nothing. */
 export function remember(world: WorldNow): void {
-  const answered = (machine: string, residents: ResidentNow[]) => {
+  const answered = (machine: string, residents: ResidentNow[], whole: boolean) => {
     const previous = lastAnswered.get(machine);
+    const named = new Set(residents.map((resident) => resident.about.id));
     const logins = loginsThere(world, machine);
     lastAnswered.set(machine, {
-      residents,
+      residents: whole
+        ? residents
+        : [...residents, ...(previous?.residents.filter((resident) => !named.has(resident.about.id)) ?? [])],
       logins: logins.length ? logins : (previous?.logins ?? []),
       assisting: assistingOwner(world, machine) ?? previous?.assisting ?? null,
     });
   };
   for (const machine of world.who.machines) {
-    if (machine.kind === "answered") answered(machine.reply.machine, machine.reply.residents);
-    if (machine.kind === "offline" && machine.last) answered(machine.machine, machine.last.residents);
+    if (machine.kind === "answered") answered(machine.reply.machine, machine.reply.residents, true);
+    // What the copies here have of a machine away may be less than it keeps:
+    // added to what was kept of it, never put in its place.
+    if (machine.kind === "offline" && machine.last) answered(machine.machine, machine.last.residents, false);
   }
   for (const machine of [...lastAnswered.keys()]) {
     if (machineReach(world, machine) === "not_granted") lastAnswered.delete(machine);

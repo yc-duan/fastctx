@@ -113,8 +113,8 @@ pub(super) async fn exercise(
             && current(world, &scope, "large-history").await?.versions.len() == 1,
         json!(null),
     );
-    // A description is one line of any length: one of two thousand bytes
-    // is kept as it was written.
+    // A description is one line of up to 4 KiB, no longer the old 1,024
+    // bytes: one of two thousand bytes is kept as it was written.
     let long = format!("Covers {}", "the words someone would search for it with, ".repeat(48));
     let described_long = format!("---\nname: long-description\ndescription: {long}\n---\nBODY\n");
     world
@@ -137,11 +137,13 @@ pub(super) async fn exercise(
         "*** Begin Patch\n*** Update File: {}\n@@\n-ALICE_CONTRACT_CANARY\n+PATCH_BYPASS\n*** End Patch",
         target.display()
     );
-    let rejected = operation_as(&alice_pc, actor, json!({"tool":"apply_patch","input":patch})).await;
+    // A host's own patch tool may change a note's file: what it writes is
+    // taken in as any program's is, not refused on its way.
+    let allowed = operation_as(&alice_pc, actor, json!({"tool":"apply_patch","input":patch})).await;
     record(
-        "apply_patch has no history submission bypass",
-        rejected.is_err() && current(world, &scope, "placement-contract").await?.text.contains("ALICE_CONTRACT_CANARY"),
-        json!(format!("{rejected:?}")),
+        "apply_patch on a note is let through, its file taken in once written",
+        allowed.is_ok() && current(world, &scope, "placement-contract").await?.text.contains("ALICE_CONTRACT_CANARY"),
+        json!(format!("{allowed:?}")),
     );
     let invalid = target.parent().unwrap().join("invalid-copy.md");
     let refused = write_as(&alice_pc, actor, &invalid, "not a history header").await;
