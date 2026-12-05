@@ -55,6 +55,7 @@ mod succession_facts;
 mod traffic;
 mod visitors;
 mod voice;
+mod voice_own;
 use anyhow::{Context, Result};
 use fastctx_client::World;
 use fastctx_net::{

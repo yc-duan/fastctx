@@ -4,8 +4,9 @@
 //! the machines that account holds; on the machine it lives on, a job of
 //! it elsewhere being refused; a colleague acts on itself alone; its words
 //! to another conversation are its own, and a conversation it opens says
-//! who opened it. Each answer is held against what the rule says it must
-//! be, and what a change changed is read back where it lives.
+//! who opened it; what it sets for itself (`voice_own`). Each answer is held
+//! against what the rule says it must be, and what a change changed is read
+//! back where it lives.
 use super::*;
 use fastctx_client::Conversation;
 use fastctx_types::Address;
@@ -142,6 +143,8 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     );
     let (ok, text) = said(&a, Some(&first), &["hub", "registration", "on"], None).await;
     record("it changes what its account, the network's super administrator, may change", ok, json!(text));
+    super::voice_own::goal(&a, &owner, &first).await?;
+    super::voice_own::consent(base, &a, &first, C, B).await;
     let (ok, text) = said(&a, Some(&first), &["help"], None).await;
     record(
         "its help lists every command by group, without those that need a terminal",
@@ -257,6 +260,14 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let colleague_tag = colleague.resident.to_string();
     let (ok, text) = said(&a, Some(&colleague), &["conversation", "rename", &colleague_tag, "itself"], None).await;
     record("a colleague renames itself", ok, json!(text));
+    let (ok, text) = said(&a, Some(&colleague), &["goal", "set", "VOICE_COLLEAGUE_GOAL"], None).await;
+    record("a colleague sets itself no goal", !ok && text.contains("works toward no goal"), json!(text));
+    let (ok, text) = said(&a, Some(&colleague), &["agent", "consent", A], None).await;
+    record(
+        "a colleague is refused the consent of the account's machines",
+        !ok && text.contains("colleague"),
+        json!(text),
+    );
 
     // The person at the computer.
     let (ok, text) = said(&a, None, &["hub", "log"], None).await;
@@ -274,7 +285,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
 /// What the command line of the node at `root` says to `args`, run as the
 /// conversation at `address` where one is given, with `input` on its
 /// standard input; whether it succeeded, and its output and errors.
-async fn said(root: &Path, address: Option<&Address>, args: &[&str], input: Option<&str>) -> (bool, String) {
+pub(super) async fn said(root: &Path, address: Option<&Address>, args: &[&str], input: Option<&str>) -> (bool, String) {
     let mut command = tokio::process::Command::from(command(root, &root.join("bin/fastctx")));
     if let Some(address) = address {
         command.env("FASTCTX_RESIDENT", address.tag());

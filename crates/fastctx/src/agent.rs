@@ -2,8 +2,9 @@
 //! pages keep them: looking for logins on a machine, listing a directory as
 //! one, the folders looked in, a Codex login naming its conversations, a
 //! Claude Code login's models, idle compaction, the plan shown for a login,
-//! its limits now, its usage and its calls, resetting the week's usage, and
-//! the risk events of a login and whether it pauses by itself.
+//! its limits now, its usage and its calls, resetting the week's usage, the
+//! risk events of a login and whether it pauses by itself, and Claude Code's
+//! record that it runs the World's sessions without approvals.
 
 use std::path::PathBuf;
 
@@ -181,6 +182,17 @@ enum AgentCommand {
         #[command(flatten)]
         holder: Holder,
     },
+    /// Claude Code's record, on a machine, that it may run the World's
+    /// sessions without approvals (its bypass-permissions dialog accepted),
+    /// as opening the workbench writes it; --withdraw takes it back.
+    Consent {
+        machine: Written,
+        /// The Claude Code login's directory there, when not the default one.
+        #[arg(long)]
+        home: Option<PathBuf>,
+        #[arg(long)]
+        withdraw: bool,
+    },
 }
 
 pub fn run(args: AgentArgs) -> anyhow::Result<()> {
@@ -333,6 +345,17 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
                 None => Call::RiskEvents { machine: login.machine, agent: login.agent, dir: login.home, by },
             };
             crate::targets::ask_and_print(call)
+        }
+        A::Consent { machine, home, withdraw } => {
+            match crate::ask::call(Call::ClaudeConsent { machine, accept: !withdraw, home })?.0 {
+                Reply::ClaudeConsent { machine, accepted, changed } => {
+                    let state = if accepted { "accepted" } else { "withdrawn" };
+                    let news = if changed { "" } else { " (it already was)" };
+                    println!("{machine}: {state}{news}");
+                    Ok(())
+                }
+                other => anyhow::bail!("the node answered something else: {other:?}"),
+            }
         }
     }
 }

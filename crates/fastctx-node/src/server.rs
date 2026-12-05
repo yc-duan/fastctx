@@ -1658,10 +1658,15 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             crate::agents::query(node, &acting, machine, at_once).await.map(Reply::Agents)
         }
         Call::ClaudeConsent { machine, accept, home } => {
-            users_voice(node, peer)?;
+            // The flag opening the workbench writes: asked as that is.
+            let caller = crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
             crate::managed::refuse(node)?;
-
-            crate::consent::call(node, machine.clone(), accept, home)
+            let acting = crate::around::acting_of(node, &caller);
+            let by = match &caller {
+                Caller::Resident(address) => format!("{address} on {machine}"),
+                _ => format!("the user on {machine}"),
+            };
+            crate::consent::call(node, &acting, machine.clone(), accept, home, by)
                 .await
                 .map(|(accepted, changed)| Reply::ClaudeConsent { machine: machine.name, accepted, changed })
         }

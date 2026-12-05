@@ -64,6 +64,5 @@ DataCall::AppOpened the app saying it came to the front, the fact the two kinds 
 ViewCall::RepairResult a machine telling the hub how its repair went
 McpCall::Found the import page's survey of other programs' MCP settings; `fastctx mcp import` lists what may be imported
 # What a person alone does.
-Call::ClaudeConsent a person accepts Claude Code's disclaimer for a login
 Call::RiskArchive a sealed conversation's archive is read by a person, never into a model
-Control::Goal a goal is set by the user; a conversation marks its own with `fastctx goal`
+Control::Goal the user's own goal control; a conversation sets itself one or marks its own with `fastctx goal`

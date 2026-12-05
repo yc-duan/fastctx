@@ -105,7 +105,9 @@ pub(crate) async fn here(
     }
     super::colleagues::ready(node)?;
     let operation = match &request {
-        AgentRequest::Mark { operation, .. } | AgentRequest::ControlColleague { operation, .. } => operation,
+        AgentRequest::Mark { operation, .. }
+        | AgentRequest::ControlColleague { operation, .. }
+        | AgentRequest::Open { operation, .. } => operation,
         AgentRequest::Read => unreachable!(),
     };
     if operation.is_empty() {
@@ -162,6 +164,21 @@ pub(super) async fn work(
                 ColleagueControl::Resume => UserChange::Resume,
             };
             operations::call_held(node, address, account, author, None, Request::Change { operation, expected, change })
+                .await
+        }
+        AgentRequest::Open { operation, objective } => {
+            // Read and compared under the conversation's gate: a goal the user
+            // sets meanwhile turns this into a conflict, never overwritten.
+            let gate = crate::control_queue::gate(node, &resident);
+            let _action = gate.lock().await;
+            let _place = node.places.using(resident.as_str()).await;
+            let expected =
+                match intents::read(&node.world.conversation(&resident), &operation).await.map_err(failure)? {
+                    Some(intent) => intent.expected,
+                    None => operations::read(node, &address, &account).await?.version,
+                };
+            let change = UserChange::Open { objective, standing: false };
+            operations::call_held(node, address, account, author, turn, Request::Change { operation, expected, change })
                 .await
         }
         AgentRequest::Read => unreachable!(),

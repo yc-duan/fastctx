@@ -405,7 +405,9 @@ fn goal_command(request: &crate::goals::AgentRequest) -> Response {
     use crate::goals::AgentRequest;
     match request {
         AgentRequest::Read => Response::Answer,
-        AgentRequest::Mark { .. } | AgentRequest::ControlColleague { .. } => Response::Submit,
+        AgentRequest::Mark { .. } | AgentRequest::ControlColleague { .. } | AgentRequest::Open { .. } => {
+            Response::Submit
+        }
     }
 }
 

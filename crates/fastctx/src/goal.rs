@@ -1,4 +1,5 @@
-//! The main agent reads or marks its goal; the owning user opens and resumes it through the interface.
+//! The main agent reads or marks its goal, or sets itself one while none is in force; the owning user
+//! opens and resumes goals through the interface.
 
 use clap::{Args, Subcommand};
 use fastctx_types::goals::{AgentRequest, ColleagueControl, Mark, Updated};
@@ -38,6 +39,15 @@ enum GoalCommand {
     },
     Resume {
         colleague: ResidentId,
+    },
+    /// Set this conversation a goal while none is in force.
+    Set {
+        /// The goal, in words.
+        #[arg(conflicts_with = "file", required_unless_present = "file")]
+        words: Vec<String>,
+        /// The goal, read from this file.
+        #[arg(long, value_parser = crate::paths::parser())]
+        file: Option<PathBuf>,
     },
 }
 
@@ -83,6 +93,16 @@ pub fn run(args: GoalArgs) -> anyhow::Result<()> {
         },
         Some(GoalCommand::Pause { colleague: None }) => {
             AgentRequest::Mark { operation: fastctx_client::composer::watch_id()?, mark: Mark::Pause }
+        }
+        Some(GoalCommand::Set { words, file }) => {
+            let objective = match file {
+                Some(file) => draft(file)?,
+                None => words.join(" "),
+            };
+            if objective.trim().is_empty() {
+                anyhow::bail!("a goal needs words");
+            }
+            AgentRequest::Open { operation: fastctx_client::composer::watch_id()?, objective }
         }
     };
     let job = std::env::var("FASTCTX_JOB").ok().filter(|job| !job.is_empty()).map(|job| job.parse()).transpose()?;

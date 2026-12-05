@@ -256,8 +256,20 @@ pub enum Updated {
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum AgentRequest {
     Read,
-    Mark { operation: String, mark: Mark },
-    ControlColleague { operation: String, colleague: crate::ResidentId, control: ColleagueControl },
+    Mark {
+        operation: String,
+        mark: Mark,
+    },
+    ControlColleague {
+        operation: String,
+        colleague: crate::ResidentId,
+        control: ColleagueControl,
+    },
+    /// The conversation sets itself a goal; only where none is in force.
+    Open {
+        operation: String,
+        objective: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,7 +284,7 @@ impl AgentRequest {
     pub fn resident<'a>(&'a self, actor: &'a crate::Address) -> &'a crate::ResidentId {
         match self {
             Self::ControlColleague { colleague, .. } => colleague,
-            Self::Read | Self::Mark { .. } => &actor.resident,
+            Self::Read | Self::Mark { .. } | Self::Open { .. } => &actor.resident,
         }
     }
 }
