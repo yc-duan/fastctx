@@ -45,6 +45,9 @@ export interface SkillEditorSeams {
   /** Asks to make its version `version` the newest again; only for one
    *  kept. */
   restore?(version: number): void;
+  /** Opens its folder on this computer; only for one kept, where this
+   *  computer keeps the account's skills as folders. */
+  openFolder?(): void;
 }
 
 /** One file as it is being written: its text, or its bytes where they are
@@ -158,7 +161,8 @@ export class SkillEditor {
     const foot = this.element.querySelector<HTMLElement>(".ske-foot");
     if (!foot) return;
     const kept = this.opened?.kept ?? null;
-    foot.innerHTML = `<p class="ske-note" role="alert" hidden></p>${
+    const folder = kept && this.seams?.openFolder ? `<button class="text-button quiet-button" type="button" data-ske="folder">${glyph("folder-open", 15)}<span>${escape(s.openFolder)}</span></button>` : "";
+    foot.innerHTML = `<p class="ske-note" role="alert" hidden></p>${folder}${
       kept
         ? `<button class="text-button quiet-button" type="button" data-ske="versions" data-menu-key="ske-versions" aria-haspopup="menu" aria-expanded="false">${glyph("history", 15)}<span>${escape(s.versions)}</span></button><button class="text-button danger-text" type="button" data-ske="remove">${escape(s.remove)}</button>`
         : ""
@@ -239,6 +243,8 @@ export class SkillEditor {
         return this.which(act);
       case "versions":
         return void this.versions(act);
+      case "folder":
+        return this.seams?.openFolder?.();
     }
   }
 

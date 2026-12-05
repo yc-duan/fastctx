@@ -4,6 +4,8 @@
 // MCP servers and an agent's preferences, and the servers' switches in a
 // conversation's 「机器与文件夹」.
 
+import type { SkillsFilmWords } from "../film/skills";
+
 export type AgentSection = "claude" | "codex" | "prompt" | "skills" | "mcp";
 
 /** What an agent's page shows: its logins, or the account's preferences
@@ -311,6 +313,14 @@ export interface ProfileWords {
     sourceSaid(machine: string, count: number): string;
     sourceUse: string;
     sourceDrop: string;
+    /** Opens the skills' folder on this computer, or one skill's; on the
+     *  folder's mark, with where the folder is. */
+    openFolder: string;
+    openFolderAt(path: string): string;
+    openFailed: string;
+    /** The question mark beside it, and the film it shows. */
+    help: string;
+    film: SkillsFilmWords;
     /** When a change reaches the conversations, said on hover. */
     takesEffect: string;
   };
@@ -565,6 +575,15 @@ export const zhProfile: ProfileWords = {
     sourceSaid: (machine, count) => `${machine} · ${count} 个技能`,
     sourceUse: "启用",
     sourceDrop: "停用",
+    openFolder: "打开文件夹",
+    openFolderAt: (path) => `打开技能文件夹：${path}`,
+    openFailed: "未能打开文件夹",
+    help: "技能如何在电脑之间同步",
+    film: {
+      captions: ["每个技能是 .fastctx/skills 中的一个文件夹", "在任一台电脑上新建、修改或删除", "数秒内同步到此账号的其他电脑", "离线的电脑上线后自动补齐"],
+      hub: "中枢",
+      machines: ["这台电脑", "笔记本", "服务器"],
+    },
     takesEffect: "此账号的对话立即生效",
   },
 };
@@ -812,6 +831,15 @@ export const enProfile: ProfileWords = {
     sourceSaid: (machine, count) => `${machine} · ${count} ${count === 1 ? "skill" : "skills"}`,
     sourceUse: "Use",
     sourceDrop: "Stop using",
+    openFolder: "Open folder",
+    openFolderAt: (path) => `Open the skills folder: ${path}`,
+    openFailed: "The folder could not be opened",
+    help: "How skills are kept alike across computers",
+    film: {
+      captions: ["Each skill is a folder in .fastctx/skills", "Add, change or delete one on any computer", "Within seconds it reaches the account's other computers", "A computer offline catches up once it is back"],
+      hub: "hub",
+      machines: ["this computer", "laptop", "server"],
+    },
     takesEffect: "Conversations working for this account see the change at once",
   },
 };

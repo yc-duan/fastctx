@@ -154,6 +154,71 @@
   }
 }
 
+/* The folder's mark and the question mark, before 「导入」: quiet marks, as
+   the page's other marks are. */
+.skl-title .skl-open,
+.skl-title .skl-help {
+  order: 2;
+}
+
+.skl-title .skl-open,
+.skl-help-mark {
+  width: 28px;
+  height: 28px;
+}
+
+.skl-help {
+  position: relative;
+  display: inline-flex;
+}
+
+/* How the skills are kept alike: a small film in a card under the question
+   mark while the pointer rests there or it has focus (a tap, on a touch
+   screen). */
+.skl-help-card {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: none;
+  width: min(380px, calc(100vw - 32px));
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-reading);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.skl-help:hover .skl-help-card,
+.skl-help:focus-within .skl-help-card {
+  display: block;
+  opacity: var(--shown);
+  animation: paper-in var(--quick) var(--ease) both;
+}
+
+/* The gap between the mark and the card is the card's: the pointer
+   crossing it to reach the card keeps it open. */
+.skl-help-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 8px;
+}
+
+.skl-help-card .film {
+  gap: var(--space-2);
+}
+
+.skl-help-card .film-caption {
+  min-height: calc(2 * 1.5em);
+  font-size: var(--size-under);
+  line-height: 1.5;
+}
+
 /* Import beside 「新建」, the same quiet word. */
 .skl-title .skl-import {
   order: 2;

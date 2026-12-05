@@ -5,11 +5,16 @@
 // 「新建」 writes another, 「导入」 takes in a folder from this device. What
 // the conversations working for the account are told follows each change
 // at once; the folder on each of the account's own computers follows too.
-// Under them, the sources of skills found where hosts keep their own on the
-// account's computers, each used where it is, or not.
+// Beside 「导入」, the folder's mark opens this computer's folder of them
+// in its file manager, and a question mark beside it shows, while the
+// pointer rests there, a short film of how the account's computers keep
+// the folders alike. Under them, the sources of skills found where hosts
+// keep their own on the account's computers, each used where it is, or not.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
+import { Film } from "../film/film";
+import { skillsFilm } from "../film/skills";
 import type { Login } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
 import { folderChanges, skillNameOk, type SkillCalls, type SkillFolder, type SkillListed, type SkillSources } from "../world/skills";
@@ -57,6 +62,8 @@ export class SkillsPage implements Page {
    *  where they cannot be. */
   private sources: SkillSources | null = null;
   private shownLogin: string | null = null;
+  /** The film under the question mark, made afresh each time it shows. */
+  private film: Film | null = null;
   private said = false;
   private saidTimer = 0;
 
@@ -73,6 +80,8 @@ export class SkillsPage implements Page {
     this.status = this.element.querySelector<HTMLElement>(".prof-status")!;
     this.body = this.element.querySelector<HTMLElement>(".skl-body")!;
     this.body.addEventListener("click", (event) => void this.click(event));
+    this.body.addEventListener("pointerover", (event) => this.helpShown(event));
+    this.body.addEventListener("focusin", (event) => this.helpShown(event));
     this.stop = effect(() => this.draw(options.store.world.get()));
   }
 
@@ -80,6 +89,8 @@ export class SkillsPage implements Page {
     this.stop();
     clearTimeout(this.saidTimer);
     this.choice.leave();
+    this.film?.destroy();
+    this.film = null;
   }
 
   /** The account pill as the World now stands, and the account's skills
@@ -102,27 +113,78 @@ export class SkillsPage implements Page {
       this.state = { kind: "reading" };
       this.render();
     }
+    const sources = this.options.calls.sources(login.hubName, login.account).catch(() => null);
     try {
       const skills = await this.options.calls.list(login.hubName, login.account);
       if (this.shownLogin !== key) return;
       this.state = { kind: "ready", skills };
-      void this.loadSources(login, key);
+      void this.loadSources(key, sources);
     } catch (error) {
       if (this.shownLogin === key) this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.render();
   }
 
-  private async loadSources(login: Login, key: string): Promise<void> {
-    let sources: SkillSources | null = null;
-    try {
-      sources = await this.options.calls.sources(login.hubName, login.account);
-    } catch {
-      sources = null;
-    }
+  /** The sources, and whether the skills are folders, once read. */
+  private async loadSources(key: string, asked: Promise<SkillSources | null>): Promise<void> {
+    const sources = await asked;
     if (this.shownLogin !== key) return;
     this.sources = sources;
     this.render();
+  }
+
+  /** The marks before 「导入」 where the skills are folders: the folder's,
+   *  which opens it, where this device is a computer that keeps them; and
+   *  the question mark, its film in a card drawn in once it shows. */
+  private folderMarks(): string {
+    const folders = this.sources?.folders;
+    if (!folders) return "";
+    const s = this.options.words.skills;
+    const here = this.options.calls.open ? folders.here : null;
+    const open = here
+      ? `<button class="icon-button skl-open" type="button" data-skl-folder aria-label="${escape(s.openFolder)}" title="${escape(s.openFolderAt(here))}">${glyph("folder-open", 17)}</button>`
+      : "";
+    return `${open}<span class="skl-help"><button class="icon-button skl-help-mark" type="button" aria-label="${escape(s.help)}">${glyph("help", 17)}</button><span class="skl-help-card" role="tooltip"></span></span>`;
+  }
+
+  /** The question mark shown, by a pointer coming to it or focus (a tap,
+   *  on a touch screen): its film from the start. */
+  private helpShown(event: Event): void {
+    const help = (event.target as HTMLElement).closest<HTMLElement>(".skl-help");
+    if (!help) return;
+    const from = (event as FocusEvent).relatedTarget as Node | null;
+    if (from && help.contains(from)) return;
+    this.film?.destroy();
+    const s = this.options.words.skills;
+    this.film = new Film(() => skillsFilm(s.film), s.help, false, "wide");
+    this.placeFilm();
+  }
+
+  /** The film in the question mark's card, which a drawing made anew. */
+  private placeFilm(): void {
+    const card = this.body.querySelector<HTMLElement>(".skl-help-card");
+    if (card && this.film && this.film.element.parentElement !== card) card.append(this.film.element);
+  }
+
+  /** Opens the folder of the skills on this computer, or that of the skill
+   *  `name` in it: the whole folder where that one is not written here yet. */
+  private async openFolder(name: string | null): Promise<void> {
+    const here = this.sources?.folders?.here;
+    const open = this.options.calls.open;
+    if (!here || !open) return;
+    const apart = here.includes("\\") ? "\\" : "/";
+    try {
+      if (name !== null) {
+        try {
+          return await open(`${here}${apart}${name}`);
+        } catch {
+          // Not written on this computer yet: its whole folder instead.
+        }
+      }
+      await open(here);
+    } catch (error) {
+      this.options.confirm.ask({ title: this.options.words.skills.openFailed, what: detailOf(error), go: this.options.close, gentle: true, act: async () => {}, done: () => {} });
+    }
   }
 
   /** The sources found on the account's computers: each its label, where it
@@ -167,11 +229,12 @@ export class SkillsPage implements Page {
         const rows = state.skills.length
           ? `<ul class="skl-rows">${state.skills.map((skill) => this.row(skill)).join("")}</ul>`
           : `<div class="skl-none">${glyph("skill", 40)}<p class="prof-quiet">${escape(s.none)}</p></div>`;
-        html = `<div class="prof-board hp-board skl-board"><section class="home-section skl-section"><h2 class="section-title skl-title"><span class="skl-said">${escape(this.title)}</span>${add}</h2>${rows}</section>${this.sourcesSection()}</div>`;
+        html = `<div class="prof-board hp-board skl-board"><section class="home-section skl-section"><h2 class="section-title skl-title"><span class="skl-said">${escape(this.title)}</span>${this.folderMarks()}${add}</h2>${rows}</section>${this.sourcesSection()}</div>`;
         break;
       }
     }
     if (this.body.innerHTML !== html) this.body.innerHTML = html;
+    this.placeFilm();
     this.drawStatus();
   }
 
@@ -188,6 +251,7 @@ export class SkillsPage implements Page {
     const state = this.state;
     const login = this.choice.chosen();
     if (state.kind !== "ready" || !login || this.editing) return;
+    if (target.closest("[data-skl-folder]")) return this.openFolder(null);
     const source = target.closest<HTMLButtonElement>("[data-skl-source]");
     if (source) {
       source.disabled = true;
@@ -253,6 +317,14 @@ export class SkillsPage implements Page {
         const one = now();
         if (one) this.restore(login, one, version);
       },
+      ...(kept && this.sources?.folders?.here && calls.open
+        ? {
+            openFolder: () => {
+              const one = now();
+              if (one) void this.openFolder(one.name);
+            },
+          }
+        : {}),
     });
     this.render();
   }

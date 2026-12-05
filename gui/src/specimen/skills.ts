@@ -2,7 +2,7 @@
 // the page's life with the hub's own rules on names and versions, every
 // version kept; a folder to import, as one picked on this device.
 
-import { SKILL_FILE, readSkillText, skillKey, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder, type SkillSource } from "../world/skills";
+import { SKILL_FILE, readSkillText, skillKey, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder, type SkillFolders, type SkillSource } from "../world/skills";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -60,6 +60,10 @@ export function specimenSkills(): SkillCalls {
       enabled: false,
     },
   ];
+  /** The specimen account's skills as folders, this computer's here. */
+  const folders: SkillFolders = {
+    here: /Windows/i.test(navigator.userAgent) ? "C:\\Users\\me\\.fastctx\\skills" : "/home/me/.fastctx/skills",
+  };
   const picked: PickedFolder = {
     folder: "Deploy-Checks",
     files: [
@@ -140,12 +144,16 @@ export function specimenSkills(): SkillCalls {
     },
     sources: async () => {
       await pause(120);
-      return { sources: structuredClone(found), off: [] };
+      return { sources: structuredClone(found), off: [], folders: structuredClone(folders) };
     },
     useSource: async (_hub, _account, source, enabled) => {
       await pause(200);
       for (const one of found) if (one.id === source) one.enabled = enabled;
-      return { sources: structuredClone(found), off: [] };
+      return { sources: structuredClone(found), off: [], folders: structuredClone(folders) };
+    },
+    // A plain browser opens no folder: the button is there to be seen.
+    open: async () => {
+      await pause(80);
     },
     pick: async () => {
       await pause(200);

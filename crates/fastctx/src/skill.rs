@@ -72,9 +72,12 @@ pub(crate) fn run(args: SkillArgs) -> anyhow::Result<()> {
 /// The sources of skills found on the account's computers, those in use
 /// first.
 fn sources(reply: Files) -> anyhow::Result<()> {
-    let Files::Sources { mut sources, settings } = reply else {
+    let Files::Sources { mut sources, settings, folders } = reply else {
         anyhow::bail!("the node did not list the skill sources")
     };
+    if let Some(here) = folders.and_then(|folders| folders.here) {
+        println!("the account's skills are folders here: {here}");
+    }
     if sources.is_empty() && settings.folders.is_empty() {
         println!("{}", fastctx_types::skill_sources::words::NONE);
         return Ok(());

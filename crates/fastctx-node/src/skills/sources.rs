@@ -488,7 +488,9 @@ pub(crate) async fn asked(
     asked: Asked,
 ) -> Result<Reply, String> {
     match asked {
-        Asked::Sources => {}
+        // Asked as the skills page opens: what was written in the folders
+        // meanwhile is taken in now.
+        Asked::Sources => super::folder::poke(node),
         Asked::UseSource { source, enabled } => {
             let found = found(node, link, account).await?;
             let id = resolve(&found, &source)?;
@@ -546,7 +548,8 @@ pub(crate) async fn asked(
         .into_iter()
         .map(|source| Listed { enabled: in_use(&settings, &source), source })
         .collect();
-    Ok(Reply::Sources { sources, settings })
+    let folders = super::folder::kept(node, link, account).await;
+    Ok(Reply::Sources { sources, settings, folders })
 }
 
 /// The source `word` names: its number, the start of it, or a word of its

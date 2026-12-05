@@ -30,12 +30,15 @@ use replica::{Replica, Version};
 use state::{Root, Written};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use take_in::{Outcome, Place, blocking};
 
 /// How long a skill's folder stays gone before the skill is taken down.
 const GONE_FOR: Duration = Duration::from_secs(2);
+/// How long writes in the folders rest before the pass they wake: a save is
+/// often several writes.
+const SETTLE: Duration = Duration::from_millis(1500);
 
 /// What the node keeps of the folders between passes.
 #[derive(Default)]
@@ -61,18 +64,20 @@ pub(crate) async fn settle(node: &Arc<Node>) {
 }
 
 /// Passes over the folders as the node starts, whenever something of the
-/// skills moved here, and every minute while commands run here, ten
-/// otherwise. A drill may have it pass as often as
-/// `FASTCTX_LAB_TAKE_IN_SECONDS` says.
+/// skills moved here, a moment after a program writes in them, and every
+/// minute while commands run here, ten otherwise. A drill may have it pass
+/// as often as `FASTCTX_LAB_TAKE_IN_SECONDS` says.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = Arc::downgrade(node);
     let lab = std::env::var("FASTCTX_LAB_TAKE_IN_SECONDS").ok().and_then(|seconds| seconds.parse::<u64>().ok());
     fastctx_platform::lasting::spawn(move || {
         let node = node.clone();
         async move {
+            let mut watch = Watch::start(node.clone());
             loop {
                 let Some(alive) = node.upgrade() else { return };
                 pass(&alive).await;
+                watch.follow(&alive).await;
                 let busy = crate::jobs::lately(&alive, Duration::from_secs(10 * 60));
                 let every = Duration::from_secs(lab.unwrap_or(if busy { 60 } else { 600 }));
                 let woken = alive.clone();
@@ -81,6 +86,121 @@ pub(crate) fn start(node: &Arc<Node>) {
             }
         }
     });
+}
+
+/// What a program writes in the folders wakes a pass once its writes rest,
+/// rather than the next pass on the clock; where a folder cannot be watched,
+/// it is looked at every two seconds instead (`fastctx_watch`). A machine
+/// shared whole takes nothing in, and is not watched.
+struct Watch {
+    changed: tokio::sync::mpsc::UnboundedSender<()>,
+    watcher: Option<fastctx_watch::Watcher>,
+    /// Each folder watched, and what it was to its file system then: a
+    /// folder deleted and written again is another one, which a watch on
+    /// the one before no longer sees (on Windows it holds the deleted one
+    /// open, and no new one is made under its name until it lets go).
+    folders: BTreeMap<PathBuf, Option<(u64, u64)>>,
+}
+
+impl Watch {
+    fn start(node: Weak<Node>) -> Self {
+        let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel::<()>();
+        fastctx_platform::task::spawn(async move {
+            while changes.recv().await.is_some() {
+                loop {
+                    match tokio::time::timeout(SETTLE, changes.recv()).await {
+                        Ok(Some(())) => continue,
+                        Ok(None) => return,
+                        Err(_) => break,
+                    }
+                }
+                let Some(alive) = node.upgrade() else { return };
+                poke(&alive);
+            }
+        });
+        Self { changed, watcher: None, folders: BTreeMap::new() }
+    }
+
+    /// Watches the folders this computer keeps as a pass left them, anew
+    /// where they are other than those watched, or another folder stands
+    /// under a name watched; a folder watched anew is passed over at once.
+    async fn follow(&mut self, node: &Arc<Node>) {
+        let mut folders = BTreeMap::new();
+        for (link, account, opened) in owned(node) {
+            if crate::replicas::intake::shared_whole(node, &link.membership().id) {
+                continue;
+            }
+            if let Ok(place) = crate::user_files::place_of(node, &link, &account, opened).await {
+                let dir = place.dir("skills");
+                let identity = fastctx_platform::disk::identity(&dir).ok();
+                folders.insert(dir, identity);
+            }
+        }
+        if folders == self.folders && (self.watcher.is_some() || folders.is_empty()) {
+            return;
+        }
+        let again = self.watcher.is_some();
+        // The watch before lets go first: on Windows it holds a deleted
+        // folder open, and no new one can be made under its name till then.
+        self.watcher = None;
+        if folders.is_empty() {
+            self.folders = folders;
+            return;
+        }
+        let changed = self.changed.clone();
+        let mut watcher = fastctx_watch::Watcher::new(move |event: notify::Result<notify::Event>| {
+            if crate::file_events::may_change(&event) {
+                let _ = changed.send(());
+            }
+        });
+        for (dir, identity) in folders.iter_mut() {
+            let watched = fastctx_platform::disk::create_dir_all(dir)
+                .map_err(notify::Error::io)
+                .and_then(|()| watcher.watch(dir, notify::RecursiveMode::Recursive));
+            if let Err(error) = watched {
+                node.log.line(format_args!("watching the skills at {}: {error}", dir.display()));
+            }
+            *identity = fastctx_platform::disk::identity(dir).ok();
+        }
+        self.watcher = Some(watcher);
+        self.folders = folders;
+        if again {
+            poke(node);
+        }
+    }
+}
+
+/// That the account's skills are folders, as a page asking of its sources
+/// is told, with the folder on this computer where it keeps them, made
+/// where it is not yet so that it can be opened; none where the hub keeps
+/// skills otherwise.
+pub(crate) async fn kept(
+    node: &Node,
+    link: &Link,
+    account: &AccountName,
+) -> Option<fastctx_types::skill_files::Folders> {
+    if !link.view().skill_tree {
+        return None;
+    }
+    let hub = link.membership().id.clone();
+    let opened = owned(node)
+        .into_iter()
+        .find(|(kept, whose, _)| kept.membership().id == hub && whose == account)
+        .map(|(_, _, opened)| opened);
+    let mut here = None;
+    if let Some(opened) = opened
+        && let Ok(place) = crate::user_files::place_of(node, link, account, opened).await
+    {
+        let dir = place.dir("skills");
+        let made = {
+            let dir = dir.clone();
+            fastctx_platform::task::blocking(move || fastctx_platform::disk::create_dir_all(&dir)).await
+        };
+        if made.is_ok() {
+            here = Some(crate::world::native(&dir));
+        }
+    }
+    Some(fastctx_types::skill_files::Folders { here })
 }
 
 /// The networks whose owner account's skills this computer keeps: a hub

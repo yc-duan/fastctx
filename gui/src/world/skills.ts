@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { onComputer } from "./bridge";
+import { openLocal } from "./files";
 
 /** A skill's name and when it applies, as the list shows it. */
 export interface SkillListed {
@@ -100,6 +101,16 @@ export interface SkillSource {
 export interface SkillSources {
   sources: SkillSource[];
   off: string[];
+  /** That the account's skills are kept as folders on its computers; none
+   *  where its hub keeps them otherwise, or the node is of an earlier
+   *  release. */
+  folders: SkillFolders | null;
+}
+
+/** The account's skills kept as folders (`fastctx_types::skill_files::Folders`):
+ *  the folder on the computer whose node answered, where it keeps them. */
+export interface SkillFolders {
+  here: string | null;
 }
 
 /** One version of a skill, as its history lists it. */
@@ -137,6 +148,9 @@ export interface SkillCalls {
   /** Picks a folder on this device and reads it; null when the user changed
    *  their mind. Absent where this device has no folders to pick. */
   pick?: (() => Promise<PickedFolder | null>) | undefined;
+  /** Opens a folder of this computer in its file manager. Absent where this
+   *  device has no folders to open. */
+  open?: ((path: string) => Promise<void>) | undefined;
 }
 
 /** A version of a skill kept as a folder (`fastctx_types::skill_tree::Head`). */
@@ -155,9 +169,19 @@ type Reply =
   | { result: "committed"; head: Head }
   | { result: "behind"; head?: Head | null }
   | { result: "log"; versions: Head[] }
-  | { result: "sources"; sources: SkillSource[]; settings: { off?: string[] } };
+  | {
+      result: "sources";
+      sources: SkillSource[];
+      settings: { off?: string[] };
+      folders?: { here?: string };
+    };
 
-const sourcesOf = (reply: Reply): SkillSources => (reply.result === "sources" ? { sources: reply.sources, off: reply.settings.off ?? [] } : { sources: [], off: [] });
+const foldersOf = (folders: Extract<Reply, { result: "sources" }>["folders"]): SkillFolders | null => (folders ? { here: folders.here ?? null } : null);
+
+const sourcesOf = (reply: Reply): SkillSources =>
+  reply.result === "sources"
+    ? { sources: reply.sources, off: reply.settings.off ?? [], folders: foldersOf(reply.folders) }
+    : { sources: [], off: [], folders: null };
 
 const ask = (hub: string, account: string, request: Record<string, unknown>) => invoke<Reply>("skill_files", { hub, account, request });
 
@@ -200,8 +224,15 @@ export const skillCalls: SkillCalls = {
   restore: async (hub, account, name, version) => written(await ask(hub, account, { operation: "restore", name, version })),
   sources: async (hub, account) => sourcesOf(await ask(hub, account, { operation: "sources" })),
   useSource: async (hub, account, source, enabled) => sourcesOf(await ask(hub, account, { operation: "use_source", source, enabled })),
-  // A phone has no folder of its own to take in.
-  ...(onComputer() ? { pick: () => invoke<PickedFolder | null>("skill_folder_pick") } : {}),
+  // A phone has no folder of its own to take in, nor to open.
+  ...(onComputer()
+    ? {
+        pick: () => invoke<PickedFolder | null>("skill_folder_pick"),
+        open: async (path: string) => {
+          await openLocal(path);
+        },
+      }
+    : {}),
 };
 
 /** What makes `before` into `after`: each file new or changed put in, each

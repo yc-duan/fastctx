@@ -296,10 +296,25 @@ pub enum Reply {
     Log {
         versions: Vec<crate::skill_tree::Head>,
     },
+    /// The sources, which are in use, and, where the hub keeps skills as
+    /// folders, the folder on the computer whose node answers; an earlier
+    /// node says nothing of folders.
     Sources {
         sources: Vec<crate::skill_sources::Listed>,
         settings: crate::skill_sources::Settings,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folders: Option<Folders>,
     },
+}
+
+/// The account's skills kept as folders (`design-3`, 3.3): on each computer
+/// it owns, under `~/.fastctx/skills` (another network's `skills.<network>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folders {
+    /// The folder on the computer whose node answers, where it keeps them,
+    /// as that computer writes paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<String>,
 }
 
 pub fn validate_path(path: &str) -> Result<(), String> {
