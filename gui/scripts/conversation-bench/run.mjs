@@ -1,8 +1,10 @@
 // Runs the conversation bench over recorded tapes:
-//   node run.mjs [--revision REV] [--rows] [--plain] TAPE.jsonl...
+//   node run.mjs [--revision REV] [--rows] [--plain] [--seed] TAPE.jsonl...
 // Prints what each tape found; exits 1 when any found something.
 // `--revision` runs the page's code as it was at a git revision, the bench's
-// own as it is now; `--plain` only as each tape came, without disturbances.
+// own as it is now; `--plain` only as each tape came, without disturbances;
+// `--seed` sends the last words a user said in each tape's first part on the
+// page first, as the new-conversation page hands its first words on.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -42,6 +44,7 @@ await rm(file, { force: true });
 let failed = false;
 const verbose = args.includes("--rows");
 const plain = args.includes("--plain");
+const seed = args.includes("--seed");
 const tapes = args.filter((arg, at) => !arg.startsWith("--") && args[at - 1] !== "--revision");
 for (const tapePath of tapes) {
   const lines = (await readFile(tapePath, "utf8")).split("\n").filter(Boolean);
@@ -60,8 +63,8 @@ for (const tapePath of tapes) {
   ];
   for (const [way, taped, late = 0] of ways) {
   // What comes late is not missing until well after it was to come.
-  const report = replay(taped, { recordWithinMs: 90_000 + late });
-  console.log(`== ${tapePath} (${way}): ${report.pieces} pieces ${JSON.stringify(report.counts)}`);
+  const report = replay(taped, { recordWithinMs: 90_000 + late, seed });
+  console.log(`== ${tapePath} (${way}): ${report.pieces} pieces${seed ? (report.seeded ? ", first words sent first" : ", no words to send first") : ""} ${JSON.stringify(report.counts)}`);
   for (const finding of report.findings) console.log(`  [${finding.law}] t=${(finding.at / 1000).toFixed(1)}s ${finding.said}`);
   if (report.end) {
     const anew = new Map(report.end.anew.map((row) => [row.id, row]));
