@@ -236,6 +236,8 @@ pub(crate) fn view_for_in(
         me: me.clone(),
         self_registration: store.hub.self_registration,
         asset_seal_at_start: store.hub.asset_seal_at_start,
+        background_rate: store.hub.background_rate,
+        paces: true,
         assets_sealed: hub.assets.sealed(),
         synced: hub.assets.standing.summaries_for(x, me),
         direct_links: true,

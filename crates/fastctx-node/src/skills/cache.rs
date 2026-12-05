@@ -20,12 +20,11 @@ struct Entry {
     failed: Mutex<Option<String>>,
 }
 
-/// The index as last read, what a session is told of it, and its version.
+/// The index as last read, and its version.
 #[derive(Clone)]
 pub(super) struct Held {
     epoch: u64,
     pub index: Index,
-    pub text: String,
     pub version: String,
 }
 
@@ -74,12 +73,13 @@ pub(super) async fn get_current(
 ) -> Result<(Held, Current), Failed> {
     let scope = HubAccount { hub: link.membership().id, account: account.clone() };
     let entry = node.skill_index.0.lock().entry(scope).or_default().clone();
-    let held = read_entry(link, account, &entry).await?;
+    let held = read_entry(node, link, account, &entry).await?;
     let current = Current(Some((entry.clone(), held.epoch)));
     Ok((held, current))
 }
 
 async fn read_entry(
+    node: &Node,
     link: &fastctx_net::link::Link,
     account: &fastctx_types::AccountName,
     entry: &Arc<Entry>,
@@ -92,7 +92,7 @@ async fn read_entry(
         {
             return Ok(held.clone());
         }
-        let (index, version) = match super::index(link, account).await {
+        let (index, version) = match super::index(node, link, account).await {
             Ok(read) => {
                 *entry.failed.lock() = None;
                 read
@@ -102,11 +102,10 @@ async fn read_entry(
                 return Err(Failed { error, news });
             }
         };
-        let text = fastctx_types::skills::context(&index);
         if entry.epoch.load(Ordering::Acquire) != epoch {
             continue;
         }
-        let held = Held { epoch, index, text, version };
+        let held = Held { epoch, index, version };
         *body = Some(held.clone());
         return Ok(held);
     }

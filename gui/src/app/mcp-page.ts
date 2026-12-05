@@ -1,7 +1,8 @@
 // The account's MCP servers (`world-user-config.md`, MCP): one list across
 // its machines, grouped by where each runs. A server a command starts sits
-// under its machine, this computer first; one reached at an address under
-// 「网址」. Each says what it is on a quiet line and what its machine says
+// under its machine, this computer first, and so does one a machine reaches
+// for the sessions by its address (`fastctx_types::mcp_bridge`), with how it
+// stands authorized; one each host reaches itself sits under 「网址」. Each says what it is on a quiet line and what its machine says
 // of it; its 「⋯」 tries it, edits it, removes it. New ones are added by
 // pasting the `mcpServers` JSON every tool writes, by filling in a form, or
 // by importing what Claude Desktop, Claude Code and Cursor on a machine
@@ -15,6 +16,7 @@ import type { Listed, Tested } from "../world/profile";
 import { ActsMenu } from "./acts-menu";
 import { pickables, type Pickable } from "./agent-machines";
 import type { Confirm } from "./confirm";
+import { McpAuthSheet } from "./mcp-auth-sheet";
 import { McpImport } from "./mcp-import";
 import { McpSheet } from "./mcp-sheet";
 import { machinesOf } from "./reach";
@@ -59,6 +61,7 @@ export class McpPage implements Page {
   private readonly menu = rowsMenu();
   private readonly sheet: McpSheet;
   private readonly importing: McpImport;
+  private readonly authorizing: McpAuthSheet;
   private state: State = { kind: "none" };
   private shownLogin: string | null = null;
   private trials = new Map<string, Trial>();
@@ -70,6 +73,7 @@ export class McpPage implements Page {
     this.account = new AccountChoice(words, (login) => void this.load(login));
     this.sheet = new McpSheet(words, options.close);
     this.importing = new McpImport(words, options.close);
+    this.authorizing = new McpAuthSheet(words, options.close);
     this.element = document.createElement("div");
     this.element.className = "prof-page mcp-page";
     const actions = `<button class="text-button quiet-button mcp-head-act" type="button" data-import title="${escape(words.mcp.import)}">${glyph("save", 16)}<span>${escape(words.mcp.import)}</span></button><button class="text-button mcp-head-act mcp-add" type="button" data-add title="${escape(words.mcp.add)}">${glyph("plus", 16)}<span>${escape(words.mcp.add)}</span></button>`;
@@ -196,6 +200,15 @@ export class McpPage implements Page {
       else if (state.state === "older") tag = `<span class="mcp-tag caution">${escape(words.mcp.older)}</span>`;
       else if (state.state === "failed") tag = `<span class="mcp-tag caution" title="${escape(state.problem)}">${escape(words.mcp.failed)}</span>`;
       if (windows) hint = words.mcp.sessionZero;
+      const bridge = server.bridge;
+      if (bridge) {
+        kind = glyph("link", 16);
+        detail = bridge.url;
+        hint = words.mcp.bridged;
+        if (bridge.auth === "needed") tag = `<button class="mcp-tag caution mcp-auth-tag" type="button" data-auth>${escape(words.mcp.needsAuth)}</button>`;
+        else if (bridge.auth === "authorizing") tag = `<button class="mcp-tag mcp-auth-tag" type="button" data-auth><span class="pulse" aria-hidden="true"></span>${escape(words.mcp.authorizing)}</button>`;
+        else if (bridge.auth === "authorized") tag = `<span class="mcp-tag">${escape(words.mcp.authorized)}</span>`;
+      }
     }
     if (trial?.kind === "running") tag = `<span class="mcp-tag"><span class="pulse" aria-hidden="true"></span>${escape(words.mcp.testing)}</span>`;
     else if (trial?.kind === "done" && !trial.tested.problem) tag = `<span class="mcp-tag">${escape(trial.tested.tools.length ? words.mcp.tools(trial.tested.tools.length) : words.mcp.noTools)}</span>`;
@@ -240,16 +253,22 @@ export class McpPage implements Page {
     const taken = this.state.kind === "ready" ? this.state.servers.map((one) => one.name) : [];
     const world = this.options.store.world.peek();
     const on = target.closest<HTMLElement>("[data-add-on]");
+    const authorize = (name: string) => this.authorize(login, name);
     if (on) {
-      this.sheet.open({ mode: "add", machine: on.dataset.addOn!, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
+      this.sheet.open({ mode: "add", machine: on.dataset.addOn!, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload(), authorize });
       return;
     }
     if (target.closest("[data-add]")) {
-      this.sheet.open({ mode: "add", taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
+      this.sheet.open({ mode: "add", taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload(), authorize });
       return;
     }
     if (target.closest("[data-import]")) {
       this.importing.open({ taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
+      return;
+    }
+    const auth = target.closest<HTMLElement>("[data-auth]")?.closest<HTMLElement>("[data-name]")?.dataset.name;
+    if (auth) {
+      this.authorize(login, auth);
       return;
     }
     const log = target.closest<HTMLElement>("[data-log]");
@@ -265,19 +284,33 @@ export class McpPage implements Page {
     const listed = this.listedOf(name);
     if (!listed) return;
     const { words } = this.options;
-    // A command server's machine keeps its command to itself: it is filled
-    // in anew, never shown.
+    // A command server's machine keeps its command to itself, and a bridged
+    // one's what reaches the server: each is filled in anew, never shown.
     const editable = listed.server.kind === "remote" || (listed.server.kind === "command" && listed.server.state.state === "kept");
     const edit = listed.server.kind === "command" ? words.mcp.refill : words.mcp.edit;
+    const bridge = listed.server.kind === "command" ? listed.server.bridge : undefined;
+    const authorizes = bridge !== undefined && bridge.auth !== "none";
     this.menu.open(more, name, [
       { act: "test", icon: "tool", label: words.mcp.test },
+      ...(authorizes ? [{ act: "authorize", icon: "key" as const, label: bridge.auth === "authorized" ? words.mcp.reauthorize : words.mcp.authorize }] : []),
       ...(editable ? [{ act: "edit", icon: "edit" as const, label: edit }] : []),
       { rule: true },
       { act: "remove", icon: "trash", label: words.mcp.remove, danger: true },
     ], (act) => {
       if (act === "test") void this.test(login, name);
+      else if (act === "authorize") this.authorize(login, name);
       else if (act === "edit") this.edit(login, listed, taken, world);
       else if (act === "remove") this.remove(login, listed, world);
+    });
+  }
+
+  private authorize(login: Login, name: string): void {
+    this.authorizing.open({
+      name,
+      login,
+      calls: this.options.calls,
+      here: this.options.store.world.peek()?.here ?? null,
+      done: () => this.reload(),
     });
   }
 
@@ -302,6 +335,9 @@ export class McpPage implements Page {
     if (server.kind === "remote") {
       const { kind: _, ...remote } = server;
       this.sheet.open({ mode: "edit", name: listed.name, server: { kind: "remote", ...remote }, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
+    } else if (server.kind === "command" && server.state.state === "kept" && server.bridge) {
+      const bridge = { kind: "bridge" as const, url: server.bridge.url, ...(server.bridge.transport ? { transport: server.bridge.transport } : {}) };
+      this.sheet.open({ mode: "edit", name: listed.name, server: bridge, machine: server.machine, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload(), authorize: (name) => this.authorize(login, name) });
     } else if (server.kind === "command" && server.state.state === "kept") {
       this.sheet.open({ mode: "edit", name: listed.name, server: { kind: "command", command: "" }, machine: server.machine, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
     }

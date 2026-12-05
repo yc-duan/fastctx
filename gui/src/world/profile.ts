@@ -23,6 +23,42 @@ export interface CommandMcp {
   cwd?: string;
 }
 
+/** A server one of the user's machines reaches for the sessions
+ *  (`fastctx_types::mcp_bridge`): sessions see it as a command server on
+ *  that machine, which alone keeps it, its headers' values and its
+ *  credentials among it. */
+export interface BridgeMcp {
+  url: string;
+  transport?: "http" | "sse" | "websocket";
+  /** `${NAME}` in a value, as in the address, is taken from that machine's
+   *  environment. */
+  headers?: Record<string, string>;
+  /** A command on that machine printing a JSON object of headers. */
+  headers_helper?: string;
+  oauth?: OAuthClient;
+}
+
+/** How the bridge is an OAuth client: a client registered beforehand, the
+ *  scopes and the port the browser comes back to; all optional. */
+export interface OAuthClient {
+  client_id?: string;
+  client_secret?: string;
+  scope?: string;
+  callback_port?: number;
+}
+
+export type AuthState = "none" | "authorized" | "authorizing" | "needed";
+
+/** What its machine says of a server it bridges: never a header's value. */
+export interface BridgeSaid {
+  url: string;
+  transport?: "http" | "sse" | "websocket";
+  /** The names of its headers. */
+  headers?: string[];
+  helper?: boolean;
+  auth: AuthState;
+}
+
 /** One server in the account's list. */
 export type Entry = ({ kind: "remote" } & RemoteMcp) | { kind: "command"; machine: string } | { kind: "unknown" };
 
@@ -64,7 +100,7 @@ export function promptOf(profile: Profile, agent: "claude" | "codex"): string {
 }
 
 /** One server as an `mcpServers` entry describes it. */
-export type Server = ({ kind: "command" } & CommandMcp) | ({ kind: "remote" } & RemoteMcp);
+export type Server = ({ kind: "command" } & CommandMcp) | ({ kind: "remote" } & RemoteMcp) | ({ kind: "bridge" } & BridgeMcp);
 
 export type McpCall =
   | { do: "list" }
@@ -73,6 +109,9 @@ export type McpCall =
   | { do: "keep"; name: string; server: Server; machine?: string }
   | { do: "remove"; name: string }
   | { do: "test"; name: string }
+  /** Begins authorizing a bridged server on its machine, or, with the
+   *  address the browser came back to, finishes it. */
+  | { do: "authorize"; name: string; callback?: string }
   /** Takes what one of them has on `machine` as `as_name`: one a command
    *  starts is kept on that machine, its command never leaving it; one at
    *  an address is read there again and kept on the account. */
@@ -92,7 +131,7 @@ export type CommandState =
   | { state: "older" }
   | { state: "failed"; problem: string };
 
-export type ListedServer = ({ kind: "remote" } & RemoteMcp) | { kind: "command"; machine: string; state: CommandState } | { kind: "unknown" };
+export type ListedServer = ({ kind: "remote" } & RemoteMcp) | { kind: "command"; machine: string; state: CommandState; bridge?: BridgeSaid } | { kind: "unknown" };
 
 export interface Listed {
   name: string;
@@ -106,7 +145,13 @@ export interface Tested {
   log?: string;
 }
 
-export type Source = { app: "claude_desktop" } | { app: "claude_code"; home: string } | { app: "cursor" };
+export type Source =
+  | { app: "claude_desktop" }
+  | { app: "claude_code"; home: string }
+  | { app: "cursor" }
+  | { app: "codex"; home: string }
+  /** A plugin a Claude Code login turned on. */
+  | { app: "claude_plugin"; home: string; plugin: string };
 
 /** What a tool on a machine has configured: of one a command starts, only
  *  that it is one. */
@@ -127,7 +172,12 @@ export interface ImportCandidate {
 
 export type McpReply =
   | { reply: "listed"; servers: Listed[] }
-  | { reply: "kept"; name: string; version: number }
+  /** `authorize`: it is bridged, and the user is to authorize it. */
+  | { reply: "kept"; name: string; version: number; authorize?: boolean }
+  /** The user opens `url`; the browser comes back to `redirect` on
+   *  `machine`. */
+  | { reply: "authorizing"; name: string; machine: string; url: string; redirect: string }
+  | { reply: "authorized"; name: string }
   | { reply: "removed"; version: number }
   | ({ reply: "tested" } & Tested)
   | { reply: "found"; machine: string; servers: Found[] }
@@ -232,10 +282,34 @@ function serverOf(entry: Record<string, unknown>): Server | null {
     return server;
   }
   const url = text("url") ?? text("serverUrl");
-  if (url && /^https?:\/\//.test(url)) {
+  if (!url) return null;
+  const kind = (text("type") ?? text("transport") ?? "").toLowerCase();
+  const headers = strings("headers");
+  const websocket = kind === "ws" || kind === "websocket" || /^wss?:\/\//.test(url);
+  const helper = text("headersHelper");
+  const auth = entry.oauth && typeof entry.oauth === "object" ? (entry.oauth as Record<string, unknown>) : null;
+  const variables = url.includes("${") || Object.values(headers ?? {}).some((value) => value.includes("${"));
+  // What needs a program run, a credential kept or a transport a host may
+  // lack goes through a machine's bridge (`fastctx_types::profile::parse_servers`).
+  if (websocket || helper || auth || variables) {
+    const server: Server = { kind: "bridge", url };
+    if (websocket) server.transport = "websocket";
+    else if (kind === "sse") server.transport = "sse";
+    if (headers) server.headers = headers;
+    if (helper) server.headers_helper = helper;
+    if (auth) {
+      const oauth: OAuthClient = {};
+      if (typeof auth.clientId === "string") oauth.client_id = auth.clientId;
+      if (typeof auth.clientSecret === "string") oauth.client_secret = auth.clientSecret;
+      if (typeof auth.scope === "string") oauth.scope = auth.scope;
+      if (typeof auth.callbackPort === "number") oauth.callback_port = auth.callbackPort;
+      server.oauth = oauth;
+    }
+    return server;
+  }
+  if (/^https?:\/\//.test(url)) {
     const server: Server = { kind: "remote", url };
-    if ((text("type") ?? text("transport"))?.toLowerCase() === "sse") server.sse = true;
-    const headers = strings("headers");
+    if (kind === "sse") server.sse = true;
     if (headers) server.headers = headers;
     return server;
   }

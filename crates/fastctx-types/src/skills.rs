@@ -164,4 +164,16 @@ pub mod words {
     pub fn missing(name: &str) -> String {
         format!("there is no skill {name}; the skills are listed in your context")
     }
+    /// The skills block `text` with where the skills are folders on this
+    /// computer; a block of its own where there are no skills yet.
+    pub fn kept_at(text: &str, folder: &str) -> String {
+        if text.is_empty() {
+            return format!(
+                "SKILLS\nInstructions the user keeps for kinds of work are folders under `{folder}` on this computer, each with a SKILL.md saying when it applies and what to do; there are none yet. Make one there with any program, and it reaches the user's other computers."
+            );
+        }
+        format!(
+            "{text}\nOn this computer they are the folders under `{folder}`: make, change or remove one there with any program, and it reaches the user's other computers."
+        )
+    }
 }

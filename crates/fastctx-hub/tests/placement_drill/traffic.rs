@@ -63,7 +63,7 @@ struct Reading {
     nodes: Vec<BTreeMap<String, u64>>,
 }
 
-async fn hub_kinds(base: &Path) -> Result<Kinds> {
+pub(super) async fn hub_kinds(base: &Path) -> Result<Kinds> {
     for _ in 0..100 {
         if let Some(health) = std::fs::read(base.join("hub/health.json"))
             .ok()

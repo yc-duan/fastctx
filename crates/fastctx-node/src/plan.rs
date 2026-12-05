@@ -406,6 +406,13 @@ pub(crate) fn records_allowed(
     {
         return Err(Failure::refused(fastctx_sentinel::words::DIRECT_RECORD));
     }
+    // What a source holds is written by its computer's node alone.
+    if request.kind() == fastctx_types::skill_sources::SOURCE_KIND
+        && matches!(request, Request::Write { .. } | Request::Delete { .. })
+        && matches!(caller, Caller::Resident(_))
+    {
+        return Err(Failure::refused("what a skill source holds is written by the computer it is on"));
+    }
     // Skills are the user's to write: a session reads them, never changes them.
     if [fastctx_types::skills::KIND, fastctx_types::skills::INDEX_KIND].contains(&request.kind())
         && matches!(request, Request::Write { .. } | Request::Delete { .. })

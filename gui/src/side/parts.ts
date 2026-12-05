@@ -164,7 +164,7 @@ export class SideParts implements PartSet {
     const { seams } = context;
     const words = seams.words;
     const planWords = seams.plan.words;
-    this.where = new SideWhere(words.where, words.close, seams.reveal);
+    this.where = new SideWhere(words.where, words.close, seams.reveal, seams.mcp);
     this.planPage = new PlanPage(planWords, {
       ...seams.plan.seams,
       // A decision on the plan is the user's words to the conversation.

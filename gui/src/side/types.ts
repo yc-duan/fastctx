@@ -94,6 +94,8 @@ export interface WhereShown {
   machines: WhereMachine[];
   /** Whose agent it is, for one of another account assisting the user. */
   from: string | null;
+  /** The account's MCP servers it starts without. */
+  mcpOff?: string[];
 }
 
 /** A computer a conversation works on, with the folders it works in there. */

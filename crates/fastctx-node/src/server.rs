@@ -2017,6 +2017,11 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let admitted = Call::Timeline { machine: machine.clone(), request: request.clone() };
             users_voice(node, peer)?;
             let resident = request.resident().clone();
+            // A conversation living elsewhere, read here: its copy is taken
+            // in and followed from now on (`assets::copies`).
+            if machine.as_ref().is_some_and(|machine| !node.is_here(machine)) {
+                crate::assets::copies::note_read(node, &resident);
+            }
             let captured = if let Some(machine) = machine.as_ref() {
                 tokio::time::timeout(
                     std::time::Duration::from_millis(5),

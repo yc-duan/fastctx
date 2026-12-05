@@ -23,6 +23,7 @@ mod doctor;
 mod first_program;
 mod host_change;
 mod hub_intake;
+mod hub_pace;
 mod hub_retire;
 mod hub_starts;
 mod move_login;
@@ -32,6 +33,8 @@ mod history;
 mod keep;
 mod left_nodes;
 mod mcp;
+mod mcp_auth;
+mod mcp_bridge;
 mod mcp_child;
 mod mcp_relay;
 mod node_probe;
@@ -109,6 +112,13 @@ enum Command {
     Skill(skill::SkillArgs),
     #[command(hide = true)]
     McpRelay { name: String },
+    #[command(hide = true)]
+    McpBridge {
+        #[arg(long)]
+        spec: Option<std::path::PathBuf>,
+        #[arg(long)]
+        earlier: bool,
+    },
     #[command(hide = true)]
     McpChild {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -476,6 +486,7 @@ fn main() -> ExitCode {
             | Command::Skill(_)
             | Command::Records(_)
             | Command::McpRelay { .. }
+            | Command::McpBridge { .. }
             | Command::McpChild { .. }
             | Command::Serve { .. }
             | Command::Apply(_)
@@ -582,6 +593,7 @@ fn main() -> ExitCode {
         Command::Sense(args) => sense::run(args),
         Command::Skill(args) => skill::run(args),
         Command::McpRelay { name } => mcp_relay::run(name),
+        Command::McpBridge { spec, earlier } => mcp_bridge::run(spec, earlier),
         Command::McpChild { args } => mcp_child::run(args),
         Command::Serve { writer: _, writes } => serve(writes == "off"),
         Command::View(args) => return told(finish(view::run(args))),

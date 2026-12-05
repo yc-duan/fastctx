@@ -60,6 +60,7 @@ pub(super) fn change_checked(
         _ => None,
     };
     let deleting_account = matches!(change, Change::DeleteAccount { .. });
+    let pacing = matches!(change, Change::BackgroundRate { .. });
     let purges = hub.store().book.purges.last;
     let (told, reconcile) = match made(hub, asker, account, change, &mut ended, renaming, check) {
         Ok(told) => told,
@@ -96,6 +97,9 @@ pub(super) fn change_checked(
     }
     if dissolving {
         crate::dissolve::changed(hub);
+    }
+    if pacing {
+        hub.pace.set_rate(hub.store().hub.background_rate);
     }
     if purging {
         crate::purges::tell(hub, None);
@@ -225,7 +229,7 @@ pub(crate) fn commit(
     let settle = !crate::manage_edit::configuration(&change) || !store.acting_clean;
     store.book_edit = edit.clone();
     let before = store.book.clone();
-    let action = crate::machine_log::action(&change, &before, &store.hub.updates);
+    let action = crate::machine_log::action(&change, &before, &store.hub);
     let authenticated = may_change(&store.indexed(), &change, asker, account);
     let actor = Actor { account: Some(account.clone()), authenticated, member: Some(asker.name.clone()), peer: None };
     let before_hub = store.hub.clone();
@@ -978,6 +982,14 @@ fn apply(
         Change::AssetSeal { at_start } => {
             need_super()?;
             store.hub.asset_seal_at_start = at_start;
+            store.save_hub().map_err(|error| format!("the hub could not keep its settings: {error}"))?;
+            Ok(Told::Done)
+        }
+        // Paced from now on (`crate::data::pace`), as `change_checked` tells
+        // the hub's pace once it is kept.
+        Change::BackgroundRate { rate } => {
+            need_super()?;
+            store.hub.background_rate = rate.filter(|rate| *rate > 0);
             store.save_hub().map_err(|error| format!("the hub could not keep its settings: {error}"))?;
             Ok(Told::Done)
         }

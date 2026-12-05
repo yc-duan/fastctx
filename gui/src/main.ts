@@ -2396,6 +2396,14 @@ function liveTalk(address: Address): DeskTalk {
       openId: (id) => openWorldId(id),
       machineLink: (name) => link({ kind: "machine", name }),
       reveal: onComputer() ? reveal : undefined,
+      servers: async (hub, account) => {
+        const reply = await profileCalls.mcp(hub, account, { do: "list" });
+        return reply.reply === "listed" ? reply.servers.filter((one) => one.server.kind !== "unknown").map((one) => one.name) : [];
+      },
+      mcpOff: async (off) => {
+        if (!live) throw new Error("not in the shell");
+        await manageResident(address, { do: "mcp", off });
+      },
     })),
     filesLink: (machine, path) => link({ kind: "files", machine, path, tab: null }),
     controls: {

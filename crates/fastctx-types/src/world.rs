@@ -110,6 +110,10 @@ pub struct MachineFacts {
     /// Lists private import metadata and rereads selected URL definitions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp_import: bool,
+    /// Bridges MCP servers for the sessions, and authorizes them with OAuth
+    /// (`crate::mcp_bridge`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_bridge: bool,
     /// Answers attachment destination queries before receiving any file bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attachment_places: bool,

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from model_mock import Mock
 from placement_model import GoalMock
@@ -36,6 +37,11 @@ def arguments():
                         help="machines renamed while they hold direct links keep calling each other over them")
     parser.add_argument("--traffic", action="store_true",
                         help="what a few fixed steps cost on the wire, counted by the hub and by each node")
+    parser.add_argument("--mcp", action="store_true",
+                        help="MCP servers a machine reaches for its sessions, against the zoo of fake servers")
+    parser.add_argument("--mcp-zoo", default="/root/colleague-mcp-zoo", help="with --mcp, where the zoo's scripts are")
+    parser.add_argument("--pace", action="store_true",
+                        help="copies follow the application's use, and the hub keeps background sync to its limit")
     parser.add_argument("--intake", action="store_true",
                         help="what programs write into documents' files is taken in, and nothing written is lost")
     parser.add_argument("--skill-folders", action="store_true",
@@ -162,7 +168,10 @@ def inside(args):
             passwd[index] = ":".join(fields)
     mount_file(base, "passwd", "/etc/passwd", "\n".join(passwd) + "\n")
     mount_file(base, "environment", "/etc/environment", f"PATH={path}\nLANG=C.UTF-8\n")
-    mount_file(base, "profile", "/etc/profile", f"export PATH={path}\n")
+    # What the zoo's variable fixture takes from the machine's environment.
+    zoo_env = ("export ZOO_ORIGIN=http://127.0.0.1:39100 ZOO_QUERY=sentinel=zoo-url ZOO_API_KEY=zoo-env-key\n"
+               if args.mcp else "")
+    mount_file(base, "profile", "/etc/profile", f"export PATH={path}\n{zoo_env}")
     if args.hub_move:
         hub_move(args, base, path)
         return
@@ -188,9 +197,22 @@ def inside(args):
             environment["FASTCTX_DRILL_LO_QUEUE"] = str(shape(args.rate))
         if args.risk_seal:
             environment["FASTCTX_LAB_SEAL_FROM"] = str(base / "lab-seal")
+        if args.mcp:
+            # The zoo of fake MCP servers, on this network's loopback; its
+            # authorization servers consent at once, as the drill's browser.
+            manifest = base / "zoo-manifest.json"
+            zoo = subprocess.Popen(["/usr/bin/python3", "-u", str(Path(args.mcp_zoo) / "zoo.py"), "serve", "--auto-consent",
+                                    "--manifest", str(manifest), "--log", str(base / "zoo-wire.jsonl")],
+                                   cwd=args.mcp_zoo, stdout=open(base / "zoo.log", "w"), stderr=subprocess.STDOUT)
+            for _ in range(200):
+                if manifest.exists():
+                    break
+                time.sleep(0.1)
+            environment["FASTCTX_DRILL_MCP_MANIFEST"] = str(manifest)
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
                  else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
-                 else ["--traffic"] if args.traffic else ["--intake"] if args.intake
+                 else ["--traffic"] if args.traffic else ["--pace"] if args.pace else ["--mcp"] if args.mcp
+                 else ["--intake"] if args.intake
                  else ["--skill-folders"] if args.skill_folders else [])
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
                        timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
@@ -290,6 +312,10 @@ def main():
         command.append("--rename")
     if args.traffic:
         command.append("--traffic")
+    if args.pace:
+        command.append("--pace")
+    if args.mcp:
+        command.extend(["--mcp", "--mcp-zoo", args.mcp_zoo])
     if args.intake:
         command.append("--intake")
     if args.skill_folders:

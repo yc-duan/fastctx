@@ -763,6 +763,18 @@ export interface MachinesWords extends EndAssistWords {
   openAssetsTitle: string;
   openAssetsWhat(why: string): string;
   openAssetsGo: string;
+  /** The server's background sync limit: the super administrator's, from
+   *  beside the server (`hub-pace-sheet.ts`). */
+  pace: string;
+  paceState(rate: number | null): string;
+  paceOn: string;
+  paceOnSaid: string;
+  paceRate: string;
+  paceUnit: string;
+  paceRange(least: number, most: number): string;
+  paceFailed(why: string): string;
+  paceClose: string;
+  paceDone: string;
   /** Said once on each computer or phone that was on networks dissolved. */
   dissolvedTitle(hubs: string[]): string;
   dissolvedWhat(phone: boolean, many: boolean): string;
@@ -1067,6 +1079,16 @@ export const zhMachines: MachinesWords = {
   openAssetsTitle: "放开中枢服务器的资产？",
   openAssetsWhat: (why) => `资产已封存：${why}。请确认账号、共享与项目无误后再放开。`,
   openAssetsGo: "放开",
+  pace: "后台同步限速",
+  paceState: (rate) => (rate ? `后台同步限速：每秒 ${megabytes(rate)} MB` : "后台同步限速：不限"),
+  paceOn: "限速",
+  paceOnSaid: "机器之间的后台同步经中枢服务器转发时，合计每秒不超过下面的流量；查看对话与页面不受限制。不限速时，中枢服务器按排队情况自行调节。",
+  paceRate: "每秒至多",
+  paceUnit: "MB",
+  paceRange: (least, most) => `请填写 ${least} 到 ${most} 之间的数`,
+  paceFailed: (why) => `未能保存：${why}`,
+  paceClose: "关闭",
+  paceDone: "完成",
   dissolvedTitle: (hubs) => `${hubs.join("、")} 已解散`,
   dissolvedWhat: (phone, many) => `管理员已解散${many ? "这些网络" : "该网络"}，本${phone ? "手机" : "电脑"}已离开。Fastctx 保留，${many ? "这些网络" : "该网络"}同步到本机的数据已清除。`,
   dissolvedSeen: "确定",
@@ -1188,6 +1210,9 @@ export const zhMachines: MachinesWords = {
         return `解散网络 ${a.name}`;
       case "asset_seal":
         return a.at_start ? "中枢每次启动先封住资产" : "中枢启动时不再封住资产";
+      case "settings":
+        if (a.background_rate !== undefined) return a.background_rate ? `后台同步限速为每秒 ${megabytes(a.background_rate)} MB` : "后台同步不再限速";
+        return a.self_registration ? "开放注册" : "关闭注册";
       case "open_assets":
         return "放开中枢启动时封住的资产";
       case "history":
@@ -1448,6 +1473,16 @@ export const enMachines: MachinesWords = {
   openAssetsTitle: "Open the hub's assets?",
   openAssetsWhat: (why) => `Assets are sealed: ${why}. Check accounts, shares and projects before you open them.`,
   openAssetsGo: "Open",
+  pace: "Background sync limit",
+  paceState: (rate) => (rate ? `Background sync limit: ${megabytes(rate)} MB a second` : "Background sync limit: none"),
+  paceOn: "Limit",
+  paceOnSaid: "Background sync between machines through the server is kept to this much a second in all; reading conversations and pages is never limited. Without a limit, the server adjusts to how much is waiting.",
+  paceRate: "At most, a second",
+  paceUnit: "MB",
+  paceRange: (least, most) => `Enter a number from ${least} to ${most}`,
+  paceFailed: (why) => `Not saved: ${why}`,
+  paceClose: "Close",
+  paceDone: "Done",
   dissolvedTitle: (hubs) => `${hubs.join(", ")} ${hubs.length > 1 ? "were" : "was"} dissolved`,
   dissolvedWhat: (phone, many) => `${many ? "Their administrators dissolved them" : "Its administrator dissolved it"}, and this ${phone ? "phone" : "computer"} has left. Fastctx is still here; what ${many ? "they" : "it"} synced here is cleared.`,
   dissolvedSeen: "OK",
@@ -1569,6 +1604,9 @@ export const enMachines: MachinesWords = {
         return `Dissolved the network ${a.name}`;
       case "asset_seal":
         return a.at_start ? "The hub seals assets at every start" : "The hub no longer seals assets at start";
+      case "settings":
+        if (a.background_rate !== undefined) return a.background_rate ? `Background sync limited to ${megabytes(a.background_rate)} MB a second` : "Background sync no longer limited";
+        return a.self_registration ? "Opened sign-up" : "Closed sign-up";
       case "open_assets":
         return "Opened the assets the hub sealed as it started";
       case "history":

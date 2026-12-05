@@ -157,7 +157,9 @@ pub(super) fn scan(folder: &Path, known: &BTreeMap<String, Noted>) -> io::Result
 /// The bytes of the file at `path`, at most `most` of them.
 pub(super) fn read(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fastctx_platform::file_read::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
+    // One more than the most, to tell a file past it; never past what a
+    // length holds, or `take` reads nothing.
+    fastctx_platform::file_read::open(path)?.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > most {
         return Err(io::Error::other(format!("more than {most} bytes")));
     }

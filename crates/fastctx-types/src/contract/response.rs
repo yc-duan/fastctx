@@ -289,7 +289,8 @@ impl Call {
                     | Request::ReadFile { .. }
                     | Request::Trees
                     | Request::Tree { .. }
-                    | Request::Log { .. } => Response::Answer,
+                    | Request::Log { .. }
+                    | Request::Sources => Response::Answer,
                     Request::Write { .. }
                     | Request::Edit { .. }
                     | Request::Delete { .. }
@@ -297,7 +298,10 @@ impl Call {
                     | Request::Retire { .. }
                     | Request::Restore { .. }
                     | Request::Forget { .. }
-                    | Request::Rename { .. } => Response::Submit,
+                    | Request::Rename { .. }
+                    | Request::UseSource { .. }
+                    | Request::SourceFolder { .. }
+                    | Request::SourceSkill { .. } => Response::Submit,
                 }
             }
             Self::AccountRecords { request, .. } => {
@@ -447,7 +451,11 @@ fn machine_mcp(request: &crate::mcp::MachineCall) -> Response {
         | MachineCall::Found
         | MachineCall::Candidates
         | MachineCall::ImportRemote { .. } => Response::Answer,
-        MachineCall::Keep { .. } | MachineCall::Import { .. } | MachineCall::Test { .. } => Response::Submit,
+        MachineCall::Keep { .. }
+        | MachineCall::KeepBridge { .. }
+        | MachineCall::Authorize { .. }
+        | MachineCall::Import { .. }
+        | MachineCall::Test { .. } => Response::Submit,
     }
 }
 
@@ -455,9 +463,11 @@ fn local_mcp(request: &crate::mcp::McpCall) -> Response {
     use crate::mcp::McpCall;
     match request {
         McpCall::List | McpCall::Found { .. } | McpCall::Candidates { .. } => Response::Answer,
-        McpCall::Keep { .. } | McpCall::Remove { .. } | McpCall::Import { .. } | McpCall::Test { .. } => {
-            Response::Submit
-        }
+        McpCall::Keep { .. }
+        | McpCall::Remove { .. }
+        | McpCall::Import { .. }
+        | McpCall::Test { .. }
+        | McpCall::Authorize { .. } => Response::Submit,
     }
 }
 

@@ -29,6 +29,13 @@ pub(crate) async fn asked(
     account: &AccountName,
     request: Request,
 ) -> Result<Reply, String> {
+    // The account's skill sources are the node's to answer, whatever its hub.
+    if matches!(
+        request,
+        Request::Sources | Request::UseSource { .. } | Request::SourceFolder { .. } | Request::SourceSkill { .. }
+    ) {
+        return super::sources::asked(node, link, account, request).await;
+    }
     if !link.view().skill_tree {
         return match request {
             Request::Rename { name, to } => rename_earlier(link, account, &name, &to).await,

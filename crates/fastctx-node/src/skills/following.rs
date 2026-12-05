@@ -22,7 +22,7 @@ impl Pending {
     fn heard(&mut self, change: Option<Changed>) {
         match change {
             None => self.all = true,
-            Some(change) if change.metadata.kind == skills::INDEX_KIND => {
+            Some(change) if told_of(&change.metadata.kind) => {
                 self.accounts.insert(change.account);
             }
             Some(_) => {}
@@ -32,6 +32,13 @@ impl Pending {
     fn empty(&self) -> bool {
         !self.all && self.accounts.is_empty()
     }
+}
+
+/// Whether a change of a record of `kind` changes what conversations are
+/// told of their skills: the index, a source's list, or which are in use.
+fn told_of(kind: &str) -> bool {
+    [skills::INDEX_KIND, fastctx_types::skill_sources::SOURCE_KIND, fastctx_types::skill_sources::SETTINGS_KIND]
+        .contains(&kind)
 }
 
 pub(crate) fn follow(node: &Arc<Node>) {
@@ -85,7 +92,7 @@ pub(crate) fn follow(node: &Arc<Node>) {
                                         () = &mut wait => break,
                                         change = changes.recv() => match change {
                                             Ok(change) => {
-                                                if change.as_ref().is_none_or(|changed| changed.metadata.kind == skills::INDEX_KIND) {
+                                                if change.as_ref().is_none_or(|changed| told_of(&changed.metadata.kind)) {
                                                     pending.heard(change);
                                                     break;
                                                 }
@@ -131,7 +138,7 @@ async fn tell(
         }
     }
     for (account, residents) in conversations {
-        let (index, version) = match super::index(&link, &account).await {
+        let (index, version) = match super::index(node, &link, &account).await {
             Ok(read) => read,
             Err(error) => {
                 if errors.get(&account) != Some(&error) {
@@ -142,7 +149,7 @@ async fn tell(
                 continue;
             }
         };
-        let (writing, text) = (node.clone(), skills::context(&index));
+        let writing = node.clone();
         let acting = Acting::one(hub.clone(), account.clone());
         let whose = fastctx_types::access::HubAccount { hub: hub.clone(), account: account.clone() };
         let written = fastctx_platform::task::spawn_blocking(move || {
@@ -151,7 +158,7 @@ async fn tell(
                 if !writing.residents.about(&id).is_some_and(|(about, _)| about.acting == acting) {
                     continue;
                 }
-                if let Err(error) = crate::context::sources::set_skills(&writing, &id, &whose, &text, &version)
+                if let Err(error) = crate::context::sources::set_skills(&writing, &id, &whose, &index, &version)
                     && writing.residents.active(&id).is_ok()
                 {
                     failed.push(format!("{id}: {}", error.message));

@@ -29,6 +29,11 @@ async fn ask(
             RemoteReply::Facts(facts) if facts.mcp_import => {}
             _ => return Err(failed(format!("upgrade {machine} to import MCP definitions privately"))),
         }
+    } else if matches!(mcp, MachineCall::KeepBridge { .. } | MachineCall::Authorize { .. }) {
+        match link.call(machine, account, Purpose::Look, RemoteCall::Facts).await.map_err(failed)?.map_err(failed)? {
+            RemoteReply::Facts(facts) if facts.mcp_bridge => {}
+            _ => return Err(failed(format!("upgrade {machine} to have it reach MCP servers for your sessions"))),
+        }
     } else {
         supports(link, account, machine).await?;
     }
@@ -75,19 +80,23 @@ pub(super) async fn call(link: &Link, account: &AccountName, mcp: McpCall) -> Re
                     Entry::Remote(remote) => ListedServer::Remote(remote),
                     Entry::Unknown => ListedServer::Unknown,
                     Entry::Command { machine } => {
+                        let mut bridge = None;
                         let state = if !link.view().member(&machine).is_some_and(|m| m.online) {
                             CommandState::Offline
                         } else {
                             match ask(link, account, &machine, MachineCall::Status { names: vec![name.clone()] }).await
                             {
-                                Ok(MachineReply::Status { kept }) if kept.contains(&name) => CommandState::Kept,
+                                Ok(MachineReply::Status { kept, mut bridges }) if kept.contains(&name) => {
+                                    bridge = bridges.remove(&name);
+                                    CommandState::Kept
+                                }
                                 Ok(MachineReply::Status { .. }) => CommandState::Missing,
                                 Err(e) if e.to_string().contains("upgrade ") => CommandState::Older,
                                 Err(e) => CommandState::Failed { problem: e.to_string() },
                                 _ => CommandState::Failed { problem: "unexpected MCP status".into() },
                             }
                         };
-                        ListedServer::Command { machine, state }
+                        ListedServer::Command { machine, state, bridge }
                     }
                 };
                 servers.push(Listed { name, server });
@@ -111,14 +120,43 @@ pub(super) async fn call(link: &Link, account: &AccountName, mcp: McpCall) -> Re
                     let machine = target(link, account, machine)?;
                     supports(link, account, &machine).await?;
                     view.profile.servers.insert(name.clone(), Entry::Command { machine: machine.clone() });
-                    Some((machine, command))
+                    Some((machine, MachineCall::Keep { name: name.clone(), version: 0, server: command }))
+                }
+                Server::Bridge(bridge) => {
+                    bridge.validate().map_err(failed)?;
+                    let machine = target(link, account, machine)?;
+                    view.profile.servers.insert(name.clone(), Entry::Command { machine: machine.clone() });
+                    Some((machine, MachineCall::KeepBridge { name: name.clone(), version: 0, bridge }))
                 }
             };
             let version = link.profile_write(account, view.profile).await.map_err(failed)?;
-            if let Some((machine, server)) = command {
-                ask(link,account,&machine,MachineCall::Keep {name:name.clone(),version,server}).await.map_err(|e|failed(format!("{name} is registered at version {version}, but its command was not confirmed on {machine}: {e}; add it again")))?;
+            let mut authorize = false;
+            if let Some((machine, mut kept)) = command {
+                match &mut kept {
+                    MachineCall::Keep { version: at, .. } | MachineCall::KeepBridge { version: at, .. } => {
+                        *at = version
+                    }
+                    _ => {}
+                }
+                let reply = ask(link, account, &machine, kept).await.map_err(|e| {
+                    failed(format!("{name} is registered at version {version}, but it was not confirmed on {machine}: {e}; add it again"))
+                })?;
+                authorize = matches!(reply, MachineReply::KeptUnauthorized);
             }
-            Ok(McpReply::Kept { name, version })
+            Ok(McpReply::Kept { name, version, authorize })
+        }
+        McpCall::Authorize { name, callback } => {
+            let Some(Entry::Command { machine }) = view.profile.servers.get(&name) else {
+                return Err(failed(format!("{name} is not a server one of your machines reaches for your sessions")));
+            };
+            let machine = machine.clone();
+            match ask(link, account, &machine, MachineCall::Authorize { name: name.clone(), callback }).await? {
+                MachineReply::Authorizing { url, redirect } => {
+                    Ok(McpReply::Authorizing { name, machine, url, redirect })
+                }
+                MachineReply::Authorized => Ok(McpReply::Authorized { name }),
+                _ => Err(failed(format!("{machine} did not answer the authorization"))),
+            }
         }
         McpCall::Found { machine } => {
             let machine = target(link, account, machine)?;
@@ -176,7 +214,7 @@ pub(super) async fn call(link: &Link, account: &AccountName, mcp: McpCall) -> Re
                 )
                 .await?;
             }
-            Ok(McpReply::Kept { name: as_name, version })
+            Ok(McpReply::Kept { name: as_name, version, authorize: false })
         }
         McpCall::Test { name } => match view.profile.servers.get(&name) {
             Some(Entry::Remote(remote)) => Ok(McpReply::Tested(fastctx_net::mcp_test::test(remote).await)),

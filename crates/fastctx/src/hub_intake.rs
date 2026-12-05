@@ -3,9 +3,9 @@
 //! lower (`world-network.md`, 中枢替网络存的东西).
 
 use anyhow::{Context as _, bail};
-use fastctx_types::accounts::{AccountChange, Level};
+use fastctx_types::accounts::{AccountChange, HubAccounts, Level};
 use fastctx_types::update::{INTAKE, INTAKE_RANGE};
-use fastctx_types::{Call, HubName, Reply};
+use fastctx_types::{AccountName, Call, HubName, Reply};
 
 /// A ceiling in bytes a second; none, the hub's default.
 #[derive(Clone, Copy, Debug)]
@@ -33,19 +33,8 @@ pub fn parser(text: &str) -> Result<Ceiling, String> {
 /// Sets it as the super administrator of `hub`, or of the one hub where
 /// this computer is logged in as one.
 pub fn set(hub: Option<HubName>, rate: Option<u64>) -> anyhow::Result<()> {
-    let Reply::Accounts(reply) = crate::ask::call(Call::Accounts)?.0 else { bail!("the node answered something else") };
-    let mut theirs = reply.hubs.iter().filter_map(|seen| {
-        let admin = seen
-            .accounts
-            .iter()
-            .find(|account| account.level == Level::Super && seen.logins.contains(&account.name))?;
-        hub.as_ref().is_none_or(|hub| seen.name == *hub).then(|| (seen.name.clone(), admin.name.clone()))
-    });
-    let (name, admin) =
-        theirs.next().context("only the network's super administrator sets how fast its hub takes releases in")?;
-    if hub.is_none() && theirs.next().is_some() {
-        bail!("this computer administers more than one hub; name one with --hub");
-    }
+    let (name, admin, _) =
+        administered(hub.as_ref(), "only the network's super administrator sets how fast its hub takes releases in")?;
     match crate::ask::call(Call::Account {
         hub: Some(name.clone()),
         account: admin,
@@ -64,6 +53,27 @@ pub fn set(hub: Option<HubName>, rate: Option<u64>) -> anyhow::Result<()> {
         ),
     }
     Ok(())
+}
+
+/// The hub `hub` names, or the one hub where this computer is logged in as
+/// its super administrator: its name, that account, and how it is seen.
+/// `who`, said where this computer administers none of them.
+pub fn administered(hub: Option<&HubName>, who: &'static str) -> anyhow::Result<(HubName, AccountName, HubAccounts)> {
+    let Reply::Accounts(reply) = crate::ask::call(Call::Accounts)?.0 else { bail!("the node answered something else") };
+    let mut theirs = reply.hubs.into_iter().filter_map(|seen| {
+        let admin = seen
+            .accounts
+            .iter()
+            .find(|account| account.level == Level::Super && seen.logins.contains(&account.name))?
+            .name
+            .clone();
+        hub.is_none_or(|hub| seen.name == *hub).then(|| (seen.name.clone(), admin, seen))
+    });
+    let found = theirs.next().context(who)?;
+    if hub.is_none() && theirs.next().is_some() {
+        bail!("this computer administers more than one hub; name one with --hub");
+    }
+    Ok(found)
 }
 
 pub fn megabytes_of(rate: u64) -> String {

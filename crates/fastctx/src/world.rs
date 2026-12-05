@@ -387,6 +387,17 @@ pub enum HubCommand {
         #[arg(long, value_parser = crate::paths::parser())]
         dir: Option<std::path::PathBuf>,
     },
+    /// Limit the background sync between machines the hub passes on, in
+    /// megabytes a second, or `none`; without a value, say the limit. The
+    /// super administrator's, from any of their computers. Reading a
+    /// conversation or a page is never limited.
+    Pace {
+        #[arg(value_parser = crate::hub_pace::parser)]
+        limit: Option<crate::hub_pace::Limit>,
+        /// The hub, where this computer administers more than one.
+        #[arg(long)]
+        hub: Option<HubName>,
+    },
     /// Reopen a hub that keeps every asset sealed because it was put back
     /// from a backup or an older copy: what is known of it is shown, and once
     /// you confirm, the history it was put back from is set aside and its
@@ -897,6 +908,7 @@ pub fn hub(command: HubCommand) -> anyhow::Result<()> {
                 );
             }
         }
+        HubCommand::Pace { limit, hub } => return crate::hub_pace::run(hub, limit),
         HubCommand::Serve { dir: chosen } => {
             let dir = dir(chosen);
             crate::hub_starts::wait(&dir);

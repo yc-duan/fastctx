@@ -5,12 +5,14 @@
 // 「新建」 writes another, 「导入」 takes in a folder from this device. What
 // the conversations working for the account are told follows each change
 // at once; the folder on each of the account's own computers follows too.
+// Under them, the sources of skills found where hosts keep their own on the
+// account's computers, each used where it is, or not.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Login } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
-import { folderChanges, skillNameOk, type SkillCalls, type SkillFolder, type SkillListed } from "../world/skills";
+import { folderChanges, skillNameOk, type SkillCalls, type SkillFolder, type SkillListed, type SkillSources } from "../world/skills";
 import type { Confirm } from "./confirm";
 import { AccountChoice, loginKey } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
@@ -51,6 +53,9 @@ export class SkillsPage implements Page {
   private editing: { login: Login; kept: SkillFolder | null } | null = null;
   private readonly stop: () => void;
   private state: State = { kind: "none" };
+  /** The sources found on the account's computers; none until read, or
+   *  where they cannot be. */
+  private sources: SkillSources | null = null;
   private shownLogin: string | null = null;
   private said = false;
   private saidTimer = 0;
@@ -88,7 +93,10 @@ export class SkillsPage implements Page {
   private async load(login: Login): Promise<void> {
     const key = loginKey(login);
     // Another account's skills: the one open was this one's.
-    if (this.shownLogin !== null && this.shownLogin !== key) this.editing = null;
+    if (this.shownLogin !== null && this.shownLogin !== key) {
+      this.editing = null;
+      this.sources = null;
+    }
     this.shownLogin = key;
     if (this.state.kind !== "ready") {
       this.state = { kind: "reading" };
@@ -98,10 +106,37 @@ export class SkillsPage implements Page {
       const skills = await this.options.calls.list(login.hubName, login.account);
       if (this.shownLogin !== key) return;
       this.state = { kind: "ready", skills };
+      void this.loadSources(login, key);
     } catch (error) {
       if (this.shownLogin === key) this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.render();
+  }
+
+  private async loadSources(login: Login, key: string): Promise<void> {
+    let sources: SkillSources | null = null;
+    try {
+      sources = await this.options.calls.sources(login.hubName, login.account);
+    } catch {
+      sources = null;
+    }
+    if (this.shownLogin !== key) return;
+    this.sources = sources;
+    this.render();
+  }
+
+  /** The sources found on the account's computers: each its label, where it
+   *  is and how many skills it holds, used or not. */
+  private sourcesSection(): string {
+    const found = this.sources?.sources ?? [];
+    if (!found.length) return "";
+    const s = this.options.words.skills;
+    const rows = found
+      .map(
+        (source) => `<li class="skl-source"><span class="skl-name" title="${escape(source.location)}">${escape(source.label)}</span><span class="skl-when" title="${escape(source.items.map((item) => item.name).join(", "))}">${escape(s.sourceSaid(source.machine, source.items.length))}</span><button class="text-button quiet-button" type="button" data-skl-source="${escape(source.id)}" data-on="${source.enabled ? "0" : "1"}">${escape(source.enabled ? s.sourceDrop : s.sourceUse)}</button></li>`,
+      )
+      .join("");
+    return `<section class="home-section skl-section skl-sources"><h2 class="section-title skl-title"><span>${escape(s.sourcesTitle)}</span></h2><p class="prof-quiet skl-sources-said">${escape(s.sourcesSaid)}</p><ul class="skl-rows">${rows}</ul></section>`;
   }
 
   private render(): void {
@@ -132,7 +167,7 @@ export class SkillsPage implements Page {
         const rows = state.skills.length
           ? `<ul class="skl-rows">${state.skills.map((skill) => this.row(skill)).join("")}</ul>`
           : `<div class="skl-none">${glyph("skill", 40)}<p class="prof-quiet">${escape(s.none)}</p></div>`;
-        html = `<div class="prof-board hp-board skl-board"><section class="home-section skl-section"><h2 class="section-title skl-title"><span class="skl-said">${escape(this.title)}</span>${add}</h2>${rows}</section></div>`;
+        html = `<div class="prof-board hp-board skl-board"><section class="home-section skl-section"><h2 class="section-title skl-title"><span class="skl-said">${escape(this.title)}</span>${add}</h2>${rows}</section>${this.sourcesSection()}</div>`;
         break;
       }
     }
@@ -153,6 +188,18 @@ export class SkillsPage implements Page {
     const state = this.state;
     const login = this.choice.chosen();
     if (state.kind !== "ready" || !login || this.editing) return;
+    const source = target.closest<HTMLButtonElement>("[data-skl-source]");
+    if (source) {
+      source.disabled = true;
+      try {
+        this.sources = await this.options.calls.useSource(login.hubName, login.account, source.dataset.sklSource ?? "", source.dataset.on === "1");
+        this.saidNow();
+      } catch (error) {
+        this.options.confirm.ask({ title: this.options.words.saveFailed, what: detailOf(error), go: this.options.close, gentle: true, act: async () => {}, done: () => {} });
+      }
+      this.render();
+      return;
+    }
     const name = target.closest<HTMLElement>("[data-skl-open]")?.dataset.sklOpen;
     if (name !== undefined) {
       let kept: SkillFolder | null = null;

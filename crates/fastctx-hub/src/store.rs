@@ -74,6 +74,10 @@ pub struct HubFile {
     /// super administrator opens them (design §17 (b); off by default).
     #[serde(default)]
     pub asset_seal_at_start: bool,
+    /// How many bytes a second of background sync the hub passes on between
+    /// machines, at most; none for no limit (`crate::data::pace`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_rate: Option<u64>,
     /// The network was dissolved: the hub lets nobody in again, and tells
     /// every machine that was on it, as it comes, that it is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]

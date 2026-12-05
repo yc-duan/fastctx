@@ -356,6 +356,7 @@ fn nodes() -> Vec<NodesReply> {
         version: "fixture-version".into(),
         mcp: true,
         mcp_import: true,
+        mcp_bridge: true,
         attachment_places: true,
         attachment_runs: true,
         memory_folders: false,

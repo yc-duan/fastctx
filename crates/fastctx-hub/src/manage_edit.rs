@@ -53,6 +53,7 @@ pub(crate) fn rows(store: &Store, account: &AccountName, change: &Change) -> Boo
         Change::RevokeToken { .. } => BookEdit::Tokens,
         Change::Settings { .. }
         | Change::AssetSeal { .. }
+        | Change::BackgroundRate { .. }
         | Change::OpenAssets
         | Change::Updates { .. }
         | Change::Rollout { .. }
@@ -126,6 +127,7 @@ pub(crate) fn configuration(change: &Change) -> bool {
             | Change::RevokeToken { .. }
             | Change::Settings { .. }
             | Change::AssetSeal { .. }
+            | Change::BackgroundRate { .. }
             | Change::OpenAssets
             | Change::Updates { .. }
             | Change::Rollout { .. }

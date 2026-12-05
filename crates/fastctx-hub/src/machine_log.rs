@@ -448,7 +448,8 @@ pub(crate) fn notification<'a>(
     })
 }
 
-pub(crate) fn action(change: &Change, book: &Book, policy: &fastctx_types::update::Policy) -> Action {
+pub(crate) fn action(change: &Change, book: &Book, hub: &crate::store::HubFile) -> Action {
+    let policy = &hub.updates;
     let project_name = |town| {
         book.directory
             .projects
@@ -521,7 +522,12 @@ pub(crate) fn action(change: &Change, book: &Book, policy: &fastctx_types::updat
         Change::SetAccount { name, locked } => Action::SetAccount { name: name.clone(), locked: *locked },
         Change::Transfer { to } => Action::Transfer { to: to.clone() },
         Change::DeleteAccount { name, .. } => Action::DeleteAccount { name: name.clone() },
-        Change::Settings { self_registration } => Action::Settings { self_registration: *self_registration },
+        Change::Settings { self_registration } => {
+            Action::Settings { self_registration: *self_registration, background_rate: None }
+        }
+        Change::BackgroundRate { rate } => {
+            Action::Settings { self_registration: hub.self_registration, background_rate: Some(rate.unwrap_or(0)) }
+        }
         Change::Updates { policy } => Action::Updates {
             channel: policy.channel,
             minimum: policy.minimum.clone(),

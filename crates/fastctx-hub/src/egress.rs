@@ -219,8 +219,11 @@ pub(crate) fn told(answer: &Result<Told, String>) -> &'static str {
 }
 
 /// What the hub relays for a transfer allowed for `purpose`, as its health
-/// names it.
-pub(crate) fn relayed(purpose: Option<Purpose>) -> &'static str {
+/// names it: background sync apart (`crate::data::pace`).
+pub(crate) fn relayed(purpose: Option<Purpose>, background: bool) -> &'static str {
+    if background {
+        return "data/relay/background";
+    }
     match purpose {
         Some(Purpose::Hands) => "data/relay/hands",
         Some(Purpose::Agents) => "data/relay/agents",
@@ -245,6 +248,7 @@ fn skills(reply: &skill_files::Reply) -> &'static str {
         skill_files::Reply::Committed { .. } => "told/skill_files/committed",
         skill_files::Reply::Behind { .. } => "told/skill_files/behind",
         skill_files::Reply::Log { .. } => "told/skill_files/log",
+        skill_files::Reply::Sources { .. } => "told/skill_files/sources",
     }
 }
 

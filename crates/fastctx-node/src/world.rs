@@ -713,6 +713,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         checks: true,
         mcp: true,
         mcp_import: true,
+        mcp_bridge: true,
         attachment_places: true,
         attachment_runs: true,
         memory_folders: false,
@@ -1846,6 +1847,10 @@ impl fastctx_net::link::Node for Handler {
                 fastctx_types::history::RECORD_KIND | fastctx_types::owned_records::KIND
             ) {
                 node.memory_changed();
+            }
+            // A folder named as a source is looked at once it is named.
+            if change.metadata.kind == fastctx_types::skill_sources::SETTINGS_KIND {
+                crate::skills::sources::poke(&node);
             }
             if change.metadata.kind == fastctx_types::sentinel_settings::RECORD_KIND {
                 crate::account_features::changed(

@@ -247,6 +247,8 @@ export interface MachineFacts {
   /** It lists what can be imported by name and kind alone, and reads a
    *  chosen server again to import it. */
   mcp_import?: boolean;
+  /** Bridges MCP servers for the sessions and authorizes them with OAuth. */
+  mcp_bridge?: boolean;
   /** It says where an attached file may be kept before any of it comes. */
   attachment_places?: boolean;
   /** It takes the attachments a script is sent with into its scratch. */

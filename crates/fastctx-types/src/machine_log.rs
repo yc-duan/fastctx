@@ -176,6 +176,10 @@ pub enum Action {
     },
     Settings {
         self_registration: bool,
+        /// The background sync rate set, bytes a second, 0 for no limit;
+        /// none where this change was not of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background_rate: Option<u64>,
     },
     /// The network's update policy was set (`crate::update::Policy`).
     Updates {

@@ -44,7 +44,9 @@ export type MachineLogAction =
   | { change: "accept_role"; accept: boolean }
   | { change: "set_account"; name: AccountName; locked: boolean }
   | { change: "transfer"; to: AccountName }
-  | { change: "settings"; self_registration: boolean }
+  /** `background_rate`, bytes a second and 0 for none, where the change
+   *  was of the background sync limit. */
+  | { change: "settings"; self_registration: boolean; background_rate?: number }
   | { change: "updates"; channel: "stable" | "beta"; minimum?: string; managed_auto?: boolean; intake?: number }
   | { change: "dissolve"; name: string }
   | { change: "asset_seal"; at_start: boolean }

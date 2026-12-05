@@ -110,6 +110,9 @@ pub struct CommandMcp {
 pub enum Server {
     Command(CommandMcp),
     Remote(RemoteMcp),
+    /// Reached by a machine of the user's for the sessions, which list it as
+    /// a command server on that machine (`crate::mcp_bridge`).
+    Bridge(crate::mcp_bridge::BridgeMcp),
 }
 
 /// The longest prompt an account keeps, in bytes.
@@ -372,8 +375,35 @@ fn server(name: &str, entry: &Value) -> Result<Server, String> {
         return Ok(Server::Command(CommandMcp { command, args, env: strings("env"), cwd: text("cwd") }));
     }
     if let Some(url) = text("url").or_else(|| text("serverUrl")) {
-        let sse = text("type").or_else(|| text("transport")).is_some_and(|kind| kind.eq_ignore_ascii_case("sse"));
-        let remote = RemoteMcp { url, sse, headers: strings("headers") };
+        use crate::mcp_bridge::{BridgeMcp, OAuth, Transport};
+        let kind = text("type").or_else(|| text("transport")).unwrap_or_default().to_ascii_lowercase();
+        let sse = kind == "sse";
+        let headers = strings("headers");
+        let websocket = kind == "ws" || kind == "websocket" || url.starts_with("ws://") || url.starts_with("wss://");
+        let helper = text("headersHelper");
+        let oauth = entry.get("oauth").and_then(Value::as_object).map(|oauth| OAuth {
+            client_id: oauth.get("clientId").and_then(Value::as_str).map(str::to_string),
+            client_secret: oauth.get("clientSecret").and_then(Value::as_str).map(str::to_string),
+            scope: oauth.get("scope").and_then(Value::as_str).map(str::to_string),
+            callback_port: oauth.get("callbackPort").and_then(Value::as_u64).and_then(|port| u16::try_from(port).ok()),
+        });
+        // What needs a program run, a credential kept or a transport a host
+        // may lack goes through a machine's bridge; the rest stays a
+        // server each host reaches itself.
+        let variables = url.contains("${") || headers.values().any(|value| value.contains("${"));
+        if websocket || helper.is_some() || oauth.is_some() || variables {
+            let transport = if websocket {
+                Transport::WebSocket
+            } else if sse {
+                Transport::Sse
+            } else {
+                Transport::Http
+            };
+            let bridge = BridgeMcp { url, transport, headers, headers_helper: helper, oauth };
+            bridge.validate().map_err(|why| format!("the MCP server {name}: {why}"))?;
+            return Ok(Server::Bridge(bridge));
+        }
+        let remote = RemoteMcp { url, sse, headers };
         remote.validate(name)?;
         return Ok(Server::Remote(remote));
     }

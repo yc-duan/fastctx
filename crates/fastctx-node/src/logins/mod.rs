@@ -7,6 +7,7 @@
 //! Integration actions still check their current apply records.
 
 pub(crate) mod change;
+pub(crate) mod claude_plugins;
 pub(crate) mod folders;
 pub(crate) mod heard;
 pub(crate) mod identify;

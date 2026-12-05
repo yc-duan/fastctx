@@ -1,13 +1,18 @@
-//! Whether this machine goes on taking in its copies of the conversations
-//! that do not live here, by account (storage relief, 2026-11-20): on a
-//! computer the application is installed on, and wherever it was opened, it
-//! does; on a machine without it, a server, it stops, as its owner may say
-//! of any. A machine that stopped keeps what it took, holds it under the hub
-//! as before, sends up what it writes and gives back what the hub lacks:
-//! only what comes down of a conversation living elsewhere stops — its
-//! frames, and the objects only it refers to — and what is here of it is
-//! not read as its copy, its own machine asked instead. Nothing here ends a
-//! holding or deletes anything: the hub is told nothing of this.
+//! Which of the conversations that do not live here this machine takes in
+//! its copies of, by account (`design-3`, 4.3): every one, or only those
+//! read here lately. Which is one fact unless the machine's owner pinned
+//! one: the application came to the front on this machine within thirty
+//! days, every one; else only those used. A conversation read here (`Call::
+//! Timeline`, from the application, the terminal interface or a command) is
+//! used for thirty days from when it was last read: its copy is taken in and
+//! followed, and read here; one not used stops where it is, as a paused copy
+//! did before. A machine that stopped taking one in keeps what it took,
+//! holds it under the hub as before, sends up what it writes and gives back
+//! what the hub lacks: only what comes down of a conversation living
+//! elsewhere stops — its frames, and the objects only it refers to — and
+//! what is here of it is not read as its copy, its own machine asked
+//! instead. Nothing here ends a holding or deletes anything: the hub is told
+//! nothing of this.
 //!
 //! A scope once paused owes a whole pull: however it comes to be taken in
 //! again — its owner's word, the application opened, another reader here
@@ -29,7 +34,6 @@
 use crate::Node;
 use fastctx_content::v2::HeldScope;
 use fastctx_platform::sync::Mutex;
-use fastctx_types::update::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -48,7 +52,14 @@ const HOSTED_AT_MOST: Duration = Duration::from_secs(60);
 /// the last time; at once as an account's word is set.
 const SETTLE_AGAIN: Duration = Duration::from_secs(30);
 
-/// Whether an account's copies are taken in here.
+/// How long the application having come to the front, and a conversation
+/// having been read, count: thirty days, in milliseconds.
+const LATELY: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// A conversation read again within this is not noted again.
+const NOTED_AGAIN: Duration = Duration::from_secs(60);
+
+/// Whether an account's copies are all taken in here, or only those used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum State {
@@ -56,16 +67,18 @@ pub(crate) enum State {
     Paused,
 }
 
-/// What set it so.
+/// What set it so. Only the owner's word is heeded now; the others are kept
+/// as earlier releases wrote them, the application's opening read as its
+/// having come to the front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Source {
-    /// As this machine was found installed: with the application, on;
-    /// without, paused.
+    /// As this machine was found installed, by an earlier release.
     Install,
-    /// The application was opened here as the account.
+    /// The application was opened here as the account, by an earlier
+    /// release.
     App,
-    /// The machine's owner said so.
+    /// The machine's owner pinned it so.
     Owner,
 }
 
@@ -93,6 +106,38 @@ struct Kept {
     /// reader here is paused.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     cleared: BTreeMap<String, Vec<String>>,
+    /// When the application last came to the front on this machine, in
+    /// milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    foreground: Option<i64>,
+    /// The conversations' scopes read here, each with when it was last
+    /// read, in milliseconds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    used: BTreeMap<String, i64>,
+}
+
+impl Kept {
+    /// When the application last came to the front here: as it said, or, as
+    /// an earlier release kept it, as it was last opened here as an account.
+    fn foreground_at(&self) -> Option<i64> {
+        let opened = self
+            .accounts
+            .iter()
+            .filter(|entry| entry.source == Source::App)
+            .map(|entry| entry.at.as_millisecond())
+            .max();
+        self.foreground.max(opened)
+    }
+
+    /// The state an account takes by the one fact: on where the application
+    /// came to the front here lately.
+    fn by_fact(&self, now: i64) -> State {
+        if self.foreground_at().is_some_and(|at| now - at < LATELY) { State::On } else { State::Paused }
+    }
+}
+
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
 }
 
 /// What was asked of an account's copies here, and what came of it.
@@ -102,8 +147,6 @@ pub(crate) enum Set {
     Changed,
     /// It was so already.
     Unchanged,
-    /// Its owner paused it: the application opened does not take it on.
-    OwnersWord,
 }
 
 /// The scopes of the conversations living here as last found, with the
@@ -131,6 +174,8 @@ pub(crate) struct Copies {
     /// pull begun after that marks it pulled whole (`pulled_since`).
     released: Mutex<BTreeMap<String, u64>>,
     releases: std::sync::atomic::AtomicU64,
+    /// When each conversation read here was last noted as used.
+    noted: Mutex<std::collections::HashMap<String, Instant>>,
 }
 
 impl Copies {
@@ -156,6 +201,7 @@ impl Copies {
             clearing: Mutex::new(()),
             released: Mutex::new(BTreeMap::new()),
             releases: std::sync::atomic::AtomicU64::new(0),
+            noted: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -206,93 +252,128 @@ impl Copies {
         self.released.lock().contains_key(scope)
     }
 
-    /// Every account's word here.
-    pub(crate) fn entries(&self) -> Vec<Entry> {
-        self.kept.lock().accounts.clone()
-    }
-
     /// What is taken in here no more, as last settled: looked up, nothing
     /// read, on whatever thread.
     pub(crate) fn paused_now(&self) -> Arc<BTreeSet<String>> {
         self.paused.lock().clone()
     }
 
-    /// Whether the account `account@opened` of `hub` takes in its copies
-    /// here. None kept yet, it is kept as this machine is installed, once
-    /// that is known (`kind`): on until then. Not kept for a write that
-    /// failed, it is worked out the same way again.
-    pub(crate) fn state(&self, hub: &str, account: &str, opened: i64, kind: Option<Kind>) -> State {
+    /// Whether the account `account@opened` of `hub` takes in all its
+    /// copies here, or only those used: as the machine's owner pinned it,
+    /// else by the one fact (`Kept::by_fact`).
+    pub(crate) fn state(&self, hub: &str, account: &str, opened: i64) -> State {
         if self.broken {
             return State::On;
         }
-        let mut kept = self.kept.lock();
-        if let Some(entry) =
-            kept.accounts.iter().find(|entry| entry.hub == hub && entry.account == account && entry.opened == opened)
-        {
-            return entry.state;
+        let kept = self.kept.lock();
+        match pinned(&kept, hub, account, opened) {
+            Some(entry) => entry.state,
+            None => kept.by_fact(now_ms()),
         }
-        let Some(kind) = kind else { return State::On };
-        let state = if kind == Kind::Headless { State::Paused } else { State::On };
-        let mut next = kept.clone();
-        next.accounts.push(Entry {
-            hub: hub.to_string(),
-            account: account.to_string(),
-            opened,
-            state,
-            source: Source::Install,
-            at: jiff::Timestamp::now(),
-        });
-        if self.write(&next).is_ok() {
-            *kept = next;
-        }
-        state
     }
 
-    /// Sets whether `account@opened` of `hub` takes in its copies here, as
-    /// `source` says: the application opened takes on no account its owner
-    /// paused; the owner's word is kept as the owner's, though it says what
-    /// was so already. Kept on disk before it holds.
-    pub(crate) fn set(
-        &self,
-        hub: &str,
-        account: &str,
-        opened: i64,
-        state: State,
-        source: Source,
-    ) -> std::io::Result<Set> {
+    /// When the application last came to the front here, in milliseconds.
+    pub(crate) fn foreground_at(&self) -> Option<i64> {
+        self.kept.lock().foreground_at()
+    }
+
+    /// Whether the owner pinned the account's state, and since when.
+    pub(crate) fn pinned_at(&self, hub: &str, account: &str, opened: i64) -> Option<jiff::Timestamp> {
+        pinned(&self.kept.lock(), hub, account, opened).map(|entry| entry.at)
+    }
+
+    /// Pins the state of `account@opened` of `hub` at the owner's word, or,
+    /// `state` none, lets the one fact decide it again. Kept on disk before
+    /// it holds; whether what it takes in changed.
+    pub(crate) fn pin(&self, hub: &str, account: &str, opened: i64, state: Option<State>) -> std::io::Result<Set> {
         if self.broken {
             return Err(std::io::Error::other(format!("{} could not be read", self.path.display())));
         }
         let mut kept = self.kept.lock();
-        let found = kept
-            .accounts
-            .iter()
-            .position(|entry| entry.hub == hub && entry.account == account && entry.opened == opened);
-        let was = found.map(|at| kept.accounts[at].clone());
-        if let Some(was) = &was {
-            if source == Source::App && was.state == State::Paused && was.source == Source::Owner {
-                return Ok(Set::OwnersWord);
-            }
-            if was.state == state && (source != Source::Owner || was.source == Source::Owner) {
-                return Ok(Set::Unchanged);
-            }
-        }
-        let entry = Entry {
-            hub: hub.to_string(),
-            account: account.to_string(),
-            opened,
-            state,
-            source,
-            at: jiff::Timestamp::now(),
+        let now = now_ms();
+        let was = match pinned(&kept, hub, account, opened) {
+            Some(entry) => entry.state,
+            None => kept.by_fact(now),
         };
         let mut next = kept.clone();
-        match found {
-            Some(at) => next.accounts[at] = entry,
-            None => next.accounts.push(entry),
+        next.accounts.retain(|entry| !(entry.hub == hub && entry.account == account && entry.opened == opened));
+        if let Some(state) = state {
+            next.accounts.push(Entry {
+                hub: hub.to_string(),
+                account: account.to_string(),
+                opened,
+                state,
+                source: Source::Owner,
+                at: jiff::Timestamp::now(),
+            });
         }
+        let after = state.unwrap_or_else(|| next.by_fact(now));
+        if next.accounts != kept.accounts {
+            self.write(&next)?;
+            *kept = next;
+        }
+        Ok(if after == was { Set::Unchanged } else { Set::Changed })
+    }
+
+    /// Keeps that the application came to the front here now; whether that
+    /// changed what an account not pinned takes in.
+    pub(crate) fn in_front(&self) -> std::io::Result<bool> {
+        if self.broken {
+            return Ok(false);
+        }
+        let mut kept = self.kept.lock();
+        let now = now_ms();
+        let was = kept.by_fact(now);
+        // Kept at most every hour: it counts for thirty days.
+        if kept.foreground.is_some_and(|at| now - at < 60 * 60 * 1000) {
+            return Ok(false);
+        }
+        let mut next = kept.clone();
+        next.foreground = Some(now);
         self.write(&next)?;
         *kept = next;
-        Ok(if was.is_some_and(|was| was.state == state) { Set::Unchanged } else { Set::Changed })
+        Ok(was != State::On)
+    }
+
+    /// Keeps that the conversations of `scopes` were read here now; whether
+    /// one of them was not used lately before.
+    fn read_now(&self, scopes: &[String]) -> std::io::Result<bool> {
+        if self.broken || scopes.is_empty() {
+            return Ok(false);
+        }
+        let mut kept = self.kept.lock();
+        let now = now_ms();
+        let newly = scopes.iter().any(|scope| kept.used.get(scope).is_none_or(|at| now - at >= LATELY));
+        let mut next = kept.clone();
+        for scope in scopes {
+            next.used.insert(scope.clone(), now);
+        }
+        next.used.retain(|_, at| now - *at < LATELY);
+        self.write(&next)?;
+        *kept = next;
+        Ok(newly)
+    }
+
+    /// Whether the conversation of `scope` was read here lately.
+    fn used_lately(&self, scope: &str) -> bool {
+        self.kept.lock().used.get(scope).is_some_and(|at| now_ms() - at < LATELY)
+    }
+
+    /// Lets go of what was read here longer ago than counts.
+    fn forget_unused(&self) {
+        if self.broken {
+            return;
+        }
+        let mut kept = self.kept.lock();
+        let now = now_ms();
+        if kept.used.values().all(|at| now - at < LATELY) {
+            return;
+        }
+        let mut next = kept.clone();
+        next.used.retain(|_, at| now - *at < LATELY);
+        if self.write(&next).is_ok() {
+            *kept = next;
+        }
     }
 
     /// Whether the copy of `scope` was let go here at the owner's word.
@@ -376,6 +457,13 @@ impl Copies {
     }
 }
 
+/// The owner's word on `account@opened` of `hub`, where it pinned one.
+fn pinned<'a>(kept: &'a Kept, hub: &str, account: &str, opened: i64) -> Option<&'a Entry> {
+    kept.accounts.iter().find(|entry| {
+        entry.hub == hub && entry.account == account && entry.opened == opened && entry.source == Source::Owner
+    })
+}
+
 /// Who the hub last listed as reading a scope held here, as the driver
 /// keeps it (`session::discover`): `{"of": ["account@opened", …], …}`.
 #[derive(Deserialize)]
@@ -446,8 +534,11 @@ fn paused(node: &Node, scope: &HeldScope, only: Option<&fastctx_types::AccountNa
     if readers.is_empty() {
         return false;
     }
-    let kind = crate::updates::install_kind(node);
-    if !readers.iter().all(|(account, opened)| assets.copies.state(hub, account, *opened, kind) == State::Paused) {
+    if !readers.iter().all(|(account, opened)| assets.copies.state(hub, account, *opened) == State::Paused) {
+        return false;
+    }
+    // Read here lately: taken in, whichever the account's state.
+    if assets.copies.used_lately(&scope.key) {
         return false;
     }
     if assets.copies.hosted(node).contains(&scope.key)
@@ -476,6 +567,7 @@ pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<
         return Ok(assets.copies.paused_now());
     }
     *last = Some(Instant::now());
+    assets.copies.forget_unused();
     let held = assets.library.held_scopes().map_err(|error| format!("listing the scopes held here: {error}"))?;
     let held_keys: BTreeSet<&str> = held.iter().map(|scope| scope.key.as_str()).collect();
     let mut now: BTreeSet<String> =
@@ -573,10 +665,9 @@ pub(crate) fn stays_cleared(node: &Node, hub: &str, scope: &str, readers: &[Stri
                 })
                 .collect()
         };
-        let kind = crate::updates::install_kind(node);
         readers.iter().filter_map(|one| one.rsplit_once('@')).any(|(account, opened)| {
             opened.parse::<i64>().is_ok_and(|opened| {
-                here.get(account) == Some(&opened) && assets.copies.state(hub, account, opened, kind) == State::On
+                here.get(account) == Some(&opened) && assets.copies.state(hub, account, opened) == State::On
             })
         })
     };
@@ -866,10 +957,10 @@ pub(crate) fn asked(
     };
     match ask {
         CopiesAsk::Report => Ok(CopiesAnswer::Report { accounts: reported() }),
-        CopiesAsk::Set { hub, account, on } => {
+        CopiesAsk::Set { hub, account, on, auto } => {
             within(&hub)?;
-            let state = if on { State::On } else { State::Paused };
-            set_here_as(node, &hub, &account, None, state, Source::Owner, Some(&still))?;
+            let state = (!auto).then_some(if on { State::On } else { State::Paused });
+            set_here_as(node, &hub, &account, None, state, Some(&still))?;
             Ok(CopiesAnswer::Report { accounts: reported() })
         }
         CopiesAsk::Clear { hub, account, apply, only } => {
@@ -934,7 +1025,6 @@ pub(crate) async fn machine(
 /// thread that may block.
 pub(crate) fn report(node: &Node) -> Vec<fastctx_types::data::CopiesOf> {
     let Some(assets) = node.assets.as_ref() else { return Vec::new() };
-    let kind = crate::updates::install_kind(node);
     let held = assets.library.held_scopes().unwrap_or_default();
     let paused = assets.copies.paused_now();
     let mut found = Vec::new();
@@ -946,12 +1036,8 @@ pub(crate) fn report(node: &Node) -> Vec<fastctx_types::data::CopiesOf> {
             let Some(opened) = view.directory.account(account).map(|found| found.opened.as_millisecond()) else {
                 continue;
             };
-            let state = assets.copies.state(&hub, account.as_str(), opened, kind);
-            let entry = assets
-                .copies
-                .entries()
-                .into_iter()
-                .find(|entry| entry.hub == hub && entry.account == account.as_str() && entry.opened == opened);
+            let state = assets.copies.state(&hub, account.as_str(), opened);
+            let pinned = assets.copies.pinned_at(&hub, account.as_str(), opened);
             let paused_here: Vec<&HeldScope> = held
                 .iter()
                 .filter(|scope| scope.hub.as_deref() == Some(hub.as_str()) && paused.contains(&scope.key))
@@ -965,15 +1051,19 @@ pub(crate) fn report(node: &Node) -> Vec<fastctx_types::data::CopiesOf> {
                 account: account.to_string(),
                 opened,
                 on: state == State::On,
-                source: entry.as_ref().map(|entry| {
-                    match entry.source {
-                        Source::Install => "install",
-                        Source::App => "app",
-                        Source::Owner => "owner",
+                // Pinned by the owner; else by the application having come to
+                // the front here lately, or not.
+                source: Some(
+                    match (pinned, state) {
+                        (Some(_), _) => "owner",
+                        (None, State::On) => "app",
+                        (None, State::Paused) => "used",
                     }
-                    .to_string()
+                    .to_string(),
+                ),
+                at: pinned.or_else(|| {
+                    assets.copies.foreground_at().and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
                 }),
-                at: entry.map(|entry| entry.at),
                 paused_scopes: paused_scopes as u64,
                 paused_bytes,
             });
@@ -982,8 +1072,9 @@ pub(crate) fn report(node: &Node) -> Vec<fastctx_types::data::CopiesOf> {
     found
 }
 
-/// Sets whether `account` of the hub `hub`, logged in here, takes in its
-/// copies here, as `source` says (`Copies::set`), and settles what follows
+/// Pins whether `account` of the hub `hub`, logged in here, takes in all its
+/// copies here or only those used, at its owner's word, or, `state` none,
+/// lets the one fact decide again (`Copies::pin`); and settles what follows
 /// before it answers: paused, nothing more of them comes down from now on,
 /// but for what is under way already; taken in again, they are pulled whole
 /// before they are read here. `opened`, where given, is when the account the
@@ -994,10 +1085,73 @@ pub(crate) fn set_here(
     hub: &str,
     account: &str,
     opened: Option<i64>,
-    state: State,
-    source: Source,
+    state: Option<State>,
 ) -> Result<Set, String> {
-    set_here_as(node, hub, account, opened, state, source, None)
+    set_here_as(node, hub, account, opened, state, None)
+}
+
+/// Keeps that the application came to the front here, and settles what
+/// follows where that changed what an account takes in. Call on a thread
+/// that may block.
+pub(crate) fn in_front(node: &Arc<Node>) -> Result<(), String> {
+    let Some(assets) = node.assets.as_ref() else { return Ok(()) };
+    if assets.copies.in_front().map_err(|error| error.to_string())? {
+        settle(node, true)?;
+        for link in node.links() {
+            assets.forget_listing(link.hub());
+            super::session::wake(node, link.hub(), "copies_taken_in");
+        }
+    }
+    Ok(())
+}
+
+/// Notes that the conversation `resident`, living elsewhere, was read here
+/// by one logged in here: its copy is taken in and followed for thirty days
+/// from now, whichever its account's state. Noted once a minute at most;
+/// what it reads is looked up off the async threads.
+pub(crate) fn note_read(node: &Arc<Node>, resident: &fastctx_types::ResidentId) {
+    let Some(assets) = node.assets.as_ref() else { return };
+    {
+        let mut noted = assets.copies.noted.lock();
+        if noted.get(resident.as_str()).is_some_and(|at| at.elapsed() < NOTED_AGAIN) {
+            return;
+        }
+        noted.retain(|_, at| at.elapsed() < NOTED_AGAIN);
+        noted.insert(resident.to_string(), Instant::now());
+    }
+    let (node, resident) = (node.clone(), resident.clone());
+    fastctx_platform::task::spawn(async move {
+        let reading = node.clone();
+        let read = fastctx_platform::task::spawn_blocking(move || -> Result<bool, String> {
+            let Some(assets) = reading.assets.as_ref() else { return Ok(false) };
+            let scopes: Vec<String> = assets
+                .library
+                .scopes_ending(&format!("/{resident}"))
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .filter(|scope| {
+                    fastctx_types::assets::of_conversation(&scope.key) && !readers_here(&reading, scope).is_empty()
+                })
+                .map(|scope| scope.key)
+                .collect();
+            let newly = assets.copies.read_now(&scopes).map_err(|error| error.to_string())?;
+            if newly {
+                settle(&reading, true)?;
+            }
+            Ok(newly)
+        })
+        .await;
+        match read {
+            Ok(Ok(true)) => {
+                for link in node.links() {
+                    super::session::wake(&node, link.hub(), "copies_read");
+                }
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => node.log.line(format_args!("noting a conversation read here: {error}")),
+            Err(error) => node.log.line(format_args!("noting a conversation read here: {error}")),
+        }
+    });
 }
 
 /// `set_here`, whoever asked from afar asked still as its turn comes
@@ -1007,8 +1161,7 @@ fn set_here_as(
     hub: &str,
     account: &str,
     opened: Option<i64>,
-    state: State,
-    source: Source,
+    state: Option<State>,
     still: Option<&dyn Fn() -> Result<(), String>>,
 ) -> Result<Set, String> {
     let Some(assets) = node.assets.as_ref() else { return Err("the asset library is unavailable".into()) };
@@ -1038,13 +1191,13 @@ fn set_here_as(
         if let Some(still) = still {
             still()?;
         }
-        assets.copies.set(hub, account, now, state, source).map_err(|error| error.to_string())?
+        assets.copies.pin(hub, account, now, state).map_err(|error| error.to_string())?
     };
     // Kept; what follows is settled again at every pass should it not be now.
     let settled = settle(node, true);
     // Taken in again: what was let go of it is listed again at once, and
     // held anew (`stays_cleared`).
-    if state == State::On && set == Set::Changed {
+    if assets.copies.state(hub, account, now) == State::On && set == Set::Changed {
         assets.forget_listing(link.hub());
         super::session::wake(node, link.hub(), "copies_taken_in");
     }
@@ -1064,45 +1217,9 @@ mod tests {
     }
 
     #[test]
-    fn kept_as_installed_then_as_said() {
-        let dir = dir("said");
-        let copies = Copies::open(&dir);
-        // Not known yet whether the application is installed: taken in, and
-        // nothing kept.
-        assert_eq!(copies.state("h", "a", 1, None), State::On);
-        assert!(!fastctx_platform::disk::exists(dir.join(FILE)).unwrap());
-        // A machine without it pauses; with it, takes in.
-        assert_eq!(copies.state("h", "a", 1, Some(Kind::Headless)), State::Paused);
-        assert_eq!(copies.state("h", "b", 1, Some(Kind::App)), State::On);
-        assert_eq!(copies.state("h", "c", 1, Some(Kind::Managed)), State::On);
-        // Kept: found so again, whatever is installed now.
-        let copies = Copies::open(&dir);
-        assert_eq!(copies.state("h", "a", 1, Some(Kind::App)), State::Paused);
-        // The same name opened again is another account.
-        assert_eq!(copies.state("h", "a", 2, Some(Kind::App)), State::On);
-        // Paused as installed, its owner pausing it makes it the owner's:
-        // opening the application no longer takes it on.
-        assert_eq!(copies.set("h", "a", 1, State::Paused, Source::Owner).unwrap(), Set::Unchanged);
-        assert_eq!(copies.set("h", "a", 1, State::On, Source::App).unwrap(), Set::OwnersWord);
-        assert_eq!(copies.state("h", "a", 1, None), State::Paused);
-        // Its owner takes it in again; then opened as the application.
-        assert_eq!(copies.set("h", "a", 1, State::On, Source::Owner).unwrap(), Set::Changed);
-        assert_eq!(copies.set("h", "a", 1, State::On, Source::App).unwrap(), Set::Unchanged);
-        assert_eq!(Copies::open(&dir).state("h", "a", 1, None), State::On);
-        // Paused as installed, opening the application takes it on.
-        assert_eq!(copies.state("h", "d", 1, Some(Kind::Headless)), State::Paused);
-        assert_eq!(copies.set("h", "d", 1, State::On, Source::App).unwrap(), Set::Changed);
-        let _ = fastctx_platform::disk::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn what_is_owed_is_paused_as_the_node_starts() {
         let dir = dir("owed");
-        let kept = Kept {
-            accounts: Vec::new(),
-            owed: ["c/h/m/r".to_string()].into_iter().collect(),
-            cleared: BTreeMap::new(),
-        };
+        let kept = Kept { owed: ["c/h/m/r".to_string()].into_iter().collect(), ..Kept::default() };
         fastctx_platform::disk::write(dir.join(FILE), serde_json::to_vec(&kept).unwrap()).unwrap();
         let copies = Copies::open(&dir);
         assert!(copies.paused_now().contains("c/h/m/r"));
@@ -1114,8 +1231,8 @@ mod tests {
         let dir = dir("broken");
         fastctx_platform::disk::write(dir.join(FILE), b"not json").unwrap();
         let copies = Copies::open(&dir);
-        assert_eq!(copies.state("h", "a", 1, Some(Kind::Headless)), State::On);
-        assert!(copies.set("h", "a", 1, State::Paused, Source::Owner).is_err());
+        assert_eq!(copies.state("h", "a", 1), State::On);
+        assert!(copies.pin("h", "a", 1, Some(State::Paused)).is_err());
         assert!(copies.paused_now().is_empty());
         assert_eq!(fastctx_platform::disk::read(dir.join(FILE)).unwrap(), b"not json");
         let _ = fastctx_platform::disk::remove_dir_all(&dir);

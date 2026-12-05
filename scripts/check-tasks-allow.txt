@@ -80,3 +80,7 @@ crates/fastctx-node/src/signals.rs::retire_when_idle A fault in one signal entry
 crates/fastctx-node/src/timeline/tail.rs::wanted_history A fault in the retry after five failed writes leaves its mark taken, so later triggers retry only their own five.
 crates/fastctx-platform/src/worker/lifecycle.rs::follow_parent A fault in the macOS worker's parent-death watch leaves the worker to end on stdin's end rather than its parent's death.
 crates/fastctx-serve/src/stdio.rs::start A fault in the MCP stdout writer leaves the session dropping replies until its host reconnects.
+crates/fastctx-node/src/assets/copies.rs::note_read One read noted. A fault leaves that read unnoted, and the next read of the conversation here notes it.
+crates/fastctx/src/mcp_auth.rs::read_pasted Reads the terminal while one command waits. A fault leaves the browser's own return to finish the authorization.
+crates/fastctx-net/src/mcp_remote/bridge/mod.rs::read_input The input of one bridge process. A fault ends its input and the bridge with it; the session's host starts another.
+crates/fastctx-net/src/mcp_remote/bridge/streamable.rs::listen The server's own stream within one bridge process. A fault ends it; what the server says on its own waits for the session's next bridge.

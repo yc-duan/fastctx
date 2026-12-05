@@ -452,6 +452,20 @@ async fn renamed(root: &Root, old: &str, new: &str, written: &mut BTreeMap<Strin
     Ok(())
 }
 
+/// The folder the skills of `whose` are kept in on this computer, as a
+/// conversation is told it; none where this computer keeps none of them.
+/// Reads what the folders are bound to, so it runs off the async threads.
+pub(crate) fn kept_at(node: &Node, whose: &HubAccount) -> Option<String> {
+    let (link, account, opened) = owned(node)
+        .into_iter()
+        .find(|(link, account, _)| *account == whose.account && link.membership().id == whose.hub)?;
+    let world = node.world.path();
+    let home = world.parent()?;
+    let binding = crate::user_files::Binding { hub: whose.hub.to_string(), account: account.to_string(), opened };
+    let place = crate::user_files::place(world, home, &binding, link.hub_name().as_str()).ok()?;
+    Some(crate::world::native(&Root::of(&place).dir))
+}
+
 /// The skill `name` of `account` as its folder on this computer holds it, a
 /// pass made first: its `SKILL.md` as it is written, and where the folder
 /// is. None where this computer keeps no folders of the account's skills.

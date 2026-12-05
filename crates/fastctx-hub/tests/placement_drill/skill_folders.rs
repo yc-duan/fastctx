@@ -69,6 +69,15 @@ fn runs(_path: &Path) -> bool {
     true
 }
 
+/// What the command of the node at `root` says to `args`, its errors too.
+fn said(root: &Path, args: &[&str]) -> String {
+    command(root, &root.join("bin/fastctx"))
+        .args(args)
+        .output()
+        .map(|out| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+        .unwrap_or_else(|error| error.to_string())
+}
+
 /// The skill `name` as the hub keeps it: its newest head.
 async fn head(world: &World, name: &str) -> Option<fastctx_types::skill_tree::Head> {
     match world.skill_files(None, Some(super::name("owner")), Request::Tree { name: name.into() }).await {
@@ -378,27 +387,52 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         json!({"a": read(&prompts_a.join("CLAUDE.md"))}),
     );
 
-    // 18. A node of the release before, beside them: it lists the folders'
+    // 18. A folder named as a source on one computer: its skill is read
+    // there, and said to be there on the other.
+    let kit = base.join("kit");
+    write(&kit.join("kit-skill/SKILL.md"), "---\nname: kit-skill\ndescription: From a named folder\n---\nKIT_BODY\n")?;
+    let folder = |named: bool| {
+        json!({"call": "skill_files", "hub": null, "account": null,
+               "request": {"operation": "source_folder", "path": kit.to_string_lossy(), "named": named}})
+    };
+    let named = ask(&a, folder(true)).await;
+    record(
+        "a folder named as a source on one computer: its skill is read there through the command",
+        named.is_ok() && until(async || said(&a, &["skill", "kit-skill"]).contains("KIT_BODY")).await,
+        json!({"named": format!("{named:?}"), "a": said(&a, &["skill", "kit-skill"])}),
+    );
+    record(
+        "and on the other computer it is said to be there, with how to read it",
+        until(async || said(&b, &["skill", "kit-skill"]).contains(&format!("is on {A}"))).await,
+        json!({"b": said(&b, &["skill", "kit-skill"]), "sources": said(&b, &["skill", "sources"])}),
+    );
+
+    // 19. No longer named: no longer a skill on either.
+    ask(&a, folder(false)).await?;
+    record(
+        "a folder no longer named is no source, on either computer",
+        until(async || {
+            let (on_a, on_b) = (said(&a, &["skill", "kit-skill"]), said(&b, &["skill", "kit-skill"]));
+            !on_a.contains("KIT_BODY") && !on_b.contains(&format!("is on {A}"))
+        })
+        .await,
+        json!({"b": said(&b, &["skill", "kit-skill"])}),
+    );
+
+    // 20. A node of the release before, beside them: it lists the folders'
     // skills and reads one, as the skills it knows.
     let mut children = vec![a_node, b_node];
     if let Some(old) = std::env::var_os("FASTCTX_DRILL_EARLIER") {
         let (c, c_node) = node_with(base, "skills-earlier", "owner", listen, Some(Path::new(&old)), true).await?;
         children.push(c_node);
-        let said = |args: &[&str]| {
-            command(&c, &c.join("bin/fastctx"))
-                .args(args)
-                .output()
-                .map(|out| format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
-                .unwrap_or_else(|error| error.to_string())
-        };
         let mut listed = String::new();
         let found = until(async || {
-            listed = said(&["skill", "--list"]);
+            listed = said(&c, &["skill", "--list"]);
             listed.contains("demo-renamed:") && listed.contains("legacy:")
         })
         .await;
         record("a node of the release before lists the folders' skills", found, json!(listed));
-        let shown = said(&["skill", "demo-renamed"]);
+        let shown = said(&c, &["skill", "demo-renamed"]);
         record(
             "and reads one through its own command, as the skill it knows",
             shown.contains("DEMO_BODY"),

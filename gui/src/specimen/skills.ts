@@ -2,7 +2,7 @@
 // the page's life with the hub's own rules on names and versions, every
 // version kept; a folder to import, as one picked on this device.
 
-import { SKILL_FILE, readSkillText, skillKey, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder } from "../world/skills";
+import { SKILL_FILE, readSkillText, skillKey, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder, type SkillSource } from "../world/skills";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -44,6 +44,22 @@ export function specimenSkills(): SkillCalls {
   const begun = Date.now() - 3 * 86_400_000;
   for (const one of kept) history.set(one.name, [{ version: 1, at: begun, files: one.files }]);
   const keep = (made: SkillFolder) => history.set(made.name, [...(history.get(made.name) ?? []), { version: made.version, at: Date.now(), files: made.files }]);
+  /** Skills found where Claude Code keeps its own, on the specimen's
+   *  computers. */
+  const found: SkillSource[] = [
+    {
+      id: "3f2a9c1e5b7d0a41",
+      machine: "书房的电脑",
+      kind: "claude",
+      location: "C:/Users/me/.claude",
+      label: "Claude Code C:/Users/me/.claude",
+      items: [
+        { name: "pdf", description: "读写 PDF：抽取文字与表格、合并拆分、填表", path: "skills/pdf/SKILL.md" },
+        { name: "slides", description: "做演示文稿：先列提纲，再逐页成稿", path: "skills/slides/SKILL.md" },
+      ],
+      enabled: false,
+    },
+  ];
   const picked: PickedFolder = {
     folder: "Deploy-Checks",
     files: [
@@ -121,6 +137,15 @@ export function specimenSkills(): SkillCalls {
       kept[at] = made;
       keep(made);
       return true;
+    },
+    sources: async () => {
+      await pause(120);
+      return { sources: structuredClone(found), off: [] };
+    },
+    useSource: async (_hub, _account, source, enabled) => {
+      await pause(200);
+      for (const one of found) if (one.id === source) one.enabled = enabled;
+      return { sources: structuredClone(found), off: [] };
     },
     pick: async () => {
       await pause(200);

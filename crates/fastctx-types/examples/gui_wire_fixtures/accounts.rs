@@ -134,6 +134,8 @@ fn hub() -> HubAccounts {
         asset_seals: true,
         asset_seal_at_start: true,
         assets_sealed: Some("the hub seals them each time it starts, until the super administrator opens them".into()),
+        paces: true,
+        background_rate: Some(4_000_000),
         synced: vec![fastctx_types::sync_status::AccountSync {
             account: "ada".parse().unwrap(),
             devices: 3,
@@ -496,6 +498,8 @@ pub fn fixtures() -> Fixtures {
             AccountChange::Settings { self_registration: false },
             AccountChange::AssetSeal { at_start: true },
             AccountChange::OpenAssets,
+            AccountChange::BackgroundRate { rate: Some(4_000_000) },
+            AccountChange::BackgroundRate { rate: None },
             AccountChange::ShareProject { town: "mark50".parse().unwrap(), with: "bo".parse().unwrap(), shared: true },
             AccountChange::MoveProject { town: "mark50".parse().unwrap(), to: "bo".parse().unwrap() },
             AccountChange::Seen { name: "pixel".parse().unwrap() },

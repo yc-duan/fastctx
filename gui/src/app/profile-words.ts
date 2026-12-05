@@ -81,6 +81,29 @@ export interface ProfileWords {
     removeGo: string;
     removing: string;
     removeFailed: string;
+    /** Said on hover over a server a machine reaches for the sessions. */
+    bridged: string;
+    authorize: string;
+    reauthorize: string;
+    needsAuth: string;
+    authorizing: string;
+    authorized: string;
+  };
+  /** Authorizing a bridged server with OAuth (`mcp-auth-sheet.ts`). */
+  auth: {
+    title(name: string): string;
+    opening: string;
+    said(machine: string): string;
+    open: string;
+    copy: string;
+    copied: string;
+    elsewhere: string;
+    pastedPlaceholder: string;
+    finish: string;
+    waiting: string;
+    done: string;
+    failed: string;
+    again: string;
   };
   add: {
     title: string;
@@ -108,6 +131,16 @@ export interface ProfileWords {
     headers: string;
     headersPlaceholder: string;
     sse: string;
+    /** Reaching a server by address through one of the user's machines. */
+    bridge: string;
+    bridgeTip: string;
+    helper: string;
+    helperPlaceholder: string;
+    clientId: string;
+    clientSecret: string;
+    scope: string;
+    callbackPort: string;
+    urlRuleBridge: string;
     on: string;
     /** Said on hover beside where a server a command starts runs. */
     onTip: string;
@@ -126,6 +159,8 @@ export interface ProfileWords {
     claudeDesktop: string;
     claudeCode: string;
     cursor: string;
+    codex: string;
+    claudePlugin(plugin: string): string;
     go(count: number): string;
     importing: string;
     failed: string;
@@ -261,6 +296,13 @@ export interface ProfileWords {
     restore: string;
     restoreTitle(version: number): string;
     restoreWhat: string;
+    /** The sources of skills found on the account's computers. */
+    sourcesTitle: string;
+    sourcesSaid: string;
+    /** A source: where it is and how many skills it holds. */
+    sourceSaid(machine: string, count: number): string;
+    sourceUse: string;
+    sourceDrop: string;
     /** When a change reaches the conversations, said on hover. */
     takesEffect: string;
   };
@@ -324,6 +366,27 @@ export const zhProfile: ProfileWords = {
     removeGo: "移除",
     removing: "正在移除",
     removeFailed: "移除失败",
+    bridged: "由这台机器连接该服务；请求头与凭据只存在这台机器上",
+    authorize: "授权",
+    reauthorize: "重新授权",
+    needsAuth: "待授权",
+    authorizing: "授权中",
+    authorized: "已授权",
+  },
+  auth: {
+    title: (name) => `授权 ${name}`,
+    opening: "正在准备授权地址",
+    said: (machine) => `在浏览器中完成授权后，浏览器会回到 ${machine}，授权随即完成。`,
+    open: "在浏览器中打开",
+    copy: "复制地址",
+    copied: "已复制",
+    elsewhere: "浏览器不在该机器上时，授权后的页面无法打开：请将浏览器地址栏中的完整地址粘贴到这里。",
+    pastedPlaceholder: "http://127.0.0.1:…/callback?code=…",
+    finish: "完成授权",
+    waiting: "等待浏览器返回",
+    done: "已授权",
+    failed: "授权未完成",
+    again: "重新开始",
   },
   add: {
     title: "添加 MCP",
@@ -351,6 +414,15 @@ export const zhProfile: ProfileWords = {
     headers: "请求头（可选）",
     headersPlaceholder: "Name: value，一行一个",
     sse: "旧式 SSE",
+    bridge: "经我的机器连接",
+    bridgeTip: "由所选机器连接该服务，支持 OAuth 授权、请求头助手、${环境变量}、WebSocket 与旧式 SSE；请求头与凭据只存在那台机器上。",
+    helper: "请求头助手（可选）",
+    helperPlaceholder: "输出请求头 JSON 的命令",
+    clientId: "OAuth 客户端 ID（可选）",
+    clientSecret: "客户端密钥（可选）",
+    scope: "权限范围（可选）",
+    callbackPort: "回调端口（可选）",
+    urlRuleBridge: "以 https://、http://、wss:// 或 ws:// 开头",
     on: "运行在",
     onTip: "命令在所选电脑上启动。连接本机软件（如 Unity、Blender）的，请选择运行该软件的电脑；其他机器上的对话经 Fastctx 调用。",
     noMachine: "无可运行命令的在线机器",
@@ -368,6 +440,8 @@ export const zhProfile: ProfileWords = {
     claudeDesktop: "Claude Desktop",
     claudeCode: "Claude Code",
     cursor: "Cursor",
+    codex: "Codex",
+    claudePlugin: (plugin) => `Claude Code 插件 ${plugin}`,
     go: (count) => (count ? `导入 ${count} 个` : "导入"),
     importing: "正在导入",
     failed: "导入失败",
@@ -475,6 +549,11 @@ export const zhProfile: ProfileWords = {
     restore: "恢复",
     restoreTitle: (version) => `恢复到第 ${version} 版？`,
     restoreWhat: "该版本将成为最新的一版，其后各版仍予保留；未保存的修改将被放弃。",
+    sourcesTitle: "其他地方的技能",
+    sourcesSaid: "在此账号的电脑上找到的技能，留在原处使用；启用后，替此账号工作的对话即可看到。",
+    sourceSaid: (machine, count) => `${machine} · ${count} 个技能`,
+    sourceUse: "启用",
+    sourceDrop: "停用",
     takesEffect: "此账号的对话立即生效",
   },
 };
@@ -531,6 +610,27 @@ export const enProfile: ProfileWords = {
     removeGo: "Remove",
     removing: "Removing",
     removeFailed: "Could not remove",
+    bridged: "This machine reaches the server; its headers and credentials stay on it",
+    authorize: "Authorize",
+    reauthorize: "Authorize again",
+    needsAuth: "To authorize",
+    authorizing: "Authorizing",
+    authorized: "Authorized",
+  },
+  auth: {
+    title: (name) => `Authorize ${name}`,
+    opening: "Preparing the address",
+    said: (machine) => `Once you authorize in the browser, it comes back to ${machine}, and the authorization is done.`,
+    open: "Open in the browser",
+    copy: "Copy the address",
+    copied: "Copied",
+    elsewhere: "Where the browser is not on that machine, the page it ends on does not open: paste its whole address here.",
+    pastedPlaceholder: "http://127.0.0.1:…/callback?code=…",
+    finish: "Finish",
+    waiting: "Waiting for the browser",
+    done: "Authorized",
+    failed: "Not authorized",
+    again: "Begin again",
   },
   add: {
     title: "Add an MCP server",
@@ -558,6 +658,15 @@ export const enProfile: ProfileWords = {
     headers: "Headers (optional)",
     headersPlaceholder: "Name: value, one per line",
     sse: "Older SSE",
+    bridge: "Through one of my machines",
+    bridgeTip: "The machine chosen reaches the server: OAuth, a headers helper, ${environment variables}, WebSocket and the older SSE work so; its headers and credentials stay on that machine.",
+    helper: "Headers helper (optional)",
+    helperPlaceholder: "A command printing a JSON object of headers",
+    clientId: "OAuth client ID (optional)",
+    clientSecret: "Client secret (optional)",
+    scope: "Scopes (optional)",
+    callbackPort: "Callback port (optional)",
+    urlRuleBridge: "Starts with https://, http://, wss:// or ws://",
     on: "Runs on",
     onTip: "The computer this command starts on. One that drives local software, such as Unity or Blender, runs where that software is open; conversations on other machines reach it through the World.",
     noMachine: "No machine to run it on is online",
@@ -575,6 +684,8 @@ export const enProfile: ProfileWords = {
     claudeDesktop: "Claude Desktop",
     claudeCode: "Claude Code",
     cursor: "Cursor",
+    codex: "Codex",
+    claudePlugin: (plugin) => `Claude Code plugin ${plugin}`,
     go: (count) => (count ? `Import ${count}` : "Import"),
     importing: "Importing",
     failed: "Could not import",
@@ -682,6 +793,11 @@ export const enProfile: ProfileWords = {
     restore: "Restore",
     restoreTitle: (version) => `Restore version ${version}?`,
     restoreWhat: "It becomes the newest version; the later ones are kept. Unsaved changes are discarded.",
+    sourcesTitle: "Skills found elsewhere",
+    sourcesSaid: "Skills found on this account's computers, used where they are; once in use, the conversations working for the account see them.",
+    sourceSaid: (machine, count) => `${machine} · ${count} ${count === 1 ? "skill" : "skills"}`,
+    sourceUse: "Use",
+    sourceDrop: "Stop using",
     takesEffect: "Conversations working for this account see the change at once",
   },
 };

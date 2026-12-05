@@ -506,6 +506,100 @@
   color: var(--text-2);
 }
 
+.mcp-sse + .mcp-sse {
+  margin-left: var(--space-5);
+}
+
+/* What only a machine that reaches the server uses, under its switch. */
+.mcp-bridge-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.mcp-bridge-fields .field:first-child {
+  grid-column: 1 / -1;
+}
+
+/* A tag that begins an authorization. */
+button.mcp-auth-tag {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--size-fine);
+}
+
+button.mcp-auth-tag:hover {
+  color: var(--text-1);
+}
+
+.mcp-auth {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.mcp-auth-said {
+  margin: 0;
+  font-size: var(--size-text);
+  color: var(--text-2);
+}
+
+.mcp-auth-address {
+  max-height: 96px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--fill);
+}
+
+.mcp-auth-url {
+  font-family: var(--font-code);
+  font-size: var(--size-fine);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.mcp-auth-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.mcp-auth-acts .sheet-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-auth-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--size-text);
+  color: var(--text-3);
+}
+
+.mcp-auth-line.done {
+  color: var(--text-1);
+}
+
+.mcp-auth-line.wrong {
+  color: var(--wrong);
+}
+
+@media (max-width: 560px) {
+  .mcp-bridge-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcp-sse + .mcp-sse {
+    margin-left: 0;
+  }
+}
+
 .mcp-on[hidden] {
   display: none;
 }

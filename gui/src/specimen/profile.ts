@@ -3,7 +3,7 @@
 // two reached at an address, kept in memory so adding, editing and removing
 // can be looked at.
 
-import type { CommandMcp, Found, Listed, McpCall, McpReply, Profile, ProfileView, Server } from "../world/profile";
+import type { BridgeSaid, CommandMcp, Found, Listed, McpCall, McpReply, Profile, ProfileView, Server } from "../world/profile";
 import type { ProfileCalls } from "../app/profile-account";
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -49,11 +49,15 @@ const found: Found[] = [
   { source: { app: "cursor" }, name: "github", server: { kind: "remote", url: "https://api.githubcopilot.com/mcp/" } },
 ];
 
+/** The servers a machine reaches for the sessions, as it says of them. */
+const bridged = new Map<string, BridgeSaid>();
+
 function listed(): Listed[] {
   return Object.entries(profile.servers ?? {}).map(([name, entry]): Listed => {
     if (entry.kind === "command") {
       const server = kept.get(entry.machine)?.get(name);
-      return { name, server: { kind: "command", machine: entry.machine, state: server ? { state: "kept" } : { state: "missing" } } };
+      const bridge = bridged.get(name);
+      return { name, server: { kind: "command", machine: entry.machine, state: server || bridge ? { state: "kept" } : { state: "missing" }, ...(bridge ? { bridge } : {}) } };
     }
     return entry.kind === "remote" ? { name, server: entry } : { name, server: { kind: "unknown" } };
   });
@@ -65,15 +69,28 @@ function view(): ProfileView {
 
 function keep(name: string, server: Server, machine: string | undefined): McpReply {
   const servers = { ...(profile.servers ?? {}) };
+  let authorize = false;
   if (server.kind === "command") {
     const on = machine ?? "desktop";
     const { kind: _, ...command } = server;
     if (!kept.has(on)) kept.set(on, new Map());
     kept.get(on)!.set(name, command);
     servers[name] = { kind: "command", machine: on };
+  } else if (server.kind === "bridge") {
+    const on = machine ?? "desktop";
+    // A server that asks for OAuth, as most by address do in this specimen.
+    authorize = server.oauth !== undefined || /oauth|linear|notion|sentry/i.test(server.url);
+    bridged.set(name, {
+      url: server.url,
+      ...(server.transport ? { transport: server.transport } : {}),
+      ...(server.headers ? { headers: Object.keys(server.headers) } : {}),
+      ...(server.headers_helper ? { helper: true } : {}),
+      auth: authorize ? "needed" : "none",
+    });
+    servers[name] = { kind: "command", machine: on };
   } else servers[name] = server;
   profile = { ...profile, servers, version: profile.version + 1 };
-  return { reply: "kept", name, version: profile.version };
+  return { reply: "kept", name, version: profile.version, ...(authorize ? { authorize } : {}) };
 }
 
 async function answer(call: McpCall): Promise<McpReply> {
@@ -101,6 +118,21 @@ async function answer(call: McpCall): Promise<McpReply> {
       return { reply: "found", machine: call.machine ?? "desktop", servers: found };
     case "candidates":
       return { reply: "candidates", machine: call.machine ?? "desktop", servers: found.map(({ source, name, server }) => ({ source, name, kind: server.kind })) };
+    case "authorize": {
+      const bridge = bridged.get(call.name);
+      const entry = profile.servers?.[call.name];
+      if (!bridge || entry?.kind !== "command") throw new Error(`${call.name} is not a server one of your machines reaches for your sessions`);
+      if (call.callback) {
+        bridge.auth = "authorized";
+        return { reply: "authorized", name: call.name };
+      }
+      bridge.auth = "authorizing";
+      // The browser comes back a few seconds later.
+      window.setTimeout(() => {
+        if (bridge.auth === "authorizing") bridge.auth = "authorized";
+      }, 6000);
+      return { reply: "authorizing", name: call.name, machine: entry.machine, url: `https://auth.example.org/authorize?client_id=fastctx&state=specimen&resource=${encodeURIComponent(bridge.url)}`, redirect: "http://127.0.0.1:41723/callback" };
+    }
   }
 }
 

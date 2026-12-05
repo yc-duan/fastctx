@@ -81,6 +81,27 @@ export interface SkillVersion {
  *  it was made at, the one standing now, none where none was ever kept. */
 export type SkillWritten = true | { current: SkillVersion | null };
 
+/** Skills found where a host keeps its own, on one of the account's
+ *  computers, used where they are (`fastctx_types::skill_sources`). */
+export interface SkillSource {
+  id: string;
+  machine: string;
+  /** `claude`, `claude-plugin`, `codex` or `folder`. */
+  kind: string;
+  location: string;
+  label: string;
+  items: { name: string; description: string; path: string; by_name?: boolean }[];
+  /** The account uses it. */
+  enabled: boolean;
+}
+
+/** The sources found, and the skills of those in use turned off, as
+ *  `<source>/<name>`. */
+export interface SkillSources {
+  sources: SkillSource[];
+  off: string[];
+}
+
 /** One version of a skill, as its history lists it. */
 export interface SkillVersionSaid {
   version: number;
@@ -109,6 +130,10 @@ export interface SkillCalls {
   versions(hub: string, account: string, name: string): Promise<SkillVersionSaid[]>;
   /** Makes the version `version` of the skill `name` its newest again. */
   restore(hub: string, account: string, name: string, version: number): Promise<SkillWritten>;
+  /** The sources of skills found on the account's computers. */
+  sources(hub: string, account: string): Promise<SkillSources>;
+  /** Uses the source `source`, or no longer. */
+  useSource(hub: string, account: string, source: string, enabled: boolean): Promise<SkillSources>;
   /** Picks a folder on this device and reads it; null when the user changed
    *  their mind. Absent where this device has no folders to pick. */
   pick?: (() => Promise<PickedFolder | null>) | undefined;
@@ -129,7 +154,10 @@ type Reply =
   | { result: "conflict"; current?: SkillVersion | null }
   | { result: "committed"; head: Head }
   | { result: "behind"; head?: Head | null }
-  | { result: "log"; versions: Head[] };
+  | { result: "log"; versions: Head[] }
+  | { result: "sources"; sources: SkillSource[]; settings: { off?: string[] } };
+
+const sourcesOf = (reply: Reply): SkillSources => (reply.result === "sources" ? { sources: reply.sources, off: reply.settings.off ?? [] } : { sources: [], off: [] });
 
 const ask = (hub: string, account: string, request: Record<string, unknown>) => invoke<Reply>("skill_files", { hub, account, request });
 
@@ -170,6 +198,8 @@ export const skillCalls: SkillCalls = {
     return reply.versions.map((head) => ({ version: head.version, at: Date.parse(head.at), by: head.by ?? null, retired: !!head.retired })).sort((a, b) => b.version - a.version);
   },
   restore: async (hub, account, name, version) => written(await ask(hub, account, { operation: "restore", name, version })),
+  sources: async (hub, account) => sourcesOf(await ask(hub, account, { operation: "sources" })),
+  useSource: async (hub, account, source, enabled) => sourcesOf(await ask(hub, account, { operation: "use_source", source, enabled })),
   // A phone has no folder of its own to take in.
   ...(onComputer() ? { pick: () => invoke<PickedFolder | null>("skill_folder_pick") } : {}),
 };

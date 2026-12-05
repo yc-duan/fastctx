@@ -106,7 +106,7 @@ pub(super) async fn refused(
         if let Err(why) = origin.check(&store.book.directory) {
             return why;
         }
-        let action = crate::machine_log::action(&change, &store.book, &store.hub.updates);
+        let action = crate::machine_log::action(&change, &store.book, &store.hub);
         let actor = Actor {
             account: Some(account.clone()),
             authenticated: may_change(&store.indexed(), &change, &origin, &account),

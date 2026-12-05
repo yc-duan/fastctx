@@ -403,6 +403,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         version: "1.0.0".into(),
         mcp: false,
         mcp_import: false,
+        mcp_bridge: false,
         attachment_places: false,
         attachment_runs: false,
         memory_folders: false,

@@ -1092,5 +1092,40 @@
     "purpose": "AssetSync",
     "capability": "skill_tree",
     "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Sources",
+    "purpose": "Observation",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "UseSource",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "SourceFolder",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "SourceSkill",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Change",
+    "variant": "BackgroundRate",
+    "purpose": "AssetSync",
+    "capability": "asset_sync.transport",
+    "mapping": "crates/fastctx-net/src/wire.rs"
   }
 ]

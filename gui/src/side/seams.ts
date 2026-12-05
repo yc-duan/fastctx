@@ -51,6 +51,12 @@ export interface SideSeams {
   colleagues(show: (nodes: CollabNode[]) => void): Following;
   /** Where it works, followed as the World changes. */
   where(show: (where: WhereShown | null) => void): () => void;
+  /** The account's MCP servers, each turned off or on for this
+   *  conversation from its next start (`Management::Mcp`). */
+  mcp?: {
+    servers(): Promise<string[]>;
+    set(off: string[]): Promise<void>;
+  };
   /** Shows a folder of this computer in the system's own window, where this
    *  is a computer. */
   reveal?: (path: string) => void;

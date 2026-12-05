@@ -40,6 +40,8 @@ use conversation_piece::Piece;
 fn epoch_ms(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+mod mcp;
+mod pace;
 mod rename;
 mod risk;
 mod risk_seal;
@@ -268,6 +270,18 @@ async fn node_with(
     anyhow::ensure!(online(&root).await, "node {label} not ready");
     Ok((root, child))
 }
+/// Whether any skill folder on `computer` holds `text` in its SKILL.md.
+fn holds(computer: &Path, text: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(computer) else { return false };
+    entries.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("skills")).any(|root| {
+        std::fs::read_dir(root.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|skill| std::fs::read_to_string(skill.path().join("SKILL.md")).is_ok_and(|said| said.contains(text)))
+    })
+}
+
 fn block(host: &Path, resident: &str, name: &str) -> String {
     std::fs::read_to_string(
         host.join("world/conversations").join(resident).join("context").join(format!("{name}.json")),
@@ -404,6 +418,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--traffic") {
         return traffic::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--pace") {
+        return pace::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--mcp") {
+        return mcp::run(&base).await;
     }
     if std::env::args().any(|argument| argument == "--intake") {
         return intake::run(&base).await;
@@ -596,7 +616,7 @@ async fn main() -> Result<()> {
     );
     record(
         "sharing does not materialize the recipient's skill on the provider",
-        !host.join("world/skill-copies").exists(),
+        !host.join("world/skill-copies").exists() && !holds(&host, "MOBILE_SKILL_DESCRIPTION"),
         json!(null),
     );
     let script = "ALICE_SKILL_RUN [[run: on alice-pc <<'SKILL'\nset -e\ntext=$(fastctx skill kit)\nprintf '%s\\n' \"$text\"\nfolder=$(printf '%s\\n' \"$text\" | sed -n 's/^Skill folder on [^:]*: //p')\n\"$folder/scripts/run.sh\"\ncat \"$folder/references/note.txt\"\nSKILL]]";
@@ -610,10 +630,10 @@ async fn main() -> Result<()> {
     );
     record(
         "skill folders are not materialized on the assisting host",
-        !host.join("world/skill-copies").exists(),
+        !host.join("world/skill-copies").exists() && !holds(&host, "ALICE_SKILL_DESCRIPTION"),
         json!(null),
     );
-    skills::exercise(&wa, &host, &alice_pc, &sa.to.resident, script).await?;
+    skills::exercise(&wa, &alice_pc, &sa.to.resident).await?;
     let before = last_turn(&host, &a);
     wa.talk(sa.to.resident.clone(), Some("host".parse()?), format!("ALICE_FILE_WRITE [[run: on alice-pc <<'WRITE'\nfastctx view '{}'\nwrite '{}' <<'TEXT'\n# Plan\nALICE_FILE_CANARY\nTEXT\nWRITE]]", pa.display(), pa.display())).await?;
     anyhow::ensure!(idle_after(&host, &a, before).await, "the controlled plan write did not settle");

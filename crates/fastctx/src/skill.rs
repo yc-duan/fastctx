@@ -1,6 +1,8 @@
 //! Reads a skill on the conversation's working computer, lists and finds the
 //! account's skills, and keeps their versions: what each version was, one
 //! made the newest again, a skill taken down or deleted for good, renamed.
+//! Lists the sources of skills found where hosts keep their own, and uses
+//! one, a folder named, or no longer; turns one skill of a source off or on.
 //! The words of these are kept: a skill named as one is read with `show`.
 use clap::Args;
 use fastctx_types::skill_files::{Reply as Files, Request};
@@ -9,7 +11,8 @@ use fastctx_types::{Call, Reply};
 #[derive(Args)]
 pub(crate) struct SkillArgs {
     /// A skill's name, to read it; or `show NAME`, `log NAME`, `restore NAME`,
-    /// `delete NAME`, `rename NAME NEW`.
+    /// `delete NAME`, `rename NAME NEW`, `sources`, `use SOURCE`,
+    /// `drop SOURCE`, `off NAME`, `on NAME`.
     words: Vec<String>,
     /// Every skill, with what it is for.
     #[arg(long)]
@@ -25,7 +28,10 @@ pub(crate) struct SkillArgs {
     forever: bool,
 }
 
-const USAGE: &str = "name a skill to read it, or say `--list`, `--find WORD`, `show NAME`, `log NAME`, `restore NAME [--version N]`, `delete NAME [--forever]` or `rename NAME NEW`";
+const USAGE: &str = "name a skill to read it, or say `--list`, `--find WORD`, `show NAME`, `log NAME`, `restore NAME [--version N]`, `delete NAME [--forever]`, `rename NAME NEW`, `sources`, `use SOURCE` (a source's number or a word of its label, or a folder's whole path on this computer), `drop SOURCE`, `off NAME` or `on NAME`";
+
+/// The words of commands, never read as a skill's name.
+const WORDS: [&str; 10] = ["show", "log", "restore", "delete", "rename", "sources", "use", "drop", "off", "on"];
 
 fn files(request: Request) -> anyhow::Result<Files> {
     let (reply, _) = crate::ask::call(Call::SkillFiles { hub: None, account: None, request })?;
@@ -45,9 +51,64 @@ pub(crate) fn run(args: SkillArgs) -> anyhow::Result<()> {
         [word, name] if word == "restore" => restore(name, args.version),
         [word, name] if word == "delete" => delete(name, args.forever),
         [word, name, new] if word == "rename" => rename(name, new),
-        [name] if !matches!(name.as_str(), "show" | "log" | "restore" | "delete" | "rename") => show(name),
+        [word] if word == "sources" => sources(files(Request::Sources)?),
+        [word, source] if word == "use" || word == "drop" => {
+            let enabled = word == "use";
+            let request = if std::path::Path::new(source).is_absolute() {
+                Request::SourceFolder { path: source.clone(), named: enabled }
+            } else {
+                Request::UseSource { source: source.clone(), enabled }
+            };
+            sources(files(request)?)
+        }
+        [word, name] if word == "off" || word == "on" => {
+            sources(files(Request::SourceSkill { name: name.clone(), on: word == "on" })?)
+        }
+        [name] if !WORDS.contains(&name.as_str()) => show(name),
         _ => anyhow::bail!(USAGE),
     }
+}
+
+/// The sources of skills found on the account's computers, those in use
+/// first.
+fn sources(reply: Files) -> anyhow::Result<()> {
+    let Files::Sources { mut sources, settings } = reply else {
+        anyhow::bail!("the node did not list the skill sources")
+    };
+    if sources.is_empty() && settings.folders.is_empty() {
+        println!("{}", fastctx_types::skill_sources::words::NONE);
+        return Ok(());
+    }
+    sources.sort_by(|a, b| {
+        b.enabled
+            .cmp(&a.enabled)
+            .then(a.source.machine.cmp(&b.source.machine))
+            .then(a.source.label.cmp(&b.source.label))
+    });
+    for listed in &sources {
+        let source = &listed.source;
+        let off =
+            source.items.iter().filter(|item| settings.off.contains(&format!("{}/{}", source.id, item.name))).count();
+        let off = if off > 0 { format!(", {off} turned off") } else { String::new() };
+        println!(
+            "{} {} on {}: {}, {} skills{off}",
+            if listed.enabled { "in use " } else { "not used" },
+            source.id,
+            source.machine,
+            source.label,
+            source.items.len()
+        );
+    }
+    for folder in &settings.folders {
+        if !sources.iter().any(|listed| {
+            listed.source.kind == "folder"
+                && listed.source.location == folder.path
+                && listed.source.machine == folder.machine
+        }) {
+            println!("named, not found yet: the folder {} on {}", folder.path, folder.machine);
+        }
+    }
+    Ok(())
 }
 
 /// The skill `name`: where its folder is, and its `SKILL.md` as written.

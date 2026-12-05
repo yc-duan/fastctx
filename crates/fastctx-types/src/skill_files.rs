@@ -128,6 +128,26 @@ pub enum Request {
     Log {
         name: String,
     },
+    /// The skill sources found on the account's computers, and which are in
+    /// use (`crate::skill_sources`); answered by the node.
+    Sources,
+    /// Uses the source `source`, its number or a word of its label, or no
+    /// longer.
+    UseSource {
+        source: String,
+        enabled: bool,
+    },
+    /// Names the folder `path` of the computer asked as a source, or no
+    /// longer.
+    SourceFolder {
+        path: String,
+        named: bool,
+    },
+    /// Turns the skill `name` of a source in use off, or on again.
+    SourceSkill {
+        name: String,
+        on: bool,
+    },
 }
 impl Request {
     pub fn writes(&self) -> bool {
@@ -144,7 +164,8 @@ impl Request {
             | Self::ReadFile { .. }
             | Self::Trees
             | Self::Tree { .. }
-            | Self::Log { .. } => Purpose::Observation,
+            | Self::Log { .. }
+            | Self::Sources => Purpose::Observation,
             Self::Write { .. }
             | Self::Edit { .. }
             | Self::Delete { .. }
@@ -152,7 +173,10 @@ impl Request {
             | Self::Retire { .. }
             | Self::Restore { .. }
             | Self::Forget { .. }
-            | Self::Rename { .. } => Purpose::AssetSync,
+            | Self::Rename { .. }
+            | Self::UseSource { .. }
+            | Self::SourceFolder { .. }
+            | Self::SourceSkill { .. } => Purpose::AssetSync,
         }
     }
 
@@ -166,6 +190,9 @@ impl Request {
                     | Self::Restore { .. }
                     | Self::Forget { .. }
                     | Self::Rename { .. }
+                    | Self::UseSource { .. }
+                    | Self::SourceFolder { .. }
+                    | Self::SourceSkill { .. }
             )
     }
     /// The skill a request of a tree is of.
@@ -268,6 +295,10 @@ pub enum Reply {
     },
     Log {
         versions: Vec<crate::skill_tree::Head>,
+    },
+    Sources {
+        sources: Vec<crate::skill_sources::Listed>,
+        settings: crate::skill_sources::Settings,
     },
 }
 
