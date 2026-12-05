@@ -399,7 +399,7 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
                 assets.fetching.lock().remove(&hub);
             }
             if came {
-                super::wake(&node, &hub);
+                super::wake(&node, &hub, "objects_came");
             }
         }
     });

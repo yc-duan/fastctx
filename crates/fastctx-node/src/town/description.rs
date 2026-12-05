@@ -73,8 +73,30 @@ fn publish(
     if written.get(&file).is_some_and(|last| last.0 == opened && last.1 > version) {
         return Ok(());
     }
+    // What another program wrote there and is not taken in yet is not
+    // written over: it is taken in first (`description_intake`).
+    if !super::description_intake::unchanged(&file) {
+        return Ok(());
+    }
     fastctx_platform::publish_changed(&file, text.as_bytes(), fastctx_platform::Permissions::Private)?;
+    super::description_intake::wrote(&file, opened, version, text)?;
     written.insert(file, (opened, version));
+    Ok(())
+}
+
+/// Writes the description file of `town` from its record kept here, over
+/// what another program wrote there and was just kept aside, not taken in
+/// (`description_intake`).
+pub(super) fn put_back(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
+    let file = path(world, town);
+    let mut written = WRITTEN.lock();
+    if !kept_here(world, town) {
+        return Ok(());
+    }
+    let Some((record, opened)) = super::read::current(world, town)? else { return Ok(()) };
+    fastctx_platform::publish_changed(&file, record.description.as_bytes(), fastctx_platform::Permissions::Private)?;
+    super::description_intake::wrote(&file, opened.at, record.version, &record.description)?;
+    written.insert(file, (opened.at, record.version));
     Ok(())
 }
 
@@ -104,6 +126,7 @@ fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::
         return Ok(());
     }
     written.remove(&file);
+    super::description_intake::forget(&file);
     remove_file(&file)
 }
 
@@ -114,6 +137,7 @@ pub(crate) fn forget(world: &fastctx_types::layout::WorldDir, town: &TownName) -
     let file = path(world, town);
     let mut written = WRITTEN.lock();
     written.remove(&file);
+    super::description_intake::forget(&file);
     remove_file(&file)
 }
 
@@ -273,19 +297,15 @@ pub(crate) async fn intercept(
     town: Option<&TownName>,
 ) -> Result<Option<WriteOutcome>, Failure> {
     let paths = fastctx_hands::write::touched_paths(operation).map_err(failure)?;
+    // A patch writes the file itself, as any program may; what it wrote is
+    // taken in as the record's next version (`description_intake`).
     if matches!(operation, WriteOp::ApplyPatch(_)) {
-        for path in &paths {
-            if locate(node, path)?.is_some() {
-                return Ok(Some(Err("a project's description is changed with write or edit; no part of this \
-                     patch was applied"
-                    .to_string()
-                    .into())));
-            }
-        }
         return Ok(None);
     }
     let Some(path) = paths.first() else { return Ok(None) };
     let Some(project) = locate(node, path)? else { return Ok(None) };
+    // What another program wrote into the file is taken in first.
+    super::description_intake::take_in(node, &project, crate::replicas::intake::Answering::Nobody).await?;
     // Written as the caller, whose accounts must be of the project: this
     // machine's own standing in it is not theirs.
     super::access::check(node, &crate::around::acting_of(node, caller), &project)?;
@@ -343,8 +363,7 @@ pub(crate) async fn intercept(
         };
         if text.len() > MAX_DESCRIPTION_BYTES {
             return Ok(Some(Err(format!(
-                "the description would be {} bytes; it holds at most {MAX_DESCRIPTION_BYTES}, being given whole to \
-                 every agent in the project: keep it to what the next one needs",
+                "the description would be {} bytes; a project's description holds at most {MAX_DESCRIPTION_BYTES}",
                 text.len()
             )
             .into())));
@@ -404,6 +423,14 @@ pub(crate) async fn intercept(
         .map_err(failure)?;
     }
     Ok(Some(Ok(result)))
+}
+
+/// The record of `town` as kept here, and when the project was opened.
+pub(super) async fn read_record(
+    node: &Arc<Node>,
+    town: &TownName,
+) -> Result<Option<(Record, fastctx_types::project::Stamp)>, Failure> {
+    read(node, town).await
 }
 
 async fn read(node: &Arc<Node>, town: &TownName) -> Result<Option<(Record, fastctx_types::project::Stamp)>, Failure> {

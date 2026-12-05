@@ -27,9 +27,16 @@ struct Pending {
 }
 
 pub(crate) enum Change {
-    All,
+    /// Every document of every account, listed again whole; said why, as
+    /// counted (`replicas.all.asked.<why>`, and `replicas.all.done` for each
+    /// listing it comes to).
+    All(&'static str),
     Project(TownId),
-    History { town: TownId, name: String, version: u64 },
+    History {
+        town: TownId,
+        name: String,
+        version: u64,
+    },
     Record(Changed),
 }
 
@@ -79,9 +86,17 @@ fn named_first(head: &Head) -> String {
     format!("the first, {}", named(head))
 }
 
+/// How long a listing of every document waits before it begins: a hub tells
+/// of one conversation born twice over, its record changed and its list of
+/// copies changed, a moment apart, and the two are one listing.
+const ALL_GATHERS: std::time::Duration = std::time::Duration::from_millis(1500);
+
 pub(crate) fn schedule(node: &Arc<Node>, hub: &HubId, change: Change) {
     start(node, hub, true, |pending| match change {
-        Change::All => pending.all = true,
+        Change::All(why) => {
+            fastctx_platform::readings::counter_of("replicas.all.asked", why).add(1);
+            pending.all = true;
+        }
         Change::Project(project) => {
             pending.projects.insert(project);
         }
@@ -119,11 +134,22 @@ fn start(node: &Arc<Node>, hub: &HubId, news: bool, add: impl FnOnce(&mut Pendin
 async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
     let mut again = crate::again::Again::default();
     let mut previous = None;
+    // Whether the listing of every document now asked for has waited for
+    // the tellings that come with it.
+    let mut gathered = false;
     loop {
         let Some(link) = node.link_of(&hub) else {
             node.replicas.updates.0.lock().remove(&hub);
             return;
         };
+        if !gathered
+            && !node.earlier.replicas_at_once()
+            && node.replicas.updates.0.lock().get(&hub).is_some_and(|pending| pending.all)
+        {
+            gathered = true;
+            tokio::time::sleep(ALL_GATHERS).await;
+            continue;
+        }
         let (all, projects, topics, records, documents) = {
             let mut updates = node.replicas.updates.0.lock();
             let pending = updates.get_mut(&hub).expect("one worker owns the pending entry");
@@ -146,6 +172,10 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
         };
         let mut retry = Pending::default();
         let mut first = None;
+        if all {
+            fastctx_platform::readings::counter("replicas.all.done").add(1);
+            gathered = false;
+        }
         if all && let Err(error) = super::sync::all(&node, &link).await {
             retry.all = true;
             first = Some(error);

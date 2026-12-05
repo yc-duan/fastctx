@@ -6,6 +6,8 @@
 //! depth maps spread over many segments. So the header is read by walking
 //! the file segment by segment, however far the frame header is.
 
+pub mod fit;
+
 use std::io::{self, BufRead as _, BufReader, Read, Seek, SeekFrom};
 
 /// What the start of a file says it is, as an image.

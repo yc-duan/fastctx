@@ -93,9 +93,12 @@ pub(crate) struct Proposal {
 /// (`undescribed`): kept as such, not a failure.
 const GONE: &str = "never to be described: ";
 
-/// Brings the driver of `hub` round, starting it where none runs.
-pub(crate) fn wake(node: &Arc<Node>, hub: &HubId) {
+/// Brings the driver of `hub` round, starting it where none runs; `why` is
+/// counted (`sync.round.woken.<why>`), however many wakings one round
+/// answers.
+pub(crate) fn wake(node: &Arc<Node>, hub: &HubId, why: &'static str) {
     let Some(assets) = node.assets.as_ref() else { return };
+    fastctx_platform::readings::counter_of("sync.round.woken", why).add(1);
     let started = {
         let mut drivers = assets.drivers.lock();
         if let Some(wake) = drivers.get(hub) {
@@ -119,7 +122,7 @@ pub(crate) fn wake(node: &Arc<Node>, hub: &HubId) {
 pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
     match push {
         wire::Push::Moved { scope, stream, next } => moved(node, hub, scope, stream, next),
-        wire::Push::Fact { .. } => wake(node, hub),
+        wire::Push::Fact { .. } => wake(node, hub, "fact"),
         wire::Push::Revoked { scope } => {
             let Some(assets) = node.assets.as_ref() else { return };
             assets.forget_listing(hub);
@@ -196,7 +199,7 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
     assets.lively(&scope);
     let session = assets.current.lock().get(hub).copied();
     let (Some(link), Some((_, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session) else {
-        return wake(node, hub);
+        return wake(node, hub, "moved_no_line");
     };
     // Where the machine that keeps a stream says it stands (`direct`): its
     // scope is gone through until the stream is there, though it cannot be
@@ -206,6 +209,9 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
     }
     let (node, hub) = (node.clone(), hub.clone());
     fastctx_platform::task::spawn(async move {
+        // Whether a round is owed at once: something was not taken here, or
+        // its scope is not taken in here by itself.
+        let mut owed = true;
         if let Some(assets) = node.assets.as_ref()
             && shared_elsewhere(&node, &hub).is_none()
             && !assets.copies.paused_now().contains(&scope)
@@ -222,7 +228,7 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
                 assets.moves_waiting.lock().remove(&(scope.clone(), stream.clone()));
                 taken = taken_at_once(assets, &hub, &link, &key, &scope, &stream, next).await;
             }
-            let left = match taken {
+            let left = match &taken {
                 // Left to the pass, which says why should it fail there too.
                 Err(why) => !why.starts_with(REVOKED),
                 // Taken as far as its machine stood when it was asked, a
@@ -233,8 +239,20 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
             if left {
                 assets.relook.lock().insert(scope.clone());
             }
+            // A scope no longer read here is the pass's to end at once.
+            owed = left || taken.is_err();
         }
-        wake(&node, &hub);
+        if owed || node.earlier.moved_round_earlier() {
+            return wake(&node, &hub, "moved");
+        }
+        // All of it taken, what the frames refer to is fetched now, off the
+        // passes, and the round that tells where this machine stands in the
+        // library comes a while later, once for every stream that moves
+        // meanwhile: a conversation at work moves its streams several times a
+        // second, and a round is a handful of askings for each machine that
+        // follows it.
+        super::objects::lane(&node, &hub);
+        wake_later(&node, &hub, Later::Taken);
     });
 }
 
@@ -307,23 +325,60 @@ async fn taken_at_once(
 /// second is one round of the driver, not a round for each.
 const ROUND_AFTER: Duration = Duration::from_secs(3);
 
-/// Brings the driver of `hub` round `ROUND_AFTER` from now, once for all
-/// that ask meanwhile.
-fn wake_later(node: &Arc<Node>, hub: &HubId) {
+/// How long after frames told moved were all taken by themselves the driver
+/// comes round for where this machine stands in their library (`moved`).
+const TAKEN_ROUND_AFTER: Duration = Duration::from_secs(30);
+
+/// Why the driver comes round a while from now.
+#[derive(Clone, Copy)]
+enum Later {
+    /// Records went up by themselves (`committed`).
+    Committed,
+    /// Frames told moved were all taken by themselves (`moved`).
+    Taken,
+}
+
+impl Later {
+    fn after(self) -> Duration {
+        match self {
+            Later::Committed => ROUND_AFTER,
+            Later::Taken => TAKEN_ROUND_AFTER,
+        }
+    }
+
+    fn why(self) -> &'static str {
+        match self {
+            Later::Committed => "committed_later",
+            Later::Taken => "moved_later",
+        }
+    }
+
+    /// The hubs whose driver comes round so already.
+    fn waiting(self, assets: &Assets) -> &fastctx_platform::sync::Mutex<std::collections::BTreeSet<HubId>> {
+        match self {
+            Later::Committed => &assets.rounds_later,
+            Later::Taken => &assets.rounds_after_taken,
+        }
+    }
+}
+
+/// Brings the driver of `hub` round as `later` says, once for all that ask
+/// so meanwhile.
+fn wake_later(node: &Arc<Node>, hub: &HubId, later: Later) {
     let Some(assets) = node.assets.as_ref() else { return };
-    if !assets.rounds_later.lock().insert(hub.clone()) {
+    if !later.waiting(assets).lock().insert(hub.clone()) {
         return;
     }
     let (node, hub) = (Arc::downgrade(node), hub.clone());
     fastctx_platform::lasting::spawn(move || {
         let (node, hub) = (node.clone(), hub.clone());
         async move {
-            tokio::time::sleep(ROUND_AFTER).await;
+            tokio::time::sleep(later.after()).await;
             let Some(node) = node.upgrade() else { return };
             if let Some(assets) = node.assets.as_ref() {
-                assets.rounds_later.lock().remove(&hub);
+                later.waiting(assets).lock().remove(&hub);
             }
-            wake(&node, &hub);
+            wake(&node, &hub, later.why());
         }
     });
 }
@@ -339,7 +394,7 @@ pub(crate) fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
     let session = assets.current.lock().get(hub).copied();
     let (Some(link), Some((session, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session)
     else {
-        return wake(node, hub);
+        return wake(node, hub, "committed_no_line");
     };
     let (node, hub, scope) = (node.clone(), hub.clone(), scope.to_string());
     fastctx_platform::lasting::spawn(move || {
@@ -353,11 +408,11 @@ pub(crate) fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
                 {
                     // What does not go up now is left to the pass, which says why.
                     if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
-                        return wake_later(&node, &hub);
+                        return wake_later(&node, &hub, Later::Committed);
                     }
                 }
             }
-            wake(&node, &hub);
+            wake(&node, &hub, "committed");
         }
     });
 }
@@ -366,6 +421,9 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
     let _doing = fastctx_platform::doing::doing(format!("synchronizing assets with {hub}"));
     let mut again = crate::again::Again::default();
     let mut previous: Option<String> = None;
+    // Why each pass began (`sync.round.began.<why>`): the driver starting,
+    // its time come round, a waking, the ways changing, or more left over.
+    let mut began = "start";
     loop {
         let Some(node) = node.upgrade() else { return };
         // A network left, or a place the hub ended, ends the driver; one
@@ -387,6 +445,7 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
                 // A pass that goes on past its time is told (`stuck`), with
                 // what in it waits.
                 let _passing = fastctx_platform::doing::waiting_outside(format!("a pass with {hub}"), PASSED_WITHIN);
+                fastctx_platform::readings::counter_of("sync.round.began", began).add(1);
                 pass(&node, &hub, &link, &network).await.err()
             }
             Ok(Some(_)) => None,
@@ -421,11 +480,18 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
         };
         let mut ways = node.ways.subscribe();
         drop(node);
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {},
-            () = wake.notified() => {},
-            _ = ways.changed() => {},
-        }
+        let slept = if failed.is_some() {
+            "again"
+        } else if wait.is_zero() {
+            "more"
+        } else {
+            "time"
+        };
+        began = tokio::select! {
+            () = tokio::time::sleep(wait) => slept,
+            () = wake.notified() => "woken",
+            _ = ways.changed() => "ways",
+        };
     }
 }
 
@@ -611,9 +677,24 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     // after from then on.
     let fresh: std::collections::BTreeSet<String> =
         if whole { owners.clone() } else { owners.difference(&stood).cloned().collect() };
+    let asks_tops = link.asset_version() >= wire::TOPS && !node.earlier.tops_earlier();
     let (marks, unasked) = if isolated.is_none() && !fresh.is_empty() {
         let _phase = phase(hub, "asking where the owner libraries stand");
-        tops(assets, link, &fresh).await
+        if asks_tops {
+            // Those the hub leaves out are asked a page of their changes, as before.
+            let (mut marks, left, why) = tops_at_once(assets, link, &fresh).await;
+            match why {
+                Some(why) => (marks, Some(why)),
+                None if left.is_empty() => (marks, None),
+                None => {
+                    let (more, why) = tops(assets, link, &left).await;
+                    marks.extend(more);
+                    (marks, why)
+                }
+            }
+        } else {
+            tops(assets, link, &fresh).await
+        }
     } else {
         (Vec::new(), None)
     };
@@ -678,7 +759,15 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         super::standing::stood(assets, hub, &mark);
     }
     if !whole && isolated.is_none() {
-        for owner in &stood {
+        // Where they all stand, asked at once: a library that stands where
+        // this machine stood in it is not asked what changed (`Request::Tops`).
+        let still = if asks_tops && !stood.is_empty() {
+            let _phase = phase(hub, "asking where the owner libraries stand");
+            unmoved(assets, hub, link, &stood).await
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        for owner in stood.iter().filter(|owner| !still.contains(*owner)) {
             // Which scopes are not pulled whole yet is read again here: one
             // pulled by itself earlier in this pass is caught up by its
             // changes from now on, a change after that pull included — read
@@ -1203,6 +1292,55 @@ async fn tops(
         }
     }
     (marks, why)
+}
+
+/// Where each of `owners`' libraries stands, as `tops` says it, asked in one
+/// (`Request::Tops`); the libraries the hub left out of its answer, and why
+/// asking failed where it did.
+async fn tops_at_once(
+    assets: &Assets,
+    link: &Arc<Link>,
+    owners: &std::collections::BTreeSet<String>,
+) -> (Vec<(String, String, u64, i64)>, std::collections::BTreeSet<String>, Option<String>) {
+    let mut marks = Vec::new();
+    let mut left = std::collections::BTreeSet::new();
+    for chunk in owners.iter().cloned().collect::<Vec<_>>().chunks(wire::TOPS_A_TIME) {
+        match ask(assets, link, Request::Tops { owners: chunk.to_vec() }).await {
+            Ok(Reply::Tops { tops }) => {
+                let told: std::collections::BTreeSet<&String> = tops.iter().map(|top| &top.owner).collect();
+                left.extend(chunk.iter().filter(|owner| !told.contains(owner)).cloned());
+                marks.extend(tops.into_iter().map(|top| (top.owner, top.generation, top.top, top.top_at)));
+            }
+            Ok(_) => return (marks, left, Some("the hub did not say where the owner libraries stand".into())),
+            Err(error) => return (marks, left, Some(error)),
+        }
+    }
+    (marks, left, None)
+}
+
+/// Of the owner libraries this machine has stood in, those that stand where
+/// it last stood in each, in the same generation: nothing changed there
+/// since, and they are not asked what. Asked in one (`Request::Tops`); any
+/// left out, or all where asking fails, are asked as before (`feed`).
+async fn unmoved(
+    assets: &Assets,
+    hub: &HubId,
+    link: &Arc<Link>,
+    stood: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeSet<String> {
+    let (marks, _, _) = tops_at_once(assets, link, stood).await;
+    let mut still = std::collections::BTreeSet::new();
+    for (owner, generation, top, _) in marks {
+        let (theirs, asked) = (hub.as_str().to_string(), owner.clone());
+        let Ok(Some((was, change))) = blocking(&assets.library, move |library| library.feed(&theirs, &asked)).await
+        else {
+            continue;
+        };
+        if !generation.is_empty() && was == generation && top <= change {
+            still.insert(owner);
+        }
+    }
+    still
 }
 
 /// Catches up what changed in `owner`'s library of `hub` since this

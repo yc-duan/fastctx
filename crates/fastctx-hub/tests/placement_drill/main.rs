@@ -19,6 +19,7 @@ mod goals;
 mod held_events;
 mod history;
 mod hub_move;
+mod intake;
 mod lifecycle;
 mod read_scale;
 mod release_colleague;
@@ -48,6 +49,7 @@ mod skills;
 mod submissions;
 mod succession;
 mod succession_facts;
+mod traffic;
 mod visitors;
 use anyhow::{Context, Result};
 use fastctx_client::World;
@@ -69,6 +71,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 static KERNEL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// How often the nodes a drill starts look for what programs wrote into the
+/// documents' files, where the drill says (`FASTCTX_LAB_TAKE_IN_SECONDS`).
+static TAKE_IN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 const PASS: &str = "Testing-Waters-74!";
 static PASSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -142,6 +147,9 @@ fn command(root: &Path, bin: &Path) -> Command {
     // The conversations a drill asks to be sealed as an event would seal them.
     if let Some(seal) = std::env::var_os("FASTCTX_LAB_SEAL_FROM") {
         c.env("FASTCTX_LAB_SEAL_FROM", seal);
+    }
+    if let Some(seconds) = TAKE_IN.get() {
+        c.env("FASTCTX_LAB_TAKE_IN_SECONDS", seconds.to_string());
     }
     strictly(&mut c);
     c
@@ -392,6 +400,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
         return hub_move::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--traffic") {
+        return traffic::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--intake") {
+        return intake::run(&base).await;
     }
     let mock_configuration = std::fs::read(base.join("codex/config.toml"))?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;

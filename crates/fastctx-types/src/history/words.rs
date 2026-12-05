@@ -35,8 +35,10 @@ something in it no longer holds, change it or take it out; when a whole topic no
 matters, write its file empty, which takes it down for the user to bring back if wanted,
 or delete it for good, every version of it, with `fastctx history delete <file>`. Search
 first: if a file's topic is this very thing, change that file; if none is, start a new
-one. Change the files only with `write`, `edit` and `fastctx history delete`; nothing
-else reaches the user's other computers, and anything else is undone.
+one. Change the files with `edit`, `write` or any program: what is written reaches the
+user's other computers as the file's next version, merged with one written meanwhile,
+and what could not be taken in is said in the answer of the command that wrote it.
+Rewrite a whole file with `write`, which checks it against the version you last viewed.
 
 A description is how the next reader finds a topic. Say in plain words what it covers,
 then add the words they may search with: how the trouble shows (symptoms, error text), its

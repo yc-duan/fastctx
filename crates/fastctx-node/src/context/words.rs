@@ -90,8 +90,9 @@ it is done. Keep what you found that the work ahead depends on.
 Unless the user set the order, choose it yourself rather than taking things as they were
 mentioned: first what later steps depend on and what could lose data or carries the most
 risk, polish last. Write the plan yourself, unasked, before you start anything that takes
-real effort, then work through it in that order. Change it only with `edit` or `write`;
-each change you save is its next version{reaches} and the user can change it too.
+real effort, then work through it in that order. Change it with `edit`, `write` or any
+program; each change you save is its next version{reaches} and the user can change it
+too. Rewrite it whole with `write`, which checks it against the version you last viewed.
 
 ## How to write it
 There is no set form; the work decides it. A checklist (`- [ ] step`, `- [x] step` once

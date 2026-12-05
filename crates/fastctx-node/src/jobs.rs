@@ -47,6 +47,14 @@ pub(crate) async fn changed_or(changes: &mut broadcast::Receiver<JobId>, job: &J
 
 pub struct Jobs {
     changes: broadcast::Sender<JobId>,
+    /// When a command last began here, as Unix seconds.
+    began: std::sync::atomic::AtomicU64,
+}
+
+/// Whether a command began here within `window`.
+pub(crate) fn lately(node: &Node, window: std::time::Duration) -> bool {
+    let began = node.jobs.began.load(std::sync::atomic::Ordering::Relaxed);
+    jiff::Timestamp::now().as_second().max(0) as u64 <= began.saturating_add(window.as_secs())
 }
 
 impl Jobs {
@@ -54,7 +62,7 @@ impl Jobs {
         // A waiter that falls this far behind reads its job's record again,
         // so the capacity only bounds how often that happens.
         let (changes, _) = broadcast::channel(1024);
-        Self { changes }
+        Self { changes, began: std::sync::atomic::AtomicU64::new(0) }
     }
 
     /// A supervisor said its job's record changed: wake whoever waits for
@@ -124,6 +132,7 @@ impl Jobs {
         answer_receipts: bool,
         dispatch: Option<fastctx_types::NoticeId>,
     ) -> Result<run::Launched, Failure> {
+        self.began.store(jiff::Timestamp::now().as_second().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
         crate::replicas::sync::repair(node).await.map_err(Failure::new)?;
         let _place = match owner.resident().and_then(|address| crate::data::places::of_owner(node, address)) {
             Some(place) => Some(node.places.using(&place).await),
@@ -358,6 +367,7 @@ impl Jobs {
         let answers_for = (listening == crate::signals::Listening::Remembered)
             .then(|| owner.resident().filter(|address| node.is_me(&address.machine)).cloned())
             .flatten();
+        let town_of_job = town.clone();
         let launched = self.launch(node, owner, town, request, None, None, account, answer_receipts, dispatch).await?;
         let mut answered = None;
         // When it answered for words that came, if it did.
@@ -469,6 +479,14 @@ impl Jobs {
         } else {
             Vec::new()
         };
+        // What came of documents other programs wrote, for this conversation
+        // (`replicas::intake`).
+        let taken = record
+            .owner
+            .resident()
+            .filter(|owner| node.is_me(&owner.machine))
+            .map(|owner| node.replicas.told.take(&owner.resident, town_of_job.as_ref()))
+            .unwrap_or_default();
         let reply = RunReply {
             scratch: Default::default(),
             run: None,
@@ -481,6 +499,7 @@ impl Jobs {
             consumed,
             privacy,
             missing,
+            taken,
         };
         let finished = reply::finish(node, launched.record, record, reply).await;
         // Its host may ask its model of the words now, those that went into

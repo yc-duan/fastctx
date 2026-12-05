@@ -250,6 +250,11 @@ pub(crate) async fn apply(node: &Arc<Node>, link: &Arc<Link>, account: &HubAccou
         })
     });
     let mut kept = slot.lock().await;
+    // What another program wrote into the file since this computer last
+    // wrote it is taken in before anything is written there (`intake`).
+    if known {
+        super::intake::before_writing(node, &mut kept).await;
+    }
     let mut copy = kept.clone();
     let current = known && copy.path == path && copy.left.is_empty() && copy.pending.is_empty();
     // A catalog read before a newer revision arrived does not take it back.
@@ -392,33 +397,17 @@ pub(crate) async fn fetch(node: &Arc<Node>, link: &Link, copy: &mut Copy) -> Res
     Ok(())
 }
 
+/// Takes in what other programs wrote into the documents' files, as a
+/// command begins, ends or is answered (`super::intake`); a machine shared
+/// whole puts them back instead. What this computer may no longer keep is
+/// withdrawn as its views change (`directory_changes`), not here.
 pub(crate) async fn repair(node: &Arc<Node>) -> Result<(), String> {
     node.replicas.repairs.run(|| repair_now(node.clone())).await
 }
 
 async fn repair_now(node: Arc<Node>) -> Result<(), String> {
     crate::history::local_copy::repair(&node).await.map_err(|error| error.message)?;
-    // What this computer may no longer keep is withdrawn as its views
-    // change (`directory_changes`), not here on every command.
-    fastctx_platform::task::spawn_blocking(move || {
-        let mut lost = Vec::new();
-        for slot in node.replicas.state.slots() {
-            // A writer repairs its own projection before returning; other documents never wait for it.
-            let Ok(mut copy) = slot.try_lock() else { continue };
-            match super::publication::repair_now(&node, &copy) {
-                Ok(Some(projected)) => copy.projected = projected,
-                Ok(None) => {}
-                Err(error) => lost.push((copy.account.clone(), copy.head.clone(), error)),
-            }
-        }
-        // A copy whose kept text cannot be read is fetched again.
-        for (account, head, error) in lost {
-            super::updates::retry_later(&node, &account, vec![(head, error)]);
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    super::intake::take_in(&node, super::intake::Answering::Command, false).await
 }
 pub(crate) async fn project(
     node: &Arc<Node>,
@@ -521,25 +510,12 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// Takes in what other programs wrote into the files at `paths` before they
+/// are read (`super::intake`).
 pub(crate) async fn repair_paths(node: &Arc<Node>, paths: &[PathBuf]) -> Result<(), String> {
     crate::history::local_copy::repair(node).await.map_err(|error| error.message)?;
-    super::state::loaded(node).await.map_err(failure)?;
-    for path in paths {
-        let native = fastctx_platform::local_path(path).map_err(failure)?;
-        let actual = fastctx_hands::files::canonical_path(&native).map_err(failure)?;
-        let Some(slot) = node.replicas.state.at(&native).or_else(|| node.replicas.state.at(&actual)) else { continue };
-        // A document being written may be waiting on the hub: its reader gets
-        // the copy as it stands rather than waiting with it (the writer
-        // repairs and publishes its own projection when it is done).
-        let Ok(mut copy) = tokio::time::timeout(READ_WAIT, slot.lock()).await else { continue };
-        super::publication::repair(node, &mut copy).await?;
-    }
-    Ok(())
+    super::intake::take_in_paths(node, paths).await
 }
-
-/// How long a read waits for a document's writer before reading the copy
-/// as it stands.
-const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Preparing one newly opened conversation does not enumerate every other conversation.
 pub(crate) async fn conversation(

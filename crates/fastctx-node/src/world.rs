@@ -180,7 +180,7 @@ pub fn start(node: &Arc<Node>, membership: Membership) -> io::Result<Arc<Link>> 
     // seen in them.
     node.ways_changed();
     crate::updates::report(node);
-    crate::assets::wake(node, &hub);
+    crate::assets::wake(node, &hub, "link_started");
     if dissolved {
         let node = node.clone();
         fastctx_platform::lasting::spawn(move || {
@@ -1736,7 +1736,11 @@ impl fastctx_net::link::Node for Handler {
     }
     fn replicas_changed(&self) {
         if let Some(node) = self.node.upgrade() {
-            crate::replicas::updates::schedule(&node, &self.hub, crate::replicas::updates::Change::All);
+            crate::replicas::updates::schedule(
+                &node,
+                &self.hub,
+                crate::replicas::updates::Change::All("replicas_changed"),
+            );
             crate::context::invalidations::hub(&node, &self.hub);
             node.memory_changed();
         }
@@ -1748,7 +1752,10 @@ impl fastctx_net::link::Node for Handler {
         crate::replicas::updates::schedule(
             &node,
             &self.hub,
-            town.map_or(crate::replicas::updates::Change::All, crate::replicas::updates::Change::Project),
+            town.map_or(
+                crate::replicas::updates::Change::All("ledger_changed"),
+                crate::replicas::updates::Change::Project,
+            ),
         );
     }
 
@@ -1808,7 +1815,7 @@ impl fastctx_net::link::Node for Handler {
         node.skill_index.invalidate(&self.hub, None);
         crate::placement::copies::refresh(&node, &self.hub);
         crate::skills::copies::refresh(&node, &self.hub);
-        crate::assets::wake(&node, &self.hub);
+        crate::assets::wake(&node, &self.hub, "connected");
         let Some(link) = node.link_of(&self.hub) else { return };
         // A previous cleanup may have failed after consuming this same view.
         crate::directory_changes::cleanup(&node, &link);
@@ -1821,9 +1828,11 @@ impl fastctx_net::link::Node for Handler {
         crate::timeline::records_known::saw(&change.metadata.kind, &change.metadata.key, change.metadata.version);
         if let Some(node) = self.node.upgrade() {
             match change.metadata.kind.as_str() {
-                fastctx_types::owned_records::KIND => {
-                    crate::replicas::updates::schedule(&node, &self.hub, crate::replicas::updates::Change::All)
-                }
+                fastctx_types::owned_records::KIND => crate::replicas::updates::schedule(
+                    &node,
+                    &self.hub,
+                    crate::replicas::updates::Change::All("conversation_record"),
+                ),
                 fastctx_types::history::RECORD_KIND | fastctx_types::plan::KIND => crate::replicas::updates::schedule(
                     &node,
                     &self.hub,
@@ -1900,7 +1909,7 @@ impl fastctx_net::link::Node for Handler {
                     scopes.into_iter().map(|(key, _, _)| key).filter(|key| key.starts_with("a/")).collect();
                 if !records.is_empty() {
                     assets.relook.lock().extend(records);
-                    crate::assets::wake(&keeping, &hub);
+                    crate::assets::wake(&keeping, &hub, "directory_records");
                 }
             }
             if swept && let Err(error) = crate::mcp::store::sweep(&keeping, &hub) {

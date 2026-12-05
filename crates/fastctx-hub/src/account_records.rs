@@ -489,7 +489,7 @@ async fn asked_of(
                         stored.submission.is_some(),
                     )?;
                     history_author = Some((stored.revision.author.clone(), stored.submission.is_some()));
-                    fastctx_types::history::markdown::parse_written(&stored.revision.name, &stored.text)?;
+                    fastctx_types::history::markdown::parse(&stored.revision.name, &stored.text)?;
                     crate::history_limits::conversation(&records, &key)?;
                     // A writer numbers its revision next after the one it
                     // read. Where the hub was put back since, the hub numbers

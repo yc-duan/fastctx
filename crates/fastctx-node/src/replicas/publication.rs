@@ -144,7 +144,10 @@ fn project(node: &Node, copy: &Copy, previous: Option<&Text>) -> Result<Option<P
         return Ok(None);
     }
     let text = super::bodies::read(&node.world, &copy.id(), copy.effective()).map_err(|error| error.to_string())?;
-    super::files::publish(&copy.path, &text, copy.projected.as_ref(), previous)
+    // Other programs write the file, and what they write is taken in; on a
+    // machine shared whole it is read-only (`super::intake`).
+    let readonly = super::intake::shared_whole(node, &copy.account.hub);
+    super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly)
         .map(Some)
         .map_err(|error| error.to_string())
 }

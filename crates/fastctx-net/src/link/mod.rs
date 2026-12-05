@@ -21,6 +21,7 @@ pub mod admission;
 mod afoot;
 mod answering;
 mod answers;
+mod asked;
 mod asset_lines;
 mod assets;
 mod calls;
@@ -1464,6 +1465,7 @@ impl Inner {
         submission: Option<fastctx_types::submission::Submission>,
     ) -> Result<Option<Told>, String> {
         let within = within(&question);
+        asked::note(&question);
         let id = self.next_id();
         let frames = crate::question_parts::frames(id, question, submission, self.view().ledger_parts)?;
         let multipart = frames.len() > 1;

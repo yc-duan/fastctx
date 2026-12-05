@@ -1,22 +1,34 @@
 //! What the hub writes to each member, counted by kind: on its control
 //! connection as each frame is encoded (`control::encoding`), on its asset
 //! lines as each message goes (`assets::line`), and of what the hub relays
-//! between two machines, to each as it goes (`data`); and the queues it let
-//! go untaken (`dropped/…`). Where the hub's line goes. The hub's health
-//! names the member and kind pairs, and the members, that took the most
-//! since the hub started and since its health was last written, and each
-//! kind's total, so it stays small however large the network.
+//! between two machines, to each as it goes and by what the transfer was
+//! allowed for (`data`); and the queues it let go untaken (`dropped/…`).
+//! Where the hub's line goes. An answer is named by what was asked where
+//! the answer says it (`told/owned_records/replicas`,
+//! `told/account_records/listed/goal-text`), and counted once whole besides
+//! its frames, so that how often something is asked reads apart from how
+//! large it is. The hub's health names the member and kind pairs, and the
+//! members, that took the most since the hub started and since its health
+//! was last written, and each kind's total, so it stays small however
+//! large the network.
 
 use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use fastctx_net::wire::{Down, Told};
 use fastctx_types::MachineName;
+use fastctx_types::access::Purpose;
 use fastctx_types::assets::{Push, Reply};
+use fastctx_types::{account_records, owned_records, skill_files};
 use serde_json::json;
 
 /// How many member and kind pairs each list of the health names.
 const NAMED: usize = 12;
+
+/// How many kinds named with a record kind the hub keeps apart; past it,
+/// the rest of each family share its `other`.
+const LABELS: usize = 256;
 
 /// The frames and bytes the hub wrote, by member and kind.
 #[derive(Default)]
@@ -35,19 +47,24 @@ struct Counts {
 struct Tally {
     frames: u64,
     bytes: u64,
+    /// Messages written whole: a frame of its own, or the last part of one
+    /// sent in parts.
+    answers: u64,
 }
 
 impl Egress {
-    /// `member` was written these frames: each one's kind and bytes.
-    pub(crate) fn wrote(&self, member: &MachineName, written: &[(&'static str, usize)]) {
+    /// `member` was written these frames: each one's kind and bytes, and
+    /// whether a message ended with it.
+    pub(crate) fn wrote(&self, member: &MachineName, written: &[(&'static str, usize, bool)]) {
         if written.is_empty() {
             return;
         }
         let mut counts = self.counts.lock();
-        for (kind, bytes) in written {
+        for (kind, bytes, whole) in written {
             let tally = counts.sent.entry((member.clone(), *kind)).or_default();
             tally.frames += 1;
             tally.bytes += *bytes as u64;
+            tally.answers += u64::from(*whole);
         }
     }
 
@@ -74,6 +91,7 @@ impl Egress {
             let total = kinds.entry(kind).or_default();
             total.frames += tally.frames;
             total.bytes += tally.bytes;
+            total.answers += tally.answers;
             most.push((tally.bytes, tally.frames, member.as_str(), *kind));
             let before = counts.read.get(&(member.clone(), *kind)).copied().unwrap_or_default();
             let (all, since) = members.entry(member.as_str()).or_default();
@@ -111,7 +129,9 @@ impl Egress {
         kinds.sort_unstable_by(|a, b| b.1.bytes.cmp(&a.1.bytes));
         let kinds: Vec<_> = kinds
             .into_iter()
-            .map(|(kind, tally)| json!({ "kind": kind, "bytes": tally.bytes, "frames": tally.frames }))
+            .map(|(kind, tally)| {
+                json!({ "kind": kind, "bytes": tally.bytes, "frames": tally.frames, "answers": tally.answers })
+            })
             .collect();
         counts.read = counts.sent.clone();
         json!({ "most": most, "lately": lately, "kinds": kinds, "members": members_most, "members_lately": members_lately })
@@ -169,10 +189,10 @@ pub(crate) fn told(answer: &Result<Told, String>) -> &'static str {
     let Ok(told) = answer else { return "told/error" };
     match told {
         Told::Assets { reply } => assets(reply),
-        Told::SkillFiles { .. } => "told/skill_files",
+        Told::SkillFiles { reply } => skills(reply),
         Told::PlanCopies { .. } => "told/plan_copies",
-        Told::OwnedRecords { .. } => "told/owned_records",
-        Told::AccountRecords { .. } => "told/account_records",
+        Told::OwnedRecords { response } => owned(response),
+        Told::AccountRecords { response } => records("told/account_records", response),
         Told::HistorySubmitted { .. } => "told/history_submitted",
         Told::HistoryCatalog { .. } => "told/history_catalog",
         Told::HistoryDocument { .. } => "told/history_document",
@@ -196,6 +216,86 @@ pub(crate) fn told(answer: &Result<Told, String>) -> &'static str {
         Told::HubMove { .. } => "told/hub_move",
         Told::HubIdentity { .. } => "told/hub_identity",
     }
+}
+
+/// What the hub relays for a transfer allowed for `purpose`, as its health
+/// names it.
+pub(crate) fn relayed(purpose: Option<Purpose>) -> &'static str {
+    match purpose {
+        Some(Purpose::Hands) => "data/relay/hands",
+        Some(Purpose::Agents) => "data/relay/agents",
+        Some(Purpose::Look) => "data/relay/look",
+        Some(Purpose::Words) => "data/relay/words",
+        Some(Purpose::Echo) => "data/relay/echo",
+        None => "data/relay",
+    }
+}
+
+/// What an answer about a skill's files is.
+fn skills(reply: &skill_files::Reply) -> &'static str {
+    match reply {
+        skill_files::Reply::Limits { .. } => "told/skill_files/limits",
+        skill_files::Reply::Listed { .. } => "told/skill_files/listed",
+        skill_files::Reply::Read { .. } => "told/skill_files/read",
+        skill_files::Reply::File { .. } => "told/skill_files/file",
+        skill_files::Reply::Written { .. } => "told/skill_files/written",
+        skill_files::Reply::Conflict { .. } => "told/skill_files/conflict",
+    }
+}
+
+/// What an answer about a conversation's records is.
+fn owned(response: &owned_records::Response) -> &'static str {
+    use owned_records::Response;
+    match response {
+        Response::PlanHead { .. } => "told/owned_records/plan_head",
+        Response::Authorization { .. } => "told/owned_records/authorization",
+        Response::Sentinels { .. } => "told/owned_records/sentinels",
+        Response::Deleted => "told/owned_records/deleted",
+        Response::DeletionPrepared => "told/owned_records/deletion_prepared",
+        Response::Conversations { .. } => "told/owned_records/conversations",
+        Response::Replicas { .. } => "told/owned_records/replicas",
+        Response::Submitted { .. } => "told/owned_records/submitted",
+        Response::Conversation { .. } => "told/owned_records/conversation",
+        Response::Record { response } => records("told/owned_records/record", response),
+        Response::Revision { .. } => "told/owned_records/revision",
+        Response::Versions { .. } => "told/owned_records/versions",
+        Response::Catalog { .. } => "told/owned_records/catalog",
+        Response::Unregistered => "told/owned_records/unregistered",
+    }
+}
+
+/// What an answer about an account's records is, under `base`: what was
+/// done, and the kind of record where the answer names it.
+fn records(base: &'static str, response: &account_records::Response) -> &'static str {
+    use account_records::Response;
+    let (done, kind) = match response {
+        Response::Read { record } => ("read", record.as_ref().map(|record| record.metadata.kind.as_str())),
+        Response::Listed { entries } => ("listed", entries.first().map(|entry| entry.kind.as_str())),
+        Response::Written { metadata } => ("written", Some(metadata.kind.as_str())),
+        Response::Conflict { current } => ("conflict", current.as_ref().map(|current| current.kind.as_str())),
+    };
+    labeled(base, done, kind.unwrap_or("none"))
+}
+
+/// `base/done/kind`, made once and kept: record kinds are few, and past
+/// `LABELS` of them the rest share `base/done/other`.
+fn labeled(base: &'static str, done: &'static str, kind: &str) -> &'static str {
+    type Labels = HashMap<(&'static str, &'static str), HashMap<String, &'static str>>;
+    static MADE: LazyLock<Mutex<(Labels, usize)>> = LazyLock::new(Default::default);
+    let mut made = MADE.lock();
+    let (labels, count) = &mut *made;
+    let family = labels.entry((base, done)).or_default();
+    if let Some(label) = family.get(kind) {
+        return label;
+    }
+    let kind = if *count < LABELS { kind } else { "other" };
+    if let Some(label) = family.get(kind) {
+        return label;
+    }
+    let label: &'static str = Box::leak(format!("{base}/{done}/{kind}").into_boxed_str());
+    family.insert(kind.to_string(), label);
+    *count += 1;
+    label
 }
 
 /// What an answer about assets is.
@@ -231,5 +331,6 @@ fn assets(reply: &Reply) -> &'static str {
         Reply::Noted => "told/assets/noted",
         Reply::Permits { .. } => "told/assets/permits",
         Reply::Vouched { .. } => "told/assets/vouched",
+        Reply::Tops { .. } => "told/assets/tops",
     }
 }

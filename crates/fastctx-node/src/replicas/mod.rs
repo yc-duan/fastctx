@@ -5,6 +5,7 @@ pub(crate) mod bodies;
 pub(crate) mod cleanup;
 pub(crate) mod deleted;
 pub(crate) mod files;
+pub(crate) mod intake;
 mod legacy;
 pub(crate) mod location;
 mod observations;
@@ -13,6 +14,8 @@ mod removal;
 pub(crate) mod state;
 mod storage;
 pub(crate) mod sync;
+pub(crate) mod told;
+mod unsaved;
 pub(crate) mod updates;
 pub(crate) mod writing;
 
@@ -22,6 +25,11 @@ pub(crate) struct Copies {
     pub updates: updates::Updates,
     pub repairs: Repairs,
     pub cleanup: cleanup::Cleanup,
+    /// What came of documents taken in, for their conversations (`intake`).
+    pub told: told::Tellings,
+    /// The documents whose file was found gone or emptied, and when it was
+    /// first so found: retired once it stays so (`intake`).
+    pub gone: fastctx_platform::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 /// Restorings of every projection, asked for at once, run once for them

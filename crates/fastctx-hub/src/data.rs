@@ -407,19 +407,29 @@ pub(crate) async fn end(
             match peer {
                 Ok((peer, cutting)) => {
                     let began = Instant::now();
-                    // Whom the other end is, as what the pair was allowed under
-                    // names it: what passes to each is counted as written to it
-                    // (`crate::egress`).
-                    let other = hub.data.lock().live.get(&stream).and_then(|live| {
-                        live.standings.first().map(|standing| {
-                            if standing.from == me { standing.to.clone() } else { standing.from.clone() }
+                    // Whom the other end is, and what for, as what the pair
+                    // was allowed under names it: what passes to each is
+                    // counted as written to it as it goes (`crate::egress`).
+                    let (other, purpose) = hub
+                        .data
+                        .lock()
+                        .live
+                        .get(&stream)
+                        .and_then(|live| {
+                            live.standings.first().map(|standing| {
+                                let other =
+                                    if standing.from == me { standing.to.clone() } else { standing.from.clone() };
+                                (Some(other), Some(standing.purpose))
+                            })
                         })
-                    });
-                    let passed = relay(socket, peer, cutting).await;
-                    hub.health.egress.added(&me, "data/relay", passed.returned.0, passed.returned.1);
-                    if let Some(other) = &other {
-                        hub.health.egress.added(other, "data/relay", passed.carried.0, passed.carried.1);
-                    }
+                        .unwrap_or_default();
+                    let counted = Counted {
+                        hub: &hub,
+                        kind: crate::egress::relayed(purpose),
+                        first: &me,
+                        second: other.as_ref(),
+                    };
+                    let passed = relay(socket, peer, cutting, &counted).await;
                     let carried = passed.carried.1 + passed.returned.1;
                     drop(active);
                     let took = began.elapsed();
@@ -506,16 +516,51 @@ struct Passed {
     returned: (u64, u64),
 }
 
+/// How much passes one way before it is counted, short of the transfer's
+/// end: a transfer that goes on for minutes shows in the hub's health
+/// while it goes.
+const COUNTED_EVERY: u64 = 256 * 1024;
+
+/// Where a relay counts what it passes: as written to the end it went to,
+/// under `kind`.
+struct Counted<'a> {
+    hub: &'a Hub,
+    kind: &'static str,
+    first: &'a MachineName,
+    second: Option<&'a MachineName>,
+}
+
+impl Counted<'_> {
+    /// Counts what went to the second end since `noted`, or to the first.
+    fn note(&self, to_second: bool, passed: (u64, u64), noted: &mut (u64, u64)) {
+        let (messages, bytes) = (passed.0 - noted.0, passed.1 - noted.1);
+        if messages == 0 && bytes == 0 {
+            return;
+        }
+        let member = if to_second { self.second } else { Some(self.first) };
+        if let Some(member) = member {
+            self.hub.health.egress.added(member, self.kind, messages, bytes);
+        }
+        *noted = passed;
+    }
+}
+
 /// Relays between the two ends until either is done or the pair is cut;
 /// returns what passed, each way (codex-d515b194). An end that does not
 /// take a message within the silence ends the pair, as one that says
 /// nothing ends it at its own end.
-async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver<String>) -> Passed {
+async fn relay(
+    mut first: Socket,
+    mut second: Socket,
+    cutting: oneshot::Receiver<String>,
+    counted: &Counted<'_>,
+) -> Passed {
     if !paired(&mut first).await || !paired(&mut second).await {
         return Passed::default();
     }
     let mut carried = (0_u64, 0_u64);
     let mut returned = (0_u64, 0_u64);
+    let (mut carried_noted, mut returned_noted) = ((0_u64, 0_u64), (0_u64, 0_u64));
     let (first_pulse, second_pulse) = (crate::pulse_of(&first), crate::pulse_of(&second));
     let (mut first_sink, mut first_stream) = first.split();
     let (mut second_sink, mut second_stream) = second.split();
@@ -528,6 +573,9 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
             told(&first_pulse, &message);
             carried.0 += 1;
             carried.1 += message.len() as u64;
+            if carried.1 - carried_noted.1 >= COUNTED_EVERY {
+                counted.note(true, carried, &mut carried_noted);
+            }
             if message.is_close() {
                 break;
             }
@@ -544,6 +592,9 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
             told(&second_pulse, &message);
             returned.0 += 1;
             returned.1 += message.len() as u64;
+            if returned.1 - returned_noted.1 >= COUNTED_EVERY {
+                counted.note(false, returned, &mut returned_noted);
+            }
             if message.is_close() {
                 break;
             }
@@ -571,6 +622,8 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
     };
     close(&mut first_sink, first_why).await;
     close(&mut second_sink, second_why).await;
+    counted.note(true, carried, &mut carried_noted);
+    counted.note(false, returned, &mut returned_noted);
     Passed { carried, returned }
 }
 

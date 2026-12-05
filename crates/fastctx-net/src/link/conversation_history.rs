@@ -100,7 +100,7 @@ impl Link {
         submission: Option<String>,
     ) -> Result<HistoryRevision, String> {
         self.require_history_write(account)?;
-        let description = history::markdown::parse_written(name, &text)?.description;
+        let description = history::markdown::parse(name, &text)?.description;
         let mut expected = expected;
         let mut deletion_seen = false;
         loop {

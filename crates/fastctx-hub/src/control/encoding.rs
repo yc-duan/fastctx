@@ -74,11 +74,14 @@ pub(super) fn prepare(
                 wire::MAX_CONTROL_FRAME
             ));
         }
-        let kind = match &frame {
-            Down::Part { id, index, total, .. } => queue.part_kind(*id, index.saturating_add(1) >= *total),
-            frame => crate::egress::kind(frame),
+        let (kind, whole) = match &frame {
+            Down::Part { id, index, total, .. } => {
+                let last = index.saturating_add(1) >= *total;
+                (queue.part_kind(*id, last), last)
+            }
+            frame => (crate::egress::kind(frame), true),
         };
-        written.push((kind, bytes.len()));
+        written.push((kind, bytes.len(), whole));
         let dissolved = matches!(&frame, Down::Refused { reason } if crate::dissolve::tells(reason));
         encoded.push((Outgoing { message: Message::Binary(bytes.into()), guard }, dissolved));
     }

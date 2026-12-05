@@ -528,7 +528,7 @@ pub(crate) fn settle(node: &Arc<Node>, now_rather: bool) -> Result<Arc<BTreeSet<
     }
     if !released.is_empty() {
         for link in node.links() {
-            super::session::wake(node, link.hub());
+            super::session::wake(node, link.hub(), "copies_released");
         }
     }
     if let Some((count, first)) = unmarked {
@@ -1046,7 +1046,7 @@ fn set_here_as(
     // held anew (`stays_cleared`).
     if state == State::On && set == Set::Changed {
         assets.forget_listing(link.hub());
-        super::session::wake(node, link.hub());
+        super::session::wake(node, link.hub(), "copies_taken_in");
     }
     settled.map_err(|error| format!("kept, but what follows is not settled yet: {error}"))?;
     Ok(set)

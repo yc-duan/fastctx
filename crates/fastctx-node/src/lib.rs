@@ -1251,6 +1251,7 @@ pub async fn run_prepared(
                 obligations::start(&node);
                 placement::copies::start(&node);
                 skills::copies::start(&node);
+                replicas::intake::start(&node);
                 plan_file::start(&node);
                 profile::session::start(&node);
                 context::start(&node);

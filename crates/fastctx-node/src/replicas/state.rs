@@ -45,11 +45,15 @@ pub(crate) struct Observed {
 }
 
 /// What this computer last wrote at a copy's path: the file still holds it
-/// while its length and modification time are these.
+/// while its length, modification time and the file it is on (`file`, as the
+/// filesystem numbers it) are these. A copy kept before the file was noted
+/// has none, and is looked at by its text once (`intake`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Projected {
     pub text: Text,
     pub modified: Option<i128>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -205,6 +209,7 @@ pub(crate) fn delete(world: &fastctx_types::layout::WorldDir, copy: &Route) -> i
     }
     let id = identity(&copy.account, &copy.head);
     bodies::remove(world, &id)?;
+    super::unsaved::forget(world, &id)?;
     super::legacy::delete(world, &id)?;
     // The record remains the cleanup task until all its texts are gone.
     super::removal::delete(world, &root(world).join("copies").join(format!("{id}.json")))

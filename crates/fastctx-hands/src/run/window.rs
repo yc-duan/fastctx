@@ -15,6 +15,7 @@ use super::queue::Queue;
 use std::io;
 use std::path::Path;
 
+use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use fastctx_types::run::{LegacyLines, OutputPiece, OutputWindow};
 
@@ -38,10 +39,9 @@ pub const fn bytes(units: usize) -> usize {
     units * 4
 }
 
-/// Raw image bytes one answer may carry. Claude Code runs on Node, where a
-/// string holds at most about 5.4 × 10⁸ characters; the whole answer is one
-/// JSON line and base64 makes images a third larger, so 400 MiB of images
-/// is about the most an answer can carry and still be read (`world-view.md`).
+/// The most bytes an image may come in and still be read, to be shown as
+/// it is or made smaller (`crate::image::fit`); what an answer gives of its
+/// images is bounded apart (`fit::ANSWER_MOST`).
 pub const IMAGE_BYTES: usize = 400 * 1024 * 1024;
 
 /// Units of a program's output shown whole in one answer, an image counted
@@ -440,8 +440,9 @@ fn chars_within_end(line: &Line, room: usize) -> io::Result<usize> {
 #[derive(Default)]
 struct Assembly {
     pieces: super::pieces::Pieces,
-    // Include images discarded by final-answer edge retention: refunding them
-    // would change which later images exceed the existing raw-image allowance.
+    // The bytes of the images given, as given; images discarded by
+    // final-answer edge retention stay counted: refunding them would change
+    // which later images exceed the answer's allowance.
     image_bytes: usize,
     legacy: std::collections::BTreeMap<String, LineCount>,
     escaped: LineCount,
@@ -463,25 +464,7 @@ impl Assembly {
             match &part {
                 Part::Text(text) => self.text(line.number, text),
                 Part::Spaces(count) => self.text(line.number, &" ".repeat(*count)),
-                Part::Image(image) => {
-                    if image.bytes.len() > IMAGE_BYTES - self.image_bytes {
-                        self.pieces.push(OutputPiece::Unreadable {
-                            line: line.number,
-                            reason: format!(
-                                "an image of {} bytes that would take this answer past {IMAGE_BYTES} bytes of images",
-                                image.bytes.len()
-                            ),
-                        });
-                    } else {
-                        self.image_bytes += image.bytes.len();
-                        self.pieces.push(OutputPiece::Image {
-                            mime: image.mime.to_string(),
-                            width: image.width,
-                            height: image.height,
-                            base64: encode_image(&image.bytes)?,
-                        });
-                    }
-                }
+                Part::Image(image) => self.image(line.number, image)?,
                 Part::Unreadable(reason) => {
                     self.pieces.push(OutputPiece::Unreadable { line: line.number, reason: reason.clone() })
                 }
@@ -490,6 +473,54 @@ impl Assembly {
         if line.newline {
             self.text(line.number, "\n");
         }
+        Ok(())
+    }
+
+    /// An image the output drew, given as a model may be given it
+    /// (`crate::image::fit`): one too large to give whole is scaled down,
+    /// and one the answer has no room left for is named, the log holding it.
+    fn image(&mut self, line: u64, image: &super::terminal::Image) -> io::Result<()> {
+        use crate::image::fit;
+        let (width, height, length) = (image.width, image.height, image.bytes.len());
+        let (bytes, mime, size, scaled_from) = if fit::fits(width, height, length) {
+            (image.bytes.to_vec()?, image.mime, (width, height), None)
+        } else {
+            match fit::fit(&image.bytes.to_vec()?, image.mime) {
+                Ok(fitted) => (fitted.bytes, fitted.mime, (fitted.width, fitted.height), Some([width, height])),
+                Err(why) => {
+                    self.pieces.push(OutputPiece::Unreadable {
+                        line,
+                        reason: format!(
+                            "an image {width}x{height} of {length} bytes, too large to give and not made smaller \
+                             ({why}); the log holds it"
+                        ),
+                    });
+                    return Ok(());
+                }
+            }
+        };
+        if bytes.len() > fit::ANSWER_MOST - self.image_bytes {
+            self.pieces.push(OutputPiece::Unreadable {
+                line,
+                reason: format!(
+                    "an image {}x{} not given: the images before it take {} of the {} bytes one answer carries; \
+                     the log holds it",
+                    size.0,
+                    size.1,
+                    self.image_bytes,
+                    fit::ANSWER_MOST
+                ),
+            });
+            return Ok(());
+        }
+        self.image_bytes += bytes.len();
+        self.pieces.push(OutputPiece::Image {
+            mime: mime.to_string(),
+            width: size.0,
+            height: size.1,
+            base64: STANDARD.encode(&bytes),
+            scaled_from,
+        });
         Ok(())
     }
 
@@ -595,14 +626,6 @@ impl LineCount {
             self.count += 1;
         }
     }
-}
-
-fn encode_image(bytes: &crate::spool::Bytes) -> io::Result<String> {
-    let length =
-        base64::encoded_len(bytes.len(), true).ok_or_else(|| io::Error::other("image encoding length overflow"))?;
-    let mut encoded = base64::write::EncoderWriter::new(Vec::with_capacity(length), &STANDARD);
-    io::copy(&mut bytes.reader(), &mut encoded)?;
-    String::from_utf8(encoded.finish()?).map_err(io::Error::other)
 }
 
 fn text_cost(line: &Line) -> io::Result<usize> {

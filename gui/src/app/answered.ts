@@ -1,11 +1,13 @@
-// Last-known content survives an incomplete listing; only explicit deletion releases it.
+// Last-known content survives a machine that does not answer. A machine's own
+// answer replaces what is kept of it, and the directory's word that the
+// account reads it no more releases it, as an explicit deletion does.
 
 import { loginsOf } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
 import type { Address } from "../world/events";
 import type { ResidentNow } from "../world/world";
 import { assistingOwner } from "./reach";
-import { isUnreached } from "./reachability";
+import { isUnreached, machineReach } from "./reachability";
 import { indexOf } from "./world-index";
 
 interface Answered {
@@ -24,14 +26,16 @@ function loginsThere(world: WorldNow, machine: string): { hub: string; account: 
     .flatMap(({ hub, computer }) => (computer.get(bare!)?.logins ?? []).map((account) => ({ hub: hub.hub, account })));
 }
 
-/** A current answer updates what it contains; missing residents remain last-known content. */
+/** A machine's answer is what it keeps now: a conversation it no longer
+ *  lists was deleted there, or moved, and is kept no more. A machine the
+ *  account reads no more, by the directory's own word (its assistance ended
+ *  for good, it left the network, the grant was taken back), keeps nothing. */
 export function remember(world: WorldNow): void {
   const answered = (machine: string, residents: ResidentNow[]) => {
     const previous = lastAnswered.get(machine);
-    const named = new Set(residents.map((resident) => resident.about.id));
     const logins = loginsThere(world, machine);
     lastAnswered.set(machine, {
-      residents: [...residents, ...(previous?.residents.filter((resident) => !named.has(resident.about.id)) ?? [])],
+      residents,
       logins: logins.length ? logins : (previous?.logins ?? []),
       assisting: assistingOwner(world, machine) ?? previous?.assisting ?? null,
     });
@@ -39,6 +43,9 @@ export function remember(world: WorldNow): void {
   for (const machine of world.who.machines) {
     if (machine.kind === "answered") answered(machine.reply.machine, machine.reply.residents);
     if (machine.kind === "offline" && machine.last) answered(machine.machine, machine.last.residents);
+  }
+  for (const machine of [...lastAnswered.keys()]) {
+    if (machineReach(world, machine) === "not_granted") lastAnswered.delete(machine);
   }
 }
 

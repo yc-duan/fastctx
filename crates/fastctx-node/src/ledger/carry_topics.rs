@@ -15,9 +15,6 @@ pub(super) async fn skipped(
     for (_, entry, _) in entries {
         if let Some(stored) = fastctx_net::topic_history::decode(&entry.files)? {
             let name = stored.revision.name.clone();
-            if let Some(reason) = crate::history::import::limits::description(&stored.revision) {
-                skipped.entry(name.clone()).or_insert(reason);
-            }
             if seen.insert(name.clone()) {
                 names.push(name);
             }

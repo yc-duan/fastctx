@@ -354,7 +354,7 @@ fn described(description: &str) -> Result<(), Failure> {
     let most = fastctx_types::project::MAX_DESCRIPTION_BYTES;
     if description.len() > most {
         return Err(Failure::new(format!(
-            "the description is {} bytes; it holds at most {most}, being given whole to every agent in the project",
+            "the description is {} bytes; a project's description holds at most {most}",
             description.len()
         )));
     }

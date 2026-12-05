@@ -104,12 +104,6 @@ pub(super) async fn topic(
     if transfer.skipped.contains_key(name) {
         return Ok(());
     }
-    for (version, path) in versions {
-        let stored = state::stored(path, name, *version)?;
-        if let Some(reason) = super::limits::description(&stored.revision) {
-            return skip(node, records, transfer, name, reason);
-        }
-    }
     let first = state::stored(&versions[0].1, name, versions[0].0)?;
     let mut number = 0u64;
     let destination = loop {

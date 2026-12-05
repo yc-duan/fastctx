@@ -7,10 +7,10 @@ pub mod words;
 use crate::{MachineName, ResidentId, TownName, project::Stamp, residents::Host};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_DOCUMENT_BYTES: usize = 512 * 1024;
-/// A description is one line in the list every conversation holds, all of
-/// it, so each is kept short (`world-history.md`, 为 grep 写).
-pub const MAX_DESCRIPTION_BYTES: usize = 1024;
+/// The most a history document holds: a bound on what one record carries,
+/// far past what anyone writes as a note. A description is one line of its
+/// header, of any length.
+pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 /// Each history holds at most this many documents, including retired ones;
 /// one deleted gives its place back.
 pub const MAX_DOCUMENTS: usize = 2048;

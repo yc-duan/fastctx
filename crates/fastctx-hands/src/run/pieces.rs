@@ -127,6 +127,7 @@ mod tests {
             consumed: None,
             privacy: Vec::new(),
             missing: Vec::new(),
+            taken: Vec::new(),
             machine: "probe".try_into().unwrap(),
             job: "j-aaaaaa".try_into().unwrap(),
             state: RunState::Ended { status: ExitStatus::Code(0) },
@@ -160,6 +161,7 @@ mod tests {
                 width: 1,
                 height: 2,
                 base64: format!("opaque-image-{index}"),
+                scaled_from: None,
             });
             mixed.push(OutputPiece::Omitted { first_line: index as u64 + 1, last_line: index as u64 + 2 });
             diagnostics.push(OutputPiece::Unreadable {
@@ -174,7 +176,13 @@ mod tests {
             gap.push(if index == 40 {
                 OutputPiece::Omitted { first_line: 41, last_line: 99 }
             } else {
-                OutputPiece::Image { mime: "image/gif".into(), width: 1, height: 2, base64: format!("image-{index}") }
+                OutputPiece::Image {
+                    mime: "image/gif".into(),
+                    width: 1,
+                    height: 2,
+                    base64: format!("image-{index}"),
+                    scaled_from: None,
+                }
             });
         }
         for original in [mixed, diagnostics, unicode, gap] {

@@ -1,8 +1,11 @@
-//! Read-only projections preserve out-of-band changes without submitting them.
+//! The files of documents, as this computer writes them.
 //!
-//! A projection's length and modification time, kept as it is written, tell
-//! whether the file still holds it without reading it; only a file that
-//! moved is read.
+//! A projection's length, modification time and the file it is on, kept as
+//! it is written, tell whether the file still holds it without reading it;
+//! only a file that moved is read. What another program wrote there is taken
+//! in as the document's next version (`super::intake`); on a machine shared
+//! whole the files are read-only, and what replaced one is kept aside under
+//! `tampering/` and put back, as before.
 
 use super::{bodies::Text, state::Projected};
 use std::{io, path::Path};
@@ -54,14 +57,43 @@ fn modified(metadata: &std::fs::Metadata) -> Option<i128> {
     i128::try_from(since.as_nanos()).ok()
 }
 
-/// Whether `path` still holds what was projected there, by its length and
-/// modification time alone.
+/// The file at `path` as the filesystem numbers it: its device and inode, or
+/// its volume and index; none where it cannot be opened.
+fn number(path: &Path) -> Option<String> {
+    let file = fastctx_platform::file_read::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let snapshot = fastctx_platform::file_read::snapshot(&file, &metadata).ok()?;
+    serde_json::to_string(&snapshot.identity()).ok()
+}
+
+/// Whether `path` still holds what was projected there, by its length,
+/// modification time and file alone.
 pub(crate) fn intact(path: &Path, projected: &Projected) -> bool {
     fastctx_platform::disk::symlink_metadata(path).is_ok_and(|metadata| {
         metadata.file_type().is_file()
             && metadata.len() == projected.text.len
             && modified(&metadata).is_some_and(|time| Some(time) == projected.modified)
+            && projected.file.as_ref().is_none_or(|file| number(path).as_ref() == Some(file))
     })
+}
+
+/// The bytes at `path` once two reads of it agree, none while it is being
+/// written or is no file: what a program wrote is taken whole, not half.
+pub(crate) fn settled(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let metadata = match fastctx_platform::disk::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file() {
+        return Ok(None);
+    }
+    let first = fastctx_platform::disk::read(path)?;
+    let second = fastctx_platform::disk::read(path)?;
+    Ok((first == second).then_some(first))
 }
 
 /// Puts `text` at `path`. What stands there and is neither `text` nor what
@@ -74,16 +106,47 @@ pub(crate) fn publish(
     projected: Option<&Projected>,
     previous: Option<&Text>,
 ) -> io::Result<Projected> {
+    publish_as(path, text, projected, previous, true)
+}
+
+/// `publish`, leaving the file writable where `readonly` is false: other
+/// programs may write it, and what they write is taken in (`super::intake`).
+pub(crate) fn publish_as(
+    path: &Path,
+    text: &str,
+    projected: Option<&Projected>,
+    previous: Option<&Text>,
+    readonly: bool,
+) -> io::Result<Projected> {
     let parent = path.parent().ok_or_else(|| io::Error::other("a replica has no parent directory"))?;
     directory(parent)?;
     let named = Text::of(text);
     if !set_aside(path, Some(&named), projected, previous)? {
-        readonly(path)?;
+        protect(path, readonly)?;
         return stamp(path, named);
     }
     fastctx_platform::publish(path, text.as_bytes(), fastctx_platform::Permissions::Private)?;
-    readonly(path)?;
+    protect(path, readonly)?;
     stamp(path, named)
+}
+
+/// Writes `text` at `path` in place of what this computer last wrote there,
+/// read whole just now and found unchanged by anyone else: nothing is kept
+/// aside, the file stays writable, and what it holds afterwards is noted.
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<Projected> {
+    let parent = path.parent().ok_or_else(|| io::Error::other("a replica has no parent directory"))?;
+    directory(parent)?;
+    if fastctx_platform::disk::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        writable(path)?;
+    }
+    fastctx_platform::publish(path, text.as_bytes(), fastctx_platform::Permissions::Private)?;
+    stamp(path, Text::of(text))
+}
+
+/// Notes what `path` holds now, `text` as this computer last saw it written
+/// there by another program and took it in.
+pub(crate) fn noted(path: &Path, text: Text) -> io::Result<Projected> {
+    stamp(path, text)
 }
 
 /// Takes a retired document's projection away, keeping what was changed in
@@ -100,7 +163,7 @@ pub(crate) fn retire(path: &Path, projected: Option<&Projected>, previous: Optio
 }
 
 fn stamp(path: &Path, text: Text) -> io::Result<Projected> {
-    Ok(Projected { text, modified: modified(&fastctx_platform::disk::metadata(path)?) })
+    Ok(Projected { text, modified: modified(&fastctx_platform::disk::metadata(path)?), file: number(path) })
 }
 
 /// Readies `path` to hold `text`, or nothing. False when it holds `text`
@@ -197,10 +260,12 @@ pub(crate) fn withdraw(world: &fastctx_types::layout::WorldDir, path: &Path) -> 
     Ok(())
 }
 
-fn readonly(path: &Path) -> io::Result<()> {
+/// Makes the file read-only, or writable where it was made read-only before.
+fn protect(path: &Path, readonly: bool) -> io::Result<()> {
     let mut permissions = fastctx_platform::disk::metadata(path)?.permissions();
-    if !permissions.readonly() {
-        permissions.set_readonly(true);
+    if permissions.readonly() != readonly {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(readonly);
         std::fs::set_permissions(path, permissions)?;
     }
     Ok(())

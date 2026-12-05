@@ -421,6 +421,7 @@ pub(crate) fn stream_of(request: &Request) -> Option<&str> {
         | Request::Cleared { .. }
         | Request::Holdings { .. }
         | Request::Changes { .. }
+        | Request::Tops { .. }
         | Request::Answer { .. }
         | Request::Take { .. }
         | Request::TakeMany { .. }
@@ -574,6 +575,7 @@ pub(crate) fn scope_of(request: &Request) -> Option<&str> {
         | Request::Cleared { .. }
         | Request::Holdings { .. }
         | Request::Changes { .. }
+        | Request::Tops { .. }
         | Request::Report { .. }
         | Request::SyncStatus { .. }
         // Of the scope the hub asked the object proved for, judged there.
@@ -1041,6 +1043,30 @@ pub(crate) fn ask_in(
                 through: page.through,
                 more: page.more,
             })
+        }
+        Request::Tops { owners } => {
+            if owners.len() > wire::TOPS_A_TIME {
+                return Err(format!("at most {} owner libraries are asked after at once", wire::TOPS_A_TIME));
+            }
+            // Where each stands, as the first page of its changes says it; a
+            // library shut is answered without opening it, and asking never
+            // makes one (`Request::Changes`). One that cannot be read is left
+            // out, for the device to ask a page of its changes as before and
+            // be told why there.
+            let top = |owner: String| -> std::io::Result<Option<wire::Top>> {
+                let Some(owned) = super::owners::Owner::from_key(&owner) else { return Ok(None) };
+                let top = if !assets.has_library(&owned) {
+                    wire::Top { owner, generation: String::new(), top: 0, top_at: 0 }
+                } else if let Some(latest) = assets.shut_at(&owned)? {
+                    wire::Top { owner, generation: latest.generation, top: latest.change, top_at: latest.at }
+                } else {
+                    let page = assets.library(&owned)?.changes(None, 0, None, 1).map_err(std::io::Error::other)?;
+                    wire::Top { owner, generation: page.generation, top: page.top, top_at: page.top_at }
+                };
+                assets.follows(&owned, machine);
+                Ok(Some(top))
+            };
+            Ok(Reply::Tops { tops: owners.into_iter().filter_map(|owner| top(owner).ok().flatten()).collect() })
         }
         Request::Report { report } => super::standing::keep(assets, directory, machine, key.as_bytes(), report),
         // Answered beside the hub's sessions, where who is online is known.

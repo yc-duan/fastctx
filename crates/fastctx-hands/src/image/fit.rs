@@ -1,0 +1,137 @@
+//! Images made fit for a model before they are given to it, the same
+//! whatever the host: the long side at most `LONG_SIDE` pixels, as Claude
+//! Code scales an image before it sends it to its API, and the encoded image
+//! at most `GIVEN_MOST` bytes. A host reads a tool's whole answer as one
+//! line, and Claude Code drops an MCP server whose line passes 16 MiB, so
+//! the images of one answer also stay within `ANSWER_MOST` bytes together
+//! (`world-view.md`, 图片怎样回到模型眼前).
+
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::PngEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage};
+use std::io::Cursor;
+
+/// The longest side an image is given at.
+pub const LONG_SIDE: u32 = 2000;
+
+/// The bytes past which an image is not given as it is, but encoded again
+/// in what takes the least: a photograph or a game's picture as a PNG is
+/// several times what it is as a JPEG, while a screenshot of text stays
+/// small as a PNG, and keeps its sharp edges so.
+pub const PREFERRED: usize = 1024 * 1024;
+
+/// The most bytes one image is given in: base64 makes it a third larger,
+/// and the hosts' APIs take an image of up to 5 MB so.
+pub const GIVEN_MOST: usize = 3_750_000;
+
+/// The most bytes the images of one answer are given in together: a third
+/// larger in base64, with the answer's text, within the 16 MiB line.
+pub const ANSWER_MOST: usize = 10 * 1024 * 1024;
+
+/// The longest side of an image that is read in to be scaled.
+const READ_SIDE: u32 = 20_000;
+
+/// The most memory reading in one image may take.
+const READ_MEMORY: u64 = 768 * 1024 * 1024;
+
+/// JPEG qualities tried in turn, best first, for an image given as a JPEG.
+const QUALITIES: [u8; 6] = [85, 75, 65, 55, 45, 35];
+
+/// An image as it is given.
+#[derive(Debug)]
+pub struct Fitted {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Whether an image this large, in so many bytes, is given as it is.
+pub fn fits(width: u32, height: u32, length: usize) -> bool {
+    width.max(height) <= LONG_SIDE && length <= PREFERRED
+}
+
+/// `bytes`, an image of `mime`, made fit: scaled down to `LONG_SIDE` where
+/// it is larger, and encoded again: as a PNG where it was not a JPEG and the
+/// PNG is no more than `PREFERRED`, else as the smaller of the PNG and a
+/// JPEG, and as a JPEG of lower quality until it is within `GIVEN_MOST`. An
+/// animated image is given as its first frame. Why not, where it cannot be.
+pub fn fit(bytes: &[u8], mime: &str) -> Result<Fitted, String> {
+    let format = match mime {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/gif" => ImageFormat::Gif,
+        "image/webp" => ImageFormat::WebP,
+        other => return Err(format!("{other} images are not scaled")),
+    };
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(READ_SIDE);
+    limits.max_image_height = Some(READ_SIDE);
+    limits.max_alloc = Some(READ_MEMORY);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|error| error.to_string())?;
+    let image = if image.width().max(image.height()) > LONG_SIDE {
+        image.resize(LONG_SIDE, LONG_SIDE, FilterType::CatmullRom)
+    } else {
+        image
+    };
+    let (width, height) = (image.width(), image.height());
+    let png = if format == ImageFormat::Jpeg { None } else { Some(png(&image)?) };
+    if let Some(png) = png.as_ref().filter(|png| png.len() <= PREFERRED) {
+        return Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height });
+    }
+    let flat = flattened(&image);
+    for quality in QUALITIES {
+        let jpeg = jpeg(&flat, quality)?;
+        // A PNG smaller than the best JPEG is given as it is.
+        if quality == QUALITIES[0]
+            && let Some(png) = png.as_ref().filter(|png| png.len() <= jpeg.len() && png.len() <= GIVEN_MOST)
+        {
+            return Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height });
+        }
+        if jpeg.len() <= GIVEN_MOST {
+            return Ok(Fitted { bytes: jpeg, mime: "image/jpeg", width, height });
+        }
+    }
+    Err(format!("at {width}x{height} no encoding of it comes within {GIVEN_MOST} bytes"))
+}
+
+/// The image as an 8-bit PNG, with an alpha channel only where it has one.
+fn png(image: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let encoder = PngEncoder::new(&mut out);
+    let written = if image.color().has_alpha() {
+        image.to_rgba8().write_with_encoder(encoder)
+    } else {
+        image.to_rgb8().write_with_encoder(encoder)
+    };
+    written.map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    image.write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality)).map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+/// The image without its alpha channel, as if laid on white paper: a JPEG
+/// holds no transparency, and what is transparent is most often meant to
+/// show the page behind it.
+fn flattened(image: &DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.to_rgb8();
+    }
+    let rgba = image.to_rgba8();
+    let mut flat = RgbImage::new(rgba.width(), rgba.height());
+    for (to, from) in flat.pixels_mut().zip(rgba.pixels()) {
+        let alpha = u16::from(from.0[3]);
+        for channel in 0..3 {
+            let over = u16::from(from.0[channel]) * alpha + 255 * (255 - alpha);
+            to.0[channel] = (over / 255) as u8;
+        }
+    }
+    flat
+}

@@ -63,12 +63,19 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
                     *last_line,
                 );
             }
-            OutputPiece::Image { mime, width, height, base64 } => {
-                let caption = format!("(image {width}x{height}, {mime}) ===");
-                if !answer.blocks.last().is_some_and(
-                    |block| matches!(block, Content::Text(text) if text.trim_end_matches('\n').ends_with(&caption)),
-                ) {
-                    answer.line(&format!("=== image ({mime}, {width}x{height}) ==="));
+            OutputPiece::Image { mime, width, height, base64, scaled_from } => {
+                // A view's head names the image already: as it was, or as
+                // scaled where it was scaled at its source.
+                let named = format!("(image {width}x{height}, {mime}");
+                let scaled = scaled_from.map_or_else(String::new, |[w, h]| format!(", scaled from {w}x{h}"));
+                if scaled_from.is_some()
+                    || !answer.blocks.last().is_some_and(|block| {
+                        matches!(block, Content::Text(text) if text.trim_end_matches('\n').lines().last().is_some_and(
+                            |last| last.ends_with(") ===") && last.contains(&named)
+                        ))
+                    })
+                {
+                    answer.line(&format!("=== image ({mime}, {width}x{height}{scaled}) ==="));
                 }
                 answer.image(mime, base64);
             }
@@ -94,6 +101,10 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
             places.join(", "),
             reply.machine
         ));
+    }
+    // What came of this conversation's documents that programs wrote into.
+    for taken in &reply.taken {
+        answer.line(&format!("=== {taken} ==="));
     }
     for missing in &reply.missing {
         let path = format!("$FASTCTX_SCRATCH/{}", missing.path);

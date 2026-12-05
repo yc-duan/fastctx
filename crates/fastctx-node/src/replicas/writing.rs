@@ -29,6 +29,12 @@ async fn locate(node: &Arc<Node>, path: &Path) -> Result<Option<Slot>, Failure> 
     locate_inner(node, path, true).await
 }
 
+/// The copy of a new note found as a file at `path`, in a folder of notes
+/// kept here, made as a write of it would make it (`super::intake`).
+pub(super) async fn adopt(node: &Arc<Node>, path: &Path) -> Result<Option<Slot>, Failure> {
+    locate_inner(node, path, false).await
+}
+
 /// Whether the resident's own record of what it viewed holds the document
 /// as it is now, under one of `paths`: the path it writes to, and the
 /// copy's own. A view that came before this copy was known here, as just
@@ -198,16 +204,9 @@ pub(crate) async fn intercept(
     town: Option<&TownName>,
 ) -> Result<Option<WriteOutcome>, Failure> {
     let paths = fastctx_hands::write::touched_paths(operation).map_err(failure)?;
+    // A patch writes the files themselves, as any program may; what it wrote
+    // is taken in as each document's next version (`super::intake`).
     if matches!(operation, WriteOp::ApplyPatch(_)) {
-        for path in paths {
-            if locate(node, &path).await?.is_some() {
-                return Ok(Some(Err(
-                    "plans and history are changed with write or edit; no part of this patch was applied"
-                        .to_string()
-                        .into(),
-                )));
-            }
-        }
         return Ok(None);
     }
     let Some(path) = paths.first() else { return Ok(None) };
@@ -242,7 +241,9 @@ pub(crate) async fn intercept(
     if copy.head.retired && !copy.head.deleted {
         return Ok(Some(Err("this document was retired; restore it in the app before editing".to_string().into())));
     }
-    super::publication::repair(node, &mut copy).await.map_err(failure)?;
+    // What another program wrote into the file is taken in first, and the
+    // edit made on it (`super::intake`).
+    super::intake::before_writing(node, &mut copy).await;
     let previous = sync::text(node, &copy, copy.effective()).await.map_err(failure)?;
     let link = node.link_of(&copy.account.hub).ok_or_else(|| failure("the replica's hub is unavailable"))?;
     let offline = !matches!(link.status(), fastctx_net::link::Status::Online { .. }) || !link.view_current();
@@ -288,7 +289,7 @@ pub(crate) async fn intercept(
     match &copy.head.document {
         Document::Plan { .. } => fastctx_types::plan::validate(&text).map_err(failure)?,
         Document::History { name, .. } => {
-            history::markdown::parse_written(name, &text).map_err(failure)?;
+            history::markdown::parse(name, &text).map_err(failure)?;
         }
     }
     if text == previous && !matches!(operation, WriteOp::Write(_)) {
@@ -491,7 +492,7 @@ pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy
         };
         let valid = match &copy.head.document {
             Document::Plan { .. } => fastctx_types::plan::validate(&text),
-            Document::History { name, .. } => history::markdown::parse_written(name, &text).map(|_| ()),
+            Document::History { name, .. } => history::markdown::parse(name, &text).map(|_| ()),
         };
         if let Err(error) = valid {
             if pending.offline {
@@ -539,7 +540,7 @@ fn reject(copy: &mut Copy, reason: &str) -> Result<(), String> {
 }
 
 /// The history scope a replica's scope names.
-fn history_scope(scope: Scope) -> history::Scope {
+pub(super) fn history_scope(scope: Scope) -> history::Scope {
     match scope {
         Scope::Project { name: project, .. } => history::Scope::Project { project },
         Scope::Conversation { conversation } => history::Scope::Conversation {

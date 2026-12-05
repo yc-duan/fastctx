@@ -60,6 +60,7 @@ async fn follow(node: Arc<Node>, account: HubAccount) {
 
 async fn consume(node: &Arc<Node>, account: &HubAccount) -> Result<(), Failure> {
     let mut changes = operations::bounded(node.goals.records.watch(account, operations::KIND)).await?;
+    fastctx_platform::readings::counter("goals.watch.listed").add(1);
     let rows = operations::bounded(node.goals.records.list(account, operations::KIND)).await?;
     for row in rows {
         refresh_one(node, account, row).await;

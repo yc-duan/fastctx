@@ -34,6 +34,10 @@ def arguments():
                         help="a conversation sealed stops its work on other machines, and a holder reads its archive")
     parser.add_argument("--rename", action="store_true",
                         help="machines renamed while they hold direct links keep calling each other over them")
+    parser.add_argument("--traffic", action="store_true",
+                        help="what a few fixed steps cost on the wire, counted by the hub and by each node")
+    parser.add_argument("--intake", action="store_true",
+                        help="what programs write into documents' files is taken in, and nothing written is lost")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -175,7 +179,7 @@ def inside(args):
         # A development kernel run strictly stops at the first rule of its threads broken; one
         # tracing them tells the first at each place and runs on.
         for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES", "FASTCTX_DRILL_SUCCESSION", "FASTCTX_DRILL_BASELINE",
-                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT", "FASTCTX_DRILL_MIXED"):
+                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT", "FASTCTX_DRILL_MIXED", "FASTCTX_DRILL_TRAFFIC"):
             if os.environ.get(name):
                 environment[name] = os.environ[name]
         if args.succession and args.rate:
@@ -183,9 +187,10 @@ def inside(args):
         if args.risk_seal:
             environment["FASTCTX_LAB_SEAL_FROM"] = str(base / "lab-seal")
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
-                 else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename else [])
+                 else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
+                 else ["--traffic"] if args.traffic else ["--intake"] if args.intake else [])
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
-                       timeout=3300 if args.succession else 1800 if alone else 900, env=environment)
+                       timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
         if args.risk:
             verify_risk(mock.requests, json.loads((base / "risk-expectations.json").read_text()))
         if alone:
@@ -280,6 +285,10 @@ def main():
         command.append("--risk-seal")
     if args.rename:
         command.append("--rename")
+    if args.traffic:
+        command.append("--traffic")
+    if args.intake:
+        command.append("--intake")
     if args.succession:
         command.append("--succession")
         if args.rate:

@@ -1416,6 +1416,7 @@ dependencies = [
  "fastctx-platform",
  "fastctx-types",
  "getrandom 0.3.4",
+ "image",
  "imara-diff",
  "jiff",
  "libc",
