@@ -252,10 +252,21 @@ export interface ProfileWords {
     remove: string;
     removeTitle(name: string): string;
     removeWhat: string;
+    /** A skill's versions, as their menu and its button are named. */
+    versions: string;
+    /** One version in that menu: its number, when and where it was
+     *  written. */
+    versionLine(version: number, at: Date, by: string | null): string;
+    versionsUnread: string;
+    restore: string;
+    restoreTitle(version: number): string;
+    restoreWhat: string;
     /** When a change reaches the conversations, said on hover. */
     takesEffect: string;
   };
 }
+
+const two = (value: number) => String(value).padStart(2, "0");
 
 /** The file a family's prompt stands for, in the words of each language. */
 const zhPromptNamed = { claude: "全局 CLAUDE.md", codex: "全局 AGENTS.md" };
@@ -448,16 +459,22 @@ export const zhProfile: ProfileWords = {
     discardTitle: "放弃未保存的修改？",
     discard: "放弃",
     name: "名称",
-    nameRule: "小写字母开头，可含数字和连字符，至多 64 个字符",
+    nameRule: "可用各种文字的字母与数字，以及 - _ .；不以 . 开头或结尾，至多 128 个字符",
     taken: "已有同名的技能",
     when: "什么时候用",
-    whenNeeded: "请用一行说明适用时机",
+    whenNeeded: "请说明适用时机",
     instructions: "内容",
     instructionsNeeded: "请填写内容",
     save: "保存",
     remove: "删除",
     removeTitle: (name) => `删除「${name}」？`,
     removeWhat: "此账号的对话将不再看到该技能。",
+    versions: "版本",
+    versionLine: (version, at, by) => `第 ${version} 版　${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}${by ? `　${by}` : ""}`,
+    versionsUnread: "未能读取版本记录",
+    restore: "恢复",
+    restoreTitle: (version) => `恢复到第 ${version} 版？`,
+    restoreWhat: "该版本将成为最新的一版，其后各版仍予保留；未保存的修改将被放弃。",
     takesEffect: "此账号的对话立即生效",
   },
 };
@@ -649,16 +666,22 @@ export const enProfile: ProfileWords = {
     discardTitle: "Discard unsaved changes?",
     discard: "Discard",
     name: "Name",
-    nameRule: "Starts with a lowercase letter; digits and hyphens allowed; at most 64 characters",
+    nameRule: "Letters and digits of any script, and - _ . — not starting or ending with a dot, at most 128 characters",
     taken: "There's a skill with this name already",
     when: "When to use",
-    whenNeeded: "Say in one line when to use it",
+    whenNeeded: "Say when to use it",
     instructions: "Instructions",
     instructionsNeeded: "Write its instructions",
     save: "Save",
     remove: "Delete",
     removeTitle: (name) => `Delete “${name}”?`,
     removeWhat: "Conversations working for this account no longer see it.",
+    versions: "Versions",
+    versionLine: (version, at, by) => `Version ${version} · ${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${two(at.getHours())}:${two(at.getMinutes())}${by ? ` · ${by}` : ""}`,
+    versionsUnread: "Couldn't read its versions",
+    restore: "Restore",
+    restoreTitle: (version) => `Restore version ${version}?`,
+    restoreWhat: "It becomes the newest version; the later ones are kept. Unsaved changes are discarded.",
     takesEffect: "Conversations working for this account see the change at once",
   },
 };

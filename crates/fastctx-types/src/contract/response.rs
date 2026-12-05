@@ -283,10 +283,21 @@ impl Call {
             Self::SkillFiles { request, .. } => {
                 use crate::skill_files::Request;
                 match request {
-                    Request::Limits | Request::List | Request::Read { .. } | Request::ReadFile { .. } => {
-                        Response::Answer
-                    }
-                    Request::Write { .. } | Request::Edit { .. } | Request::Delete { .. } => Response::Submit,
+                    Request::Limits
+                    | Request::List
+                    | Request::Read { .. }
+                    | Request::ReadFile { .. }
+                    | Request::Trees
+                    | Request::Tree { .. }
+                    | Request::Log { .. } => Response::Answer,
+                    Request::Write { .. }
+                    | Request::Edit { .. }
+                    | Request::Delete { .. }
+                    | Request::Commit { .. }
+                    | Request::Retire { .. }
+                    | Request::Restore { .. }
+                    | Request::Forget { .. }
+                    | Request::Rename { .. } => Response::Submit,
                 }
             }
             Self::AccountRecords { request, .. } => {

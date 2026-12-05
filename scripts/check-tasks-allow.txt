@@ -29,6 +29,7 @@ crates/fastctx-node/src/server/watching/documents.rs::open One local or remote c
 crates/fastctx-node/src/server/watching.rs::serve One local IPC watch connection. Reader loss closes the command queue and tears it down.
 crates/fastctx-node/src/talk/multiplex.rs::serve One remote multiplexed watch stream. Reader loss closes the command queue and tears it down.
 crates/fastctx-node/src/talk.rs::watch One local or remote conversation watch. Forwarder loss closes that subscription's queue.
+crates/fastctx-node/src/replicas/intake.rs::send One pass over the documents a scan found. What a fault leaves unsent stays waiting in its copy, and the next scan finds it again.
 crates/fastctx-platform/src/bounded.rs::read One child output pipe. Receiver closure ends collection within its existing deadline.
 crates/fastctx-platform/src/worker/process.rs::start One worker child's stderr tail. Reader loss disconnects the drain signal and request deadlines still apply.
 crates/fastctx-serve/src/session.rs::watch_tools One MCP tool watch. The owner checks for a finished handle and reopens on a later tools list or call.

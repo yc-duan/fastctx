@@ -398,6 +398,10 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
             if let Some(assets) = node.assets.as_ref() {
                 assets.fetching.lock().remove(&hub);
             }
+            // A skill's version may be whole here now (`skills::folder`).
+            if came {
+                crate::skills::folder::poke(&node);
+            }
             // Where this machine stands is told the hub with the round that
             // comes for what moved, not one more at once (`session::Later`).
             if came && node.earlier.moved_round_earlier() {

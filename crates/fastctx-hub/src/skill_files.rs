@@ -18,14 +18,14 @@ use fastctx_types::{
 use jiff::Timestamp;
 use std::sync::Arc;
 
-fn read(slot: &Slot, account: &Account, kind: &str, key: &str) -> Result<Option<Record>, String> {
+pub(crate) fn read(slot: &Slot, account: &Account, kind: &str, key: &str) -> Result<Option<Record>, String> {
     if account.entries.contains_key(&(kind.into(), key.into())) {
         storage::read(&slot.path(kind, key)).map(Some)
     } else {
         Ok(None)
     }
 }
-fn index(slot: &Slot, account: &Account) -> Result<(Index, Option<Metadata>), String> {
+pub(crate) fn index(slot: &Slot, account: &Account) -> Result<(Index, Option<Metadata>), String> {
     let record = read(slot, account, skills::INDEX_KIND, skills::INDEX_KEY)?;
     match record {
         Some(record) if !record.metadata.deleted => {
@@ -35,14 +35,14 @@ fn index(slot: &Slot, account: &Account) -> Result<(Index, Option<Metadata>), St
         None => Ok((Index::default(), None)),
     }
 }
-fn skill(record: &Option<Record>) -> Result<Option<Skill>, String> {
+pub(crate) fn skill(record: &Option<Record>) -> Result<Option<Skill>, String> {
     record
         .as_ref()
         .filter(|record| !record.metadata.deleted)
         .map(|record| serde_json::from_value(record.body.clone()).map_err(|error| error.to_string()))
         .transpose()
 }
-fn metadata(
+pub(crate) fn metadata(
     from: &MachineName,
     kind: &str,
     key: &str,
@@ -75,6 +75,13 @@ pub(crate) async fn ask(
         account_records::authorized(&hub, &from, &key, &account, opened)?;
         for metadata in crate::skill_storage::recover(&slot, &mut records)? {
             account_records::tell(&hub, &account, opened, &metadata);
+        }
+        // Skills kept as trees, and what a release before trees asks of one.
+        if let Some(reply) =
+            crate::skill_tree::ask(&hub, &slot, &mut records, (&from, &key), &account, opened, &request)?
+        {
+            account_records::authorized(&hub, &from, &key, &account, opened)?;
+            return Ok(Told::SkillFiles { reply });
         }
         if let Some(name) = request.name() {
             crate::record_subscriptions::follow(&hub, &from, &key, &account, skills::KIND, name)?;
@@ -207,54 +214,7 @@ pub(crate) async fn ask(
                         ));
                     }
                 }
-                fastctx_platform::ensure_private_dir(slot.root()).map_err(|error| error.to_string())?;
-                // Into the asset library first where the account's records
-                // are described: the committed intent is published only once
-                // the library took it (design §15).
-                let places = changes
-                    .iter()
-                    .map(|change| crate::assets::mirror::place_of(&hub.assets, &account, opened, change))
-                    .collect::<Result<Option<Vec<_>>, String>>()?;
-                let path = crate::skill_storage::intent(&slot);
-                let bytes = serde_json::to_vec(&changes).map_err(|error| error.to_string())?;
-                let (publishing, writer, who) = (hub.clone(), from.clone(), account.clone());
-                fastctx_platform::publish_checked(&path, &bytes, fastctx_platform::Permissions::Private, true, || {
-                    let store = publishing.edit_store();
-                    account_records::check(&store, &writer, &key, &who, opened).map_err(std::io::Error::other)?;
-                    Ok(store)
-                })
-                .map_err(|error| format!("committing the skill folder: {}", error.error))?;
-                if let Some(places) = &places {
-                    match crate::assets::mirror::take_first(&hub.assets, places, &changes) {
-                        Ok(()) => {}
-                        // Refused before anything was written: the intent goes.
-                        Err(crate::assets::mirror::NotTaken::Refused(why)) => {
-                            fastctx_platform::disk::remove_file(&path)
-                                .map_err(|error| format!("{why}; withdrawing the skill folder's intent: {error}"))?;
-                            return Err(why);
-                        }
-                        // Failed as it wrote: taken if the library holds every
-                        // revision; else not known, and the intent stays and is
-                        // published as the hub next opens, the library written
-                        // from it then (codex-357de52a #6).
-                        Err(crate::assets::mirror::NotTaken::Unknown(why)) => {
-                            let held = changes.iter().all(|change| {
-                                crate::assets::mirror::holds_revision(&hub.assets, &account, opened, change)
-                                    .unwrap_or(false)
-                            });
-                            if !held {
-                                return Err(why);
-                            }
-                        }
-                    }
-                }
-                for metadata in crate::skill_storage::recover(&slot, &mut records)? {
-                    if places.is_some() {
-                        account_records::hint(&hub, &account, opened, &metadata);
-                    } else {
-                        account_records::tell(&hub, &account, opened, &metadata);
-                    }
-                }
+                commit(&hub, &slot, &mut records, (&from, &key), &account, opened, changes)?;
                 Reply::Written { metadata: saved }
             }
         };
@@ -263,4 +223,67 @@ pub(crate) async fn ask(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Commits `changes` — skill records, then the index last — together: an
+/// intent kept first, taken into the asset library where the account's
+/// records are described, then published as the hub's files, the devices
+/// told. Called with the account's records held.
+pub(crate) fn commit(
+    hub: &Arc<Hub>,
+    slot: &Slot,
+    records: &mut Account,
+    (from, key): (&MachineName, &PublicKey),
+    account: &AccountName,
+    opened: Timestamp,
+    changes: Vec<Record>,
+) -> Result<(), String> {
+    fastctx_platform::ensure_private_dir(slot.root()).map_err(|error| error.to_string())?;
+    // Into the asset library first where the account's records are
+    // described: the committed intent is published only once the library
+    // took it (design §15).
+    let places = changes
+        .iter()
+        .map(|change| crate::assets::mirror::place_of(&hub.assets, account, opened, change))
+        .collect::<Result<Option<Vec<_>>, String>>()?;
+    let path = crate::skill_storage::intent(slot);
+    let bytes = serde_json::to_vec(&changes).map_err(|error| error.to_string())?;
+    let (publishing, writer, who, key) = (hub.clone(), from.clone(), account.clone(), *key);
+    fastctx_platform::publish_checked(&path, &bytes, fastctx_platform::Permissions::Private, true, || {
+        let store = publishing.edit_store();
+        account_records::check(&store, &writer, &key, &who, opened).map_err(std::io::Error::other)?;
+        Ok(store)
+    })
+    .map_err(|error| format!("committing the skill folder: {}", error.error))?;
+    if let Some(places) = &places {
+        match crate::assets::mirror::take_first(&hub.assets, places, &changes) {
+            Ok(()) => {}
+            // Refused before anything was written: the intent goes.
+            Err(crate::assets::mirror::NotTaken::Refused(why)) => {
+                fastctx_platform::disk::remove_file(&path)
+                    .map_err(|error| format!("{why}; withdrawing the skill folder's intent: {error}"))?;
+                return Err(why);
+            }
+            // Failed as it wrote: taken if the library holds every revision;
+            // else not known, and the intent stays and is published as the
+            // hub next opens, the library written from it then
+            // (codex-357de52a #6).
+            Err(crate::assets::mirror::NotTaken::Unknown(why)) => {
+                let held = changes.iter().all(|change| {
+                    crate::assets::mirror::holds_revision(&hub.assets, account, opened, change).unwrap_or(false)
+                });
+                if !held {
+                    return Err(why);
+                }
+            }
+        }
+    }
+    for metadata in crate::skill_storage::recover(slot, records)? {
+        if places.is_some() {
+            account_records::hint(hub, account, opened, &metadata);
+        } else {
+            account_records::tell(hub, account, opened, &metadata);
+        }
+    }
+    Ok(())
 }

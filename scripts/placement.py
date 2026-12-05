@@ -38,6 +38,8 @@ def arguments():
                         help="what a few fixed steps cost on the wire, counted by the hub and by each node")
     parser.add_argument("--intake", action="store_true",
                         help="what programs write into documents' files is taken in, and nothing written is lost")
+    parser.add_argument("--skill-folders", action="store_true",
+                        help="an account's skills are folders any program may change, kept alike on its computers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -188,7 +190,8 @@ def inside(args):
             environment["FASTCTX_LAB_SEAL_FROM"] = str(base / "lab-seal")
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
                  else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
-                 else ["--traffic"] if args.traffic else ["--intake"] if args.intake else [])
+                 else ["--traffic"] if args.traffic else ["--intake"] if args.intake
+                 else ["--skill-folders"] if args.skill_folders else [])
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
                        timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
         if args.risk:
@@ -289,6 +292,8 @@ def main():
         command.append("--traffic")
     if args.intake:
         command.append("--intake")
+    if args.skill_folders:
+        command.append("--skill-folders")
     if args.succession:
         command.append("--succession")
         if args.rate:

@@ -2382,7 +2382,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             }
             let caller = caller::of(node, peer)?;
             let (link, account) = crate::profile::scope(node, &caller, hub.as_ref(), account.as_ref())?;
-            link.skill_files(&account, request)
+            crate::skills::trees::asked(node, &link, &account, request)
                 .await
                 .map(|result| Reply::SkillFiles { result: Box::new(result) })
                 .map_err(Failure::new)

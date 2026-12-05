@@ -350,6 +350,16 @@
   line-height: var(--leading-prose);
 }
 
+/* When it applies: two lines to begin with, growing with what is written
+   where the engine can size a field by its content. */
+.field .ske-when {
+  flex: none;
+  height: auto;
+  min-height: 0;
+  max-height: 10em;
+  field-sizing: content;
+}
+
 .ske-binary {
   align-items: center;
   justify-content: center;

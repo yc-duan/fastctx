@@ -24,6 +24,7 @@ mod lifecycle;
 mod read_scale;
 mod release_colleague;
 mod resume;
+mod skill_folders;
 #[path = "../../../../gui/src-tauri/src/transcript/core.rs"]
 #[allow(dead_code)]
 mod transcript;
@@ -406,6 +407,9 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|argument| argument == "--intake") {
         return intake::run(&base).await;
+    }
+    if std::env::args().any(|argument| argument == "--skill-folders") {
+        return skill_folders::run(&base).await;
     }
     let mock_configuration = std::fs::read(base.join("codex/config.toml"))?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;

@@ -77,6 +77,7 @@ mod sentinel_home;
 mod shares;
 mod skill_files;
 mod skill_storage;
+mod skill_tree;
 mod store;
 mod strain;
 #[cfg(feature = "submission-drill")]

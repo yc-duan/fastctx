@@ -267,6 +267,7 @@ pub(crate) fn view_for_in(
         history_deletion: true,
         plan_copies: true,
         skill_files: true,
+        skill_tree: true,
         record_keys: true,
         goal_control: true,
         timeline_pages: true,

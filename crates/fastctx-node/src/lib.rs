@@ -212,6 +212,7 @@ mod unpublished;
 mod unstarted;
 mod updates;
 pub(crate) mod usage;
+mod user_files;
 mod user_images;
 mod voice;
 mod waiting;
@@ -302,6 +303,10 @@ pub(crate) struct Node {
     data_space: data::Measured,
     plan_reads: plan_reads::Reads,
     skill_copies: skills::copies::Copies,
+    /// The account's skills as folders any program may change.
+    skill_folders: skills::folder::Folders,
+    /// The account's prompts and subagents as files any program may change.
+    profile_files: profile::files::Files,
     skill_index: skills::cache::Cache,
     locations: placement::location::Locations,
     /// What failing background work has told already.
@@ -1021,6 +1026,8 @@ pub async fn run_prepared(
                 data_space: Default::default(),
                 plan_reads: Default::default(),
                 skill_copies: Default::default(),
+                skill_folders: Default::default(),
+                profile_files: Default::default(),
                 skill_index: Default::default(),
                 locations: Default::default(),
                 said: Default::default(),
@@ -1252,6 +1259,8 @@ pub async fn run_prepared(
                 placement::copies::start(&node);
                 skills::copies::start(&node);
                 replicas::intake::start(&node);
+                skills::folder::start(&node);
+                profile::files::start(&node);
                 plan_file::start(&node);
                 profile::session::start(&node);
                 context::start(&node);

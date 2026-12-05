@@ -1,17 +1,19 @@
 // One skill, its folder opened (`world-user-config.md`, 技能): one card on
 // the page, its files down the left in the folder's order with SKILL.md
 // first, the one chosen washed; beside them that file, written in place.
-// SKILL.md is the skill's name, when it applies and what to do; any other
-// text file is written as it is, in the code face; a file whose bytes are
-// not text is said, not shown. A new file is named where the list ends. On
-// a phone the list folds into one line naming the file, its menu rising
-// from below. Saving writes the folder whole, against the version it was
-// read at.
+// SKILL.md is shown as the skill's name (its folder's), when it applies and
+// what to do; any other text file is written as it is, in the code face; a
+// file whose bytes are not text is said, not shown. A new file is named
+// where the list ends. On a phone the list folds into one line naming the
+// file, its menu rising from below. Saving changes the folder against the
+// version it was read at; what SKILL.md says beyond its name and when it
+// applies is kept as it was written. A skill kept lists its versions, one
+// of which can be made the newest again.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { bytesSaid } from "../bytes";
-import { SKILL_FILE, SKILL_NAME, SKILL_WHEN_MOST, fileSize, fileText, readSkillText, skillText, textFile, type SkillFile } from "../world/skills";
+import { SKILL_FILE, fileSize, fileText, readSkillText, skillKey, skillNameOk, skillText, textFile, withFields, withInstructions, type SkillFile, type SkillVersionSaid } from "../world/skills";
 import { ActsMenu } from "./acts-menu";
 import { detailOf } from "./problem";
 import type { ProfileWords } from "./profile-words";
@@ -19,22 +21,30 @@ import type { ProfileWords } from "./profile-words";
 /** A skill as it is opened: one kept, at its version, or one not yet kept,
  *  new or taken in from a folder. */
 export interface SkillOpened {
-  /** Its name as kept; none for one not yet kept. */
+  /** Its name as kept, its folder's; none for one not yet kept. */
   kept: string | null;
   files: SkillFile[];
-  /** A name to start with where its SKILL.md says none. */
+  /** When it applies, as the node reads its SKILL.md; for one kept. */
+  description?: string;
+  /** A name to start with where its SKILL.md gives none it can be called by. */
   named?: string;
 }
 
 export interface SkillEditorSeams {
   /** The names the account's other skills have. */
   taken: string[];
-  /** Saves it as `name`; throws what went wrong. */
+  /** Saves it as `name`, a name other than the one kept renaming it;
+   *  throws what went wrong. */
   save(name: string, files: SkillFile[]): Promise<void>;
   /** Asks to delete it; only for one kept. */
   remove(): void;
   /** Goes back to the list. */
   leave(): void;
+  /** Every version of it, the newest first; only for one kept. */
+  versions?(): Promise<SkillVersionSaid[]>;
+  /** Asks to make its version `version` the newest again; only for one
+   *  kept. */
+  restore?(version: number): void;
 }
 
 /** One file as it is being written: its text, or its bytes where they are
@@ -48,6 +58,8 @@ interface Edited {
 
 /** Characters no portable path holds (`fastctx_types::skill_files`). */
 const UNPORTABLE = /[\\:*?"<>|\u0000-\u001f]/;
+/** How many of its versions a skill lists, the newest first. */
+const VERSIONS_SHOWN = 40;
 
 const narrow = matchMedia("(max-width: 760px)");
 let shared: ActsMenu | null = null;
@@ -60,6 +72,11 @@ export class SkillEditor {
   private name = "";
   private description = "";
   private instructions = "";
+  /** Its SKILL.md as opened, none for a skill begun here; the name its
+   *  front matter gives; and the three fields as they were opened. */
+  private source: SkillFile | null = null;
+  private frontName: string | undefined;
+  private start = { name: "", description: "", instructions: "" };
   private opened: SkillOpened | null = null;
   private seams: SkillEditorSeams | null = null;
   /** What it was as opened, to know whether it changed. */
@@ -81,16 +98,34 @@ export class SkillEditor {
       .filter((file) => file.path !== SKILL_FILE)
       .map((file) => ({ path: file.path, text: fileText(file), data: file.data, executable: !!file.executable }))
       .sort((a, b) => a.path.localeCompare(b.path));
-    const skill = opened.files.find((file) => file.path === SKILL_FILE);
+    const skill = opened.files.find((file) => file.path === SKILL_FILE) ?? null;
     const read = readSkillText(skill ? (fileText(skill) ?? "") : "");
-    this.name = read.name ?? opened.named ?? "";
-    this.description = read.description ?? "";
+    this.source = skill;
+    this.frontName = read.name;
+    const named = read.name !== undefined && skillNameOk(read.name) ? read.name : (opened.named ?? read.name);
+    this.name = opened.kept ?? named ?? "";
+    this.description = opened.description ?? read.description ?? "";
     this.instructions = read.instructions;
+    this.start = { name: this.name, description: this.description, instructions: this.instructions };
     this.chosen = SKILL_FILE;
     this.adding = false;
     this.busy = false;
     this.was = this.state();
     this.draw();
+  }
+
+  /** Takes `kept`, the version just saved, as the one it is changed from
+   *  next, what is shown left as it is. */
+  saved(kept: { name: string; description: string; files: SkillFile[] }): void {
+    if (!this.opened) return;
+    const begun = this.opened.kept === null;
+    this.opened = { ...this.opened, kept: kept.name, files: kept.files, description: kept.description };
+    if (begun) this.drawFoot();
+    const skill = kept.files.find((file) => file.path === SKILL_FILE) ?? null;
+    const read = readSkillText(skill ? (fileText(skill) ?? "") : "");
+    this.source = skill;
+    this.frontName = read.name;
+    this.start = { name: kept.name, description: kept.description, instructions: read.instructions };
   }
 
   /** Whether anything was changed since it was opened. */
@@ -104,16 +139,30 @@ export class SkillEditor {
 
   private draw(): void {
     const s = this.words.skills;
-    const kept = this.opened?.kept ?? null;
     this.element.innerHTML = `<button class="text-button quiet-button ske-back" type="button" data-ske="back">${glyph("back", 15)}<span>${escape(s.back)}</span></button>
       <div class="ske-card">
         <nav class="ske-files" aria-label="${escape(s.files)}"></nav>
         <div class="ske-rule" aria-hidden="true"></div>
         <div class="ske-file"></div>
       </div>
-      <footer class="ske-foot"><p class="ske-note" role="alert" hidden></p>${kept ? `<button class="text-button danger-text" type="button" data-ske="remove">${escape(s.remove)}</button>` : ""}<button class="sheet-go" type="button" data-ske="save">${escape(s.save)}</button></footer>`;
+      <footer class="ske-foot"></footer>`;
+    this.drawFoot();
     this.drawFiles();
     this.drawFile();
+  }
+
+  /** What is said under the card and its buttons: its versions and delete
+   *  for one kept, and save. */
+  private drawFoot(): void {
+    const s = this.words.skills;
+    const foot = this.element.querySelector<HTMLElement>(".ske-foot");
+    if (!foot) return;
+    const kept = this.opened?.kept ?? null;
+    foot.innerHTML = `<p class="ske-note" role="alert" hidden></p>${
+      kept
+        ? `<button class="text-button quiet-button" type="button" data-ske="versions" data-menu-key="ske-versions" aria-haspopup="menu" aria-expanded="false">${glyph("history", 15)}<span>${escape(s.versions)}</span></button><button class="text-button danger-text" type="button" data-ske="remove">${escape(s.remove)}</button>`
+        : ""
+    }<button class="sheet-go" type="button" data-ske="save">${escape(s.save)}</button>`;
   }
 
   /** The folder's files, SKILL.md first, each folder named once above
@@ -153,8 +202,8 @@ export class SkillEditor {
     const place = this.element.querySelector<HTMLElement>(".ske-file")!;
     if (this.chosen === SKILL_FILE) {
       place.className = "ske-file ske-skill";
-      place.innerHTML = `<label class="field ske-field"><span class="field-label">${escape(s.name)}</span><input name="name" type="text" spellcheck="false" autocomplete="off" maxlength="64" value="${escape(this.name)}"><span class="field-hint" data-ske-hint="name" hidden></span></label>
-        <label class="field ske-field"><span class="field-label">${escape(s.when)}</span><input name="description" type="text" autocomplete="off" maxlength="${SKILL_WHEN_MOST}" value="${escape(this.description)}"><span class="field-hint" data-ske-hint="description" hidden></span></label>
+      place.innerHTML = `<label class="field ske-field"><span class="field-label">${escape(s.name)}</span><input name="name" type="text" spellcheck="false" autocomplete="off" value="${escape(this.name)}"><span class="field-hint" data-ske-hint="name" hidden></span></label>
+        <label class="field ske-field"><span class="field-label">${escape(s.when)}</span><textarea class="ske-text ske-prose ske-when" name="description" rows="2" spellcheck="false">${escape(this.description)}</textarea><span class="field-hint" data-ske-hint="description" hidden></span></label>
         <label class="field ske-field ske-grow"><span class="field-label">${escape(s.instructions)}</span><textarea class="ske-text ske-prose" name="instructions" spellcheck="false">${escape(this.instructions)}</textarea><span class="field-hint" data-ske-hint="instructions" hidden></span></label>`;
       return;
     }
@@ -188,7 +237,31 @@ export class SkillEditor {
         return this.drawFiles();
       case "which":
         return this.which(act);
+      case "versions":
+        return void this.versions(act);
     }
+  }
+
+  /** Its versions in a menu beside the button, the newest marked; another
+   *  chosen is asked to be made the newest again. */
+  private async versions(anchor: HTMLElement): Promise<void> {
+    const seams = this.seams;
+    if (!seams?.versions || this.busy) return;
+    const s = this.words.skills;
+    let listed: SkillVersionSaid[];
+    try {
+      listed = (await seams.versions()).filter((one) => !one.retired);
+    } catch (error) {
+      return this.say(s.versionsUnread, detailOf(error));
+    }
+    if (this.seams !== seams) return;
+    const newest = listed[0]?.version;
+    if (newest === undefined) return this.say(s.versionsUnread, "");
+    const entries = listed.slice(0, VERSIONS_SHOWN).map((one) => ({ act: `v:${one.version}`, label: s.versionLine(one.version, new Date(one.at), one.by), checked: one.version === newest }));
+    menuOf().open(anchor, s.versions, entries, (act) => {
+      const version = Number(act.slice("v:".length));
+      if (version !== newest) seams.restore?.(version);
+    });
   }
 
   private input(event: Event): void {
@@ -272,7 +345,7 @@ export class SkillEditor {
     if (!seams || this.busy) return;
     const s = this.words.skills;
     const name = this.name.trim();
-    const description = this.description.replace(/\s+/g, " ").trim();
+    const description = this.description.trim();
     const wrong = (field: string, text: string) => {
       if (this.chosen !== SKILL_FILE) this.choose(SKILL_FILE);
       const hint = this.element.querySelector<HTMLElement>(`[data-ske-hint="${field}"]`);
@@ -281,12 +354,12 @@ export class SkillEditor {
       hint.hidden = false;
       hint.closest(".field")?.querySelector<HTMLElement>("input, textarea")?.focus();
     };
-    if (!SKILL_NAME.test(name)) return wrong("name", s.nameRule);
-    if (seams.taken.includes(name)) return wrong("name", s.taken);
+    if (!skillNameOk(name)) return wrong("name", s.nameRule);
+    if (seams.taken.some((one) => skillKey(one) === skillKey(name))) return wrong("name", s.taken);
     if (!description) return wrong("description", s.whenNeeded);
-    if (!this.instructions.trim()) return wrong("instructions", s.instructionsNeeded);
+    if (!this.opened?.kept && !this.instructions.trim()) return wrong("instructions", s.instructionsNeeded);
     const files: SkillFile[] = [
-      textFile(SKILL_FILE, skillText(name, description, this.instructions)),
+      this.skillFile(name, description),
       ...this.files.map((file) => ({ ...(file.text === null ? { path: file.path, data: file.data } : textFile(file.path, file.text)), ...(file.executable ? { executable: true } : {}) })),
     ];
     this.busy = true;
@@ -304,6 +377,26 @@ export class SkillEditor {
       this.busy = false;
       if (go) go.disabled = false;
     }
+  }
+
+  /** SKILL.md as it is saved: as it was opened where nothing of it changed;
+   *  else its front matter's name and description set where they changed,
+   *  its other lines as written, and the instructions after it. One begun
+   *  here is written as hosts write one. */
+  private skillFile(name: string, description: string): SkillFile {
+    const source = this.source;
+    const text = source ? fileText(source) : null;
+    if (!source || text === null) return textFile(SKILL_FILE, skillText(name, description, this.instructions));
+    const start = this.start;
+    const fields: Record<string, string> = {};
+    // The name its front matter gives follows the folder's where they were
+    // the same; one of its own is left as written.
+    if (name !== start.name && this.frontName === start.name) fields.name = name;
+    if (description !== start.description.trim()) fields.description = description;
+    let written = withFields(text, fields);
+    if (this.instructions !== start.instructions) written = withInstructions(written, this.instructions);
+    if (written === text) return source;
+    return { ...textFile(SKILL_FILE, written), ...(source.executable ? { executable: true } : {}) };
   }
 
   /** Says what went wrong beside the buttons, its own words on hover. */

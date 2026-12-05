@@ -110,6 +110,8 @@ impl Replica {
                 .register::<fastctx_content::v2::ConversationSentinel>()
                 .register::<fastctx_content::v2::AccountSettings>()
                 .register::<fastctx_content::v2::AccountSkill>()
+                .register::<fastctx_content::v2::AccountSkillHead>()
+                .register::<fastctx_content::v2::AccountSkillFile>()
                 .register::<fastctx_content::v2::ProjectLedger>()
                 .register::<fastctx_content::v2::MachineAudit>()
                 .register::<fastctx_content::v2::AccountNotice>()

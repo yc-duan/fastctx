@@ -242,6 +242,12 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
             // A scope no longer read here is the pass's to end at once.
             owed = left || taken.is_err();
         }
+        // The account's skills, kept as folders, are brought to what came,
+        // and what sessions are told of them read again.
+        if stream.starts_with("skills") {
+            crate::skills::folder::poke(&node);
+            node.skill_index.invalidate(&hub, None);
+        }
         if owed || node.earlier.moved_round_earlier() {
             return wake(&node, &hub, "moved");
         }

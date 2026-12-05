@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::MachineName;
 
+pub mod agent_file;
 mod subagents;
 pub use subagents::{
     CLAUDE_SUBAGENT_COLORS, CLAUDE_SUBAGENT_FIELDS, SubagentOperation, SubagentView, Subagents, validate_subagent,

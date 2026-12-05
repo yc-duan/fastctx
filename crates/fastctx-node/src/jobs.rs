@@ -485,7 +485,16 @@ impl Jobs {
             .owner
             .resident()
             .filter(|owner| node.is_me(&owner.machine))
-            .map(|owner| node.replicas.told.take(&owner.resident, town_of_job.as_ref()))
+            .map(|owner| {
+                // The one account a conversation works for hears of its skills.
+                let account = node.residents.about(&owner.resident).and_then(|(about, _)| match &about.acting {
+                    fastctx_types::access::Acting::Accounts { accounts } if accounts.len() == 1 => {
+                        accounts.first().cloned()
+                    }
+                    _ => None,
+                });
+                node.replicas.told.take(&owner.resident, town_of_job.as_ref(), account.as_ref())
+            })
             .unwrap_or_default();
         let reply = RunReply {
             scratch: Default::default(),

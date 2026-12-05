@@ -126,7 +126,11 @@ pub(crate) async fn at_start(node: &Arc<Node>) {
 
 /// As a command ends or is answered: what other programs wrote is found,
 /// kept and sent, waited for a while so the answer can say what came of it.
+/// The account's skill folders and its prompt and subagent files are passed
+/// over soon after, what came of them said to the next command.
 pub(crate) async fn at_end(node: &Arc<Node>) {
+    crate::skills::folder::poke(node);
+    crate::profile::files::poke(node);
     match scan(node, Answering::Command, false).await {
         Ok(found) if !found.is_empty() => send(node, found, Answering::Command, Some(SENT_WITHIN)).await,
         Ok(_) => {}
@@ -570,7 +574,11 @@ async fn write_back(node: &Arc<Node>, copy: &mut Copy, text: &str) -> Result<(),
             })
             .await
             .map_err(|error| error.to_string())?;
-            tell(node, copy, format!("saved by another program just as this computer wrote it; kept at {}", kept.display()));
+            tell(
+                node,
+                copy,
+                format!("saved by another program just as this computer wrote it; kept at {}", kept.display()),
+            );
         }
     }
     super::publication::save(node, copy, false, None).await

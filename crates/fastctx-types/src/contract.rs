@@ -425,7 +425,7 @@ impl Call {
         match self {
             Self::Composer { request: crate::composer::Request::Read, .. } => Leaving::Stop,
             Self::SkillFiles { request, .. } => {
-                if request.writes() {
+                if request.changes() {
                     Leaving::Finish
                 } else {
                     Leaving::Stop

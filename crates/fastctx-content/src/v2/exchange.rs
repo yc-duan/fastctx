@@ -12,7 +12,7 @@
 //! present (I3); a replica imports them anyway and wants what it lacks.
 
 use super::Library;
-use super::frame::{Header, open};
+use super::frame::{Header, KindRecord, open};
 use super::items::{Applying, apply, floors_passed};
 use super::objects::{now, present};
 use super::scopes::held;
@@ -68,8 +68,10 @@ pub(super) fn stream_id(db: &Connection, scope: i64, name: &str) -> fastctx_stor
     if let Some(id) = found {
         return Ok(id);
     }
-    db.prepare_cached("INSERT INTO streams (scope, name, epoch, next, head, complete_through) VALUES (?1, ?2, 0, 0, NULL, NULL)")?
-        .execute(params![scope, name])?;
+    db.prepare_cached(
+        "INSERT INTO streams (scope, name, epoch, next, head, complete_through) VALUES (?1, ?2, 0, 0, NULL, NULL)",
+    )?
+    .execute(params![scope, name])?;
     // A stream made, again or for the first time, has an era of its own (JJ01).
     let made = db.last_insert_rowid();
     super::view::rebased(db, made)?;
@@ -85,7 +87,14 @@ impl Library {
 
     /// As `export`, of no more frames than come to `bytes` together, one
     /// at least: no frame past that is read at all.
-    pub fn export_within(&self, scope: &str, stream: &str, from: u64, frames: usize, bytes: usize) -> Result<Vec<RawFrame>> {
+    pub fn export_within(
+        &self,
+        scope: &str,
+        stream: &str,
+        from: u64,
+        frames: usize,
+        bytes: usize,
+    ) -> Result<Vec<RawFrame>> {
         let (scope, stream) = (scope.to_string(), stream.to_string());
         Ok(self.database().read_now(move |db| {
             let Some((scope, _, Some(holding))) = held(db, &scope)? else { return Ok(Vec::new()) };
@@ -193,22 +202,26 @@ impl Library {
                 return Ok(Imported::Epoch(epoch));
             }
             let known: Option<Vec<u8>> = db
-                .prepare_cached("SELECT header FROM frames WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4")?
+                .prepare_cached(
+                    "SELECT header FROM frames WHERE stream = ?1 AND epoch = ?2 AND first = ?3 AND holding = ?4",
+                )?
                 .query_row(params![stream, header.epoch as i64, header.first as i64, holding], |row| row.get(0))
                 .optional()?;
             if let Some(known) = known {
                 if known == frame.header {
                     return Ok(Imported::Already);
                 }
-                db.prepare_cached("INSERT INTO conflicts (stream, epoch, first, why, bytes, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?
-                    .execute(params![
-                        stream,
-                        header.epoch as i64,
-                        header.first as i64,
-                        "the same position with other records",
-                        frame.header,
-                        now()
-                    ])?;
+                db.prepare_cached(
+                    "INSERT INTO conflicts (stream, epoch, first, why, bytes, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![
+                    stream,
+                    header.epoch as i64,
+                    header.first as i64,
+                    "the same position with other records",
+                    frame.header,
+                    now()
+                ])?;
                 return Ok(Imported::Conflict);
             }
             let cursor: Option<(i64, Option<Vec<u8>>)> = db
@@ -217,7 +230,8 @@ impl Library {
                 .optional()?;
             let (next, previous) = match cursor {
                 Some((sequence, head)) => {
-                    let head: [u8; 32] = head.unwrap_or_default().try_into().map_err(|_| invalid("a malformed cursor"))?;
+                    let head: [u8; 32] =
+                        head.unwrap_or_default().try_into().map_err(|_| invalid("a malformed cursor"))?;
                     (sequence as u64 + 1, head)
                 }
                 None => (0, [0; 32]),
@@ -241,7 +255,9 @@ impl Library {
                         match (here, holder) {
                             (Some((_, size)), _) if size == object.size => {}
                             (Some(_), _) => return Err(invalid("an object of that hash is here with another length")),
-                            (None, Holder::Hub) => return Err(invalid("a record refers to an object that is not here")),
+                            (None, Holder::Hub) => {
+                                return Err(invalid("a record refers to an object that is not here"));
+                            }
                             (None, Holder::Replica) => {
                                 // The scope it is read through, for whoever fetches it.
                                 db.prepare_cached(
@@ -295,11 +311,27 @@ impl Library {
                 // the kind, and refused then, stays out here too.
                 Some(kinds) => {
                     let mut history = super::judged::History::of(
-                        records.iter().enumerate().map(|(offset, record)| (record.record.item.clone(), header.first + offset as u64)),
+                        records
+                            .iter()
+                            .enumerate()
+                            .map(|(offset, record)| (record.record.item.clone(), header.first + offset as u64)),
                     );
-                    super::judged::frame(db, at, &header, &records, kinds.as_ref(), &mut history, &mut super::judged::Blocked::Stored, |_, record| {
-                        if knows(record.kind, record.schema) { super::judged::Fate::Judge } else { super::judged::Fate::Unknown }
-                    })?;
+                    super::judged::frame(
+                        db,
+                        at,
+                        &header,
+                        &records,
+                        kinds.as_ref(),
+                        &mut history,
+                        &mut super::judged::Blocked::Stored,
+                        |_, record| {
+                            if knows(record.kind, record.schema) {
+                                super::judged::Fate::Judge
+                            } else {
+                                super::judged::Fate::Unknown
+                            }
+                        },
+                    )?;
                 }
                 None => {
                     for (offset, record) in records.iter().enumerate() {
@@ -330,5 +362,31 @@ impl Library {
             self.wrote();
         }
         Ok(imported)
+    }
+}
+
+/// How many frames are read at a time going through a stream's records.
+const FRAMES_AT_ONCE: usize = 64;
+
+impl Library {
+    /// Goes through every record of `stream` in `scope` from its first frame,
+    /// in order, while `seen` says to go on.
+    pub fn each_record(&self, scope: &str, stream: &str, mut seen: impl FnMut(&KindRecord) -> bool) -> Result<()> {
+        let mut from = 0u64;
+        loop {
+            let frames = self.export(scope, stream, from, FRAMES_AT_ONCE)?;
+            if frames.is_empty() {
+                return Ok(());
+            }
+            for frame in frames {
+                let header = Header::decode(&frame.header).map_err(Error::Invalid)?;
+                from = header.first + u64::from(header.count);
+                for record in open(&header, &frame.body).map_err(Error::Invalid)? {
+                    if !seen(&record) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
     }
 }

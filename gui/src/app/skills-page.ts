@@ -4,13 +4,13 @@
 // and when it applies; a row opens its folder in place (`./skill-editor`),
 // 「新建」 writes another, 「导入」 takes in a folder from this device. What
 // the conversations working for the account are told follows each change
-// at once.
+// at once; the folder on each of the account's own computers follows too.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Login } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
-import { SKILL_NAME, folderChanges, type SkillCalls, type SkillFolder, type SkillListed } from "../world/skills";
+import { folderChanges, skillNameOk, type SkillCalls, type SkillFolder, type SkillListed } from "../world/skills";
 import type { Confirm } from "./confirm";
 import { AccountChoice, loginKey } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
@@ -162,7 +162,7 @@ export class SkillsPage implements Page {
         kept = null;
       }
       if (!kept) return void this.load(login);
-      return this.edit(login, kept, { kept: kept.name, files: kept.files });
+      return this.edit(login, kept, { kept: kept.name, files: kept.files, description: kept.description });
     }
     if (target.closest("[data-skl-add]")) return this.edit(login, null, { kept: null, files: [] });
     if (target.closest("[data-skl-import]") && this.options.calls.pick) {
@@ -175,9 +175,9 @@ export class SkillsPage implements Page {
       }
       if (!picked) return;
       // A folder's own name, as a skill may be named, where its SKILL.md
-      // names none.
-      const named = picked.folder.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 64);
-      this.edit(login, null, { kept: null, files: picked.files, ...(SKILL_NAME.test(named) ? { named } : {}) });
+      // gives none it can be called by.
+      const named = [...picked.folder.replace(/[^\p{Alphabetic}\p{N}_.-]+/gu, "-").replace(/^[.-]+/, "")].slice(0, 128).join("").replace(/[.-]+$/, "");
+      this.edit(login, null, { kept: null, files: picked.files, ...(skillNameOk(named) ? { named } : {}) });
     }
   }
 
@@ -187,6 +187,9 @@ export class SkillsPage implements Page {
     if (state.kind !== "ready") return;
     this.editing = { login, kept };
     const taken = state.skills.map((one) => one.name).filter((one) => one !== kept?.name);
+    const calls = this.options.calls;
+    // The one kept as it stands when asked: a rename moves it.
+    const now = () => this.editing?.kept ?? null;
     this.editor.open(opened, {
       taken,
       save: (name, files) => this.save(name, files),
@@ -195,27 +198,44 @@ export class SkillsPage implements Page {
         if (editing?.kept) this.remove(editing.login, editing.kept);
       },
       leave: () => this.leaveEditor(),
+      versions: () => {
+        const one = now();
+        return one ? calls.versions(login.hubName, login.account, one.name) : Promise.resolve([]);
+      },
+      restore: (version) => {
+        const one = now();
+        if (one) this.restore(login, one, version);
+      },
     });
     this.render();
   }
 
-  /** A new skill is written whole; a kept one is changed by what differs
-   *  from the version it was read at, a new name in its SKILL.md renaming it
-   *  at once. What the user saves stands, whatever was saved meanwhile (the
+  /** A new skill is written whole; a kept one is renamed first where its
+   *  name was changed, then changed by what differs from the version it was
+   *  read at. What the user saves stands, whatever was saved meanwhile (the
    *  user, 2026-11-18: "我们不应该管用户在不在别处修改，直接读现成的就行了"):
    *  a change that meets another version is made again over the one standing
    *  now, and a kept skill deleted meanwhile is written anew as it is here. */
   private async save(name: string, files: SkillFolder["files"]): Promise<void> {
     const editing = this.editing;
     if (!editing) return;
-    const { login, kept } = editing;
+    const { login } = editing;
+    let { kept } = editing;
     const calls = this.options.calls;
+    if (kept && name !== kept.name) {
+      const renamed = await calls.rename(login.hubName, login.account, kept.name, name);
+      if (renamed !== true) throw new Error("the skill changed meanwhile");
+      kept = await calls.read(login.hubName, login.account, name);
+      if (this.editing === editing) this.editing = { login, kept };
+    }
     let standing = kept !== null;
     let expected = kept?.version ?? null;
     for (let tries = 1; ; tries += 1) {
+      const changes = kept && standing && expected !== null ? folderChanges(kept.files, files) : null;
+      if (changes && !changes.length) break;
       const done =
-        kept && standing && expected !== null
-          ? await calls.edit(login.hubName, login.account, kept.name, expected, folderChanges(kept.files, files))
+        kept && changes && expected !== null
+          ? await calls.edit(login.hubName, login.account, kept.name, expected, changes)
           : await calls.write(login.hubName, login.account, name, expected, files);
       if (done === true) break;
       if (tries >= SAVE_TRIES) throw new Error("the skill changed meanwhile");
@@ -225,8 +245,45 @@ export class SkillsPage implements Page {
       } else expected = done.current?.version ?? null;
     }
     const now = await calls.read(login.hubName, login.account, name);
-    if (this.editing === editing) this.editing = { login, kept: now };
+    if (this.editing?.login === login) {
+      this.editing = { login, kept: now };
+      if (now) this.editor.saved(now);
+    }
     this.saidNow();
+    void this.load(login);
+  }
+
+  /** Makes the version `version` of `kept` its newest again, once the user
+   *  agrees, and opens it afresh. */
+  private restore(login: Login, kept: SkillFolder, version: number): void {
+    const s = this.options.words.skills;
+    this.options.confirm.ask({
+      title: s.restoreTitle(version),
+      what: s.restoreWhat,
+      go: s.restore,
+      act: async () => {
+        const done = await this.options.calls.restore(login.hubName, login.account, kept.name, version);
+        if (done !== true) throw new Error("the skill changed meanwhile");
+      },
+      done: () => void this.reopen(login, kept.name),
+    });
+  }
+
+  /** The skill `name` read again and opened afresh, what was not saved let
+   *  go; the list where it is gone. */
+  private async reopen(login: Login, name: string): Promise<void> {
+    let now: SkillFolder | null = null;
+    try {
+      now = await this.options.calls.read(login.hubName, login.account, name);
+    } catch {
+      now = null;
+    }
+    this.saidNow();
+    if (!now) {
+      this.editing = null;
+      return void this.load(login);
+    }
+    this.edit(login, now, { kept: now.name, files: now.files, description: now.description });
     void this.load(login);
   }
 

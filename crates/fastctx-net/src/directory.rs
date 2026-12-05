@@ -971,6 +971,11 @@ pub struct View {
     /// Atomic, versioned multi-file skill folders.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skill_files: bool,
+    /// Skills kept as trees of files in the account's records, each file an
+    /// object (`skill_tree`): a computer keeps them as folders any program
+    /// may change. An earlier hub keeps each skill as one record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skill_tree: bool,
     /// Computers may release individual record subscriptions after withdrawing copies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_keys: bool,
@@ -1116,6 +1121,7 @@ impl View {
             history_deletion: false,
             plan_copies: false,
             skill_files: false,
+            skill_tree: false,
             record_keys: false,
             goal_control: false,
             timeline_pages: false,

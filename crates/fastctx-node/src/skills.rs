@@ -19,7 +19,9 @@ use fastctx_types::skills::{self, Index, Skill};
 
 pub(crate) mod cache;
 pub(crate) mod copies;
+pub(crate) mod folder;
 mod location;
+pub(crate) mod trees;
 use crate::Node;
 use crate::town::caller::Caller;
 use location::locate;
@@ -32,8 +34,25 @@ fn account_of(node: &Node, acting: &Acting) -> Option<(Arc<Link>, AccountName)> 
     node.link_of(&account.hub).map(|link| (link, account.account.clone()))
 }
 
-/// The index of `account`'s skills, as its hub keeps it.
+/// The index of `account`'s skills, as its hub keeps it: every skill not
+/// taken down where the hub keeps skills as trees, else the index record.
 async fn index(link: &Link, account: &AccountName) -> Result<(Index, String), String> {
+    if link.view().skill_tree {
+        let request = fastctx_types::skill_files::Request::Trees;
+        let fastctx_types::skill_files::Reply::Trees { heads } = link.skill_files(account, request).await? else {
+            return Err("the hub did not list the skills".into());
+        };
+        let skills: Vec<skills::Listed> = heads
+            .into_iter()
+            .filter(|head| !head.retired)
+            .map(|head| skills::Listed { name: head.name, description: head.description })
+            .collect();
+        let version = fastctx_types::skill_tree::digest_of(
+            &serde_json::to_vec(&skills.iter().map(|listed| (&listed.name, &listed.description)).collect::<Vec<_>>())
+                .map_err(|error| error.to_string())?,
+        );
+        return Ok((Index { skills }, version));
+    }
     let read = Request::Read { kind: skills::INDEX_KIND.into(), key: skills::INDEX_KEY.into() };
     match link.account_records(account, read).await? {
         Response::Read { record: Some(record) } if !record.metadata.deleted => Ok((
@@ -87,7 +106,7 @@ pub(crate) async fn read(
     caller: &Caller,
     name: &str,
 ) -> Result<(Skill, Option<fastctx_types::placement::Location>), Failure> {
-    if !skills::valid_name(name) {
+    if !fastctx_types::skill_tree::valid_name(name) {
         return Err(Failure::not_run(skills::words::missing(name)));
     }
     let (link, account) = crate::profile::scope(node, caller, None, None)?;

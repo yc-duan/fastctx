@@ -232,6 +232,8 @@ pub(crate) fn kinds() -> Arc<fastctx_content::v2::Kinds> {
         .register::<fastctx_content::v2::ConversationSentinel>()
         .register::<fastctx_content::v2::AccountSettings>()
         .register::<fastctx_content::v2::AccountSkill>()
+        .register::<fastctx_content::v2::AccountSkillHead>()
+        .register::<fastctx_content::v2::AccountSkillFile>()
         .register::<fastctx_content::v2::ProjectLedger>()
         .register::<fastctx_content::v2::MachineAudit>()
         .register::<fastctx_content::v2::AccountNotice>()
@@ -1858,5 +1860,7 @@ mod tests {
         assert_eq!(place("conversation.plan"), Some(usize::from(ConversationPlan::KIND)));
         assert_eq!(place("conversation.history"), Some(usize::from(ConversationHistory::KIND)));
         assert_eq!(place("conversation.files"), Some(usize::from(fastctx_content::v2::ConversationFileChange::KIND)));
+        assert_eq!(place("account.skill-head"), Some(usize::from(fastctx_content::v2::AccountSkillHead::KIND)));
+        assert_eq!(place("account.skill-file"), Some(usize::from(fastctx_content::v2::AccountSkillFile::KIND)));
     }
 }

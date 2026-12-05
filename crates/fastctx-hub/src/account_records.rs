@@ -197,7 +197,15 @@ async fn asked_of(
 
                 let probe = probe(&slot, &records, &kind, &key, Value::Null)?;
                 caught_up(&hub, &slot, &mut records, &account, opened, &probe)?;
-                let record = if records.entries.contains_key(&(kind.clone(), key.clone())) {
+                // A skill kept as a tree is read as the skill a release
+                // before trees knows (`skill_tree::legacy`).
+                let tree = match kind == fastctx_types::skills::KIND {
+                    true => crate::skill_tree::record_read(&hub, &account, opened, &key)?,
+                    false => None,
+                };
+                let record = if tree.is_some() {
+                    tree
+                } else if records.entries.contains_key(&(kind.clone(), key.clone())) {
                     let path = slot.path(&kind, &key);
                     Some(storage::read(&path)?)
                 } else {
@@ -410,7 +418,13 @@ async fn asked_of(
                 }
 
                 if kind == fastctx_types::skills::INDEX_KIND {
-                    crate::skill_storage::check_index(&slot, &records, &key, &body, deleted)?;
+                    let trees = crate::skill_tree::listed_trees(&hub, &account, opened)?;
+                    crate::skill_storage::check_index(&slot, &records, &key, &body, deleted, &trees)?;
+                }
+                if kind == fastctx_types::skills::KIND
+                    && let Some(refused) = crate::skill_tree::record_write_refused(&hub, &account, opened, &key)?
+                {
+                    return Err(refused);
                 }
                 if kind == fastctx_types::skills::KIND {
                     if deleted {

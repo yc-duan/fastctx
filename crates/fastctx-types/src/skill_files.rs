@@ -23,6 +23,13 @@ impl File {
     pub fn text(path: impl Into<String>, text: &str) -> Self {
         Self { path: path.into(), data: Some(STANDARD.encode(text)), executable: false }
     }
+    pub fn of(path: impl Into<String>, bytes: &[u8], executable: bool) -> Self {
+        Self { path: path.into(), data: Some(STANDARD.encode(bytes)), executable }
+    }
+    /// An empty folder.
+    pub fn folder(path: impl Into<String>) -> Self {
+        Self { path: path.into(), data: None, executable: false }
+    }
     pub fn bytes(&self) -> Result<Option<Vec<u8>>, String> {
         self.data
             .as_ref()
@@ -61,15 +68,118 @@ pub enum Change {
 pub enum Request {
     Limits,
     List,
-    Read { name: String },
-    ReadFile { name: String, path: String },
-    Write { name: String, expected: Option<u64>, files: Vec<File> },
-    Edit { name: String, expected: u64, changes: Vec<Change> },
-    Delete { name: String, expected: u64 },
+    Read {
+        name: String,
+    },
+    ReadFile {
+        name: String,
+        path: String,
+    },
+    Write {
+        name: String,
+        expected: Option<u64>,
+        files: Vec<File>,
+    },
+    Edit {
+        name: String,
+        expected: u64,
+        changes: Vec<Change>,
+    },
+    Delete {
+        name: String,
+        expected: u64,
+    },
+    /// Every skill, as a tree's head: a skill not yet kept as a tree with no
+    /// number of its own (a hub that says `skill_tree`, as do the rest).
+    Trees,
+    /// The skill `name` as a tree: its newest head and every file.
+    Tree {
+        name: String,
+    },
+    /// A version of the skill `name` made from `base`, none making it anew:
+    /// the files changed, their bytes given to the hub before under the
+    /// account's records scope.
+    Commit {
+        name: String,
+        base: Option<u64>,
+        changes: Vec<crate::skill_tree::Change>,
+    },
+    /// Takes the skill down, as it is at `version`.
+    Retire {
+        name: String,
+        version: u64,
+    },
+    /// The skill taken down written out again, or its version `version`
+    /// made its newest.
+    Restore {
+        name: String,
+        version: Option<u64>,
+    },
+    /// The skill and every version of it, for good.
+    Forget {
+        name: String,
+    },
+    /// The skill called `to` from now on.
+    Rename {
+        name: String,
+        to: String,
+    },
+    /// Every version of the skill.
+    Log {
+        name: String,
+    },
 }
 impl Request {
     pub fn writes(&self) -> bool {
         matches!(self, Self::Write { .. } | Self::Edit { .. } | Self::Delete { .. })
+    }
+    /// What every skill request is for on the wire: a reading observes, a
+    /// change syncs the account's records.
+    pub fn purpose(&self) -> crate::sync::transfer::Purpose {
+        use crate::sync::transfer::Purpose;
+        match self {
+            Self::Limits
+            | Self::List
+            | Self::Read { .. }
+            | Self::ReadFile { .. }
+            | Self::Trees
+            | Self::Tree { .. }
+            | Self::Log { .. } => Purpose::Observation,
+            Self::Write { .. }
+            | Self::Edit { .. }
+            | Self::Delete { .. }
+            | Self::Commit { .. }
+            | Self::Retire { .. }
+            | Self::Restore { .. }
+            | Self::Forget { .. }
+            | Self::Rename { .. } => Purpose::AssetSync,
+        }
+    }
+
+    /// Whether it changes a skill, as a record or as a tree.
+    pub fn changes(&self) -> bool {
+        self.writes()
+            || matches!(
+                self,
+                Self::Commit { .. }
+                    | Self::Retire { .. }
+                    | Self::Restore { .. }
+                    | Self::Forget { .. }
+                    | Self::Rename { .. }
+            )
+    }
+    /// The skill a request of a tree is of.
+    pub fn tree_name(&self) -> Option<&str> {
+        match self {
+            Self::Tree { name }
+            | Self::Commit { name, .. }
+            | Self::Retire { name, .. }
+            | Self::Restore { name, .. }
+            | Self::Forget { name }
+            | Self::Rename { name, .. }
+            | Self::Log { name } => Some(name),
+            _ => None,
+        }
     }
     pub fn name(&self) -> Option<&str> {
         match self {
@@ -82,8 +192,26 @@ impl Request {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
-        if self.name().is_some_and(|name| !skills::valid_name(name)) {
+        // A skill kept as a tree is read by its folder's name, a wider rule
+        // than the one a record's key keeps to; it is written as a tree.
+        let named = match self {
+            Self::Read { name } | Self::ReadFile { name, .. } => crate::skill_tree::valid_name(name),
+            _ => self.name().is_none_or(skills::valid_name),
+        };
+        if !named {
             return Err(skills::words::NAME.into());
+        }
+        let renamed = match self {
+            Self::Rename { to, .. } => Some(to.as_str()),
+            _ => None,
+        };
+        if self.tree_name().into_iter().chain(renamed).any(|name| !crate::skill_tree::valid_name(name)) {
+            return Err(crate::skill_tree::words::NAME.into());
+        }
+        if let Self::Commit { changes, .. } = self {
+            for change in changes {
+                validate_path(change.path())?;
+            }
         }
         if serde_json::to_vec(self).map_err(|error| error.to_string())?.len() > ENCODED_LIMIT {
             return Err("the encoded skill upload exceeds 8 MiB".into());
@@ -103,12 +231,44 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Reply {
-    Limits { limits: Limits },
-    Listed { skills: Vec<skills::Listed> },
-    Read { snapshot: Box<Snapshot> },
-    File { version: u64, file: Option<File> },
-    Written { metadata: Metadata },
-    Conflict { current: Option<Metadata> },
+    Limits {
+        limits: Limits,
+    },
+    Listed {
+        skills: Vec<skills::Listed>,
+    },
+    Read {
+        snapshot: Box<Snapshot>,
+    },
+    File {
+        version: u64,
+        file: Option<File>,
+    },
+    Written {
+        metadata: Metadata,
+    },
+    Conflict {
+        current: Option<Metadata>,
+    },
+    Trees {
+        heads: Vec<crate::skill_tree::Head>,
+    },
+    Tree {
+        head: Option<crate::skill_tree::Head>,
+        files: Vec<crate::skill_tree::Entry>,
+    },
+    Committed {
+        head: crate::skill_tree::Head,
+    },
+    /// The skill moved on since the version a commit was made from: its
+    /// newest head, and the paths changed since.
+    Behind {
+        head: Option<crate::skill_tree::Head>,
+        changed: Vec<String>,
+    },
+    Log {
+        versions: Vec<crate::skill_tree::Head>,
+    },
 }
 
 pub fn validate_path(path: &str) -> Result<(), String> {

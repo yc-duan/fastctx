@@ -327,7 +327,7 @@ async fn work(node: &Arc<Node>, asked: Asked, target: Resolved) -> Result<Answer
                 Reply::AccountRecords { response }
             }
             (Call::SkillFiles { request, .. }, Some(link), Some(account)) => {
-                let result = link.skill_files(&account, request).await.map_err(Failure::new)?;
+                let result = crate::skills::trees::asked(node, &link, &account, request).await.map_err(Failure::new)?;
                 Reply::SkillFiles { result: Box::new(result) }
             }
             (Call::CollabWrite { collab, .. }, Some(link), Some(account)) => {

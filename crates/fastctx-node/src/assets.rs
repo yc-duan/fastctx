@@ -30,6 +30,23 @@ mod vouch;
 
 pub(crate) use session::{Proposal, committed, pushed, shared_elsewhere, wake};
 
+/// Puts `objects`, held in this machine's library, to the hub of `link`
+/// under `scope`: what a request naming them by their digests needs there
+/// first (`skills::folder`).
+pub(crate) async fn give(
+    node: &crate::Node,
+    link: &std::sync::Arc<fastctx_net::link::Link>,
+    scope: &str,
+    objects: &[fastctx_content::ObjectRef],
+) -> Result<(), String> {
+    let assets = node.assets.as_ref().ok_or("this computer keeps no asset library")?;
+    let named: Vec<fastctx_types::assets::ObjectRef> = objects
+        .iter()
+        .map(|object| fastctx_types::assets::ObjectRef { hash: object.hash.into(), size: object.size })
+        .collect();
+    objects::put(&assets.library, link, scope, &named, false).await.map(drop)
+}
+
 /// Brings what the records taken from `hub` refer to and this machine has
 /// not yet, off the passes, now: a reader waits on one of them.
 pub(crate) fn fetch_soon(node: &Arc<crate::Node>, hub: &HubId) {
@@ -280,6 +297,8 @@ impl Assets {
                 .register::<fastctx_content::v2::ConversationSentinel>()
                 .register::<fastctx_content::v2::AccountSettings>()
                 .register::<fastctx_content::v2::AccountSkill>()
+                .register::<fastctx_content::v2::AccountSkillHead>()
+                .register::<fastctx_content::v2::AccountSkillFile>()
                 .register::<fastctx_content::v2::ProjectLedger>()
                 .register::<fastctx_content::v2::MachineAudit>()
                 .register::<fastctx_content::v2::AccountNotice>()

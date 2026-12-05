@@ -92,6 +92,7 @@ pub mod session;
 pub mod sharing;
 pub mod since;
 pub mod skill_files;
+pub mod skill_tree;
 pub mod skills;
 pub mod stats;
 pub mod submission;

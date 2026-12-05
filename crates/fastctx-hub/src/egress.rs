@@ -240,6 +240,11 @@ fn skills(reply: &skill_files::Reply) -> &'static str {
         skill_files::Reply::File { .. } => "told/skill_files/file",
         skill_files::Reply::Written { .. } => "told/skill_files/written",
         skill_files::Reply::Conflict { .. } => "told/skill_files/conflict",
+        skill_files::Reply::Trees { .. } => "told/skill_files/trees",
+        skill_files::Reply::Tree { .. } => "told/skill_files/tree",
+        skill_files::Reply::Committed { .. } => "told/skill_files/committed",
+        skill_files::Reply::Behind { .. } => "told/skill_files/behind",
+        skill_files::Reply::Log { .. } => "told/skill_files/log",
     }
 }
 

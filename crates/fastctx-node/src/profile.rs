@@ -5,6 +5,7 @@ use fastctx_net::link::Link;
 
 use fastctx_types::ipc::Failure;
 use fastctx_types::{AccountName, HubName};
+pub(crate) mod files;
 pub(crate) mod session;
 pub(crate) mod subagents;
 

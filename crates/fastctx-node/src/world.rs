@@ -1918,6 +1918,8 @@ impl fastctx_net::link::Node for Handler {
         });
         node.tools_changed(None);
         node.shown_changed();
+        // The account's profile comes with the view: its files follow.
+        crate::profile::files::poke(&node);
         if !swept {
             return;
         }
