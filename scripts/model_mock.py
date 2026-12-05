@@ -10,6 +10,9 @@ What the "model" does is said in the latest user input, by markers:
     [[tell: TEXT]]     call the World's `message_user` with TEXT, then answer
     [[note: TEXT]]     call the World's `message_colleague` with TEXT and no one named, as a
                        colleague tells the agent that asked it, then answer
+    [[calls: SERVER/TOOL ...]]  call each MCP tool named, one after another, then answer with what
+                       each returned: `called: SERVER/TOOL=WHAT; ...`, an `mcp-zoo/...` answer where
+                       the output holds one, else its first words
     [[slow: SECONDS]]  wait that long before answering
     [[hang]]           never answer: the stream opens and nothing comes on it
     [[fail]]           answer with an HTTP 500
@@ -31,7 +34,8 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARKER = re.compile(r"\[\[(run|later|slow|hang|fail|tell|note)(?::\s*(.*?))?\]\]", re.S)
+MARKER = re.compile(r"\[\[(run|later|slow|hang|fail|tell|note|calls)(?::\s*(.*?))?\]\]", re.S)
+ZOO_ANSWER = re.compile(r"mcp-zoo/[\w.-]+/[\w-]+")
 MARKED = re.compile(r"#w\d+\b")
 
 
@@ -99,14 +103,19 @@ class Mock:
 
     def respond(self, handler, request):
         items = request.get("input") or []
-        # Once the World's tool has answered, the turn's answer follows it.
-        if items and isinstance(items[-1], dict) and items[-1].get("type") == "function_call_output":
-            return stream(handler, [message("done")])
         text = last_user_text(items)
         found = MARKER.search(text or "")
+        # Once the World's tool has answered, the turn's answer follows it;
+        # MCP tools called in turn go on to the next, then say what came.
+        if items and isinstance(items[-1], dict) and items[-1].get("type") == "function_call_output":
+            if found and found.group(1) == "calls":
+                return self.next_call(handler, request, (found.group(2) or "").split(), outputs_since_user(items))
+            return stream(handler, [message("done")])
         if not found:
             return stream(handler, [message("ok")])
         kind, argument = found.group(1), (found.group(2) or "").strip()
+        if kind == "calls":
+            return self.next_call(handler, request, argument.split(), [])
         if kind == "fail":
             body = b'{"error":{"message":"the mock was told to fail"}}'
             handler.send_response(500)
@@ -136,6 +145,76 @@ class Mock:
         if namespace:
             call["namespace"] = namespace
         return stream(handler, [call])
+
+    def next_call(self, handler, request, wanted, outputs):
+        """The next of the MCP tools `wanted` (`SERVER/TOOL`), `outputs` those already answered; once
+        all are, what each returned."""
+        if len(outputs) >= len(wanted):
+            said = "; ".join(f"{spec}={answered(output)}" for spec, output in zip(wanted, outputs))
+            return stream(handler, [message(f"called: {said}")])
+        server, _, name = wanted[len(outputs)].partition("/")
+        tool = mcp_tool(request.get("tools") or [], server, name)
+        if tool is None:
+            offered = sorted(tool_names(request.get("tools") or []))
+            return stream(handler, [message(f"no tool {server}/{name} was offered; offered: {', '.join(offered)}")])
+        namespace, called = tool
+        call = {"type": "function_call", "call_id": f"call_{uuid.uuid4().hex[:12]}", "name": called, "arguments": "{}"}
+        if namespace:
+            call["namespace"] = namespace
+        return stream(handler, [call])
+
+
+def outputs_since_user(items):
+    """The tools' outputs after the latest of the user's messages, in order."""
+    outputs = []
+    for item in reversed(items):
+        if not isinstance(item, dict):
+            continue
+        if item.get("role") == "user":
+            break
+        if item.get("type") == "function_call_output":
+            outputs.append(item.get("output"))
+    return list(reversed(outputs))
+
+
+def answered(output):
+    """What a tool's output said: the zoo's answer where it holds one, else its first words."""
+    text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+    found = ZOO_ANSWER.search(text)
+    return found.group(0) if found else " ".join(text.split())[:80]
+
+
+def mcp_tool(tools, server, wanted):
+    """The tool `wanted` of the MCP server `server` as this request offers it: its namespace, when it is
+    in one, and its name. Names are read by their `__`-separated parts, as Codex joins them."""
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("type") == "namespace":
+            if server not in (tool.get("name") or "").split("__"):
+                continue
+            for inner in tool.get("tools") or []:
+                name = inner.get("name") if isinstance(inner, dict) else None
+                if name and name.split("__")[-1] == wanted:
+                    return tool.get("name"), name
+            continue
+        name = tool.get("name") or (tool.get("function") or {}).get("name") or ""
+        if name.split("__")[-2:] == [server, wanted]:
+            return None, name
+    return None
+
+
+def tool_names(tools):
+    """Every tool name a request offers, a namespace's as `NAMESPACE.NAME`."""
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("type") == "namespace":
+            for inner in tool.get("tools") or []:
+                if isinstance(inner, dict):
+                    yield f"{tool.get('name')}.{inner.get('name')}"
+            continue
+        yield tool.get("name") or (tool.get("function") or {}).get("name") or "?"
 
 
 def marks(items):

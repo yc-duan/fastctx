@@ -152,6 +152,11 @@ fn command(root: &Path, bin: &Path) -> Command {
     if let Some(seal) = std::env::var_os("FASTCTX_LAB_SEAL_FROM") {
         c.env("FASTCTX_LAB_SEAL_FROM", seal);
     }
+    // Claude Code sessions, where a drill has them, run as root in its
+    // namespace as a sandbox's do.
+    if let Some(sandbox) = std::env::var_os("IS_SANDBOX") {
+        c.env("IS_SANDBOX", sandbox);
+    }
     if let Some(seconds) = TAKE_IN.get() {
         c.env("FASTCTX_LAB_TAKE_IN_SECONDS", seconds.to_string());
     }

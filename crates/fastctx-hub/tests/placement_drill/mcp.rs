@@ -5,7 +5,9 @@
 //! the browser, which comes back to the machine once and is pasted back
 //! once; each then tried by its machine and reached as a session's host
 //! reaches it, through `fastctx mcp-relay`, a cancellation reaching the
-//! server; the credentials staying on that machine; an address changed
+//! server, and called by the model of a real Codex session and, where the
+//! drill has Claude Code, of a Claude Code one; the credentials staying on
+//! that machine; an address changed
 //! voiding what was granted for the old one, and a server removed taking
 //! its credentials away.
 use super::*;
@@ -390,6 +392,26 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         relay(&root, &said.to, case, &wire).await?;
     }
 
+    // Each kind reached by real hosts: a Codex session, and a Claude Code one
+    // where the drill has Claude Code, the node starts with the account's
+    // servers.
+    host_calls(&world, &root, &agent, &home, Default::default(), "Codex", &cases).await?;
+    if let Ok(login) = std::env::var("FASTCTX_DRILL_CLAUDE_HOME") {
+        let claude: AgentName = "claude".parse()?;
+        let login = PathBuf::from(login);
+        world
+            .add_agent_login(MACHINE.parse()?, claude.clone(), login.clone())
+            .await
+            .context("adding the Claude login")?;
+        world
+            .change_agent_login(MACHINE.parse()?, claude.clone(), login.clone(), true, true, true, None, Some(true))
+            .await
+            .context("enabling the Claude login")?;
+        let options =
+            fastctx_types::agents::SessionOptions { model: Some("claude-fable-5-2".into()), ..Default::default() };
+        host_calls(&world, &root, &claude, &login, options, "Claude Code", &cases).await?;
+    }
+
     // The credentials stay on the machine that reaches the servers: in a
     // private file there, nowhere at the hub or on the device.
     let tokens = root.join("world/mcp").join(&hub_id).join("oauth/owner");
@@ -511,6 +533,60 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let _ = hub.wait();
     anyhow::ensure!(FAILED.load(std::sync::atomic::Ordering::Relaxed) == 0, "a check failed");
     Ok(())
+}
+
+/// Each case's tool called by a real session of `agent` in its login `home`
+/// (`host` names it): a conversation opened there, and its model asked, in a
+/// second turn so the session's servers are up by then, to call every
+/// server's `whoami` in turn (`[[calls]]` of the drill's model stand-ins);
+/// what each answered is in its reply.
+async fn host_calls(
+    world: &World,
+    root: &Path,
+    agent: &AgentName,
+    home: &Path,
+    options: fastctx_types::agents::SessionOptions,
+    host: &str,
+    cases: &[Case],
+) -> Result<()> {
+    let choices = fastctx_types::agents::Choices { home: Some(home.to_path_buf()), ..Default::default() };
+    let opened = world
+        .open_with(agent.clone(), None, Some(MACHINE.parse()?), "MCP_HOST".into(), options, choices)
+        .await
+        .with_context(|| format!("opening a {host} conversation to call the servers"))?;
+    let resident = opened.to.resident.as_str();
+    anyhow::ensure!(idle_after(root, resident, None).await, "the {host} conversation did not settle");
+    let before = last_turn(root, resident);
+    let calls: Vec<String> = cases.iter().map(|case| format!("{}/whoami", case.name)).collect();
+    let (told, said) = cli(root, &["talk", &opened.to.tag(), &format!("[[calls: {}]]", calls.join(" "))]).await;
+    let settled = idle_after(root, resident, before).await;
+    let (_, text) = cli(root, &["conversation", "export", &opened.to.tag()]).await;
+    let answered =
+        text.lines().rev().find(|line| line.starts_with("called:") || line.starts_with("no tool")).unwrap_or_default();
+    for case in cases {
+        let answer = format!("{}/whoami=mcp-zoo/{}/{}", case.name, case.fixture, case.wire);
+        record(
+            &format!("{}: a real {host} session's call of its tool is answered by the server", case.name),
+            told && settled && answered.contains(&answer),
+            json!({"answered": answered, "told": told, "settled": settled, "said": said.chars().take(300).collect::<String>()}),
+        );
+    }
+    Ok(())
+}
+
+/// What the command line of the node at `root` says to `args`, as the person
+/// at the computer asks it: whether it succeeded, and its output.
+async fn cli(root: &Path, args: &[&str]) -> (bool, String) {
+    let mut command = tokio::process::Command::from(super::command(root, KERNEL.get().expect("kernel path")));
+    command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(120), command.output()).await {
+        Ok(Ok(out)) => (
+            out.status.success(),
+            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        ),
+        Ok(Err(error)) => (false, error.to_string()),
+        Err(_) => (false, "the command did not end within two minutes".into()),
+    }
 }
 
 /// Every file under `dir`.

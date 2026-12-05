@@ -40,6 +40,8 @@ def arguments():
     parser.add_argument("--mcp", action="store_true",
                         help="MCP servers a machine reaches for its sessions, against the zoo of fake servers")
     parser.add_argument("--mcp-zoo", default="/root/colleague-mcp-zoo", help="with --mcp, where the zoo's scripts are")
+    parser.add_argument("--claude", type=Path,
+                        help="with --mcp, Claude Code's program: a session of its own calls the servers too")
     parser.add_argument("--pace", action="store_true",
                         help="copies follow the application's use, and the hub keeps background sync to its limit")
     parser.add_argument("--voice", action="store_true",
@@ -162,6 +164,24 @@ def inside(args):
     path = f"{base}/bin:/usr/bin:/bin"
     if shutil.which("claude", path=path):
         raise RuntimeError("the drill PATH must not contain Claude")
+    # Claude Code only where the drill asks for it, at a stand-in of its own: the nodes' default login
+    # (`claude`) asks it, and its sessions run as root here as a sandbox's do.
+    messages = None
+    if args.claude and args.mcp:
+        from messages_mock import serve
+        messages = serve()
+        settings = {"env": {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{messages.server_address[1]}",
+                            "ANTHROPIC_API_KEY": "sk-lab-not-a-key", "ANTHROPIC_AUTH_TOKEN": "sk-lab-not-a-token",
+                            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
+                            "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "IS_SANDBOX": "1"},
+                    "skipDangerousModePermissionPrompt": True, "permissions": {"defaultMode": "bypassPermissions"}}
+        (base / "claude/settings.json").write_text(json.dumps(settings))
+        (base / "claude/.claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "numStartups": 3,
+            "oauthAccount": {"accountUuid": "lab", "emailAddress": "lab@example.invalid",
+                             "organizationUuid": "lab", "organizationName": "Lab"},
+            "customApiKeyResponses": {"approved": ["sk-lab-not-a-key"], "rejected": []}}))
+        (base / "bin" / "claude").symlink_to(args.claude)
     passwd = Path("/etc/passwd").read_text().splitlines()
     for index, line in enumerate(passwd):
         fields = line.split(":")
@@ -211,6 +231,9 @@ def inside(args):
                     break
                 time.sleep(0.1)
             environment["FASTCTX_DRILL_MCP_MANIFEST"] = str(manifest)
+            if messages is not None:
+                environment["FASTCTX_DRILL_CLAUDE_HOME"] = str(base / "claude")
+                environment["IS_SANDBOX"] = "1"
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
                  else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
                  else ["--traffic"] if args.traffic else ["--pace"] if args.pace else ["--mcp"] if args.mcp
@@ -248,6 +271,8 @@ def inside(args):
             print("GOAL MODEL ERRORS", json.dumps(goal.errors, ensure_ascii=False), flush=True)
         goal.close()
         mock.close()
+        if messages is not None:
+            messages.shutdown()
         print("ARTIFACTS", base, flush=True)
 
 
@@ -285,7 +310,7 @@ def hub_move(args, base, path):
 
 def main():
     args = arguments()
-    for name in ("kernel", "drill", "codex", "earlier"):
+    for name in ("kernel", "drill", "codex", "earlier", "claude"):
         if getattr(args, name) is None:
             continue
         path = getattr(args, name).resolve(strict=True)
@@ -301,7 +326,7 @@ def main():
     args.root.mkdir(parents=True, exist_ok=True)
     command = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
                str(Path(__file__).resolve()), "--inside", "--root", str(args.root)]
-    for name in ("kernel", "drill", "codex", "earlier"):
+    for name in ("kernel", "drill", "codex", "earlier", "claude"):
         if getattr(args, name) is not None:
             command.extend(["--" + name, str(getattr(args, name))])
     if args.scale:
