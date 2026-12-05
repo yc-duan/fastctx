@@ -107,6 +107,23 @@ impl Root {
         )
     }
 
+    /// Forgets what was written of every skill: the folder of skills gone,
+    /// each is written again whole.
+    pub(super) fn forget_all(&self) -> io::Result<()> {
+        let entries = match fastctx_platform::disk::read_dir(self.skills()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for entry in entries.flatten() {
+            match fastctx_platform::disk::remove_file(entry.path()) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn forget(&self, name: &str) -> io::Result<()> {
         match fastctx_platform::disk::remove_file(self.skills().join(format!("{}.json", key(name)))) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),

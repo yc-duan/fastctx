@@ -9,6 +9,7 @@ use super::disk;
 use super::replica::Replica;
 use super::state::{Noted, Root, Written};
 use crate::Node;
+use fastctx_content::v2::Lease;
 use fastctx_net::link::Link;
 use fastctx_types::AccountName;
 use fastctx_types::skill_files::{Reply, Request};
@@ -75,41 +76,69 @@ pub(super) async fn blocking<T: Send + 'static>(
 }
 
 /// Puts the bytes of every file `changes` writes to the hub, read from
-/// `folder` as they are kept; `merged`, made here, from memory. None where a
-/// file changed again as it was read: it is looked at again.
+/// `folder` as they are kept; `merged`, made here, from memory. What keeps
+/// them here meanwhile, to be let go of once the commit is answered
+/// (`Replica::let_go`); none where a file changed again as it was read: it
+/// is looked at again.
 pub(super) async fn give(
     place: &Place<'_>,
     folder: &std::path::Path,
     changes: &[Change],
     merged: &BTreeMap<String, Vec<u8>>,
-) -> Result<Option<()>, String> {
+) -> Result<Option<Vec<Lease>>, String> {
     let (replica, folder, changes, merged) =
         (place.replica.clone(), folder.to_path_buf(), changes.to_vec(), merged.clone());
-    let objects = blocking(move || {
-        let mut objects = Vec::new();
+    let kept = blocking(move || {
+        let mut leases = Vec::new();
         for change in &changes {
             let Change::Put { path, digest, size, .. } = change else { continue };
             if *size == 0 {
                 continue;
             }
-            let object = match merged.get(path) {
-                Some(bytes) => replica.keep(bytes)?,
-                None => replica.keep_file(&folder.join(path))?,
+            let lease = match merged.get(path) {
+                Some(bytes) => replica.keep(bytes),
+                None => replica.keep_file(&folder.join(path)),
             };
-            let kept: String = object.hash.iter().map(|byte| format!("{byte:02x}")).collect();
-            if kept != *digest || object.size != *size {
+            let lease = match lease {
+                Ok(lease) => lease,
+                Err(error) => {
+                    replica.let_go(leases);
+                    return Err(error);
+                }
+            };
+            let read: String = lease.object.hash.iter().map(|byte| format!("{byte:02x}")).collect();
+            let same = read == *digest && lease.object.size == *size;
+            leases.push(lease);
+            if !same {
+                replica.let_go(leases);
                 return Ok(None);
             }
-            objects.push(object);
         }
-        Ok(Some(objects))
+        Ok(Some(leases))
     })
     .await?;
-    let Some(objects) = objects else { return Ok(None) };
-    if !objects.is_empty() {
-        crate::assets::give(place.node, place.link, place.replica.scope(), &objects).await?;
+    let Some(leases) = kept else { return Ok(None) };
+    if !leases.is_empty() {
+        let objects: Vec<_> = leases.iter().map(|lease| lease.object).collect();
+        if let Err(error) = crate::assets::give(place.node, place.link, place.replica.scope(), &objects).await {
+            let_go(place.replica, leases).await;
+            return Err(error);
+        }
     }
-    Ok(Some(()))
+    Ok(Some(leases))
+}
+
+/// `Replica::let_go`, off the async threads.
+pub(super) async fn let_go(replica: &Replica, leases: Vec<Lease>) {
+    if leases.is_empty() {
+        return;
+    }
+    let replica = replica.clone();
+    let _ = blocking(move || {
+        replica.let_go(leases);
+        Ok(())
+    })
+    .await;
 }
 
 /// Whether the hub's refusal `error` is to be tried again later: the link is
@@ -159,13 +188,15 @@ async fn commit(
     changes: Vec<Change>,
 ) -> Outcome {
     let folder = place.root.folder(name);
-    match give(place, &folder, &changes, &BTreeMap::new()).await {
-        Ok(Some(())) => {}
+    let leases = match give(place, &folder, &changes, &BTreeMap::new()).await {
+        Ok(Some(leases)) => leases,
         Ok(None) => return Outcome::Later("a file changed as it was read".into()),
         Err(error) => return Outcome::Later(error),
-    }
+    };
     let request = Request::Commit { name: name.into(), base: written.map(|written| written.version), changes };
-    match place.link.skill_files(place.account, request).await {
+    let answered = place.link.skill_files(place.account, request).await;
+    let_go(place.replica, leases).await;
+    match answered {
         Ok(Reply::Committed { head }) => {
             let said = match written {
                 Some(_) => format!("written by another program; taken in as version {}", head.version),
@@ -176,6 +207,22 @@ async fn commit(
                 said,
                 Vec::new(),
             )
+        }
+        // A folder made under the name of a skill taken down brings it back:
+        // merged against the version taken down, it would stay down, and the
+        // folder would go with it. Brought back first, what the folder holds
+        // is taken in at the next pass.
+        Ok(Reply::Behind { head: Some(head), .. }) if head.retired && written.is_none() => {
+            let request = Request::Restore { name: name.into(), version: None };
+            match place.link.skill_files(place.account, request).await {
+                Ok(Reply::Committed { head }) => {
+                    super::poke(place.node);
+                    Outcome::Later(format!("brought back as version {}; the folder is taken in next", head.version))
+                }
+                Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
+                Err(error) if later(place.link, &error) => Outcome::Later(error),
+                Err(error) => Outcome::Refused(error),
+            }
         }
         Ok(Reply::Behind { head: Some(head), .. }) => super::merge::merge(place, name, written, scan, head).await,
         Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),

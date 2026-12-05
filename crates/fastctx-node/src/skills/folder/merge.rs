@@ -58,16 +58,18 @@ pub(super) async fn merge(
         Ok(merged) => merged,
         Err(error) => return Outcome::Later(error),
     };
-    match give(place, &folder, &merged.changes, &merged.texts).await {
-        Ok(Some(())) => {}
+    let leases = match give(place, &folder, &merged.changes, &merged.texts).await {
+        Ok(Some(leases)) => leases,
         Ok(None) => return Outcome::Later("a file changed as it was read".into()),
         Err(error) => return Outcome::Later(error),
-    }
+    };
     let committed = if merged.changes.is_empty() {
         head
     } else {
         let request = Request::Commit { name: name.into(), base: Some(head.version), changes: merged.changes.clone() };
-        match place.link.skill_files(place.account, request).await {
+        let answered = place.link.skill_files(place.account, request).await;
+        super::take_in::let_go(place.replica, leases).await;
+        match answered {
             Ok(Reply::Committed { head }) => head,
             Ok(Reply::Behind { .. }) => return Outcome::Later(format!("{name} changed again elsewhere meanwhile")),
             Ok(other) => return Outcome::Later(format!("the hub answered {other:?}")),

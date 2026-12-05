@@ -5,7 +5,9 @@
 //! hub keeps: a folder made is a skill on both, a file changed reaches the
 //! other, lines changed on both are merged, the same line changed on both is
 //! kept somewhere, a folder removed is taken down and comes back restored, a
-//! renamed skill moves its folder, and a skill kept as one record is written
+//! renamed skill moves its folder, the whole folder of skills removed is
+//! written again with none taken down, a folder made again under the name of
+//! a skill taken down brings it back, and a skill kept as one record is written
 //! out and becomes a tree once changed, which a release before trees still
 //! reads and may no longer write. The account's prompts and subagents are
 //! files there too (`~/.fastctx/prompts/`, `~/.fastctx/agents/`): a prompt a
@@ -219,6 +221,38 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         })
         .await,
         json!(null),
+    );
+
+    // 8b. The whole folder of skills removed on B: written again there,
+    // none taken down (a folder left empty is every skill removed, a
+    // folder gone is the folder lost).
+    std::fs::remove_dir_all(&skills_b)?;
+    record(
+        "the whole folder of skills removed is written again, none taken down",
+        until(async || skills_b.join("demo-renamed/SKILL.md").exists()).await
+            && head(&world, "demo-renamed").await.is_some_and(|head| !head.retired)
+            && skills_a.join("demo-renamed/SKILL.md").exists(),
+        json!(head(&world, "demo-renamed").await),
+    );
+
+    // 8c. A folder made again under the name of a skill taken down, as it
+    // was, brings the skill back rather than going with it.
+    let kept = read(&skills_a.join("demo-renamed/SKILL.md"));
+    std::fs::remove_dir_all(skills_a.join("demo-renamed"))?;
+    let down = until(async || {
+        head(&world, "demo-renamed").await.is_some_and(|head| head.retired) && !skills_b.join("demo-renamed").exists()
+    })
+    .await;
+    write(&skills_b.join("demo-renamed/SKILL.md"), &kept)?;
+    record(
+        "a folder made again under the name of a skill taken down brings it back on both computers",
+        down && until(async || {
+            head(&world, "demo-renamed").await.is_some_and(|head| !head.retired)
+                && read(&skills_a.join("demo-renamed/SKILL.md")) == kept
+                && read(&skills_b.join("demo-renamed/SKILL.md")) == kept
+        })
+        .await,
+        json!({"down": down, "head": head(&world, "demo-renamed").await}),
     );
 
     // 9. A skill kept as one record, as a release before trees writes it.

@@ -5,7 +5,7 @@
 //! object they refer to is here; till then it is not written out.
 
 use fastctx_content::ObjectRef;
-use fastctx_content::v2::{AccountSkill, AccountSkillFile, AccountSkillHead, Kind as _, Library, SKILL_TREE};
+use fastctx_content::v2::{AccountSkill, AccountSkillFile, AccountSkillHead, Kind as _, Lease, Library, SKILL_TREE};
 use fastctx_types::account_records::Record;
 use fastctx_types::skill_tree::{self, Entry, FileRecord, Head};
 use fastctx_types::skills::{self, Skill};
@@ -174,18 +174,28 @@ impl Replica {
         self.library.read_whole(&object).ok()
     }
 
-    /// Keeps `bytes` in the library as an object, for a while: what a commit
-    /// names, put to the hub from here.
-    pub(super) fn keep(&self, bytes: &[u8]) -> Result<ObjectRef, String> {
-        let lease = self.library.put(&mut &bytes[..], "skill-folder", fastctx_content::v2::LEASE).map_err(failed)?;
-        Ok(lease.object)
+    /// Keeps `bytes` in the library as an object while a commit names it,
+    /// put to the hub from here; let go of once the commit is answered
+    /// (`let_go`).
+    pub(super) fn keep(&self, bytes: &[u8]) -> Result<Lease, String> {
+        self.library.put(&mut &bytes[..], "skill-folder", fastctx_content::v2::LEASE).map_err(failed)
     }
 
     /// `keep`, of the file at `path`, read as it is kept.
-    pub(super) fn keep_file(&self, path: &std::path::Path) -> Result<ObjectRef, String> {
+    pub(super) fn keep_file(&self, path: &std::path::Path) -> Result<Lease, String> {
         let mut file = fastctx_platform::file_read::open(path).map_err(|error| error.to_string())?;
-        let lease = self.library.put(&mut file, "skill-folder", fastctx_content::v2::LEASE).map_err(failed)?;
-        Ok(lease.object)
+        self.library.put(&mut file, "skill-folder", fastctx_content::v2::LEASE).map_err(failed)
+    }
+
+    /// Lets go of what `keep` kept: the hub has it, and this computer's
+    /// records refer to it once the commit comes back to them; one collected
+    /// meanwhile is fetched again as any is. Kept, an object no record
+    /// refers to stays a day, and a machine shared whole is not cleared for
+    /// its new holder till then.
+    pub(super) fn let_go(&self, leases: Vec<Lease>) {
+        for lease in leases {
+            let _ = self.library.release(lease);
+        }
     }
 
     pub(super) fn scope(&self) -> &str {

@@ -313,21 +313,34 @@ async fn commit(
         .ok_or("the account is not on its hub")?;
     let scope = fastctx_types::assets::records_key(link.membership().id.as_str(), account, opened);
     let library = assets.library.clone();
-    let objects = fastctx_platform::task::blocking(move || {
+    let leases = fastctx_platform::task::blocking(move || {
         bytes
             .iter()
             .filter(|content| !content.is_empty())
             .map(|content| {
                 library
                     .put(&mut content.as_slice(), "skill-edit", fastctx_content::v2::LEASE)
-                    .map(|lease| lease.object)
                     .map_err(|error| error.to_string())
             })
             .collect::<Result<Vec<_>, String>>()
     })
     .await?;
-    if !objects.is_empty() {
-        crate::assets::give(node, link, &scope, &objects).await?;
-    }
-    Ok(answered(link.skill_files(account, Request::Commit { name: name.into(), base, changes }).await?))
+    let objects: Vec<_> = leases.iter().map(|lease| lease.object).collect();
+    let given = if objects.is_empty() { Ok(()) } else { crate::assets::give(node, link, &scope, &objects).await };
+    let committed = match given {
+        Ok(()) => link.skill_files(account, Request::Commit { name: name.into(), base, changes }).await,
+        Err(error) => Err(error),
+    };
+    // Kept no longer once the commit is answered: what no record refers to
+    // would stay a day, and a machine shared whole is not cleared for its new
+    // holder till then (`skills::folder::replica::Replica::let_go`).
+    let library = assets.library.clone();
+    let _ = fastctx_platform::task::blocking(move || {
+        for lease in leases {
+            let _ = library.release(lease);
+        }
+        Ok::<(), String>(())
+    })
+    .await;
+    Ok(answered(committed?))
 }

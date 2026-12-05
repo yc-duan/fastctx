@@ -34,8 +34,10 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use take_in::{Outcome, Place, blocking};
 
-/// How long a skill's folder stays gone before the skill is taken down.
+/// How long a skill's folder stays gone before the skill is taken down: a
+/// pass that finds one gone looks again this long after, with a moment more.
 const GONE_FOR: Duration = Duration::from_secs(2);
+const LOOK_AGAIN: Duration = Duration::from_millis(2500);
 /// How long writes in the folders rest before the pass they wake: a save is
 /// often several writes.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -64,9 +66,10 @@ pub(crate) async fn settle(node: &Arc<Node>) {
 }
 
 /// Passes over the folders as the node starts, whenever something of the
-/// skills moved here, a moment after a program writes in them, and every
-/// minute while commands run here, ten otherwise. A drill may have it pass
-/// as often as `FASTCTX_LAB_TAKE_IN_SECONDS` says.
+/// skills moved here, a moment after a program writes in them, a moment
+/// after one found a skill's folder gone, and every minute while commands
+/// run here, ten otherwise. A drill may have it pass as often as
+/// `FASTCTX_LAB_TAKE_IN_SECONDS` says.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = Arc::downgrade(node);
     let lab = std::env::var("FASTCTX_LAB_TAKE_IN_SECONDS").ok().and_then(|seconds| seconds.parse::<u64>().ok());
@@ -79,7 +82,9 @@ pub(crate) fn start(node: &Arc<Node>) {
                 pass(&alive).await;
                 watch.follow(&alive).await;
                 let busy = crate::jobs::lately(&alive, Duration::from_secs(10 * 60));
-                let every = Duration::from_secs(lab.unwrap_or(if busy { 60 } else { 600 }));
+                let gone = !alive.skill_folders.gone.lock().is_empty();
+                let every =
+                    if gone { LOOK_AGAIN } else { Duration::from_secs(lab.unwrap_or(if busy { 60 } else { 600 })) };
                 let woken = alive.clone();
                 drop(alive);
                 let _ = tokio::time::timeout(every, woken.skill_folders.wake.notified()).await;
@@ -124,6 +129,9 @@ impl Watch {
     /// Watches the folders this computer keeps as a pass left them, anew
     /// where they are other than those watched, or another folder stands
     /// under a name watched; a folder watched anew is passed over at once.
+    /// A folder not there is not made here, which would stand for every
+    /// skill's folder gone: the pass writes it again, and meanwhile the
+    /// folder above it is watched for it.
     async fn follow(&mut self, node: &Arc<Node>) {
         let mut folders = BTreeMap::new();
         for (link, account, opened) in owned(node) {
@@ -148,15 +156,24 @@ impl Watch {
             return;
         }
         let changed = self.changed.clone();
+        // What the folder above tells of its other entries is no news.
+        let ours: Vec<PathBuf> = folders.keys().map(|dir| comparable(dir)).collect();
         let mut watcher = fastctx_watch::Watcher::new(move |event: notify::Result<notify::Event>| {
-            if crate::file_events::may_change(&event) {
+            let within = event.as_ref().map_or(true, |event| {
+                event.need_rescan() || event.paths.iter().any(|path| ours.iter().any(|dir| path.starts_with(dir)))
+            });
+            if within && crate::file_events::may_change(&event) {
                 let _ = changed.send(());
             }
         });
         for (dir, identity) in folders.iter_mut() {
-            let watched = fastctx_platform::disk::create_dir_all(dir)
-                .map_err(notify::Error::io)
-                .and_then(|()| watcher.watch(dir, notify::RecursiveMode::Recursive));
+            let watched = match (fastctx_platform::disk::is_dir(dir), dir.parent()) {
+                (true, _) => watcher.watch(dir, notify::RecursiveMode::Recursive),
+                (false, Some(above)) if fastctx_platform::disk::is_dir(above) => {
+                    watcher.watch(above, notify::RecursiveMode::NonRecursive)
+                }
+                (false, _) => Ok(()),
+            };
             if let Err(error) = watched {
                 node.log.line(format_args!("watching the skills at {}: {error}", dir.display()));
             }
@@ -170,10 +187,22 @@ impl Watch {
     }
 }
 
+/// A watched folder as the watcher's events name it.
+fn comparable(dir: &std::path::Path) -> PathBuf {
+    match (dir.parent(), dir.file_name()) {
+        (Some(above), Some(name)) => {
+            crate::file_events::named(above).map_or_else(|_| dir.to_path_buf(), |above| above.join(name))
+        }
+        _ => dir.to_path_buf(),
+    }
+}
+
 /// That the account's skills are folders, as a page asking of its sources
 /// is told, with the folder on this computer where it keeps them, made
 /// where it is not yet so that it can be opened; none where the hub keeps
-/// skills otherwise.
+/// skills otherwise. One with skills written into it before is not made
+/// empty, which would stand for every skill's folder gone: the pass writes
+/// it again.
 pub(crate) async fn kept(
     node: &Node,
     link: &Link,
@@ -191,13 +220,27 @@ pub(crate) async fn kept(
     if let Some(opened) = opened
         && let Ok(place) = crate::user_files::place_of(node, link, account, opened).await
     {
-        let dir = place.dir("skills");
-        let made = {
-            let dir = dir.clone();
-            fastctx_platform::task::blocking(move || fastctx_platform::disk::create_dir_all(&dir)).await
-        };
-        if made.is_ok() {
-            here = Some(crate::world::native(&dir));
+        let root = Root::of(&place);
+        let dir = root.dir.clone();
+        let made = fastctx_platform::task::blocking(move || -> std::io::Result<bool> {
+            if fastctx_platform::disk::is_dir(&root.dir) {
+                return Ok(false);
+            }
+            if root.load()?.is_empty() {
+                fastctx_platform::disk::create_dir_all(&root.dir)?;
+                return Ok(false);
+            }
+            Ok(true)
+        })
+        .await;
+        match made {
+            Ok(again) => {
+                if again {
+                    poke(node);
+                }
+                here = Some(crate::world::native(&dir));
+            }
+            Err(error) => node.log.line(format_args!("the folder of skills at {}: {error}", dir.display())),
         }
     }
     Some(fastctx_types::skill_files::Folders { here })
@@ -254,7 +297,13 @@ async fn network(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
     let whose = HubAccount { hub: hub.clone(), account: account.clone() };
     let shared = crate::replicas::intake::shared_whole(node, &hub);
     let place = Place { node, link, account, root: &root, replica: &replica };
-    if !shared && fastctx_platform::disk::is_dir(&root.dir) {
+    if !fastctx_platform::disk::is_dir(&root.dir) {
+        // The whole folder of skills gone: each skill is written again,
+        // none taken down.
+        node.skill_folders.gone.lock().retain(|folder, _| !folder.starts_with(&root.dir));
+        let forgetting = Root { dir: root.dir.clone(), state: root.state.clone() };
+        blocking(move || forgetting.forget_all().map_err(|error| error.to_string())).await?;
+    } else if !shared {
         take_in_all(&place, &whose).await?;
     }
     write_out_all(&place, &whose, shared).await
@@ -262,8 +311,16 @@ async fn network(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
 
 /// The folders under the skills' folder that may be skills: no hidden one,
 /// none left alone; those whose names cannot be a skill's are said once.
-fn folders(node: &Node, root: &Root, whose: &HubAccount) -> Vec<String> {
-    let Ok(entries) = fastctx_platform::disk::read_dir(&root.dir) else { return Vec::new() };
+/// None where the folder cannot be read, as while it is being deleted:
+/// nothing of it is then taken for gone.
+fn folders(node: &Node, root: &Root, whose: &HubAccount) -> Option<Vec<String>> {
+    let entries = match fastctx_platform::disk::read_dir(&root.dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            node.log.line(format_args!("reading the skills at {}: {error}", root.dir.display()));
+            return None;
+        }
+    };
     let mut names = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -278,7 +335,7 @@ fn folders(node: &Node, root: &Root, whose: &HubAccount) -> Vec<String> {
         }
         names.push(name);
     }
-    names
+    Some(names)
 }
 
 /// Says `said` of `folder` unless it was said of it last.
@@ -297,7 +354,7 @@ async fn take_in_all(place: &Place<'_>, whose: &HubAccount) -> Result<(), String
         let root = Root { dir: root.dir.clone(), state: root.state.clone() };
         blocking(move || root.load().map_err(|error| error.to_string())).await?
     };
-    let on_disk = folders(node, root, whose);
+    let Some(on_disk) = folders(node, root, whose) else { return Ok(()) };
     for name in &on_disk {
         let folder = root.folder(name);
         node.skill_folders.gone.lock().remove(&folder);
