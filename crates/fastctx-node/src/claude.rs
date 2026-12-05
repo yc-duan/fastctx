@@ -611,6 +611,9 @@ async fn apply(
     let (mut acknowledged, mut floor) = (0_u32, None::<String>);
     let mut applied_reports = Vec::new();
     let mut failed = false;
+    // A turn ended stopped: what the mod holds behind the stop goes once it
+    // reads the stop let go of, which it does only when it looks again.
+    let mut stopped = false;
     for report in reported {
         let declared = report.floor.clone();
         let applied = async {
@@ -622,6 +625,8 @@ async fn apply(
                         uncertain_inputs(node, resident, session, Some(&ids), text, None).await?;
                     }
                     exchange::Reported::Happened(event, activation) => {
+                        stopped |= matches!(&event.happened, Happened::TurnEnded { end, .. }
+                            if end.how == fastctx_types::session::TurnHow::Interrupted);
                         if let Happened::TurnStarted { turn } = &event.happened {
                             taken(node, resident, session, turn, &[], |pending| {
                                 startup::takes_wake(node, resident, session, event.at, activation.as_deref(), pending)
@@ -745,7 +750,11 @@ async fn apply(
         })
         .await;
         match acknowledging {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => {
+                if stopped {
+                    channel::wake(node, session);
+                }
+            }
             Ok(Err(error)) => {
                 node.log.line(format_args!("letting go of what {session} reported: {error}; it remains for recovery"));
                 return (Vec::new(), false);

@@ -1,4 +1,4 @@
-// A pause retains old input; a new explicit user message may still start ordinary conversation work.
+// A paused goal holds back what is not the user's; the user's own words go on as in any conversation.
 async function readGoal($, context) {
   try {
     const files = await $.fs.list(context.dir)
@@ -34,10 +34,15 @@ async function readGoal($, context) {
   return context.goal
 }
 
+// What the World and other conversations tell waits while the goal is
+// paused. The user's words do not, those handed over before the stop either:
+// held, they went in only once the goal moved on, after whatever the user
+// said since. The node's list of what the stop held is for mods of earlier
+// versions.
 function goalPermits(context, delivery) {
   if (context.goalStopping === true) return false
   if (context.goal?.paused !== true) return true
-  return delivery.as_user === true && Array.isArray(context.goal.held) && !context.goal.held.includes(delivery.id)
+  return delivery.as_user === true
 }
 
 async function goalPermitsAll($, context, deliveries) {

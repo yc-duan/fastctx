@@ -43,6 +43,10 @@ fn project_live(node: &Node, id: &ResidentId, exchange: Option<&Path>) -> io::Re
         {
             let exchange = fastctx_platform::disk::canonicalize(exchange)?;
             fastctx_hosts::claude::control::write(&exchange.join("goal.json"), &bridge)?;
+            // What the goal held, let go of by this, goes once the mod looks.
+            if let Some(session) = exchange.file_name().and_then(|name| name.to_str()) {
+                crate::claude::channel::wake(node, session);
+            }
         }
         if local::projected(&directory, version)? {
             return Ok(());
