@@ -25,7 +25,10 @@ pub(crate) async fn answer(
     query: BookQuery,
 ) -> Result<BookAnswer, Failure> {
     let Some(target) = machine.filter(|machine| !node.is_here(machine)) else {
-        return answer_here(node, None, query).await;
+        // This computer's own interface reads all of it; a conversation, as
+        // its account may, as another machine asking does.
+        let asker = (!matches!(acting, Acting::Here)).then_some(acting);
+        return answer_here(node, asker, query).await;
     };
     // The machine, which tells all of it; from the copies here (plan 3-5)
     // where it is away or does not answer, as a login's use is

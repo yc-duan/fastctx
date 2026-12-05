@@ -336,8 +336,21 @@ export class McpPage implements Page {
       const { kind: _, ...remote } = server;
       this.sheet.open({ mode: "edit", name: listed.name, server: { kind: "remote", ...remote }, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
     } else if (server.kind === "command" && server.state.state === "kept" && server.bridge) {
-      const bridge = { kind: "bridge" as const, url: server.bridge.url, ...(server.bridge.transport ? { transport: server.bridge.transport } : {}) };
-      this.sheet.open({ mode: "edit", name: listed.name, server: bridge, machine: server.machine, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload(), authorize: (name) => this.authorize(login, name) });
+      // What its machine says of it, its secrets but whether there are
+      // any: those left empty stay as the machine keeps them.
+      const said = server.bridge;
+      const oauth = said.oauth
+        ? { ...(said.oauth.client_id ? { client_id: said.oauth.client_id } : {}), ...(said.oauth.scope ? { scope: said.oauth.scope } : {}), ...(said.oauth.callback_port ? { callback_port: said.oauth.callback_port } : {}) }
+        : null;
+      const bridge = {
+        kind: "bridge" as const,
+        url: said.url,
+        ...(said.transport ? { transport: said.transport } : {}),
+        ...(said.headers?.length ? { headers: Object.fromEntries(said.headers.map((name) => [name, ""])) } : {}),
+        ...(oauth ? { oauth } : {}),
+      };
+      const kept = { helper: !!said.helper, secret: !!said.oauth?.secret };
+      this.sheet.open({ mode: "edit", name: listed.name, server: bridge, kept, machine: server.machine, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload(), authorize: (name) => this.authorize(login, name) });
     } else if (server.kind === "command" && server.state.state === "kept") {
       this.sheet.open({ mode: "edit", name: listed.name, server: { kind: "command", command: "" }, machine: server.machine, taken, machines: placeable(world), calls: this.options.calls, login, done: () => this.reload() });
     }

@@ -17,3 +17,4 @@ pub mod notes;
 pub mod project;
 pub mod read;
 pub mod rename;
+pub(crate) mod voice;

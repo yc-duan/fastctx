@@ -35,8 +35,19 @@ struct Opening {
 
 #[derive(Serialize, Deserialize)]
 enum Asked {
-    Route { target: Option<Written>, opening: Opening },
-    Here { typed_on: MachineName, acting: Acting, opening: Opening },
+    /// `asker` is the conversation that asked, judged again by it when the
+    /// opening runs; none for the user, as callers before it kept none.
+    Route {
+        target: Option<Written>,
+        opening: Opening,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asker: Option<Acting>,
+    },
+    Here {
+        typed_on: MachineName,
+        acting: Acting,
+        opening: Opening,
+    },
 }
 
 /// What the door made of a call to open one here: whom it is born working
@@ -55,9 +66,10 @@ pub(super) fn register(node: &Arc<Node>) {
         FAMILY,
         |node: Arc<Node>, asked: Asked, admitted: Option<Admitted>| async move {
             match asked {
-                Asked::Route { target, opening } => {
+                Asked::Route { target, opening, asker } => {
                     let Opening { agent, town, text, options, attachments, choices } = opening;
-                    crate::talk::open(&node, agent, town, target, text, options, attachments, choices).await
+                    let asker = asker.unwrap_or(Acting::Here);
+                    crate::talk::open(&node, &asker, agent, town, target, text, options, attachments, choices).await
                 }
                 Asked::Here { typed_on, acting, opening } => {
                     let Opening { agent, town, text, options, attachments, choices } = opening;
@@ -99,9 +111,13 @@ fn unit(attachments: &[Attachment]) -> Result<String, Failure> {
     Ok(format!("open/{}", fastctx_hands::files::content_hash(name.as_bytes())))
 }
 
+/// Opens a conversation for the account chosen, which `asker` works for:
+/// the user, any logged in here; a conversation, its own, even where it is
+/// assisted on a login lent to it rather than logged in here.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn open(
     node: &Arc<Node>,
+    asker: &Acting,
     agent: AgentName,
     town: Option<TownName>,
     target: Option<Written>,
@@ -112,7 +128,7 @@ pub(crate) async fn open(
 ) -> Result<(Address, Landed), Failure> {
     supported(&agent)?;
     if let Some(account) = &choices.account {
-        if !node.serves(&Acting::Here, &account.hub, &account.account) {
+        if !node.serves(asker, &account.hub, &account.account) {
             return Err(Failure::not_run(format!("this computer is not logged in to the account {}", account.account)));
         }
     } else {
@@ -125,7 +141,8 @@ pub(crate) async fn open(
     }
     let unit = unit(&attachments)?;
     let opening = Opening { agent, town, text, options, attachments, choices };
-    crate::submitted::submit(node, &FAMILY, &unit, &Asked::Route { target, opening }).await
+    let asker = (!matches!(asker, Acting::Here)).then(|| asker.clone());
+    crate::submitted::submit(node, &FAMILY, &unit, &Asked::Route { target, opening, asker }).await
 }
 
 #[allow(clippy::too_many_arguments)]

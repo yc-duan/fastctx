@@ -95,23 +95,53 @@ fn write_output(mut printed: mpsc::Receiver<Vec<u8>>) -> tokio::task::JoinHandle
     })
 }
 
+/// The longest line a host is given: Claude Code drops a server whose line
+/// reaches 16 MiB.
+const HOST_LINE: usize = 15 * 1024 * 1024;
+
+/// How many of the host's requests are sent to a Streamable HTTP server at
+/// once, each on a connection of its own; more wait for one to be answered.
+pub(super) const AT_ONCE: usize = 64;
+
 /// The host's side: what the server says goes to it.
 pub(super) struct Host {
     out: mpsc::Sender<Vec<u8>>,
 }
 
 impl Host {
+    /// Passes `message` on. One longer than the host takes on a line is not:
+    /// the requests it answers are answered as failed, and anything else of
+    /// it is left out.
     pub(super) async fn say(&self, message: &Value) -> Result<(), String> {
-        self.out
-            .send(serde_json::to_vec(message).expect("JSON"))
-            .await
-            .map_err(|_| "the host stopped reading".to_string())
+        let line = serde_json::to_vec(message).expect("JSON");
+        if line.len() <= HOST_LINE {
+            return self.put(line).await;
+        }
+        let size = line.len() >> 20;
+        eprintln!("fastctx mcp-bridge: a message of {size} MiB from the server is longer than the host takes");
+        for id in answers(message) {
+            self.fail(id, &format!("the MCP server's answer, {size} MiB, is longer than the 15 MiB the host takes"))
+                .await;
+        }
+        Ok(())
     }
 
     /// Answers the host's request `id` as failed, for `why`.
     pub(super) async fn fail(&self, id: Value, why: &str) {
-        let _ = self.say(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":why}})).await;
+        let failed = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":why}});
+        let _ = self.put(serde_json::to_vec(&failed).expect("JSON")).await;
     }
+
+    async fn put(&self, line: Vec<u8>) -> Result<(), String> {
+        self.out.send(line).await.map_err(|_| "the host stopped reading".to_string())
+    }
+}
+
+/// The request a host's message cancels, where it is a cancellation.
+pub(super) fn cancelled(message: &Value) -> Option<Value> {
+    (message["method"] == "notifications/cancelled")
+        .then(|| message["params"]["requestId"].clone())
+        .filter(|id| !id.is_null())
 }
 
 /// The ids of the requests in a message or a batch.
@@ -138,7 +168,8 @@ pub(super) fn key(id: &Value) -> String {
 }
 
 /// What the bridge remembers of the host's handshake, to make it again
-/// with a server that lost the session or the connection.
+/// with a server that lost the session or the connection: noted as it is
+/// sent to a server, so a handshake no server has seen is not made again.
 #[derive(Default)]
 pub(super) struct Handshake {
     pub initialize: Option<Value>,
@@ -184,12 +215,11 @@ impl Outstanding {
     }
 
     pub(super) fn answered(&self, message: &Value) {
-        let mut held = self.ids.lock();
-        for id in answers(message) {
-            held.remove(&key(&id));
-        }
+        self.remove(&answers(message));
     }
 
+    /// No longer waits for `ids`: answered, failed, or cancelled by the host,
+    /// which a server need not answer.
     pub(super) fn remove(&self, ids: &[Value]) {
         let mut held = self.ids.lock();
         for id in ids {

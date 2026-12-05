@@ -11,7 +11,7 @@
 import { escape } from "../conversation/prose";
 import { glyph } from "../conversation/glyphs";
 import type { Login } from "../world/accounts";
-import { freeName, nameProblem, parseServers, type OAuthClient, type Server } from "../world/profile";
+import { freeName, nameProblem, parseServers, type BridgeMcp, type OAuthClient, type Server } from "../world/profile";
 import type { Pickable } from "./agent-machines";
 import { Sheet } from "./confirm";
 import type { ProfileCalls } from "./profile-account";
@@ -31,9 +31,15 @@ interface Common {
   authorize?(name: string): void;
 }
 
+/** Which secrets the machine keeps for a server it reaches, not shown. */
+interface KeptSecrets {
+  helper: boolean;
+  secret: boolean;
+}
+
 /** Adding, on `machine` where it was asked from a machine's group; or
  *  editing one the account has. */
-export type SheetOpening = ({ mode: "add"; machine?: string } & Common) | ({ mode: "edit"; name: string; server: Server; machine?: string } & Common);
+export type SheetOpening = ({ mode: "add"; machine?: string } & Common) | ({ mode: "edit"; name: string; server: Server; machine?: string; kept?: KeptSecrets } & Common);
 
 type Way = "paste" | "form";
 
@@ -76,6 +82,11 @@ export class McpSheet {
       if (target.closest("[data-bridge]")) {
         const kept = this.keptFields();
         this.bridge = !this.bridge;
+        // Reached through a machine, it is kept on one of the user's own.
+        const choosable = this.choosable();
+        if (this.machine !== null && !choosable.some((one) => one.written === this.machine)) {
+          this.machine = choosable.find((one) => one.here || one.online === true)?.written ?? null;
+        }
         this.draw();
         this.restore(kept);
         return;
@@ -187,26 +198,35 @@ export class McpSheet {
           <label class="field"><span class="field-label">${escape(words.add.env)}</span><textarea name="env" rows="2" spellcheck="false" placeholder="${escape(words.add.envPlaceholder)}">${escape(lines(command?.env, "="))}</textarea></label>
           <label class="field"><span class="field-label">${escape(words.add.cwd)}</span><input name="cwd" type="text" spellcheck="false" autocomplete="off" value="${escape(command?.cwd ?? "")}"></label>`
         : `<label class="field"><span class="field-label">${escape(words.add.url)}<span class="field-tip" tabindex="0" aria-label="${escape(this.bridge ? words.add.bridgeTip : words.mcp.remoteReaches)}">?<span class="field-tip-card" role="tooltip">${escape(this.bridge ? words.add.bridgeTip : words.mcp.remoteReaches)}</span></span></span><input name="url" type="url" spellcheck="false" autocomplete="off" value="${escape(remote?.url ?? bridged?.url ?? "")}"></label>
-          <label class="field"><span class="field-label">${escape(words.add.headers)}</span><textarea name="headers" rows="2" spellcheck="false" placeholder="${escape(words.add.headersPlaceholder)}">${escape(lines(remote?.headers, ": "))}</textarea></label>
+          <label class="field"><span class="field-label">${escape(words.add.headers)}</span><textarea name="headers" rows="2" spellcheck="false" placeholder="${escape(words.add.headersPlaceholder)}">${escape(lines(remote?.headers ?? bridged?.headers, ": "))}</textarea>${bridged?.headers ? `<span class="field-hint">${escape(words.add.headersKept)}</span>` : ""}</label>
           <label class="mcp-sse"><button type="button" role="switch" aria-checked="${!!remote?.sse || bridged?.transport === "sse"}" data-sse><span class="switch-track"><span class="switch-knob"></span></span></button><span>${escape(words.add.sse)}</span></label>
           <label class="mcp-sse"><button type="button" role="switch" aria-checked="${this.bridge}" data-bridge${editing ? " disabled" : ""}><span class="switch-track"><span class="switch-knob"></span></span></button><span>${escape(words.add.bridge)}</span></label>
-          ${this.bridge ? this.bridgeFields() : ""}`;
+          ${this.bridge ? this.bridgeFields(bridged, editing ? (opening.kept ?? null) : null) : ""}`;
     return `${kinds}${name}${fields}`;
   }
 
   /** What only a machine that reaches the server uses: its headers helper
-   *  and its OAuth client, each optional. */
-  private bridgeFields(): string {
+   *  and its OAuth client, each optional. Editing, what the machine said
+   *  is filled in, and a secret it keeps says so, left empty to stay. */
+  private bridgeFields(bridged: BridgeMcp | null, kept: KeptSecrets | null): string {
     const { words } = this;
-    const field = (name: string, label: string, kind = "text", placeholder = "") =>
-      `<label class="field"><span class="field-label">${escape(label)}</span><input name="${name}" type="${kind}" spellcheck="false" autocomplete="off"${placeholder ? ` placeholder="${escape(placeholder)}"` : ""}></label>`;
+    const field = (name: string, label: string, kind = "text", placeholder = "", value = "") =>
+      `<label class="field"><span class="field-label">${escape(label)}</span><input name="${name}" type="${kind}" spellcheck="false" autocomplete="off" value="${escape(value)}"${placeholder ? ` placeholder="${escape(placeholder)}"` : ""}></label>`;
+    const oauth = bridged?.oauth;
     return `<div class="mcp-bridge-fields">
-      ${field("helper", words.add.helper, "text", words.add.helperPlaceholder)}
-      ${field("client_id", words.add.clientId)}
-      ${field("client_secret", words.add.clientSecret, "password")}
-      ${field("scope", words.add.scope)}
-      ${field("callback_port", words.add.callbackPort, "number")}
+      ${field("helper", words.add.helper, "text", kept?.helper ? words.add.kept : words.add.helperPlaceholder)}
+      ${field("client_id", words.add.clientId, "text", "", oauth?.client_id ?? "")}
+      ${field("client_secret", words.add.clientSecret, "password", kept?.secret ? words.add.kept : "")}
+      ${field("scope", words.add.scope, "text", "", oauth?.scope ?? "")}
+      ${field("callback_port", words.add.callbackPort, "number", "", oauth?.callback_port ? String(oauth.callback_port) : "")}
     </div>`;
+  }
+
+  /** The machines the server in hand may be kept on: one reached through
+   *  a machine, on the user's own alone. */
+  private choosable(): Pickable[] {
+    const machines = this.opening?.machines ?? [];
+    return this.way === "form" && this.kind === "remote" && this.bridge ? machines.filter((one) => one.hold === "mine") : machines;
   }
 
   /** What is typed in the form, kept over a redraw. */
@@ -241,16 +261,18 @@ export class McpSheet {
     }
     const commands = this.way === "paste" ? !this.pasted.length || this.pasted.some((one) => placed(one.server)) : this.kind === "command" || this.bridge;
     if (!commands) return `<div class="field mcp-on" hidden></div>`;
-    const online = opening.machines.filter((one) => one.here || one.online === true);
+    const machines = this.choosable();
+    const online = machines.filter((one) => one.here || one.online === true);
+    const bridged = machines !== opening.machines;
     const choices = online.length
-      ? opening.machines
+      ? machines
           .map((machine) => {
             const usable = machine.here || machine.online === true;
             const on = usable && machine.written === this.machine;
             return `<button type="button" class="choice${on ? " chosen" : ""}" role="radio" aria-checked="${on}" data-machine="${escape(machine.written)}"${usable ? "" : " disabled"}>${glyph(machine.form, 15)}${escape(machine.written)}</button>`;
           })
           .join("")
-      : `<span class="choice-none">${escape(words.add.noMachine)}</span>`;
+      : `<span class="choice-none">${escape(bridged ? words.add.noOwnMachine : words.add.noMachine)}</span>`;
     return `<div class="field mcp-on">${label}<div class="choice-options">${choices}</div></div>`;
   }
 
@@ -412,7 +434,10 @@ export class McpSheet {
     try {
       for (const one of gathered.servers) {
         const machine = placed(one.server) ? (opening.mode === "edit" ? opening.machine : (this.machine ?? undefined)) : undefined;
-        const reply = await opening.calls.mcp(opening.login.hubName, opening.login.account, { do: "keep", name: one.name, server: one.server, ...(machine ? { machine } : {}) });
+        // An edit of a server a machine reaches keeps the secrets it leaves
+        // empty, which it was never shown.
+        const keeping = opening.mode === "edit" && one.server.kind === "bridge";
+        const reply = await opening.calls.mcp(opening.login.hubName, opening.login.account, { do: "keep", name: one.name, server: one.server, ...(machine ? { machine } : {}), ...(keeping ? { keeping } : {}) });
         if (reply.reply === "kept" && reply.authorize) authorizing.push(one.name);
         kept += 1;
       }

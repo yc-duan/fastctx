@@ -25,6 +25,9 @@ pub struct Events {
     last_id: Option<String>,
     /// How many milliseconds the stream asked a reconnection to wait.
     pub retry: Option<u64>,
+    /// Whether the stream was found malformed, an event too long or not
+    /// text: taken up again, it would only say the same.
+    pub spoiled: bool,
 }
 
 impl Events {
@@ -38,7 +41,18 @@ impl Events {
             id: None,
             last_id: None,
             retry: None,
+            spoiled: false,
         }
+    }
+
+    /// The events of `response`, a stream taken up again after `before`'s:
+    /// its last event id and its wait carry on.
+    pub fn after(response: Response, before: &Events) -> Self {
+        let mut events = Self::new(response);
+        events.id.clone_from(&before.last_id);
+        events.last_id.clone_from(&before.last_id);
+        events.retry = before.retry;
+        events
     }
 
     /// The id of the last event that named one, to resume after.
@@ -56,6 +70,7 @@ impl Events {
             match self.response.chunk().await? {
                 Some(bytes) => {
                     if self.buffer.len() - self.start + bytes.len() > MAX_LINE {
+                        self.spoiled = true;
                         return Err("an MCP event exceeds 32 MiB".into());
                     }
                     if self.start > 0 && self.start * 2 >= self.buffer.len() {
@@ -79,17 +94,22 @@ impl Events {
                 return Ok(None);
             }
             let skip = if rest[end] == b'\r' && rest.get(end + 1) == Some(&b'\n') { 2 } else { 1 };
-            let line = String::from_utf8(rest[..end].to_vec()).map_err(|_| "an MCP event is not UTF-8".to_string())?;
+            let Ok(line) = String::from_utf8(rest[..end].to_vec()) else {
+                self.spoiled = true;
+                return Err("an MCP event is not UTF-8".into());
+            };
             self.start += end + skip;
             if line.is_empty() {
                 let kind = std::mem::take(&mut self.kind);
-                if self.data.is_empty() {
-                    continue;
-                }
                 let data = std::mem::take(&mut self.data).join("\n");
+                // The id stands for an event that dispatches nothing too, as
+                // the one a server primes a stream with.
                 let id = self.id.clone();
                 if id.is_some() {
                     self.last_id.clone_from(&id);
+                }
+                if data.is_empty() {
+                    continue;
                 }
                 return Ok(Some(Event { kind: if kind.is_empty() { "message".into() } else { kind }, data, id }));
             }

@@ -35,6 +35,9 @@ pub(crate) struct Pending {
 }
 
 struct Begun {
+    /// The server as it was when begun, and the address asked.
+    bridge: BridgeMcp,
+    url: String,
     state: String,
     verifier: String,
     redirect: String,
@@ -89,6 +92,8 @@ pub(super) async fn begin(
     let address =
         oauth::authorization_url(&found, &registered.client_id, &redirect, scope.as_deref(), &state, &pkce.challenge);
     let begun = Arc::new(Begun {
+        bridge: bridge.clone(),
+        url: url.clone(),
         state,
         verifier: pkce.verifier,
         redirect: redirect.clone(),
@@ -127,7 +132,10 @@ pub(super) async fn finish(
         format!("no authorization of {name} is waiting on this machine: begin one with `fastctx mcp auth {name}`")
     })?;
     let done = complete(node, &key, &begun, address).await;
-    if let Some(listening) = begun.listening.lock().take() {
+    // An address of another authorization leaves this one waiting, and its
+    // browser may still come back.
+    let waiting = node.mcp_authorizing.begun.lock().get(&key).is_some_and(|kept| Arc::ptr_eq(kept, &begun));
+    if !waiting && let Some(listening) = begun.listening.lock().take() {
         listening.abort();
     }
     done
@@ -147,64 +155,75 @@ pub(super) fn state(node: &Node, hub: &HubId, account: &AccountName, name: &str,
     }
 }
 
-/// Trades the code `address` came back with for credentials, and keeps them;
-/// the authorization ends whichever way it goes.
+/// Trades the code `address` came back with for credentials, and keeps them.
+/// An address of another authorization leaves this one waiting; once its own
+/// came back, it ends whichever way it goes, shown waiting until then.
 async fn complete(node: &Node, key: &Key, begun: &Arc<Begun>, address: &str) -> Result<(), String> {
-    let returned = oauth::returned(address);
     let ended = |node: &Node| {
         let mut held = node.mcp_authorizing.begun.lock();
         if held.get(key).is_some_and(|kept| Arc::ptr_eq(kept, begun)) {
             held.remove(key);
         }
     };
-    let returned = match returned {
+    let returned = match oauth::returned(address) {
         Ok(returned) => returned,
         Err(why) => {
-            ended(node);
+            // Its own address saying it was refused ends it.
+            if address.contains(&format!("state={}", begun.state)) {
+                ended(node);
+            }
             return Err(why);
         }
     };
     if returned.state != begun.state {
         return Err("the address came back from another authorization than the one waiting".into());
     }
-    if begun.found.iss_parameter
-        && returned
-            .iss
-            .as_deref()
-            .is_some_and(|iss| iss.trim_end_matches('/') != begun.found.issuer.trim_end_matches('/'))
-    {
+    // A server that says it names itself coming back names itself as found.
+    if begun.found.iss_parameter && returned.iss.as_deref() != Some(begun.found.issuer.as_str()) {
         ended(node);
         return Err("the address came back from another authorization server".into());
     }
     if begun.finished.swap(true, Ordering::SeqCst) {
         return Err("this authorization was finished already".into());
     }
+    let done = async {
+        let client = Client::new();
+        let granted = oauth::exchange(
+            &client,
+            &begun.found.token_endpoint,
+            &begun.client,
+            &returned.code,
+            &begun.redirect,
+            &begun.verifier,
+            &begun.found.resource,
+        )
+        .await?;
+        let mut kept = tokens::Kept {
+            server: begun.url.clone(),
+            issuer: begun.found.issuer.clone(),
+            token_endpoint: begun.found.token_endpoint.clone(),
+            resource: begun.found.resource.clone(),
+            client: begun.client.clone(),
+            redirect: begun.redirect.clone(),
+            scope: begun.scope.clone(),
+            access_token: None,
+            refresh_token: None,
+            expires_at: None,
+        };
+        kept.granted(granted);
+        let _held = tokens::lock(&begun.tokens).await?;
+        // Kept only for the server as it still is here: one changed or taken
+        // away meanwhile takes nothing.
+        let (hub, account, name) = key;
+        match store::get(node, hub, account, name) {
+            Ok(store::Run::Bridge(now)) if now.url == begun.bridge.url && now.oauth == begun.bridge.oauth => {}
+            _ => return Err("the server changed or was taken away as it was authorized; authorize it again".into()),
+        }
+        tokens::write(&begun.tokens, &kept)
+    }
+    .await;
     ended(node);
-    let client = Client::new();
-    let granted = oauth::exchange(
-        &client,
-        &begun.found.token_endpoint,
-        &begun.client,
-        &returned.code,
-        &begun.redirect,
-        &begun.verifier,
-        &begun.found.resource,
-    )
-    .await?;
-    let mut kept = tokens::Kept {
-        issuer: begun.found.issuer.clone(),
-        token_endpoint: begun.found.token_endpoint.clone(),
-        resource: begun.found.resource.clone(),
-        client: begun.client.clone(),
-        redirect: begun.redirect.clone(),
-        scope: begun.scope.clone(),
-        access_token: None,
-        refresh_token: None,
-        expires_at: None,
-    };
-    kept.granted(granted);
-    let _held = tokens::lock(&begun.tokens).await?;
-    tokens::write(&begun.tokens, &kept)
+    done
 }
 
 /// Takes the browser coming back on the loopback listener, for as long as

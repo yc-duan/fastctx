@@ -24,6 +24,11 @@ pub enum McpCall {
         server: Server,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<Written>,
+        /// An edit of a server its machine bridges: at the same address, what
+        /// `server` leaves empty of the secrets kept for it stays as kept
+        /// (`BridgeMcp::over`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keeping: bool,
     },
     /// Imports a candidate on its machine without returning its command or environment.
     Import {
@@ -229,11 +234,14 @@ pub enum MachineCall {
         version: u64,
         server: CommandMcp,
     },
-    /// Keeps a server this machine bridges (`crate::mcp_bridge`).
+    /// Keeps a server this machine bridges (`crate::mcp_bridge`); `keeping`,
+    /// over the secrets kept for it.
     KeepBridge {
         name: String,
         version: u64,
         bridge: BridgeMcp,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keeping: bool,
     },
     /// Begins, or with `callback` finishes, authorizing a bridged server.
     Authorize {

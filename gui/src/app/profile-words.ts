@@ -140,6 +140,14 @@ export interface ProfileWords {
     clientSecret: string;
     scope: string;
     callbackPort: string;
+    /** In a field of a secret kept on the machine, editing: left empty, it
+     *  stays. */
+    kept: string;
+    /** Under the headers of a server a machine reaches, editing. */
+    headersKept: string;
+    /** Where a server a machine reaches can be kept on none of the user's
+     *  own computers online. */
+    noOwnMachine: string;
     urlRuleBridge: string;
     on: string;
     /** Said on hover beside where a server a command starts runs. */
@@ -422,6 +430,9 @@ export const zhProfile: ProfileWords = {
     clientSecret: "客户端密钥（可选）",
     scope: "权限范围（可选）",
     callbackPort: "回调端口（可选）",
+    kept: "已设置；地址不变时留空即保持不变",
+    headersKept: "地址不变时，值留空的请求头保持原值。",
+    noOwnMachine: "无在线的本人电脑；经机器连接的服务只保存在本人的电脑上",
     urlRuleBridge: "以 https://、http://、wss:// 或 ws:// 开头",
     on: "运行在",
     onTip: "命令在所选电脑上启动。连接本机软件（如 Unity、Blender）的，请选择运行该软件的电脑；其他机器上的对话经 Fastctx 调用。",
@@ -666,6 +677,9 @@ export const enProfile: ProfileWords = {
     clientSecret: "Client secret (optional)",
     scope: "Scopes (optional)",
     callbackPort: "Callback port (optional)",
+    kept: "Set; left empty at the same address, it stays",
+    headersKept: "At the same address, a header left without a value keeps the one stored.",
+    noOwnMachine: "None of your own computers is online; a server reached through a machine is kept only on your own",
     urlRuleBridge: "Starts with https://, http://, wss:// or ws://",
     on: "Runs on",
     onTip: "The computer this command starts on. One that drives local software, such as Unity or Blender, runs where that software is open; conversations on other machines reach it through the World.",

@@ -54,6 +54,7 @@ mod succession;
 mod succession_facts;
 mod traffic;
 mod visitors;
+mod voice;
 use anyhow::{Context, Result};
 use fastctx_client::World;
 use fastctx_net::{
@@ -396,40 +397,43 @@ async fn main() -> Result<()> {
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
     if std::env::args().any(|argument| argument == "--read-scale") {
-        return read_scale::run(&base).await;
+        return scene(read_scale::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--scale") {
-        return scale::run(&base).await;
+        return scene(scale::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--succession") {
-        return succession::run(&base).await;
+        return scene(succession::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--risk") {
-        return risk::run(&base).await;
+        return scene(risk::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--risk-seal") {
-        return risk_seal::run(&base).await;
+        return scene(risk_seal::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--rename") {
-        return rename::run(&base).await;
+        return scene(rename::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
-        return hub_move::run(&base).await;
+        return scene(hub_move::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--traffic") {
-        return traffic::run(&base).await;
+        return scene(traffic::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--pace") {
-        return pace::run(&base).await;
+        return scene(pace::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--mcp") {
-        return mcp::run(&base).await;
+        return scene(mcp::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--voice") {
+        return scene(voice::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--intake") {
-        return intake::run(&base).await;
+        return scene(intake::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--skill-folders") {
-        return skill_folders::run(&base).await;
+        return scene(skill_folders::run(&base)).await;
     }
     let mock_configuration = std::fs::read(base.join("codex/config.toml"))?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -970,6 +974,16 @@ async fn main() -> Result<()> {
         let _ = child.kill();
         let _ = child.wait();
     }
+    let passed = PASSED.load(std::sync::atomic::Ordering::Relaxed);
+    let failed = FAILED.load(std::sync::atomic::Ordering::Relaxed);
+    println!("RESULT {passed} passed, {failed} failed");
+    anyhow::ensure!(failed == 0, "placement assertions failed");
+    Ok(())
+}
+/// A scene run alone: it fails where any of its assertions failed, as the
+/// whole drill does.
+async fn scene(run: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+    run.await?;
     let passed = PASSED.load(std::sync::atomic::Ordering::Relaxed);
     let failed = FAILED.load(std::sync::atomic::Ordering::Relaxed);
     println!("RESULT {passed} passed, {failed} failed");

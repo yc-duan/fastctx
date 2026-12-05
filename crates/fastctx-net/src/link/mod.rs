@@ -1058,9 +1058,23 @@ impl Link {
         machine: &MachineName,
         resident: &fastctx_types::ResidentId,
     ) -> Result<AccountName, String> {
+        self.account_of_among(machine, resident, None)
+    }
+
+    /// As `account_of`, of the accounts `among` alone where given: chosen
+    /// among them, not chosen first and found not among them.
+    pub fn account_of_among(
+        &self,
+        machine: &MachineName,
+        resident: &fastctx_types::ResidentId,
+        among: Option<&[AccountName]>,
+    ) -> Result<AccountName, String> {
         use fastctx_types::access::Acting;
         let view = self.view();
-        let mine = view.me().map(|me| me.logins.clone()).unwrap_or_default();
+        let mut mine = view.me().map(|me| me.logins.clone()).unwrap_or_default();
+        if let Some(among) = among {
+            mine.retain(|account| among.contains(account));
+        }
         let afoot = self.afoot();
         let told = afoot
             .iter()

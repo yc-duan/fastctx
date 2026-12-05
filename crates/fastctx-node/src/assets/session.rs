@@ -635,6 +635,9 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     // This hub's scopes alone: another hub's go to no other.
     let theirs = hub.as_str().to_string();
     let held = blocking(library, move |library| library.live_scopes_of(&theirs)).await?;
+    // A scope listed anew is settled now: an older look would take it as
+    // never paused, and pull it.
+    let anew = assets.copies.listed_anew(hub.as_str(), held.iter().map(|(key, _, _)| key.as_str()));
     // What this machine takes nothing of in now (`copies`), settled again:
     // its turn sends up and gives back as ever, and takes nothing down; it
     // is not pulled by itself for being new, nor caught up by its changes.
@@ -642,7 +645,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     // through all the same: whether it may be held still is asked as of any.
     let paused = {
         let settling = node.clone();
-        match fastctx_platform::task::spawn_blocking(move || super::copies::settle(&settling, false)).await {
+        match fastctx_platform::task::spawn_blocking(move || super::copies::settle(&settling, anew)).await {
             Ok(Ok(paused)) => paused,
             Ok(Err(why)) => {
                 node.log.line(format_args!("assets with {hub}: what is taken in here no more: {why}"));

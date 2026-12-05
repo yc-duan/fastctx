@@ -1,4 +1,4 @@
-use fastctx_types::mcp_bridge::{AuthState, BridgeMcp, BridgeSaid, OAuth, Transport};
+use fastctx_types::mcp_bridge::{AuthState, BridgeMcp, BridgeSaid, OAuth, OAuthSaid, Transport};
 use fastctx_types::{Call, Reply, mcp::*, profile::*};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -49,6 +49,7 @@ pub fn fixtures() -> Fixtures {
                 name: "editor".into(),
                 machine: Some("laptop".parse().unwrap()),
                 server: Server::Command(command),
+                keeping: false,
             },
         },
         Call::Mcp {
@@ -56,6 +57,7 @@ pub fn fixtures() -> Fixtures {
             account: None,
             mcp: McpCall::Keep {
                 name: "tracker".into(),
+                keeping: true,
                 machine: Some("laptop".parse().unwrap()),
                 server: Server::Bridge(BridgeMcp {
                     url: "https://mcp.example.org/oauth".into(),
@@ -101,6 +103,12 @@ pub fn fixtures() -> Fixtures {
                     headers: vec!["X-Api-Key".into()],
                     helper: true,
                     auth: AuthState::Needed,
+                    oauth: Some(OAuthSaid {
+                        client_id: Some("fastctx-fixture".into()),
+                        scope: Some("read".into()),
+                        callback_port: Some(39190),
+                        secret: true,
+                    }),
                 }),
             },
         },

@@ -6,7 +6,7 @@
 //! trading a code or a refresh token for a token. The machine that bridges
 //! the server is the client; a browser carries the user's consent.
 
-use super::http::Client;
+use super::http::{Client, Origin, shown};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hyper::http::Uri;
@@ -134,8 +134,32 @@ async fn probe(
             "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fastctx","version":env!("CARGO_PKG_VERSION")}}});
         client.send("POST", url, &asked, Some(serde_json::to_vec(&initialize).expect("JSON"))).await?
     };
-    let said = probe.header("www-authenticate").and_then(challenge);
+    // A server may send several challenges, the Bearer one among others.
+    let said =
+        probe.headers.get_all("www-authenticate").iter().filter_map(|value| value.to_str().ok()).find_map(challenge);
     Ok((probe.status, said))
+}
+
+/// Refuses `url` unless it is HTTPS, or HTTP to this machine: credentials
+/// and the user's consent go over nothing less (OAuth 2.1 §1.5).
+fn secure(url: &str) -> Result<(), String> {
+    let uri: Uri = url.parse().map_err(|e| format!("{}: {e}", shown(url)))?;
+    let origin = Origin::of(&uri)?;
+    if origin.secure || origin.loopback() {
+        Ok(())
+    } else {
+        Err(format!("{} is not HTTPS: authorization goes over HTTPS only, or to this machine", shown(url)))
+    }
+}
+
+/// `found`, where each of its endpoints is HTTPS or on this machine.
+fn checked(found: Found) -> Result<Found, String> {
+    secure(&found.authorization_endpoint)?;
+    secure(&found.token_endpoint)?;
+    if let Some(endpoint) = &found.registration_endpoint {
+        secure(endpoint)?;
+    }
+    Ok(found)
 }
 
 /// Whether the server at `url`, sent `headers`, asks to be authorized with
@@ -186,7 +210,10 @@ pub async fn discover(
     }
     let (resource_id, issuers, scopes) = match &resource {
         Some((metadata, servers)) => {
-            let named = metadata["resource"].as_str().unwrap_or(url).to_string();
+            let named = metadata["resource"]
+                .as_str()
+                .ok_or("the server's protected resource metadata names no resource")?
+                .to_string();
             let named_origin = named.parse::<Uri>().ok().and_then(|uri| origin_of(&uri).ok());
             if named_origin.as_deref() != Some(origin.as_str()) {
                 return Err(format!("the server's metadata names {named}, another origin than {url}"));
@@ -204,13 +231,15 @@ pub async fn discover(
     for issuer in issuers {
         match authorization_server(client, &issuer).await {
             Ok(Some(metadata)) => {
+                // An authorization server that does not say it takes PKCE
+                // with S256 is not used (MCP 2025-11-25).
                 let methods = strings(&metadata["code_challenge_methods_supported"]);
-                if !methods.is_empty() && !methods.iter().any(|method| method == "S256") {
-                    last = format!("{issuer} does not take PKCE with S256");
+                if !methods.iter().any(|method| method == "S256") {
+                    last = format!("{issuer} does not say it takes PKCE with S256");
                     continue;
                 }
                 let endpoint = |key: &str| metadata[key].as_str().map(str::to_string);
-                return Ok(Found {
+                return checked(Found {
                     issuer: metadata["issuer"].as_str().unwrap_or(&issuer).to_string(),
                     authorization_endpoint: endpoint("authorization_endpoint")
                         .ok_or_else(|| format!("{issuer} names no authorization endpoint"))?,
@@ -226,7 +255,7 @@ pub async fn discover(
             // Without metadata of its authorization server, a server of MCP
             // 2025-03-26 is authorized at its origin's default endpoints.
             Ok(None) if resource.is_none() => {
-                return Ok(Found {
+                return checked(Found {
                     issuer: issuer.clone(),
                     authorization_endpoint: format!("{issuer}/authorize"),
                     token_endpoint: format!("{issuer}/token"),
@@ -259,14 +288,15 @@ fn origin_of(uri: &Uri) -> Result<String, String> {
 
 /// The JSON object at `url`; none where it is not there.
 async fn document(client: &Arc<Client>, url: &str) -> Result<Option<Value>, String> {
+    secure(url)?;
     let response = match client.send("GET", url, &[("Accept".into(), "application/json".into())], None).await {
         Ok(response) => response,
-        Err(why) => return Err(format!("reading {url}: {why}")),
+        Err(why) => return Err(format!("reading {}: {why}", shown(url))),
     };
     if response.status != 200 {
         return Ok(None);
     }
-    let bytes = response.bytes(ANSWER_MOST).await.map_err(|why| format!("reading {url}: {why}"))?;
+    let bytes = response.bytes(ANSWER_MOST).await.map_err(|why| format!("reading {}: {why}", shown(url)))?;
     Ok(serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object))
 }
 
@@ -453,6 +483,8 @@ pub fn returned(address: &str) -> Result<Returned, String> {
 pub struct Granted {
     pub access_token: String,
     #[serde(default)]
+    pub token_type: Option<String>,
+    #[serde(default)]
     pub refresh_token: Option<String>,
     #[serde(default)]
     pub expires_in: Option<u64>,
@@ -529,7 +561,15 @@ async fn token(
             None => format!("the authorization server refused (HTTP {status}): {error}"),
         });
     }
-    serde_json::from_slice(&bytes).map_err(|e| format!("the authorization server answered no token: {e}"))
+    let granted: Granted =
+        serde_json::from_slice(&bytes).map_err(|e| format!("the authorization server answered no token: {e}"))?;
+    // Only a bearer token is sent as one.
+    if let Some(kind) = &granted.token_type
+        && !kind.eq_ignore_ascii_case("bearer")
+    {
+        return Err(format!("the authorization server granted a {kind} token, and only Bearer tokens are sent"));
+    }
+    Ok(granted)
 }
 
 /// `value` percent-encoded but for RFC 3986's unreserved characters.

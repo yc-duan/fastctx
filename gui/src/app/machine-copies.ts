@@ -138,7 +138,7 @@ export class CopiesBlock {
     const hubs = new Set(this.accounts.map((one) => one.hub)).size > 1;
     const disabled = this.busy ? " disabled" : "";
     const rows = this.accounts.map((one, index) => {
-      const data = `data-hub="${escape(one.hub)}" data-account="${escape(one.account)}"`;
+      const data = `data-hub="${escape(one.hub)}" data-account="${escape(one.account)}" data-on="${one.on ? "true" : "false"}"`;
       const button = (act: string, label: string) => `<button class="text-button quiet-button" type="button" data-act="${act}" ${data}${disabled}>${escape(label)}</button>`;
       const name = several ? words.takeInOf(hubs ? `${one.account} · ${one.hub}` : one.account) : words.takeIn;
       const pinned = one.source === "owner";
@@ -197,10 +197,14 @@ export class CopiesBlock {
         this.outcome.delete(CopiesBlock.key(hub, account));
         void this.run({ do: "set", hub, account, on: true });
         return true;
-      case "cp-auto":
+      case "cp-auto": {
         this.outcome.delete(CopiesBlock.key(hub, account));
-        void this.run({ do: "set", hub, account, on: true, auto: true });
+        // A node of an earlier release reads no `auto`: it keeps the state
+        // the account is in now, rather than being pinned to all.
+        const on = target.dataset.on === "true";
+        void this.run({ do: "set", hub, account, on, auto: true });
         return true;
+      }
       case "cp-clear": {
         // Counted first, then confirmed with what the count found.
         const machine = this.machine;

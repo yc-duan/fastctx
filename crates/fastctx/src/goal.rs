@@ -13,6 +13,12 @@ pub struct GoalArgs {
     hub: Option<HubName>,
     #[arg(long = "as")]
     account: Option<AccountName>,
+    /// Read another conversation's goal, ID or ID@MACHINE.
+    #[arg(long, value_name = "CONVERSATION")]
+    of: Option<String>,
+    /// With --of: its goals before this one.
+    #[arg(long, requires = "of")]
+    past: bool,
     #[command(subcommand)]
     command: Option<GoalCommand>,
 }
@@ -36,6 +42,18 @@ enum GoalCommand {
 }
 
 pub fn run(args: GoalArgs) -> anyhow::Result<()> {
+    if let Some(of) = &args.of {
+        if args.command.is_some() {
+            anyhow::bail!("--of reads another conversation's goal; it marks nothing");
+        }
+        let (resident, machine) = crate::targets::conversation(of)?;
+        let request = if args.past { fastctx_types::goals::Request::Past } else { fastctx_types::goals::Request::Read };
+        let account = match (&args.account, &args.hub) {
+            (None, None) => None,
+            (account, hub) => Some(crate::targets::account(hub.as_ref(), account.clone(), None)?),
+        };
+        return crate::targets::ask_and_print(Call::Goal { resident, machine, account, request });
+    }
     // What this conversation marks of its own goal is a step of its run.
     let marked = match &args.command {
         Some(GoalCommand::Complete { .. }) => Some(GoalMark::Complete),

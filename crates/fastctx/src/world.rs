@@ -43,6 +43,9 @@ pub struct LogoutArgs {
 
 #[derive(Subcommand)]
 pub enum TokenCommand {
+    /// What a code lets in, before it is used: the network, the account and
+    /// what it is for.
+    Peek { code: String },
     /// Make a code that lets other devices into an account: a phone or a
     /// computer logs in with it; for a server, the line that installs it
     /// and registers it as a machine is printed instead.
@@ -398,6 +401,31 @@ pub enum HubCommand {
         #[arg(long)]
         hub: Option<HubName>,
     },
+    /// The network's management log, the newest first.
+    Log(crate::hub_admin::LogArgs),
+    /// Move the hub to another machine of the network: where it may go,
+    /// start, how it goes, try again, cancel, and what is left after.
+    #[command(subcommand)]
+    Move(crate::hub_admin::MoveCommand),
+    /// Whether the hub seals every asset each time it starts, until its
+    /// super administrator opens them; or open them.
+    Seal(crate::hub_admin::SealArgs),
+    /// Whether people may open accounts of their own on the network.
+    Registration(crate::hub_admin::RegistrationArgs),
+    /// The version every machine is asked to run at least, and whether
+    /// managed machines update by themselves; alone, how each stands.
+    Updates(crate::hub_admin::UpdatesArgs),
+    /// Update machines of the network to a version, or take that back.
+    Schedule(crate::hub_admin::ScheduleArgs),
+    /// Repair machines' updates, or take the repair back.
+    Repair(crate::hub_admin::RepairArgs),
+    /// Roll a version out: some machines first, then a part of the others;
+    /// or stop the rollout, or let it go on.
+    Rollout(crate::hub_admin::RolloutArgs),
+    /// Withdraw a version from the network, or take the withdrawal back.
+    Withdraw(crate::hub_admin::WithdrawArgs),
+    /// What is known of one release: its notes and which machines may take it.
+    Release(crate::hub_admin::ReleaseArgs),
     /// Reopen a hub that keeps every asset sealed because it was put back
     /// from a backup or an older copy: what is known of it is shown, and once
     /// you confirm, the history it was put back from is set aside and its
@@ -452,7 +480,7 @@ pub fn login(args: LoginArgs) -> anyhow::Result<()> {
         }
         other => anyhow::bail!("the node answered something else: {other:?}"),
     }
-    crate::keep::keep_connected()
+    crate::keep::keep_connected(false)
 }
 
 pub fn logout(args: LogoutArgs) -> anyhow::Result<()> {
@@ -466,6 +494,7 @@ pub fn token(command: TokenCommand) -> anyhow::Result<()> {
         TokenCommand::New(args) => new_token(args),
         TokenCommand::List { hub } => list_tokens(hub),
         TokenCommand::Revoke { code, hub } => revoke_token(&code, hub),
+        TokenCommand::Peek { code } => crate::targets::ask_and_print(Call::PeekToken { token: code }),
     }
 }
 
@@ -909,6 +938,16 @@ pub fn hub(command: HubCommand) -> anyhow::Result<()> {
             }
         }
         HubCommand::Pace { limit, hub } => return crate::hub_pace::run(hub, limit),
+        HubCommand::Log(args) => return crate::hub_admin::log(args),
+        HubCommand::Move(command) => return crate::hub_admin::moving(command),
+        HubCommand::Seal(args) => return crate::hub_admin::seal(args),
+        HubCommand::Registration(args) => return crate::hub_admin::registration(args),
+        HubCommand::Updates(args) => return crate::hub_admin::updates(args),
+        HubCommand::Schedule(args) => return crate::hub_admin::schedule(args),
+        HubCommand::Repair(args) => return crate::hub_admin::repair(args),
+        HubCommand::Rollout(args) => return crate::hub_admin::rollout(args),
+        HubCommand::Withdraw(args) => return crate::hub_admin::withdraw(args),
+        HubCommand::Release(args) => return crate::hub_admin::release(args),
         HubCommand::Serve { dir: chosen } => {
             let dir = dir(chosen);
             crate::hub_starts::wait(&dir);

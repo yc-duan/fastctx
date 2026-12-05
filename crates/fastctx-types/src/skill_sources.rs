@@ -133,13 +133,19 @@ pub fn kept(description: &str) -> String {
     format!("{}…", line.chars().take(DESCRIPTION_KEPT - 1).collect::<String>())
 }
 
-/// `items` in parts no record of which is past `PART_BYTES`.
-pub fn parted(items: Vec<Item>) -> Vec<Vec<Item>> {
+/// `items` in parts no record of which is past `PART_BYTES`, `outer` bytes
+/// of each record being what it says besides its items; an item that could
+/// fill a part alone is left out.
+pub fn parted(items: Vec<Item>, outer: usize) -> Vec<Vec<Item>> {
+    let room = PART_BYTES.saturating_sub(outer);
     let mut parts: Vec<Vec<Item>> = vec![Vec::new()];
     let mut bytes = 0;
     for item in items {
         let size = serde_json::to_vec(&item).map_or(0, |encoded| encoded.len()) + 1;
-        if bytes + size > PART_BYTES && !parts.last().is_some_and(Vec::is_empty) {
+        if size > room / 4 {
+            continue;
+        }
+        if bytes + size > room && !parts.last().is_some_and(Vec::is_empty) {
             parts.push(Vec::new());
             bytes = 0;
         }
@@ -155,8 +161,9 @@ pub mod words {
         format!("no source is found by {word}; `fastctx skill sources` lists them")
     }
     pub fn elsewhere(name: &str, machine: &str, path: &str) -> String {
+        let quoted = format!("'{}'", path.replace('\'', "'\\''"));
         format!(
-            "The skill {name} is on {machine}, at {path}. Read it there: `on {machine} fastctx view {path}`; its folder's other files are beside it."
+            "The skill {name} is on {machine}, at {path}. Read it there: `on {machine} fastctx view {quoted}`; its folder's other files are beside it."
         )
     }
 }

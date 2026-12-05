@@ -18,6 +18,8 @@ const READ_MOST: u64 = 1024 * 1024;
 const ITEMS_MOST: usize = 2000;
 /// How deep a source's commands are looked for.
 const DEPTH: usize = 4;
+/// The most characters of a skill's name kept.
+const NAME_MOST: usize = 200;
 
 /// A source found on this computer.
 pub(super) struct Found {
@@ -156,6 +158,8 @@ fn commands_in(dir: &Path, root: &Path, prefix: &str, items: &mut Vec<Item>, dep
 
 fn item(name: String, description: &str, file: &Path, root: &Path, text: &str) -> Item {
     let path = file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+    // A name a heading gives is cut to a line of reasonable length.
+    let name: String = name.chars().take(NAME_MOST).collect();
     Item { name, description: kept(description), path, by_name: !fastctx_types::skill_sources::chosen_freely(text) }
 }
 

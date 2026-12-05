@@ -76,7 +76,8 @@ pub struct OAuth {
 }
 
 /// What a machine says of a server it bridges: its address and transport,
-/// the names of its headers, and how it stands authorized; never a value.
+/// the names of its headers, its OAuth client, and how it stands
+/// authorized; never a header's value, the helper or a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgeSaid {
     pub url: String,
@@ -87,6 +88,22 @@ pub struct BridgeSaid {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
     pub auth: AuthState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<OAuthSaid>,
+}
+
+/// The OAuth client a bridged server is authorized as, but for its secret:
+/// whether it has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthSaid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
 }
 
 /// How a bridged server stands authorized.
@@ -111,7 +128,44 @@ impl BridgeMcp {
             headers: self.headers.keys().cloned().collect(),
             helper: self.headers_helper.is_some(),
             auth: if self.oauth.is_some() { auth } else { AuthState::None },
+            oauth: self.oauth.as_ref().map(|oauth| OAuthSaid {
+                client_id: oauth.client_id.clone(),
+                scope: oauth.scope.clone(),
+                callback_port: oauth.callback_port,
+                secret: oauth.client_secret.is_some(),
+            }),
         }
+    }
+
+    /// This server as an edit gives it over `before`, whose secrets it was
+    /// not shown: at the same address, a header it names with no value, the
+    /// headers helper and the OAuth client it leaves out, and the secret of
+    /// the same client it leaves out stay as `before` kept them. At another
+    /// address it is as given: no secret follows to another server.
+    pub fn over(mut self, before: &BridgeMcp) -> Self {
+        if self.url != before.url {
+            return self;
+        }
+        if self.oauth.is_none() {
+            self.oauth.clone_from(&before.oauth);
+        }
+        for (name, value) in &mut self.headers {
+            if value.is_empty()
+                && let Some(kept) = before.headers.get(name)
+            {
+                value.clone_from(kept);
+            }
+        }
+        if self.headers_helper.is_none() {
+            self.headers_helper.clone_from(&before.headers_helper);
+        }
+        if let (Some(oauth), Some(kept)) = (self.oauth.as_mut(), before.oauth.as_ref())
+            && oauth.client_secret.is_none()
+            && oauth.client_id == kept.client_id
+        {
+            oauth.client_secret.clone_from(&kept.client_secret);
+        }
+        self
     }
 
     /// Whether the bridge can reach it as written; the address is checked

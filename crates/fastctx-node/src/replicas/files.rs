@@ -145,10 +145,12 @@ pub(crate) struct Read {
 
 /// `settled`, the file noted as it was read.
 pub(crate) fn settled_noted(path: &Path, most: u64) -> io::Result<Option<Read>> {
-    let before = fastctx_platform::disk::symlink_metadata(path).ok().map(|metadata| (metadata.len(), modified(&metadata)));
+    let before =
+        fastctx_platform::disk::symlink_metadata(path).ok().map(|metadata| (metadata.len(), modified(&metadata)));
     let number_before = number(path);
     let Some(bytes) = settled(path, most)? else { return Ok(None) };
-    let after = fastctx_platform::disk::symlink_metadata(path).ok().map(|metadata| (metadata.len(), modified(&metadata)));
+    let after =
+        fastctx_platform::disk::symlink_metadata(path).ok().map(|metadata| (metadata.len(), modified(&metadata)));
     if before != after || number(path) != number_before || before.is_some_and(|(len, _)| len != bytes.len() as u64) {
         return Ok(None);
     }
@@ -199,7 +201,15 @@ pub(crate) fn publish_as(
             quarantine(path, Some(&bytes))?;
             None
         }
-        Looked::Other(bytes) => Some(bytes),
+        Looked::Other(bytes) => {
+            // A program wrote over the very text that is to be written:
+            // nothing newer is to be shown over what it wrote, which stays
+            // for the intake to take in, the file noted as it was.
+            if let Some(projected) = projected.filter(|projected| projected.text == named) {
+                return Ok(Published { projected: projected.clone(), raced: None });
+            }
+            Some(bytes)
+        }
     };
     let other = found.as_deref().map(Text::of_bytes);
     let known: Vec<&Text> =
@@ -303,7 +313,12 @@ enum Looked {
 
 /// Looks at what stands at `path`, made writable to be written over; what is
 /// no file is moved under `tampering/` whole.
-fn looked(path: &Path, text: Option<&Text>, projected: Option<&Projected>, previous: Option<&Text>) -> io::Result<Looked> {
+fn looked(
+    path: &Path,
+    text: Option<&Text>,
+    projected: Option<&Projected>,
+    previous: Option<&Text>,
+) -> io::Result<Looked> {
     let metadata = match fastctx_platform::disk::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Looked::Ready),

@@ -28,6 +28,8 @@ enum McpCommand {
         json: Option<String>,
         #[arg(long, conflicts_with = "command")]
         url: Option<String>,
+        /// The server speaks the older HTTP with server-sent events: reached
+        /// through one of your machines (`--on`), as the Codex has none.
         #[arg(long, requires = "url")]
         sse: bool,
         /// A header sent with every request, as `Name: value` or `Name=value`.
@@ -54,6 +56,12 @@ enum McpCommand {
         /// each session's own.
         #[arg(long, requires = "url")]
         bridge: bool,
+        /// Replace a server reached through a machine at the same address,
+        /// keeping the secrets kept for it that this leaves out: a header
+        /// given with no value (`--header Name:`), the headers helper, the
+        /// OAuth client, and the secret of the same client.
+        #[arg(long = "keep-secrets", requires = "url")]
+        keep_secrets: bool,
         /// Add a server that asks for authorization without beginning it.
         #[arg(long = "no-auth")]
         no_auth: bool,
@@ -70,6 +78,9 @@ enum McpCommand {
         on: Option<Written>,
         #[arg(long, value_delimiter = ',')]
         select: Vec<usize>,
+        /// The name it is kept under, for the one selected.
+        #[arg(long, requires = "select")]
+        as_name: Option<String>,
     },
     Test {
         name: String,
@@ -154,6 +165,7 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
             scope,
             callback_port,
             bridge,
+            keep_secrets,
             no_auth,
             env,
             cwd,
@@ -178,7 +190,7 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
                         callback_port,
                     });
                     let variables = url.contains("${") || headers.values().any(|value| value.contains("${"));
-                    if bridge || websocket || headers_helper.is_some() || oauth.is_some() || variables {
+                    if bridge || sse || websocket || headers_helper.is_some() || oauth.is_some() || variables {
                         let transport = if websocket {
                             Transport::WebSocket
                         } else if sse {
@@ -198,7 +210,8 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
                 vec![(name, server)]
             };
             for (name, server) in servers {
-                let kept = ask(McpCall::Keep { name: name.clone(), server, machine: on.clone() })?;
+                let kept =
+                    ask(McpCall::Keep { name: name.clone(), server, machine: on.clone(), keeping: keep_secrets })?;
                 let authorize = matches!(kept, McpReply::Kept { authorize: true, .. });
                 show(kept)?;
                 if authorize && !no_auth {
@@ -206,7 +219,10 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
                 }
             }
         }
-        McpCommand::Import { on, select } => {
+        McpCommand::Import { on, select, as_name } => {
+            if as_name.is_some() && select.len() != 1 {
+                anyhow::bail!("--as-name names one server: select one");
+            }
             let McpReply::Candidates { machine, servers } = ask(McpCall::Candidates { machine: on.clone() })? else {
                 anyhow::bail!("the machine did not list import candidates");
             };
@@ -233,7 +249,10 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
                     let found = servers
                         .get(index.wrapping_sub(1))
                         .ok_or_else(|| anyhow::anyhow!("no import candidate {index}"))?;
-                    let name = profile::free_name(&found.name, machine.as_str(), |name| names.contains(name));
+                    let name = match &as_name {
+                        Some(name) => name.clone(),
+                        None => profile::free_name(&found.name, machine.as_str(), |name| names.contains(name)),
+                    };
                     names.insert(name.clone());
                     show(ask(McpCall::Import {
                         machine: Written { name: machine.clone(), hub: on.as_ref().and_then(|m| m.hub.clone()) },

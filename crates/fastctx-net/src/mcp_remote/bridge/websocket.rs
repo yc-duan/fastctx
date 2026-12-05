@@ -4,9 +4,9 @@
 //! before anything else.
 
 use super::auth::{Auth, Refused};
-use super::{Handshake, Host, LOST, Outstanding, requests};
-use crate::mcp_remote::http::{Io, Origin, connect};
-use fastctx_types::mcp_message;
+use super::{Handshake, Host, LOST, Outstanding, cancelled, requests};
+use crate::mcp_remote::http::{Io, Origin, connect, shown};
+use fastctx_types::mcp_message::{self, MAX_LINE};
 use futures_util::{SinkExt as _, StreamExt as _};
 use hyper::http::Uri;
 use serde_json::Value;
@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 /// How long the handshake made again may take.
@@ -33,7 +34,6 @@ pub(super) async fn run(
     let outstanding = Outstanding::default();
     let mut delay = 1;
     let mut refused: Option<Refused> = None;
-    let mut opened_before = false;
     loop {
         let socket = match open(&url, &auth, refused.take().as_ref()).await {
             Ok(socket) => Some(socket),
@@ -43,9 +43,12 @@ pub(super) async fn run(
             }
             Err(Opened::Failed(why)) => {
                 eprintln!("fastctx mcp-bridge: {why}");
-                // What the host sent meanwhile fails rather than waits.
+                // What the host sent meanwhile fails rather than waits; its
+                // word that the handshake is done is made with the next one.
                 while let Ok(message) = from_host.try_recv() {
-                    handshake.note(&message);
+                    if message["method"] == "notifications/initialized" {
+                        handshake.note(&message);
+                    }
                     for id in requests(&message) {
                         host.fail(id, &format!("the MCP server cannot be reached: {why}")).await;
                     }
@@ -54,8 +57,9 @@ pub(super) async fn run(
             }
         };
         if let Some(mut socket) = socket {
-            let made = if opened_before { again(&mut socket, &mut handshake).await } else { Ok(()) };
-            opened_before = true;
+            // A connection after one that took the host's handshake makes it
+            // again first.
+            let made = again(&mut socket, &mut handshake).await;
             if made.is_ok() {
                 delay = 1;
                 if !carry(&mut socket, &mut from_host, &mut handshake, &outstanding, &host).await {
@@ -86,6 +90,9 @@ async fn carry(
         tokio::select! {
             message = from_host.recv() => {
                 let Some(message) = message else { return false };
+                if let Some(id) = cancelled(&message) {
+                    outstanding.remove(&[id]);
+                }
                 handshake.note(&message);
                 let ids = requests(&message);
                 outstanding.add(&ids);
@@ -101,7 +108,7 @@ async fn carry(
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return true,
                     Some(Ok(_)) => continue,
                 };
-                let Ok(message) = mcp_message::parse(&bytes) else { continue };
+                let Ok(message) = mcp_message::parse_text(&bytes) else { continue };
                 outstanding.answered(&message);
                 if host.say(&message).await.is_err() {
                     return false;
@@ -129,7 +136,7 @@ async fn again(socket: &mut Socket, handshake: &mut Handshake) -> Result<(), Str
                 }
                 Some(Ok(_)) => continue,
             };
-            let Ok(message) = mcp_message::parse(&bytes) else { continue };
+            let Ok(message) = mcp_message::parse_text(&bytes) else { continue };
             if message["id"] == id.as_str() && message.get("method").is_none() {
                 if let Some(error) = message.get("error") {
                     return Err(format!("the MCP server refused the handshake made again: {error}"));
@@ -163,17 +170,19 @@ enum Opened {
 
 async fn open(url: &str, auth: &Auth, refused: Option<&Refused>) -> Result<Socket, Opened> {
     let prepared = auth.headers(refused).await.map_err(Opened::Failed)?;
-    let mut request = url.into_client_request().map_err(|e| Opened::Failed(format!("{url}: {e}")))?;
+    let mut request = url.into_client_request().map_err(|e| Opened::Failed(format!("{}: {e}", shown(url))))?;
     request.headers_mut().insert("Sec-WebSocket-Protocol", HeaderValue::from_static("mcp"));
     for (name, value) in &prepared.headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| Opened::Failed(format!("{name}: {e}")))?;
         let value = HeaderValue::from_str(value).map_err(|e| Opened::Failed(format!("{name}: {e}")))?;
         request.headers_mut().insert(name, value);
     }
-    let uri: Uri = url.parse().map_err(|e| Opened::Failed(format!("{url}: {e}")))?;
+    let uri: Uri = url.parse().map_err(|e| Opened::Failed(format!("{}: {e}", shown(url))))?;
     let origin = Origin::of(&uri).map_err(Opened::Failed)?;
     let io = connect(&origin).await.map_err(Opened::Failed)?;
-    match tokio_tungstenite::client_async(request, io).await {
+    // A message as long as any the World carries, in frames as long.
+    let config = WebSocketConfig::default().max_message_size(Some(MAX_LINE)).max_frame_size(Some(MAX_LINE));
+    match tokio_tungstenite::client_async_with_config(request, io, Some(config)).await {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::Error::Http(response)) if response.status() == 401 && refused.is_none() => {
             Err(Opened::Refused(prepared.refused()))

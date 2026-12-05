@@ -7,13 +7,19 @@ pub const MAX_LINE: usize = 32 * 1024 * 1024;
 /// Checks one complete JSON-RPC 2.0 message or nonempty batch. The caller
 /// retains the original bytes; validation does not rewrite IDs or payloads.
 pub fn parse(line: &[u8]) -> Result<Value, String> {
-    if line.len() > MAX_LINE {
-        return Err("an MCP message exceeds 32 MiB".into());
-    }
     if line.contains(&b'\n') {
         return Err("an MCP message must occupy one line".into());
     }
-    let value: Value = serde_json::from_slice(line).map_err(|e| format!("not an MCP JSON message: {e}"))?;
+    parse_text(line)
+}
+
+/// `parse` for a message that may span lines, as an HTTP body or an event's
+/// data may; it is written on one line again where it is passed on.
+pub fn parse_text(text: &[u8]) -> Result<Value, String> {
+    if text.len() > MAX_LINE {
+        return Err("an MCP message exceeds 32 MiB".into());
+    }
+    let value: Value = serde_json::from_slice(text).map_err(|e| format!("not an MCP JSON message: {e}"))?;
     let valid = match &value {
         Value::Array(items) => !items.is_empty() && items.iter().all(message),
         value => message(value),

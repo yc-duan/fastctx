@@ -22,6 +22,7 @@ use std::sync::Arc;
 /// logged in here, or no such copy is here.
 pub(crate) async fn answer(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: &ResidentId,
     machine: &Written,
     account: Option<&HubAccount>,
@@ -30,6 +31,17 @@ pub(crate) async fn answer(
     if !matches!(request, Request::Read | Request::Past) {
         return None;
     }
+    // Read as the account named, which the asker must work for, or the one
+    // a conversation works for: never as another logged in here.
+    let account = match (account, acting) {
+        (Some(account), _) if !node.serves(acting, &account.hub, &account.account) => return None,
+        (Some(account), _) => Some(account),
+        (None, Acting::Here) => None,
+        (None, Acting::Accounts { accounts }) => match accounts.as_slice() {
+            [one] => Some(one),
+            _ => return None,
+        },
+    };
     let (node, resident, machine, account, request) =
         (node.clone(), resident.clone(), machine.clone(), account.cloned(), request.clone());
     fastctx_platform::task::spawn_blocking(move || answered(&node, &resident, &machine, account.as_ref(), &request))

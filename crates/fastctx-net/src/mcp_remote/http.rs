@@ -13,13 +13,36 @@ use hyper::http::{HeaderMap, Uri};
 use hyper_util::rt::TokioIo;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// How long connecting, or waiting for a response's head, may take.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// Connections kept idle to one origin.
 const IDLE_KEPT: usize = 4;
+/// How long a connection is kept idle where the server does not say: less
+/// than the five seconds common servers keep one.
+const IDLE_FOR: Duration = Duration::from_secs(4);
+/// The longest a connection is kept idle, whatever the server says.
+const IDLE_MOST: Duration = Duration::from_secs(60);
+
+/// `url` as an error says it: without what may carry credentials, its user
+/// and its query.
+pub fn shown(url: &str) -> String {
+    let (bare, cut) = match url.find(['?', '#']) {
+        Some(at) => (&url[..at], true),
+        None => (url, false),
+    };
+    let bare = match bare.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+            format!("{scheme}://{host}{path}")
+        }
+        None => bare.to_string(),
+    };
+    if cut { format!("{bare}?…") } else { bare }
+}
 
 /// A connection a request goes on, plain or in TLS.
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -39,9 +62,13 @@ impl Origin {
         let secure = match uri.scheme_str() {
             Some("https" | "wss") => true,
             Some("http" | "ws") => false,
-            _ => return Err(format!("{uri} is no http, https, ws or wss address")),
+            _ => return Err(format!("{} is no http, https, ws or wss address", shown(&uri.to_string()))),
         };
-        let host = uri.host().ok_or_else(|| format!("{uri} has no host"))?.trim_matches(['[', ']']).to_string();
+        let host = uri
+            .host()
+            .ok_or_else(|| format!("{} has no host", shown(&uri.to_string())))?
+            .trim_matches(['[', ']'])
+            .to_string();
         let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
         Ok(Self { secure, host, port })
     }
@@ -52,7 +79,7 @@ impl Origin {
         if self.port == if self.secure { 443 } else { 80 } { host } else { format!("{host}:{}", self.port) }
     }
 
-    fn loopback(&self) -> bool {
+    pub fn loopback(&self) -> bool {
         self.host == "localhost" || self.host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
     }
 }
@@ -77,10 +104,16 @@ pub async fn connect(origin: &Origin) -> Result<Box<dyn Io>, String> {
     Ok(Box::new(tls))
 }
 
+/// A connection kept idle: until when it is taken again.
+struct Idle {
+    sender: SendRequest<Full<Bytes>>,
+    until: Instant,
+}
+
 /// Requests over connections kept between them.
 #[derive(Default)]
 pub struct Client {
-    idle: Mutex<HashMap<Origin, Vec<SendRequest<Full<Bytes>>>>>,
+    idle: Mutex<HashMap<Origin, Vec<Idle>>>,
 }
 
 /// A response being read.
@@ -89,7 +122,15 @@ pub struct Response {
     pub headers: HeaderMap,
     body: Incoming,
     /// The connection, kept again once the body is read whole.
-    kept: Option<(Origin, SendRequest<Full<Bytes>>, Arc<Client>)>,
+    kept: Option<Reuse>,
+}
+
+/// A response's connection, to be kept for `keep` once its body is read.
+struct Reuse {
+    origin: Origin,
+    sender: SendRequest<Full<Bytes>>,
+    client: Arc<Client>,
+    keep: Duration,
 }
 
 impl Client {
@@ -99,7 +140,9 @@ impl Client {
 
     /// Sends `method` to `url` with `headers` and `body`. A connection kept
     /// from before that the server closed meanwhile is given up for a new
-    /// one, and the request sent again only where nothing of it went.
+    /// one, and the request sent again only where nothing of it went, or
+    /// where sending it twice changes nothing: a POST that may have reached
+    /// the server is not sent again.
     pub async fn send(
         self: &Arc<Self>,
         method: &str,
@@ -107,10 +150,11 @@ impl Client {
         headers: &[(String, String)],
         body: Option<Vec<u8>>,
     ) -> Result<Response, String> {
-        let uri: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
+        let uri: Uri = url.parse().map_err(|e| format!("{}: {e}", shown(url)))?;
         let origin = Origin::of(&uri)?;
         let path = uri.path_and_query().map_or("/", |path| path.as_str()).to_string();
         let body = Bytes::from(body.unwrap_or_default());
+        let repeatable = matches!(method, "GET" | "HEAD" | "DELETE");
         loop {
             let (mut sender, reused) = self.sender(&origin).await?;
             let mut builder = Request::builder()
@@ -121,19 +165,28 @@ impl Client {
             for (name, value) in headers {
                 builder = builder.header(name.as_str(), value.as_str());
             }
-            let request = builder.body(Full::new(body.clone())).map_err(|e| format!("{url}: {e}"))?;
+            let request = builder.body(Full::new(body.clone())).map_err(|e| format!("{}: {e}", shown(url)))?;
             match tokio::time::timeout(PATIENCE, sender.send_request(request)).await {
-                Err(_) => return Err(format!("{url} did not answer within {} s", PATIENCE.as_secs())),
-                Ok(Err(error)) if reused && (error.is_canceled() || error.is_incomplete_message()) => continue,
-                Ok(Err(error)) => return Err(format!("{url}: {error}")),
+                Err(_) => return Err(format!("{} did not answer within {} s", shown(url), PATIENCE.as_secs())),
+                Ok(Err(error)) if reused && (error.is_canceled() || (repeatable && error.is_incomplete_message())) => {
+                    continue;
+                }
+                Ok(Err(error)) if reused && error.is_incomplete_message() => {
+                    return Err(format!(
+                        "{} closed the connection as the request went; whether it took the request is unknown",
+                        shown(url)
+                    ));
+                }
+                Ok(Err(error)) => return Err(format!("{}: {error}", shown(url))),
                 Ok(Ok(response)) => {
                     let status = response.status().as_u16();
                     let headers = response.headers().clone();
+                    let keep = kept_for(&headers);
                     return Ok(Response {
                         status,
                         headers,
                         body: response.into_body(),
-                        kept: Some((origin, sender, self.clone())),
+                        kept: Some(Reuse { origin, sender, client: self.clone(), keep }),
                     });
                 }
             }
@@ -145,8 +198,8 @@ impl Client {
     async fn sender(&self, origin: &Origin) -> Result<(SendRequest<Full<Bytes>>, bool), String> {
         loop {
             let kept = self.idle.lock().get_mut(origin).and_then(Vec::pop);
-            let Some(mut sender) = kept else { break };
-            if sender.ready().await.is_ok() {
+            let Some(Idle { mut sender, until }) = kept else { break };
+            if Instant::now() < until && sender.ready().await.is_ok() {
                 return Ok((sender, true));
             }
         }
@@ -162,12 +215,34 @@ impl Client {
         Ok((sender, false))
     }
 
-    fn keep(&self, origin: Origin, sender: SendRequest<Full<Bytes>>) {
+    fn keep(&self, origin: Origin, sender: SendRequest<Full<Bytes>>, keep: Duration) {
+        if keep.is_zero() {
+            return;
+        }
         let mut idle = self.idle.lock();
         let kept = idle.entry(origin).or_default();
         if kept.len() < IDLE_KEPT {
-            kept.push(sender);
+            kept.push(Idle { sender, until: Instant::now() + keep });
         }
+    }
+}
+
+/// How long a connection may be kept idle after a response with `headers`:
+/// a second less than the server's `Keep-Alive: timeout`, or `IDLE_FOR`
+/// where it says none; never where it closes it.
+fn kept_for(headers: &HeaderMap) -> Duration {
+    let says = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_ascii_lowercase);
+    if says("connection").is_some_and(|connection| connection.split(',').any(|token| token.trim() == "close")) {
+        return Duration::ZERO;
+    }
+    let timeout = says("keep-alive").and_then(|keep| {
+        keep.split(',').find_map(|part| {
+            part.trim().strip_prefix("timeout=").and_then(|seconds| seconds.trim().parse::<u64>().ok())
+        })
+    });
+    match timeout {
+        Some(seconds) => Duration::from_secs(seconds.saturating_sub(1)).min(IDLE_MOST),
+        None => IDLE_FOR,
     }
 }
 
@@ -187,8 +262,8 @@ impl Response {
         loop {
             match self.body.frame().await {
                 None => {
-                    if let Some((origin, sender, client)) = self.kept.take() {
-                        client.keep(origin, sender);
+                    if let Some(Reuse { origin, sender, client, keep }) = self.kept.take() {
+                        client.keep(origin, sender, keep);
                     }
                     return Ok(None);
                 }

@@ -52,6 +52,9 @@ const WAITING_FOR_ONE: usize = 1024;
 const WAITING: usize = 8192;
 /// How many pairs the hub relays at once.
 const LIVE: usize = 8192;
+/// How many of those may be background sync: never so many that what
+/// someone waits for finds no room.
+const LIVE_BACKGROUND: usize = LIVE / 2;
 
 #[derive(Default)]
 pub(crate) struct Pairing {
@@ -359,6 +362,10 @@ pub(crate) async fn end(
                         Some("the data connection's registration ended before pairing".to_string())
                     } else if pairing.live.len() >= LIVE {
                         Some(format!("the hub relays {} transfers already; try again", pairing.live.len()))
+                    } else if pairing.registered.get(&stream).is_some_and(|found| found.background)
+                        && pairing.live.values().filter(|live| live.background).count() >= LIVE_BACKGROUND
+                    {
+                        Some(pace::BUSY.to_string())
                     } else {
                         None
                     };
@@ -415,14 +422,14 @@ pub(crate) async fn end(
                 Ok(handed) => handed,
             };
             match peer {
-                Ok((mut peer, cutting)) => {
+                Ok((mut peer, mut cutting)) => {
                     let began = Instant::now();
                     // Whom the other end is, and what for, as what the pair
                     // was allowed under names it: what passes to each is
                     // counted as written to it as it goes (`crate::egress`).
                     // Background sync is paced, by the account it is for and
                     // the machine that asked (`pace`).
-                    let (other, purpose, paced) = hub
+                    let (other, purpose, paced, asker_first) = hub
                         .data
                         .lock()
                         .live
@@ -432,23 +439,30 @@ pub(crate) async fn end(
                                 let other =
                                     if standing.from == me { standing.to.clone() } else { standing.from.clone() };
                                 let paced = live.background.then(|| (standing.account.clone(), standing.from.clone()));
-                                (Some(other), Some(standing.purpose), paced)
+                                // The end that asked sends what begins each
+                                // exchange (`pace::Place::pass`).
+                                (Some(other), Some(standing.purpose), paced, standing.from == me)
                             })
                         })
                         .unwrap_or_default();
-                    let place = match paced {
-                        Some((account, device)) => match hub.pace.admit(&account, &device, pace::admit_wait()).await {
-                            Ok(place) => Some(place),
-                            Err(busy) => {
-                                // Told to both ends: the machine that asked
-                                // asks again in a later pass.
-                                refuse(&mut socket, Refusal::Broken { reason: busy.into() }).await;
-                                refuse(&mut peer, Refusal::Broken { reason: busy.into() }).await;
-                                drop(active);
-                                return;
-                            }
+                    // A pair cut while it waits its turn ends there.
+                    let admitted = match paced {
+                        Some((account, device)) => tokio::select! {
+                            admitted = hub.pace.admit(&account, &device, pace::admit_wait()) => admitted.map(Some),
+                            _ = &mut cutting => Err("the transfer was ended as it waited its turn"),
                         },
-                        None => None,
+                        None => Ok(None),
+                    };
+                    let place = match admitted {
+                        Ok(place) => place,
+                        Err(why) => {
+                            // Told to both ends: the machine that asked asks
+                            // again in a later pass.
+                            refuse(&mut socket, Refusal::Broken { reason: why.into() }).await;
+                            refuse(&mut peer, Refusal::Broken { reason: why.into() }).await;
+                            drop(active);
+                            return;
+                        }
                     };
                     let counted = Counted {
                         hub: &hub,
@@ -456,7 +470,7 @@ pub(crate) async fn end(
                         first: &me,
                         second: other.as_ref(),
                     };
-                    let passed = relay(socket, peer, cutting, &counted, place).await;
+                    let passed = relay(socket, peer, cutting, &counted, place, asker_first).await;
                     let carried = passed.carried.1 + passed.returned.1;
                     drop(active);
                     let took = began.elapsed();
@@ -574,16 +588,33 @@ impl Counted<'_> {
 
 /// Waits until the hub's pace lets a message of data pass in `place`, the
 /// place let go of while waiting so the other way goes on: pings and the
-/// like pass at once.
-async fn paced(place: &tokio::sync::Mutex<Option<pace::Place>>, message: &crate::WsMessage) {
+/// like pass at once; one booked at a rate since set anew is booked again.
+/// `asks`: the message is of the end that asked, which begins exchanges.
+/// Why the transfer ends instead (`pace::Place::pass`).
+async fn paced(
+    place: &tokio::sync::Mutex<Option<pace::Place>>,
+    message: &crate::WsMessage,
+    asks: bool,
+) -> Option<&'static str> {
     if !matches!(message, crate::WsMessage::Binary(_) | crate::WsMessage::Text(_)) {
-        return;
+        return None;
     }
-    let until = match place.lock().await.as_mut() {
-        Some(place) => place.pass(message.len()).await,
-        None => return,
-    };
-    tokio::time::sleep_until(until).await;
+    let mut asks = asks;
+    loop {
+        let booked = match place.lock().await.as_mut() {
+            Some(place) => place.pass(message.len(), asks),
+            None => return None,
+        };
+        let (until, epoch) = match booked {
+            Ok(booked) => booked,
+            Err(busy) => return Some(busy),
+        };
+        tokio::time::sleep_until(until).await;
+        if place.lock().await.as_ref().is_none_or(|place| place.current(epoch)) {
+            return None;
+        }
+        asks = false;
+    }
 }
 
 /// Relays between the two ends until either is done or the pair is cut;
@@ -597,6 +628,7 @@ async fn relay(
     cutting: oneshot::Receiver<String>,
     counted: &Counted<'_>,
     place: Option<pace::Place>,
+    asker_first: bool,
 ) -> Passed {
     let place = tokio::sync::Mutex::new(place);
     if !paired(&mut first).await || !paired(&mut second).await {
@@ -623,11 +655,13 @@ async fn relay(
             if message.is_close() {
                 break;
             }
-            paced(&place, &message).await;
+            if let Some(busy) = paced(&place, &message, asker_first).await {
+                return Some(Ended::Busy(busy));
+            }
             match second_pulse.writing(second_sink.send(message)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => break,
-                Err(quiet) => return Some(quiet.to_string()),
+                Err(quiet) => return Some(Ended::Quiet(quiet.to_string())),
             }
         }
         None
@@ -643,11 +677,13 @@ async fn relay(
             if message.is_close() {
                 break;
             }
-            paced(&place, &message).await;
+            if let Some(busy) = paced(&place, &message, !asker_first).await {
+                return Some(Ended::Busy(busy));
+            }
             match first_pulse.writing(first_sink.send(message)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => break,
-                Err(quiet) => return Some(quiet.to_string()),
+                Err(quiet) => return Some(Ended::Quiet(quiet.to_string())),
             }
         }
         None
@@ -670,17 +706,31 @@ async fn relay(
             }
         }
     };
-    let (first_why, second_why) = tokio::select! {
-        why = forward => (why, None),
-        why = backward => (None, why),
-        () = cut => (None, None),
-        () = idle => (None, None),
+    // The end whose far end took nothing is told so; a pace that ends the
+    // transfer is told to both, the end that asked asking again later.
+    let (first_why, second_why) = match tokio::select! {
+        why = forward => why.map(|why| (why, true)),
+        why = backward => why.map(|why| (why, false)),
+        () = cut => None,
+        () = idle => None,
+    } {
+        Some((Ended::Busy(busy), _)) => (Some(busy.to_string()), Some(busy.to_string())),
+        Some((Ended::Quiet(quiet), true)) => (Some(quiet), None),
+        Some((Ended::Quiet(quiet), false)) => (None, Some(quiet)),
+        None => (None, None),
     };
     close(&mut first_sink, first_why).await;
     close(&mut second_sink, second_why).await;
     counted.note(true, carried, &mut carried_noted);
     counted.note(false, returned, &mut returned_noted);
     Passed { carried, returned }
+}
+
+/// Why a direction of a pair ended: the end it wrote to took nothing, or
+/// the hub's pace ended the transfer.
+enum Ended {
+    Quiet(String),
+    Busy(&'static str),
 }
 
 /// Closes an end of a pair, saying `why` when there is something to say.

@@ -42,6 +42,8 @@ def arguments():
     parser.add_argument("--mcp-zoo", default="/root/colleague-mcp-zoo", help="with --mcp, where the zoo's scripts are")
     parser.add_argument("--pace", action="store_true",
                         help="copies follow the application's use, and the hub keeps background sync to its limit")
+    parser.add_argument("--voice", action="store_true",
+                        help="a conversation asks what the user may, for its own account and machines alone")
     parser.add_argument("--intake", action="store_true",
                         help="what programs write into documents' files is taken in, and nothing written is lost")
     parser.add_argument("--skill-folders", action="store_true",
@@ -212,7 +214,7 @@ def inside(args):
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
                  else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
                  else ["--traffic"] if args.traffic else ["--pace"] if args.pace else ["--mcp"] if args.mcp
-                 else ["--intake"] if args.intake
+                 else ["--intake"] if args.intake else ["--voice"] if args.voice
                  else ["--skill-folders"] if args.skill_folders else [])
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
                        timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
@@ -318,6 +320,8 @@ def main():
         command.extend(["--mcp", "--mcp-zoo", args.mcp_zoo])
     if args.intake:
         command.append("--intake")
+    if args.voice:
+        command.append("--voice")
     if args.skill_folders:
         command.append("--skill-folders")
     if args.succession:

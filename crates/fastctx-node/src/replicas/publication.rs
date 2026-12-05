@@ -176,6 +176,19 @@ fn project(node: &Node, copy: &Copy, previous: Option<&Text>) -> Result<Option<P
     Ok(Some(published.projected))
 }
 
+/// Whether the document is of a conversation of this machine that no longer
+/// lives here: moved to another machine with its folder, its copy is moved
+/// by the next synchronization to where the document is now, and nothing is
+/// written again where it was.
+pub(crate) fn moved_away(node: &Node, document: &Document) -> bool {
+    let address = match document {
+        Document::Plan { owner } => owner,
+        Document::History { scope: Scope::Conversation { conversation }, .. } => &conversation.address,
+        Document::History { .. } => return false,
+    };
+    node.is_me(&address.machine) && node.residents.about(&address.resident).is_none()
+}
+
 /// `repair_now`, where reading and writing the disk may block.
 pub(crate) async fn repair(node: &Arc<Node>, copy: &mut Copy) -> Result<(), String> {
     let (node, repairing) = (node.clone(), copy.clone());
@@ -192,8 +205,9 @@ pub(crate) fn repair_now(node: &Node, copy: &Copy) -> Result<Option<Option<Proje
     if !super::sync::enabled(node, &copy.account, &copy.head.document) {
         return Ok(None);
     }
-    // A copy of a conversation deleted here is not restored (issue #58).
-    if super::deleted::document(node, &copy.head.document) {
+    // A copy of a conversation deleted here is not restored (issue #58), nor
+    // one of a conversation gone from here with its folder.
+    if super::deleted::document(node, &copy.head.document) || moved_away(node, &copy.head.document) {
         return Ok(None);
     }
     if node.link_of(&copy.account.hub).is_some_and(|link| !link.view().shared_records) {

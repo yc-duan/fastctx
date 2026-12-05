@@ -6,7 +6,10 @@ use fastctx_install::apply::Places;
 use fastctx_install::service::{Kept, keep_connected as keep};
 use fastctx_types::Call;
 
-pub fn keep_connected() -> anyhow::Result<()> {
+/// Where `required`, as for a server brought into a World from afar, a
+/// service that could not be installed fails the command; otherwise the
+/// user, logged in all the same, is told so.
+pub fn keep_connected(required: bool) -> anyhow::Result<()> {
     let places = Places::here()?;
     let kept_already = fastctx_types::layout::WorldDir::under(&places.root).node_service().exists();
     if cfg!(windows) && !kept_already && !fastctx_platform::elevation::is_elevated()? {
@@ -15,7 +18,19 @@ pub fn keep_connected() -> anyhow::Result<()> {
              Windows asks for administrator rights once to install it."
         );
     }
-    let (kept, report) = keep(&places)?;
+    // Logged in all the same where no service could be installed: the node
+    // runs while something here starts it, and the user is told so.
+    let (kept, report) = match keep(&places) {
+        Ok(kept) => kept,
+        Err(error) if required => return Err(error),
+        Err(error) => {
+            println!(
+                "No system service keeps this machine's node: installing one did not work ({error:#}). \
+                 It runs while you are signed in; `fastctx service node install` installs one later."
+            );
+            return Ok(());
+        }
+    };
     for leftover in &report.leftovers {
         println!("could not clear: {leftover}");
     }

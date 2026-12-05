@@ -6,6 +6,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod account;
+mod agent;
 #[cfg(target_os = "linux")]
 mod allocator;
 mod apply;
@@ -17,11 +19,14 @@ mod claude_session_directory;
 mod claude_subagents;
 mod command_guard;
 mod compact;
+mod conversation;
+mod conversation_export;
 mod copy;
 mod data;
 mod doctor;
 mod first_program;
 mod host_change;
+mod hub_admin;
 mod hub_intake;
 mod hub_pace;
 mod hub_retire;
@@ -29,9 +34,11 @@ mod hub_starts;
 mod move_login;
 
 mod goal;
+mod help;
 mod history;
 mod keep;
 mod left_nodes;
+mod machine;
 mod mcp;
 mod mcp_auth;
 mod mcp_bridge;
@@ -48,6 +55,7 @@ mod program;
 mod project;
 mod proxy;
 mod records;
+mod relay;
 mod renew;
 mod repair;
 mod secret;
@@ -57,10 +65,13 @@ mod server_install;
 mod service;
 #[cfg(windows)]
 mod service_local_network;
+mod settings;
 mod skill;
 mod steps;
 mod stop;
 mod talk;
+mod talk_between;
+mod targets;
 mod timer;
 mod turn_facts;
 mod uninstall;
@@ -308,8 +319,11 @@ enum Command {
     /// sent again, so running the same copy again sends only what changed.
     /// Links are copied as links. The bytes never go through the terminal.
     Copy(copy::CopyArgs),
-    /// Talk to a resident on any machine, or open a session to talk to.
+    /// Talk to a conversation on any machine, or open one to talk to.
     Talk(talk::TalkArgs),
+    /// What the app does to a conversation: name, archive, move, fork,
+    /// rewind, change its model, compact, run a host command, delete.
+    Conversation(conversation::ConversationArgs),
     /// Open a resident of this machine in its agent's own interface, in
     /// this terminal.
     Attach(attach::AttachArgs),
@@ -361,6 +375,20 @@ enum Command {
     Disallow(world::DisallowArgs),
     /// Take a device or a machine out of an account.
     Remove(world::RemoveArgs),
+    /// A network's accounts: open, lock, delete them, their roles and
+    /// passwords; an account agreeing to become a member.
+    Account(account::AccountArgs),
+    /// The agents' logins on a machine: look for them, list one, its
+    /// models, idle compaction, plan, limits, usage, calls and resets.
+    Agent(agent::AgentArgs),
+    /// How a machine is doing, the memory it keeps free, and how long the
+    /// conversations on it are kept.
+    Machine(machine::MachineArgs),
+    /// Let one of an owner's machines relay their others to the hub, at
+    /// addresses on its own network; or no longer.
+    Relay(relay::RelayArgs),
+    /// The language this computer's interfaces speak, and their optional parts.
+    Settings(settings::SettingsArgs),
     /// Dissolve a network, as its super administrator, typing its name:
     /// every machine and device is taken off it, and nobody comes in again.
     /// Fastctx stays on each computer, with its conversations and files.
@@ -607,6 +635,12 @@ fn main() -> ExitCode {
         Command::Nodes => world::nodes(),
         Command::Copy(args) => return told(finish(copy::run(args))),
         Command::Talk(args) => talk::run(args),
+        Command::Conversation(args) => conversation::run(args),
+        Command::Account(args) => account::run(args),
+        Command::Agent(args) => agent::run(args),
+        Command::Machine(args) => machine::run(args),
+        Command::Relay(args) => relay::run(args),
+        Command::Settings(args) => settings::run(args),
         Command::Attach(args) => attach::run(args),
         Command::Project(command) => project::run(command),
 
@@ -648,50 +682,26 @@ fn print_licenses() -> ExitCode {
     finish(fastctx_ripgrep::licenses::write(output::out()).map(|()| ExitCode::SUCCESS).map_err(Into::into))
 }
 
-/// The commands a person runs on a machine: its node, joining and managing
-/// the World, talking to residents, the TUI.
-const PEOPLE_ONLY: [&str; 27] = [
-    "ui",
-    "data",
-    "move-login",
-    "node",
-    "renew",
-    "service",
-    "server",
-    "serve",
-    "talk",
-    "attach",
-    "login",
-    "logout",
-    "token",
-    "accounts",
-    "share",
-    "assist",
-    "logins",
-    "week",
-    "disallow",
-    "remove",
-    "rename",
-    "proxy",
-    "direct",
-    "hub",
-    "apply",
-    "unapply",
-    "uninstall",
-];
+/// Commands that need a person at a terminal, or that the World itself
+/// runs: not listed in a conversation's shell, where they cannot work.
+const TERMINAL_ONLY: [&str; 4] = ["ui", "attach", "node", "serve"];
 
-/// The command line; in a resident's shell its help lists what a resident
-/// works with, the others staying callable.
+/// The command line, its help listing every command by what it acts on; in
+/// a conversation's shell without the few that need a terminal.
 fn command_line() -> clap::Command {
     let mut command = <Cli as clap::CommandFactory>::command();
     if std::env::var_os("FASTCTX_RESIDENT").is_some() {
-        command =
-            command.about("Commands for working on this machine, and on the user's other machines when there are any.");
-        for name in PEOPLE_ONLY {
+        command = command.about(
+            "Commands for working on this machine and the user's others, and for whatever the user does in the app.",
+        );
+        for name in TERMINAL_ONLY {
             command = command.mut_subcommand(name, |subcommand| subcommand.hide(true));
         }
     }
+    let listed = help::grouped(&command);
     command
+        .help_template("{about-with-newline}\n{usage-heading} {usage}\n\n{after-help}\n\nOptions:\n{options}")
+        .after_help(listed)
 }
 
 /// A command that sets its own exit code, or fails.

@@ -364,6 +364,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                     name: case.name.into(),
                     server: Server::Bridge(case.bridge.clone()),
                     machine: Some(MACHINE.parse()?),
+                    keeping: false,
                 },
             )
             .await;
@@ -421,6 +422,54 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         json!({"kept": kept.len(), "private": private, "leaked": leaked}),
     );
 
+    // An edit saved as the app saves one, shown no secret: what it leaves
+    // empty stays as the machine keeps it; replaced outright, it does not.
+    let keep_as = async |name: &str, bridge: BridgeMcp, keeping: bool| -> Result<()> {
+        world
+            .mcp(
+                None,
+                None,
+                McpCall::Keep {
+                    name: name.into(),
+                    server: Server::Bridge(bridge),
+                    machine: Some(MACHINE.parse()?),
+                    keeping,
+                },
+            )
+            .await?;
+        Ok(())
+    };
+    let tried = async |name: &str| world.mcp(None, None, McpCall::Test { name: name.into() }).await;
+    let mut unshown = cases.iter().find(|case| case.name == "static").context("static")?.bridge.clone();
+    unshown.headers.values_mut().for_each(String::clear);
+    keep_as("static", unshown.clone(), true).await?;
+    let tested = tried("static").await;
+    record(
+        "an edit that names a header with no value keeps the value the machine stored",
+        matches!(&tested, Ok(McpReply::Tested(tested)) if tested.problem.is_none() && tested.tools.iter().any(|tool| tool == "whoami")),
+        json!(format!("{tested:?}")),
+    );
+    keep_as("static", unshown, false).await?;
+    let tested = tried("static").await;
+    record(
+        "the same server replaced outright sends the header empty, and the server refuses it",
+        matches!(&tested, Ok(McpReply::Tested(tested)) if tested.problem.is_some()),
+        json!(format!("{tested:?}")),
+    );
+    let mut secretless = cases.iter().find(|case| case.name == "oauth_secret").context("oauth_secret")?.bridge.clone();
+    if let Some(oauth) = secretless.oauth.as_mut() {
+        oauth.client_secret = None;
+    }
+    keep_as("oauth_secret", secretless, true).await?;
+    let state = auth_of(&world, "oauth_secret").await;
+    let tested = tried("oauth_secret").await;
+    record(
+        "an edit that leaves the client's secret out keeps it, and the credentials granted with it",
+        state == Some(AuthState::Authorized)
+            && matches!(&tested, Ok(McpReply::Tested(tested)) if tested.problem.is_none()),
+        json!({"state": format!("{state:?}"), "tested": format!("{tested:?}")}),
+    );
+
     // An address changed voids what was granted for the old one.
     let mut moved = cases.iter().find(|case| case.name == "oauth_http").context("oauth_http")?.bridge.clone();
     moved.url.push_str("?moved=1");
@@ -428,7 +477,12 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         .mcp(
             None,
             None,
-            McpCall::Keep { name: "oauth_http".into(), server: Server::Bridge(moved), machine: Some(MACHINE.parse()?) },
+            McpCall::Keep {
+                name: "oauth_http".into(),
+                server: Server::Bridge(moved),
+                machine: Some(MACHINE.parse()?),
+                keeping: false,
+            },
         )
         .await?;
     let state = auth_of(&world, "oauth_http").await;

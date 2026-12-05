@@ -109,7 +109,7 @@ pub(super) async fn call(link: &Link, account: &AccountName, mcp: McpCall) -> Re
             }
             Ok(McpReply::Removed { version: link.profile_write(account, view.profile).await.map_err(failed)? })
         }
-        McpCall::Keep { name, server, machine } => {
+        McpCall::Keep { name, server, machine, keeping } => {
             fastctx_types::profile::name_of(&name).map_err(failed)?;
             let command = match server {
                 Server::Remote(remote) => {
@@ -125,8 +125,16 @@ pub(super) async fn call(link: &Link, account: &AccountName, mcp: McpCall) -> Re
                 Server::Bridge(bridge) => {
                     bridge.validate().map_err(failed)?;
                     let machine = target(link, account, machine)?;
+                    // What a bridge keeps is the account's own: only on a
+                    // computer of the account's own.
+                    let home = link.view().member(&machine).and_then(|member| member.home.clone());
+                    if home.as_ref() != Some(account) {
+                        return Err(failed(format!(
+                            "{machine} is not a computer of {account}'s own, and a server reached through a machine is kept only on one"
+                        )));
+                    }
                     view.profile.servers.insert(name.clone(), Entry::Command { machine: machine.clone() });
-                    Some((machine, MachineCall::KeepBridge { name: name.clone(), version: 0, bridge }))
+                    Some((machine, MachineCall::KeepBridge { name: name.clone(), version: 0, bridge, keeping }))
                 }
             };
             let version = link.profile_write(account, view.profile).await.map_err(failed)?;

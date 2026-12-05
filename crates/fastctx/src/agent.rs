@@ -1,0 +1,384 @@
+//! `fastctx agent`: the agents' logins on a machine, as the app's agent
+//! pages keep them: looking for logins on a machine, listing a directory as
+//! one, the folders looked in, a Codex login naming its conversations, a
+//! Claude Code login's models, idle compaction, the plan shown for a login,
+//! its limits now, its usage and its calls, resetting the week's usage, and
+//! the risk events of a login and whether it pauses by itself.
+
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+use fastctx_types::access::Written;
+use fastctx_types::accounts::{AccountChange, PlanLabel};
+use fastctx_types::logins::FolderChange;
+use fastctx_types::logins::idle::IdleCompaction;
+use fastctx_types::logins::models::ModelChange;
+use fastctx_types::usage_calls::UsageCallsQuery;
+use fastctx_types::{AccountName, AgentName, Call, HubName, Reply, ResidentId};
+
+#[derive(Args)]
+pub struct AgentArgs {
+    #[command(subcommand)]
+    command: AgentCommand,
+}
+
+/// One login of an agent on a machine.
+#[derive(Args)]
+struct Login {
+    /// The machine the login is on, `name.network` where a name is on more
+    /// than one network.
+    machine: Written,
+    /// The agent: codex or claude.
+    #[arg(long)]
+    agent: AgentName,
+    /// The login's directory on that machine, as `fastctx logins` lists it.
+    #[arg(long)]
+    home: PathBuf,
+}
+
+/// The holder of the machine a change is asked as.
+#[derive(Args)]
+struct Holder {
+    /// The account to ask as, logged in on this computer: the machine's
+    /// owner where it is logged in here.
+    #[arg(long = "as")]
+    by: Option<AccountName>,
+    /// The network, where this computer is on several.
+    #[arg(long)]
+    hub: Option<HubName>,
+}
+
+#[derive(Subcommand)]
+enum AgentCommand {
+    /// The agent programs on a machine, or on every online machine.
+    List { machine: Option<fastctx_types::access::Written> },
+    /// An agent's login directory on a machine: list it, hide one the World
+    /// found, or show it again.
+    Home {
+        machine: Written,
+        #[arg(long)]
+        agent: AgentName,
+        dir: PathBuf,
+        #[arg(value_parser = ["add", "hide", "show"])]
+        change: String,
+    },
+    /// Whether a week the vendor cleared before its reset counts anew from
+    /// then, for this login.
+    ResetInPlace {
+        #[command(flatten)]
+        login: Login,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// Look for the agents' logins on a machine, or stop looking.
+    Scan {
+        machine: Written,
+        #[arg(long)]
+        stop: bool,
+    },
+    /// List a directory of a machine as one of its logins.
+    Add {
+        #[command(flatten)]
+        login: Login,
+    },
+    /// A folder of a machine looked in for logins: look in it, stop, or
+    /// forget it.
+    Folder {
+        machine: Written,
+        dir: PathBuf,
+        #[arg(value_parser = ["look", "stop", "forget"])]
+        change: String,
+    },
+    /// Whether a Codex login names its conversations by itself.
+    Titles {
+        #[command(flatten)]
+        login: Login,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// The models a Claude Code login offers: add one, remove one, or its
+    /// defaults again.
+    Models {
+        #[command(flatten)]
+        login: Login,
+        #[arg(long, conflicts_with_all = ["remove", "reset"])]
+        add: Option<String>,
+        #[arg(long, conflicts_with = "reset")]
+        remove: Option<String>,
+        #[arg(long)]
+        reset: bool,
+    },
+    /// A login's compaction of idle conversations, for the account asking:
+    /// on or off, after how many minutes, from how many tokens of context;
+    /// what is not given stays as it was set.
+    Idle {
+        #[command(flatten)]
+        login: Login,
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        #[arg(long)]
+        off: bool,
+        #[arg(long, value_name = "MINUTES")]
+        after: Option<u32>,
+        #[arg(long, value_name = "TOKENS")]
+        min_tokens: Option<u64>,
+    },
+    /// The plan shown for a login that names none, such as a long-lived
+    /// token: ultra, max, pro, free, or none. The network's super
+    /// administrator's.
+    Plan {
+        #[command(flatten)]
+        login: Login,
+        #[arg(value_parser = ["ultra", "max", "pro", "free", "none"])]
+        plan: String,
+        #[command(flatten)]
+        holder: Holder,
+    },
+    /// Its limits, as its vendor reads them now.
+    Limits {
+        #[command(flatten)]
+        login: Login,
+    },
+    /// Its usage, by day and by model.
+    Usage {
+        #[command(flatten)]
+        login: Login,
+    },
+    /// Its calls, the newest first.
+    Calls {
+        #[command(flatten)]
+        login: Login,
+        /// Only those of this model.
+        #[arg(long)]
+        model: Option<String>,
+        /// Only those of this conversation.
+        #[arg(long)]
+        conversation: Option<ResidentId>,
+        /// Which page, from the newest; the first when not given.
+        #[arg(long)]
+        page: Option<u32>,
+        /// How many on a page.
+        #[arg(long)]
+        size: Option<u32>,
+    },
+    /// Reset the week's usage of a login to a part of its week, in percent;
+    /// or take a reset back by the id it was given.
+    Reset {
+        #[command(flatten)]
+        login: Login,
+        #[arg(long, value_name = "PERCENT", required_unless_present = "undo", conflicts_with = "undo")]
+        to: Option<f64>,
+        #[arg(long, value_name = "ID")]
+        undo: Option<String>,
+    },
+    /// The risk events a login saw for the account asked as, and whether
+    /// it pauses an account by itself: --auto on or off.
+    Risk {
+        #[command(flatten)]
+        login: Login,
+        #[arg(long, value_parser = ["on", "off"])]
+        auto: Option<String>,
+        #[command(flatten)]
+        holder: Holder,
+    },
+}
+
+pub fn run(args: AgentArgs) -> anyhow::Result<()> {
+    use AgentCommand as A;
+    match args.command {
+        A::List { machine } => crate::targets::ask_and_print(Call::Agents { machine, at_once: false }),
+        A::Home { machine, agent, dir, change } => {
+            use fastctx_types::agents::HomeChange;
+            let change = match change.as_str() {
+                "add" => HomeChange::Add { agent, dir },
+                "hide" => HomeChange::Hide { agent, dir },
+                _ => HomeChange::Show { agent, dir },
+            };
+            crate::targets::ask_and_print(Call::Homes { machine, change })
+        }
+        A::ResetInPlace { login, state } => changed(Call::SetAgentResetInPlace {
+            machine: login.machine,
+            agent: login.agent,
+            dir: login.home,
+            on: state == "on",
+        }),
+        A::Scan { machine, stop } => crate::targets::ask_and_print(Call::ScanAgents { machine, stop }),
+        A::Add { login } => crate::targets::ask_and_print(Call::AddAgentLogin {
+            machine: login.machine,
+            agent: login.agent,
+            dir: login.home,
+        }),
+        A::Folder { machine, dir, change } => {
+            let change = match change.as_str() {
+                "look" => FolderChange::Choose,
+                "stop" => FolderChange::Stop,
+                _ => FolderChange::Forget,
+            };
+            crate::targets::ask_and_print(Call::AgentFolder { machine, dir, change })
+        }
+        A::Titles { login, state } => changed(Call::SetAgentTitle {
+            machine: login.machine,
+            agent: login.agent,
+            dir: login.home,
+            on: state == "on",
+        }),
+        A::Models { login, add, remove, reset } => {
+            let change = match (add, remove) {
+                (Some(model), _) => ModelChange::Add { model },
+                (None, Some(model)) => ModelChange::Remove { model },
+                (None, None) if reset => ModelChange::Reset,
+                (None, None) => anyhow::bail!("say --add MODEL, --remove MODEL or --reset"),
+            };
+            changed(Call::ChangeAgentModels { machine: login.machine, agent: login.agent, dir: login.home, change })
+        }
+        A::Idle { login, on, off, after, min_tokens } => {
+            if !on && !off && after.is_none() && min_tokens.is_none() {
+                anyhow::bail!("say --on, --off, --after or --min-tokens");
+            }
+            let now = idle_now(&login)?;
+            let setting = IdleCompaction {
+                on: if on || off { on } else { now.on },
+                after_minutes: after.unwrap_or(now.after_minutes),
+                min_tokens: min_tokens.unwrap_or(now.min_tokens),
+            };
+            if let Some(problem) = setting.problem() {
+                anyhow::bail!(problem);
+            }
+            changed(Call::SetIdleCompaction { machine: login.machine, agent: login.agent, dir: login.home, setting })
+        }
+        A::Plan { login, plan, holder } => {
+            let seen = crate::targets::network(holder.hub.as_ref())?;
+            let by = crate::world::account_or_owner(Some(&seen.name), holder.by, Some(&login.machine.name))?;
+            let (plan, ultra) = match plan.as_str() {
+                "ultra" => (Some(PlanLabel::Max), true),
+                "max" => (Some(PlanLabel::Max), false),
+                "pro" => (Some(PlanLabel::Pro), false),
+                "free" => (Some(PlanLabel::Free), false),
+                _ => (None, false),
+            };
+            let change = AccountChange::Plan {
+                machine: login.machine.name,
+                agent: login.agent,
+                home: Some(login.home),
+                plan,
+                ultra,
+            };
+            match crate::ask::call(Call::Account { hub: Some(seen.name), account: by, change })?.0 {
+                Reply::Changed { .. } | Reply::Done => {
+                    println!("set");
+                    Ok(())
+                }
+                other => anyhow::bail!("the node answered something else: {other:?}"),
+            }
+        }
+        A::Limits { login } => crate::targets::ask_and_print(Call::ReadAgentLimits {
+            machine: login.machine,
+            agent: login.agent,
+            dir: login.home,
+        }),
+        A::Usage { login } => crate::targets::ask_and_print(Call::AgentUsage {
+            machine: login.machine,
+            agent: login.agent,
+            dir: login.home,
+            lean: false,
+        }),
+        A::Calls { login, model, conversation, page, size } => {
+            let query = UsageCallsQuery { model, conversation, page, size, ..Default::default() };
+            crate::targets::ask_and_print(Call::AgentCalls {
+                machine: login.machine,
+                agent: login.agent,
+                dir: login.home,
+                query,
+            })
+        }
+        A::Reset { login, to, undo } => {
+            let (id, to_tenths) = match (to, undo) {
+                (_, Some(id)) => (id, None),
+                (Some(percent), None) => {
+                    if !(0.0..=100.0).contains(&percent) {
+                        anyhow::bail!("the part of the week is from 0 to 100 percent, not {percent}");
+                    }
+                    let tenths = (percent * 10.0).round() as u32;
+                    // Each asking is a reset of its own; one taken back stays so.
+                    (format!("cli-{}", jiff::Timestamp::now().as_nanosecond()), Some(tenths))
+                }
+                (None, None) => anyhow::bail!("say --to PERCENT or --undo ID"),
+            };
+            let call = Call::ResetAgentUsage {
+                machine: login.machine,
+                agent: login.agent,
+                dir: login.home,
+                id: id.clone(),
+                to_tenths,
+                week_end: None,
+                holder: None,
+            };
+            crate::ask::call(call)?;
+            match to_tenths {
+                Some(_) => println!("reset {id}; take it back with --undo {id}"),
+                None => println!("reset {id} is taken back"),
+            }
+            Ok(())
+        }
+        A::Risk { login, auto, holder } => {
+            let by = crate::targets::account(holder.hub.as_ref(), holder.by, Some(&login.machine.name))?;
+            let call = match auto {
+                Some(state) => Call::RiskAuto {
+                    machine: login.machine,
+                    agent: login.agent,
+                    dir: login.home,
+                    by,
+                    off: state == "off",
+                },
+                None => Call::RiskEvents { machine: login.machine, agent: login.agent, dir: login.home, by },
+            };
+            crate::targets::ask_and_print(call)
+        }
+    }
+}
+
+/// How the account asking compacts the idle conversations of `login` now:
+/// as the machine lists the login, its defaults where it never set it.
+fn idle_now(login: &Login) -> anyhow::Result<IdleCompaction> {
+    use fastctx_types::logins::{MachineLogins, MachineLoginsHeard};
+    let call = Call::AgentLogins { machine: Some(login.machine.clone()), at_once: false };
+    let machines: Vec<MachineLogins> = match crate::ask::call(call)?.0 {
+        Reply::AgentLogins(world) => world
+            .machines
+            .into_iter()
+            .filter_map(|heard| match heard {
+                MachineLoginsHeard::Answered { logins, .. } => Some(*logins),
+                _ => None,
+            })
+            .collect(),
+        Reply::MachineAgentLogins(one) => vec![*one],
+        other => anyhow::bail!("the node answered something else: {other:?}"),
+    };
+    let home = comparable(&login.home);
+    let listed = machines
+        .iter()
+        .filter_map(|machine| machine.of(login.agent.as_str()))
+        .flat_map(|logins| &logins.listed)
+        .find(|listed| comparable(&listed.dir) == home)
+        .ok_or_else(|| {
+            anyhow::anyhow!("{} lists no {} login at {}", login.machine, login.agent, login.home.display())
+        })?;
+    Ok(listed.idle_compaction.unwrap_or_default())
+}
+
+/// A login's directory as two writings of it compare: separators one way,
+/// none last.
+fn comparable(dir: &std::path::Path) -> String {
+    let dir = dir.to_string_lossy().replace('\\', "/");
+    match dir.trim_end_matches('/') {
+        "" => dir,
+        trimmed => trimmed.to_string(),
+    }
+}
+
+/// Asks for a change of a login, and says it was made.
+fn changed(call: Call) -> anyhow::Result<()> {
+    crate::ask::call(call)?;
+    println!("set");
+    Ok(())
+}

@@ -33,7 +33,7 @@ const CACHE: Family = Family {
 };
 
 fn check(node: &Node, asked: &Asked) -> Result<(), Failure> {
-    crate::server::users_voice(node, &asked.peer)?;
+    crate::town::voice::may(node, &asked.peer, crate::town::voice::Of::Machine(None))?;
     crate::admission::local::admit(node, &asked.peer, &asked.call)
 }
 

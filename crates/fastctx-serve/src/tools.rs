@@ -282,7 +282,8 @@ const RUN_COMMANDS: &str = "\
 More commands (`--help` on each gives all its options):
 - `fastctx nodes` lists the machines, which are online, and what each runs.
 - `fastctx w` shows what runs and who works now, and what happened since your last turn; `fastctx w ID...` shows those sessions or jobs.
-- `fastctx wait JOB...` waits until jobs end and shows how each ended; `fastctx stop ID...` stops jobs and their processes, or a colleague's current turn.";
+- `fastctx wait JOB...` waits until jobs end and shows how each ended; `fastctx stop ID...` stops jobs and their processes, or a colleague's current turn.
+- `fastctx help` lists the rest by what they act on: conversations, projects, notes, skills, MCP servers and the account's settings, agents' logins, machines and networks. What the user does in the app, these do too.";
 
 /// The commands of a session the World holds, after the others.
 const RUN_COMMANDS_HELD: &str = "
@@ -512,16 +513,25 @@ mod tests {
         // Where one is Claude Code's, each says which agent runs it.
         let mut mixed = vec![offer("gpt", REVIEW_DOES), offer("claude", REVIEW_DOES)];
         mixed[1].agent = Some("claude".into());
-        let said = ask_colleague_definition(&offered(mixed, DEFAULT_PROMPT.into()))["description"].as_str().unwrap().to_string();
+        let said = ask_colleague_definition(&offered(mixed, DEFAULT_PROMPT.into()))["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert!(said.starts_with(fastctx_types::collab_prompt::ASK_OPENING_ANY_HOST));
         assert!(said.contains(&format!("gpt: {REVIEW_DOES}\nIt is GPT, run by Codex. It works for account me.")));
-        assert!(said.contains(&format!("claude: {REVIEW_DOES}\nIt is Claude, run by Claude Code. It works for account me.")));
+        assert!(
+            said.contains(&format!(
+                "claude: {REVIEW_DOES}\nIt is Claude, run by Claude Code. It works for account me."
+            ))
+        );
         assert!(!ask_colleague_definition(&alone)["description"].as_str().unwrap().contains("run by Claude Code"));
 
         // A preset of the account's own with no text of its own leaves nothing trailing.
         let own = offered(vec![offer("mine", "when I say")], String::new());
         let said = ask_colleague_definition(&own)["description"].as_str().unwrap().to_string();
         assert!(said.ends_with("at most 4 of your requests at once."));
-        assert!(said.contains("and the call says so. All of them together work on at most 8 of your requests at once.\n\nmine: "));
+        assert!(said.contains(
+            "and the call says so. All of them together work on at most 8 of your requests at once.\n\nmine: "
+        ));
     }
 }

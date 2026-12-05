@@ -176,6 +176,9 @@ pub(crate) struct Copies {
     releases: std::sync::atomic::AtomicU64,
     /// When each conversation read here was last noted as used.
     noted: Mutex<std::collections::HashMap<String, Instant>>,
+    /// What the scopes each hub lists this machine may hold came to as last
+    /// settled: a scope listed anew is settled then, not by an older look.
+    listed: Mutex<std::collections::HashMap<String, u64>>,
 }
 
 impl Copies {
@@ -202,6 +205,7 @@ impl Copies {
             released: Mutex::new(BTreeMap::new()),
             releases: std::sync::atomic::AtomicU64::new(0),
             noted: Mutex::new(std::collections::HashMap::new()),
+            listed: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -296,6 +300,9 @@ impl Copies {
             None => kept.by_fact(now),
         };
         let mut next = kept.clone();
+        // What an earlier release kept of the application in front, as an
+        // entry of the account, stays the machine's fact.
+        next.foreground = next.foreground.max(kept.foreground_at());
         next.accounts.retain(|entry| !(entry.hub == hub && entry.account == account && entry.opened == opened));
         if let Some(state) = state {
             next.accounts.push(Entry {
@@ -335,6 +342,18 @@ impl Copies {
         Ok(was != State::On)
     }
 
+    /// Whether the scopes `hub` lists this machine may hold, `keys` in
+    /// order, are other than when last asked.
+    pub(crate) fn listed_anew<'a>(&self, hub: &str, keys: impl Iterator<Item = &'a str>) -> bool {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for key in keys {
+            key.hash(&mut hasher);
+        }
+        let digest = hasher.finish();
+        self.listed.lock().insert(hub.to_string(), digest) != Some(digest)
+    }
+
     /// Keeps that the conversations of `scopes` were read here now; whether
     /// one of them was not used lately before.
     fn read_now(&self, scopes: &[String]) -> std::io::Result<bool> {
@@ -354,9 +373,13 @@ impl Copies {
         Ok(newly)
     }
 
-    /// Whether the conversation of `scope` was read here lately.
+    /// Whether the conversation of `scope` was read here lately: its scope,
+    /// or the conversation itself while none of its scopes was here
+    /// (`read_mark`).
     fn used_lately(&self, scope: &str) -> bool {
-        self.kept.lock().used.get(scope).is_some_and(|at| now_ms() - at < LATELY)
+        let kept = self.kept.lock();
+        let lately = |key: &str| kept.used.get(key).is_some_and(|at| now_ms() - at < LATELY);
+        lately(scope) || scope.rfind('/').is_some_and(|at| lately(&scope[at..]))
     }
 
     /// Lets go of what was read here longer ago than counts.
@@ -652,9 +675,9 @@ pub(crate) fn stays_cleared(node: &Node, hub: &str, scope: &str, readers: &[Stri
     if !assets.copies.is_cleared(scope) {
         return false;
     }
-    // Living here now, or being taken in to live here: held anew, whoever
-    // reads it.
-    let taken = lives_here(node, scope) || {
+    // Living here now, being taken in to live here, or read here lately:
+    // held anew, whoever reads it.
+    let taken = lives_here(node, scope) || assets.copies.used_lately(scope) || {
         let Some(link) = node.links().into_iter().find(|link| link.hub().as_str() == hub) else { return true };
         let here: BTreeMap<String, i64> = {
             let view = link.view();
@@ -998,6 +1021,7 @@ fn owned_by(
 /// only its owner is answered (`admission`).
 pub(crate) async fn machine(
     node: &Arc<Node>,
+    acting: &fastctx_types::access::Acting,
     machine: fastctx_types::access::Written,
     ask: fastctx_types::data::CopiesAsk,
 ) -> Result<fastctx_types::data::CopiesAnswer, fastctx_types::ipc::Failure> {
@@ -1011,7 +1035,7 @@ pub(crate) async fn machine(
     }
     let call = fastctx_types::remote::RemoteCall::Copies { ask };
     match node
-        .call(&fastctx_types::access::Acting::Here, &machine, fastctx_types::access::Purpose::Hands, call)
+        .call(acting, &machine, fastctx_types::access::Purpose::Hands, call)
         .await
         .map_err(|error| Failure::new(error.to_string()))??
     {
@@ -1105,6 +1129,12 @@ pub(crate) fn in_front(node: &Arc<Node>) -> Result<(), String> {
     Ok(())
 }
 
+/// What notes the conversation `id` read here while none of its scopes is:
+/// the end its scopes' keys share.
+fn read_mark(id: &fastctx_types::ResidentId) -> String {
+    format!("/{id}")
+}
+
 /// Notes that the conversation `resident`, living elsewhere, was read here
 /// by one logged in here: its copy is taken in and followed for thirty days
 /// from now, whichever its account's state. Noted once a minute at most;
@@ -1121,35 +1151,56 @@ pub(crate) fn note_read(node: &Arc<Node>, resident: &fastctx_types::ResidentId) 
     }
     let (node, resident) = (node.clone(), resident.clone());
     fastctx_platform::task::spawn(async move {
-        let reading = node.clone();
-        let read = fastctx_platform::task::spawn_blocking(move || -> Result<bool, String> {
-            let Some(assets) = reading.assets.as_ref() else { return Ok(false) };
-            let scopes: Vec<String> = assets
-                .library
-                .scopes_ending(&format!("/{resident}"))
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .filter(|scope| {
-                    fastctx_types::assets::of_conversation(&scope.key) && !readers_here(&reading, scope).is_empty()
-                })
-                .map(|scope| scope.key)
-                .collect();
-            let newly = assets.copies.read_now(&scopes).map_err(|error| error.to_string())?;
-            if newly {
-                settle(&reading, true)?;
-            }
-            Ok(newly)
-        })
-        .await;
-        match read {
-            Ok(Ok(true)) => {
-                for link in node.links() {
-                    super::session::wake(&node, link.hub(), "copies_read");
+        // Read before its scopes are here, it is looked for again a while
+        // later: what it reads comes as they do.
+        for wait in [0, 30, 120] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let (reading, id) = (node.clone(), resident.clone());
+            let read = fastctx_platform::task::spawn_blocking(move || -> Result<Option<bool>, String> {
+                let Some(assets) = reading.assets.as_ref() else { return Ok(Some(false)) };
+                let scopes: Vec<String> = assets
+                    .library
+                    .scopes_ending(&format!("/{id}"))
+                    .map_err(|error| error.to_string())?
+                    .into_iter()
+                    .filter(|scope| {
+                        fastctx_types::assets::of_conversation(&scope.key) && !readers_here(&reading, scope).is_empty()
+                    })
+                    .map(|scope| scope.key)
+                    .collect();
+                if scopes.is_empty() {
+                    // None of its scopes here, let go of or not come yet: the
+                    // conversation is noted read, and held anew as it is
+                    // listed (`stays_cleared`).
+                    let newly = assets.copies.read_now(&[read_mark(&id)]).map_err(|error| error.to_string())?;
+                    if newly {
+                        // Listed again from the first: a scope let go of lies
+                        // before where the listing stood.
+                        for link in reading.links() {
+                            assets.forget_listing(&link.membership().id);
+                        }
+                    }
+                    return Ok(newly.then_some(true));
                 }
+                let newly = assets.copies.read_now(&scopes).map_err(|error| error.to_string())?;
+                if newly {
+                    settle(&reading, true)?;
+                }
+                Ok(Some(newly))
+            })
+            .await;
+            match read {
+                Ok(Ok(None)) => continue,
+                Ok(Ok(Some(true))) => {
+                    for link in node.links() {
+                        super::session::wake(&node, link.hub(), "copies_read");
+                    }
+                }
+                Ok(Ok(Some(false))) => {}
+                Ok(Err(error)) => node.log.line(format_args!("noting a conversation read here: {error}")),
+                Err(error) => node.log.line(format_args!("noting a conversation read here: {error}")),
             }
-            Ok(Ok(false)) => {}
-            Ok(Err(error)) => node.log.line(format_args!("noting a conversation read here: {error}")),
-            Err(error) => node.log.line(format_args!("noting a conversation read here: {error}")),
+            return;
         }
     });
 }

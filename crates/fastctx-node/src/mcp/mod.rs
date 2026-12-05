@@ -30,7 +30,15 @@ fn failed(error: impl ToString) -> Failure {
 
 /// Whether `machine` bridges MCP servers (`fastctx_types::mcp_bridge`).
 async fn bridges(link: &Link, account: &AccountName, machine: &MachineName) -> Result<(), Failure> {
-    if link.view().is_me(machine) {
+    let view = link.view();
+    // What a bridge keeps is the account's own: its credentials, its
+    // headers. It is kept only on a computer of the account's own.
+    if view.member(machine).and_then(|member| member.home.as_ref()) != Some(account) {
+        return Err(Failure::not_run(format!(
+            "{machine} is not a computer of {account}'s own, and a server reached through a machine is kept only on one"
+        )));
+    }
+    if view.is_me(machine) {
         return Ok(());
     }
     match link.call(machine, account, Purpose::Look, RemoteCall::Facts).await.map_err(failed)?? {
@@ -97,12 +105,16 @@ pub(crate) async fn supports(
     }
 }
 
+/// The machine a server is kept on: `machine`, or where none is named the
+/// one the account holds, or the asking session's where it is among them;
+/// a bridged one, `own`, among the account's own computers alone.
 fn target(
     node: &Node,
     link: &Link,
     account: &AccountName,
     machine: Option<Written>,
     session: bool,
+    own: bool,
 ) -> Result<MachineName, Failure> {
     let view = link.view();
     let name = match machine {
@@ -113,7 +125,16 @@ fn target(
             machine.name
         }
         None => {
-            let own: Vec<_> = view.machines().filter(|m| view.holds(account, &m.name)).collect();
+            let own: Vec<_> = view
+                .machines()
+                .filter(|m| {
+                    if own {
+                        view.member(&m.name).and_then(|member| member.home.as_ref()) == Some(account)
+                    } else {
+                        view.holds(account, &m.name)
+                    }
+                })
+                .collect();
             if session && own.iter().any(|m| view.is_me(&m.name)) {
                 view.me.clone()
             } else if own.len() == 1 {
@@ -247,7 +268,7 @@ pub(crate) async fn call(
                     .collect(),
             })
         }
-        McpCall::Keep { name, server, machine } => {
+        McpCall::Keep { name, server, machine, keeping } => {
             fastctx_types::profile::name_of(&name).map_err(failed)?;
             let command = match bridged_if_asked(server).await {
                 Server::Remote(remote) => {
@@ -255,14 +276,14 @@ pub(crate) async fn call(
                     None
                 }
                 Server::Command(server) => {
-                    let machine = target(node, &link, &account, machine, session)?;
+                    let machine = target(node, &link, &account, machine, session, false)?;
                     supports(node, &link, &account, &machine).await?;
                     profile.profile.servers.insert(name.clone(), Entry::Command { machine: machine.clone() });
                     Some((machine.clone(), MachineCall::Keep { name: name.clone(), version: 0, server }))
                 }
                 Server::Bridge(bridge) => {
                     bridge.validate().map_err(failed)?;
-                    let machine = target(node, &link, &account, machine, session).map_err(|e| {
+                    let machine = target(node, &link, &account, machine, session, true).map_err(|e| {
                         failed(format!(
                             "{name} is reached through one of your machines, which keeps what it needs: {}",
                             e.message
@@ -270,7 +291,7 @@ pub(crate) async fn call(
                     })?;
                     bridges(&link, &account, &machine).await?;
                     profile.profile.servers.insert(name.clone(), Entry::Command { machine: machine.clone() });
-                    Some((machine.clone(), MachineCall::KeepBridge { name: name.clone(), version: 0, bridge }))
+                    Some((machine.clone(), MachineCall::KeepBridge { name: name.clone(), version: 0, bridge, keeping }))
                 }
             };
             let version = link.profile_write(&account, profile.profile).await.map_err(failed)?;
@@ -320,6 +341,7 @@ pub(crate) async fn call(
                 &account,
                 machine.or_else(|| Some(Written { name: node.machine(), hub: Some(link.hub_name()) })),
                 session,
+                false,
             )?;
             let MachineReply::Found { servers } =
                 machine_call(node, &link, &account, &machine, MachineCall::Found).await?
@@ -338,6 +360,7 @@ pub(crate) async fn call(
                 &account,
                 machine.or_else(|| Some(Written { name: node.machine(), hub: Some(link.hub_name()) })),
                 session,
+                false,
             )?;
             let MachineReply::Candidates { servers } =
                 machine_call(node, &link, &account, &machine, MachineCall::Candidates).await?
@@ -348,7 +371,7 @@ pub(crate) async fn call(
         }
         McpCall::Import { machine, source, name, as_name } => {
             fastctx_types::profile::name_of(&as_name).map_err(failed)?;
-            let machine = target(node, &link, &account, Some(machine), session)?;
+            let machine = target(node, &link, &account, Some(machine), session, false)?;
             let MachineReply::Candidates { servers } =
                 machine_call(node, &link, &account, &machine, MachineCall::Candidates).await?
             else {
@@ -390,7 +413,9 @@ pub(crate) async fn call(
             let version = link.profile_write(&account, profile.profile).await.map_err(failed)?;
             let kept = match (command, bridge) {
                 (true, _) => Some(MachineCall::Import { name: as_name.clone(), version, source, original: name }),
-                (false, Some(bridge)) => Some(MachineCall::KeepBridge { name: as_name.clone(), version, bridge }),
+                (false, Some(bridge)) => {
+                    Some(MachineCall::KeepBridge { name: as_name.clone(), version, bridge, keeping: false })
+                }
                 (false, None) => None,
             };
             let mut authorize = false;
@@ -437,8 +462,10 @@ pub(crate) async fn answer(
             store::keep(node, hub, account, name, version, server).await.map_err(failed)?;
             Ok(MachineReply::Kept)
         }
-        MachineCall::KeepBridge { name, version, bridge } => {
-            store::keep_bridge(node, hub, account, name.clone(), version, bridge.clone()).await.map_err(failed)?;
+        MachineCall::KeepBridge { name, version, bridge, keeping } => {
+            store::keep_bridge(node, hub, account, name.clone(), version, bridge.clone(), keeping)
+                .await
+                .map_err(failed)?;
             Ok(match authorize::state(node, hub, account, &name, &bridge) {
                 AuthState::Needed => MachineReply::KeptUnauthorized,
                 _ => MachineReply::Kept,
@@ -474,7 +501,7 @@ pub(crate) async fn answer(
                 // Kept here as its bridge, with what it needs to reach the
                 // server: its headers, its helper, its OAuth client.
                 Server::Bridge(bridge) => {
-                    store::keep_bridge(node, hub, account, name.clone(), version, bridge.clone())
+                    store::keep_bridge(node, hub, account, name.clone(), version, bridge.clone(), false)
                         .await
                         .map_err(failed)?;
                     Ok(match authorize::state(node, hub, account, &name, &bridge) {

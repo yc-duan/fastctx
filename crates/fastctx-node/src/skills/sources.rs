@@ -47,6 +47,9 @@ pub(crate) struct Usable {
 /// what it holds.
 type Read = HashMap<String, (u64, Source)>;
 
+/// A hub and an account of it, as the sources are kept by.
+type Whose = (String, String);
+
 /// What the node keeps of the account's sources.
 #[derive(Default)]
 pub(crate) struct Sources {
@@ -58,9 +61,13 @@ pub(crate) struct Sources {
     /// The skills of the sources in use, by hub and account, as the index
     /// was last made.
     usable: Mutex<HashMap<(String, String), BTreeMap<String, Usable>>>,
+    /// The sources this computer found itself, by hub and account, each
+    /// whole by its id: what is read from this computer's disk is what it
+    /// found there, never what a record says, whoever wrote it.
+    mine: Mutex<HashMap<Whose, BTreeMap<String, Source>>>,
 }
 
-fn whose(link: &Link, account: &AccountName) -> (String, String) {
+fn whose(link: &Link, account: &AccountName) -> Whose {
     (link.membership().id.to_string(), account.to_string())
 }
 
@@ -133,7 +140,19 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
     for source in found {
         let location = crate::world::native(&source.location);
         let id = number(&key, account, opened, source.kind, &location);
-        let parts = sources::parted(source.items);
+        let outer = Source {
+            id: id.clone(),
+            from: key.clone(),
+            machine: machine.clone(),
+            kind: source.kind.to_string(),
+            location: location.clone(),
+            label: source.label.clone(),
+            part: u32::MAX,
+            parts: u32::MAX,
+            items: Vec::new(),
+        };
+        let outer = serde_json::to_vec(&outer).map_or(0, |encoded| encoded.len());
+        let parts = sources::parted(source.items, outer);
         let count = u32::try_from(parts.len()).unwrap_or(u32::MAX);
         for (part, items) in parts.into_iter().enumerate() {
             let part = u32::try_from(part).unwrap_or(u32::MAX);
@@ -151,6 +170,21 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
             now.insert(sources::key_of(&id, part), record);
         }
     }
+    // What it found, whole: an index made before it knew is made again.
+    let mut whole: BTreeMap<String, Source> = BTreeMap::new();
+    for record in now.values() {
+        let kept = whole.entry(record.id.clone()).or_insert_with(|| Source {
+            part: 0,
+            parts: 1,
+            items: Vec::new(),
+            ..record.clone()
+        });
+        kept.items.extend(record.items.iter().cloned());
+    }
+    let changed = node.skill_sources.mine.lock().insert(whose(link, account), whole.clone()) != Some(whole);
+    if changed {
+        node.skill_index.invalidate(&link.membership().id, Some(account));
+    }
     // What stands at the hub, so a record is written over the version it is
     // at, and one of this computer no longer here is taken away.
     let standing = list(link, account).await?;
@@ -165,8 +199,7 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
         }
         let body = serde_json::to_value(record).map_err(|error| error.to_string())?;
         let expected = current.map(|(version, _)| version);
-        let request = Request::Write { kind: SOURCE_KIND.into(), key: record_key.clone(), expected, body };
-        if let Err(error) = written(link.account_records(account, request).await) {
+        if let Err(error) = write_over(link, account, record_key, body, expected).await {
             node.log.line(format_args!("keeping the skill source record {record_key}: {error}"));
         }
     }
@@ -181,6 +214,34 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
         }
     }
     Ok(())
+}
+
+/// Writes the record `key` over `expected`; where it conflicts, over the
+/// version it stands at, taken away or not: a source found again after its
+/// record was taken away is written over that record.
+async fn write_over(
+    link: &Link,
+    account: &AccountName,
+    key: &str,
+    body: serde_json::Value,
+    expected: Option<u64>,
+) -> Result<(), String> {
+    let request = Request::Write { kind: SOURCE_KIND.into(), key: key.to_string(), expected, body: body.clone() };
+    match link.account_records(account, request).await? {
+        Response::Written { .. } => return Ok(()),
+        Response::Conflict { .. } => {}
+        other => return Err(format!("the hub answered with {other:?}")),
+    }
+    let read = Request::Read { kind: SOURCE_KIND.into(), key: key.to_string() };
+    let standing = match link.account_records(account, read).await? {
+        Response::Read { record } => record.map(|record| record.metadata.version),
+        other => return Err(format!("the hub answered with {other:?}")),
+    };
+    if standing == expected {
+        return Err("written meanwhile; the next look writes it again".into());
+    }
+    let request = Request::Write { kind: SOURCE_KIND.into(), key: key.to_string(), expected: standing, body };
+    written(link.account_records(account, request).await)
 }
 
 fn written(answer: Result<Response, String>) -> Result<(), String> {
@@ -234,7 +295,11 @@ async fn read_all(
             if record.metadata.deleted {
                 continue;
             }
-            if let Ok(source) = serde_json::from_value::<Source>(record.body) {
+            // A source is its computer's word alone: one another wrote of it,
+            // as the hub tells who wrote it, is not taken.
+            if let Ok(source) = serde_json::from_value::<Source>(record.body)
+                && record.metadata.by.as_ref() == Some(&source.machine)
+            {
                 held.insert(key.clone(), (record.metadata.version, source));
             }
         }
@@ -248,8 +313,13 @@ async fn read_all(
 async fn found(node: &Node, link: &Link, account: &AccountName) -> Result<Vec<Source>, String> {
     let standing = list(link, account).await?;
     let held = read_all(node, link, account, &standing).await?;
+    // Written with the key its computer has now: one reinstalled since
+    // tells its sources anew.
+    let view = link.view();
+    let current =
+        |source: &Source| view.member(&source.machine).is_some_and(|member| member.key.to_string() == source.from);
     let mut by_id: BTreeMap<String, Vec<Source>> = BTreeMap::new();
-    for (_, source) in held.into_values() {
+    for (_, source) in held.into_values().filter(|(_, source)| current(source)) {
         by_id.entry(source.id.clone()).or_default().push(source);
     }
     Ok(by_id
@@ -290,10 +360,15 @@ pub(crate) async fn listed(
         return Ok((Vec::new(), String::new()));
     }
     let here = node.machine();
+    let mine = node.skill_sources.mine.lock().get(&scope).cloned().unwrap_or_default();
+    // This computer's own sources as it found them on its disk; another's as
+    // its records say (`found`).
+    let theirs = found(node, link, account).await?.into_iter().filter(|source| source.machine != here);
+    let sources: Vec<Source> = mine.into_values().chain(theirs).collect();
     let mut usable: BTreeMap<String, Usable> = BTreeMap::new();
     let mut listed = Vec::new();
-    for source in found(node, link, account).await?.iter().filter(|source| in_use(&settings, source)) {
-        for item in &source.items {
+    for source in sources.iter().filter(|source| in_use(&settings, source)) {
+        for item in source.items.iter().filter(|item| inside(&item.path)) {
             if settings.off.contains(&format!("{}/{}", source.id, item.name)) {
                 continue;
             }
@@ -330,6 +405,14 @@ pub(crate) async fn listed(
     let said = serde_json::to_vec(&listed.iter().map(|one| (&one.name, &one.description)).collect::<Vec<_>>())
         .map_err(|error| error.to_string())?;
     Ok((listed, format!("{}:{}", version.unwrap_or_default(), fastctx_types::skill_tree::digest_of(&said))))
+}
+
+/// Whether `path` stays within its source's place: relative, and never
+/// going up out of it.
+fn inside(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    !path.is_absolute()
+        && path.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir))
 }
 
 /// The skill of a source in use called `name`, as the index last made has

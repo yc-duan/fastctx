@@ -112,6 +112,7 @@ pub async fn talk_here(
 #[allow(clippy::too_many_arguments)]
 pub async fn watch(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
     composer: Option<String>,
@@ -123,7 +124,7 @@ pub async fn watch(
     let local = machine.is_none() && node.residents.about(&resident).is_some();
     let machine = match machine {
         Some(machine) => machine,
-        None => locate(node, &resident).await?,
+        None => locate_as(node, acting, &resident).await?,
     };
     let (sender, receiver) = watch_queue::channel(|piece: &Result<Watched, Failure>| match piece {
         Ok(piece) => watch_queue::watched_size(piece),
@@ -132,7 +133,7 @@ pub async fn watch(
     if local || node.is_here(&machine) {
         let mut told = Told::new(node, &resident, now && composer.is_none());
         let (lease, opened) = if let Some(account) = &goal {
-            if !node.serves(&Acting::Here, &account.hub, &account.account) {
+            if !node.serves(acting, &account.hub, &account.account) {
                 return Err(Failure::refused(fastctx_types::goals::words::WATCH_ACCOUNT));
             }
             (None, crate::goals::watch::opening(node, &resident, account).await?)
@@ -140,7 +141,7 @@ pub async fn watch(
             opening(node, &resident, composer, held.as_ref(), live_only).await?
         };
         let Opening { pieces, mut events, slim } = opened;
-        let node = node.clone();
+        let (node, watcher) = (node.clone(), acting.clone());
         fastctx_platform::task::spawn(async move {
             let _lease = lease;
             let mut views = node.views.subscribe();
@@ -162,7 +163,7 @@ pub async fn watch(
                     changed = views.changed() => {
                         if changed.is_err() { return; }
                         views.borrow_and_update();
-                        if !crate::admission::seen::resident(&node, crate::admission::seen::Looker::Here(&Acting::Here), &resident) {
+                        if !crate::admission::seen::resident(&node, crate::admission::seen::Looker::Here(&watcher), &resident) {
                             let _ = forwarder.sender().send(Err(Failure::refused("access to this conversation was withdrawn")));
                             return;
                         }
@@ -173,7 +174,7 @@ pub async fn watch(
                     event = events.recv() => match event {
                         Ok(Some(event)) => {
                             if goal.is_some() && !crate::goals::watch::is_goal(&event) { continue; }
-                            if !crate::goals::visible(&node, crate::admission::seen::Looker::Here(&Acting::Here), &resident, &event) { continue; }
+                            if !crate::goals::visible(&node, crate::admission::seen::Looker::Here(&watcher), &resident, &event) { continue; }
                             let marked = Arc::unwrap_or_clone(event);
                             let Some(event) = likeness::watched(marked.event, marked.mark, slim.as_ref(), live_only) else { continue };
                             if forwarder.push(event).is_err() { return }
@@ -190,13 +191,15 @@ pub async fn watch(
         });
         return Ok(receiver);
     }
-    let acting =
-        goal.as_ref().map(|account| Acting::one(account.hub.clone(), account.account.clone())).unwrap_or(Acting::Here);
     if let Some(account) = &goal
-        && !node.serves(&Acting::Here, &account.hub, &account.account)
+        && !node.serves(acting, &account.hub, &account.account)
     {
         return Err(Failure::refused(fastctx_types::goals::words::WATCH_ACCOUNT));
     }
+    let acting = goal
+        .as_ref()
+        .map(|account| Acting::one(account.hub.clone(), account.account.clone()))
+        .unwrap_or(acting.clone());
     let request = fastctx_types::watching::Subscription {
         resident,
         composer,
@@ -1213,12 +1216,13 @@ pub(crate) fn lasted(since: std::time::Instant) -> String {
     }
 }
 
-/// Opens a session for the user on this machine or on `target`, working
-/// for the account the user chose, or for this computer's logins where it
-/// lives here and they chose none.
+/// Opens a session on this machine or on `target` for `asker`, the user or
+/// a conversation, working for the account chosen, which `asker` works for,
+/// or for this computer's logins where it lives here and none was chosen.
 #[allow(clippy::too_many_arguments)]
 pub async fn open(
     node: &Arc<Node>,
+    asker: &Acting,
     agent: AgentName,
     town: Option<TownName>,
     target: Option<Written>,
@@ -1230,7 +1234,7 @@ pub async fn open(
     let here = node.machine();
     let acting = match &choices.account {
         Some(account) => {
-            if !node.serves(&Acting::Here, &account.hub, &account.account) {
+            if !node.serves(asker, &account.hub, &account.account) {
                 return Err(Failure::not_run(format!(
                     "this computer is not logged in to the account {}",
                     account.account
@@ -1477,10 +1481,12 @@ pub async fn open_here(
     Ok((id, landed))
 }
 
-/// Stops the turn a resident on any machine is running; returns where it
+/// Stops the turn a resident on any machine is running, asked as `acting`:
+/// the machine it lives on judges by those accounts alone. Returns where it
 /// lives and whether a turn was running.
-pub async fn stop(
+pub(crate) async fn stop_as(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
     turn: Option<String>,
@@ -1490,14 +1496,14 @@ pub async fn stop(
     let local = machine.is_none() && node.residents.about(&resident).is_some();
     let machine = match machine {
         Some(machine) => machine,
-        None => locate(node, &resident).await?,
+        None => locate_as(node, acting, &resident).await?,
     };
     if local || node.is_here(&machine) {
         let stopped = stop_seen(node, &resident, turn.as_deref(), words.as_deref()).await?;
         return Ok((Address { machine: here, resident }, stopped));
     }
     let call = RemoteCall::Stop { resident: resident.clone(), turn, words };
-    let reply = node.call(&Acting::Here, &machine, Purpose::Agents, call).await;
+    let reply = node.call(acting, &machine, Purpose::Agents, call).await;
     match reply.map_err(|failure| Failure::new(failure.to_string()))? {
         Ok(RemoteReply::Stopped { stopped }) => Ok((Address { machine: machine.name, resident }, stopped)),
         Ok(_) => Err(Failure::new(format!("{machine} answered something other than a stop"))),
@@ -1866,6 +1872,11 @@ pub async fn stop_and_wait(node: &Arc<Node>, id: &ResidentId) -> Result<(), Fail
 /// Which machine the resident `id` lives on: this one when it lives here,
 /// otherwise whichever says it does.
 pub(crate) async fn locate(node: &Arc<Node>, id: &ResidentId) -> Result<Written, Failure> {
+    locate_as(node, &Acting::Here, id).await
+}
+
+/// Which machine `id` lives on, as `acting` may find it.
+pub(crate) async fn locate_as(node: &Arc<Node>, acting: &Acting, id: &ResidentId) -> Result<Written, Failure> {
     if node.residents.about(id).is_some() {
         return Ok(node.machine().into());
     }
@@ -1877,7 +1888,7 @@ pub(crate) async fn locate(node: &Arc<Node>, id: &ResidentId) -> Result<Written,
         }
         return Err(Failure::unanswered(format!("{id} is not on {} and no network is there to ask", node.machine())));
     }
-    crate::colleagues::find_for(node, &Acting::Here, id).await
+    crate::colleagues::find_for(node, acting, id).await
 }
 
 /// What the user chose for a session opened here, as this machine keeps it.

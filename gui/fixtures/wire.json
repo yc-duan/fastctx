@@ -1361,7 +1361,8 @@
               "callback_port": 39190
             }
           },
-          "machine": "laptop"
+          "machine": "laptop",
+          "keeping": true
         }
       },
       {
@@ -1453,7 +1454,13 @@
                     "X-Api-Key"
                   ],
                   "helper": true,
-                  "auth": "needed"
+                  "auth": "needed",
+                  "oauth": {
+                    "client_id": "fastctx-fixture",
+                    "scope": "read",
+                    "callback_port": 39190,
+                    "secret": true
+                  }
                 }
               }
             }

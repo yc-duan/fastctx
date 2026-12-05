@@ -281,7 +281,12 @@ async fn new_notes(node: &Arc<Node>) -> Vec<PathBuf> {
 /// Looks at the copy's file, and keeps what another program wrote there as
 /// an edit waiting for the hub. Local alone: nothing waits on the hub.
 async fn look_one(node: &Arc<Node>, copy: &mut Copy, answering: Answering, thorough: bool) -> Result<Work, String> {
-    if !sync::enabled(node, &copy.account, &copy.head.document) || super::deleted::document(node, &copy.head.document) {
+    // Of a conversation deleted here, or gone from here with its folder: no
+    // file of it was removed.
+    if !sync::enabled(node, &copy.account, &copy.head.document)
+        || super::deleted::document(node, &copy.head.document)
+        || super::publication::moved_away(node, &copy.head.document)
+    {
         return Ok(Work::None);
     }
     let Some(link) = node.link_of(&copy.account.hub) else { return Ok(Work::None) };

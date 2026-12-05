@@ -5,15 +5,21 @@
 //! for, then background sync, whether or not a rate is set.
 //!
 //! With a rate the super administrator set (`HubFile::background_rate`, none
-//! by default), as many background transfers pass at once as the rate gives
-//! each `LEAST`; their places are shared by account and then by device, the
-//! rest waiting their turn for `ADMIT_WAIT` and refused as busy after it,
-//! which the asking machine takes as "later" and asks again in its next
-//! pass. A place is held while bytes move: a transfer that passed `QUANTUM`
-//! while others wait, or that passed nothing for `IDLE` (a machine keeps a
-//! line open a while for its next exchange), gives its place back, and its
-//! next bytes wait their turn for a moment. What they pass together keeps to
-//! the rate.
+//! by default), the background bytes of the whole hub pass on one clock at
+//! that rate, a second's worth gathering at most: what passed stays on the
+//! clock whichever transfer passed it, so transfers that come and go, or a
+//! rate set lower, never pass more. As many transfers pass at once as keep
+//! the longest wait for one message of 1 MiB within `LONGEST_WAIT` at that
+//! rate; their places go by account and then by device, the rest waiting
+//! their turn for `ADMIT_WAIT` and refused as busy after it, which the
+//! asking machine takes as "later" and asks again in its next pass. Places
+//! are judged as an exchange is asked, never within its answer, so an object
+//! under way comes whole: while another waits, a transfer that held its
+//! place `HOLD_MOST` is ended as busy as it asks again, and so are those
+//! beyond the places a rate set lower gives. A transfer that passed nothing
+//! for `IDLE` (a machine keeps a line open a while for its next exchange)
+//! gives its place back, and as it asks again takes one only where one is
+//! free. A message booked at a rate since set anew is booked again at it.
 //!
 //! Without a rate, how many pass at once follows how the hub's control
 //! connections fare: halved when many members' calls and answers wait to be
@@ -26,16 +32,24 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// What each background transfer passing at once is given at least, in
-/// bytes a second: what the transfers' own time limits leave room for.
-const LEAST: u64 = 32 * 1024;
+/// The longest message a background transfer passes: a run of an object's
+/// bytes and what frames it.
+const FRAME: u64 = 1024 * 1024 + 64 * 1024;
+/// How long the longest wait for a message may be, as places are counted:
+/// all of them each passing one `FRAME` before it.
+const PLACES_WAIT: u64 = 12;
 /// How long a background transfer waits its turn before it is refused as
-/// busy.
-const ADMIT_WAIT: Duration = Duration::from_secs(20);
-/// How much a background transfer passes before it gives its place to one
-/// waiting, for at most `YIELD_WAIT`.
-const QUANTUM: u64 = 4 * 1024 * 1024;
-const YIELD_WAIT: Duration = Duration::from_secs(5);
+/// busy: within what the asking machine waits for its first answer, with
+/// the machine it asks of waiting on its own turn too.
+const ADMIT_WAIT: Duration = Duration::from_secs(10);
+/// The longest a message waits for the rate: well within the 30 s a line's
+/// end waits for the other before it ends the line. One that would wait
+/// longer ends its transfer as busy.
+const LONGEST_WAIT: Duration = Duration::from_secs(15);
+/// How much of the rate gathers while little passes.
+const GATHERS: Duration = Duration::from_secs(1);
+/// How long a transfer holds its place while another waits for one.
+const HOLD_MOST: Duration = Duration::from_secs(60);
 /// How long a transfer passes nothing before it gives its place back, and
 /// how often that is looked at.
 const IDLE: Duration = Duration::from_secs(10);
@@ -96,16 +110,22 @@ struct State {
     /// Those waiting their turn, in the order they came.
     waiting: Vec<(u64, AccountName, MachineName)>,
     next: u64,
-    /// When the rate lets the next byte pass.
-    free_at: Instant,
+    /// When the next background byte may pass, at the rate: one clock for
+    /// the whole hub.
+    clock: Instant,
+    /// How many times the rate was set: a message booked before is booked
+    /// again at the rate set since.
+    epoch: u64,
     /// When the number without a rate was last halved.
     halved: Option<Instant>,
 }
 
 impl State {
+    /// How many pass at once: with a rate, as many as keep the longest wait
+    /// for a message within `PLACES_WAIT` seconds.
     fn cap(&self) -> usize {
         match self.rate {
-            Some(rate) => usize::try_from((rate / LEAST).max(1)).unwrap_or(usize::MAX),
+            Some(rate) => usize::try_from((rate.saturating_mul(PLACES_WAIT) / FRAME).max(1)).unwrap_or(usize::MAX),
             None => self.auto,
         }
     }
@@ -139,7 +159,8 @@ impl Pace {
                 passing: Passing::default(),
                 waiting: Vec::new(),
                 next: 0,
-                free_at: Instant::now(),
+                clock: Instant::now(),
+                epoch: 0,
                 halved: None,
             }),
             turned: tokio::sync::Notify::new(),
@@ -147,11 +168,14 @@ impl Pace {
     }
 
     /// Sets the rate, none for no limit; those waiting look again at once.
+    /// What passed stays on the clock; transfers beyond the places the new
+    /// rate gives end at their next message.
     pub(crate) fn set_rate(&self, rate: Option<u64>) {
-        let mut state = self.state.lock();
-        state.rate = rate.filter(|rate| *rate > 0);
-        state.free_at = Instant::now();
-        drop(state);
+        {
+            let mut state = self.state.lock();
+            state.rate = rate.filter(|rate| *rate > 0);
+            state.epoch += 1;
+        }
         self.turned.notify_waiters();
     }
 
@@ -168,9 +192,9 @@ impl Pace {
                 pace: self.clone(),
                 account: account.clone(),
                 device: device.clone(),
-                passed: 0,
                 holding: true,
                 last: Instant::now(),
+                since: Instant::now(),
             })
         } else {
             Err(BUSY)
@@ -188,25 +212,14 @@ impl Pace {
             tokio::pin!(turned);
             turned.as_mut().enable();
             if waiter.took() {
+                // The one ranked next may have a place free too.
+                self.turned.notify_waiters();
                 return true;
             }
             if tokio::time::timeout_at(deadline, turned).await.is_err() {
                 return false;
             }
         }
-    }
-
-    /// When `bytes` more may pass as the rate lets them; now without a rate.
-    /// Each passing takes its share of time from when the last one's ended,
-    /// time unused piling up to a second's worth at most.
-    fn take(&self, bytes: usize) -> Instant {
-        let mut state = self.state.lock();
-        let now = Instant::now();
-        let Some(rate) = state.rate else { return now };
-        let floor = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
-        let start = state.free_at.max(floor);
-        state.free_at = start + Duration::from_secs_f64(bytes as f64 / rate as f64);
-        start
     }
 
     /// Looks at how the control connections fare, without a rate: `pressed`,
@@ -232,10 +245,6 @@ impl Pace {
     fn leave(&self, account: &AccountName, device: &MachineName) {
         self.state.lock().passing.remove(account, device);
         self.turned.notify_waiters();
-    }
-
-    fn waited_for(&self) -> bool {
-        !self.state.lock().waiting.is_empty()
     }
 }
 
@@ -288,34 +297,55 @@ pub(crate) struct Place {
     pace: Arc<Pace>,
     account: AccountName,
     device: MachineName,
-    /// What passed since the place was last taken.
-    passed: u64,
     /// Whether it is counted as passing now.
     holding: bool,
     /// When something last passed.
     last: Instant,
+    /// When it took its place.
+    since: Instant,
 }
 
 impl Place {
-    /// When `bytes` of data may pass, as the rate lets them. A transfer
-    /// past `QUANTUM` while others wait gives its place to them for a
-    /// moment first; one that gave its place back takes it again in its
-    /// turn, or past the cap once the moment is over: a transfer under way
-    /// is never cut for it.
-    pub(crate) async fn pass(&mut self, bytes: usize) -> Instant {
-        self.passed += bytes as u64;
-        if self.holding && self.passed >= QUANTUM && self.pace.waited_for() {
-            self.give_back();
-        }
-        if !self.holding {
-            self.passed = bytes as u64;
-            if !self.pace.turn_of(&self.account, &self.device, YIELD_WAIT).await {
-                self.pace.state.lock().passing.add(&self.account, &self.device);
+    /// When `bytes` of data may pass, on the hub's clock, and the rate's
+    /// epoch it was booked at; why the transfer ends instead. As it `asks`
+    /// (the message begins an exchange): it gave its place back while idle
+    /// and none is free, it had its turn while another waits, or more pass
+    /// than the rate gives places for. Any message: the clock is further
+    /// ahead than a message may wait.
+    pub(crate) fn pass(&mut self, bytes: usize, asks: bool) -> Result<(Instant, u64), &'static str> {
+        let now = Instant::now();
+        let mut state = self.pace.state.lock();
+        if asks && !self.holding {
+            if !state.waiting.is_empty() || state.passing.total >= state.cap() {
+                return Err(BUSY);
             }
+            state.passing.add(&self.account, &self.device);
             self.holding = true;
+            self.since = now;
+        } else if asks
+            && (state.passing.total > state.cap()
+                || (!state.waiting.is_empty() && now.duration_since(self.since) >= HOLD_MOST))
+        {
+            state.passing.remove(&self.account, &self.device);
+            self.holding = false;
+            drop(state);
+            self.pace.turned.notify_waiters();
+            return Err(BUSY);
         }
-        self.last = Instant::now();
-        self.pace.take(bytes)
+        self.last = now;
+        let epoch = state.epoch;
+        let Some(rate) = state.rate else { return Ok((now, epoch)) };
+        let start = state.clock.max(now.checked_sub(GATHERS).unwrap_or(now));
+        if start > now + LONGEST_WAIT {
+            return Err(BUSY);
+        }
+        state.clock = start + Duration::from_secs_f64(bytes as f64 / rate as f64);
+        Ok((start.max(now), epoch))
+    }
+
+    /// Whether the rate is still the one of `epoch`.
+    pub(crate) fn current(&self, epoch: u64) -> bool {
+        self.pace.state.lock().epoch == epoch
     }
 
     /// Gives the place back where nothing passed for `IDLE`.

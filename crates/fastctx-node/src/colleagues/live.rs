@@ -232,6 +232,7 @@ fn stopping() -> Failure {
 /// be followed.
 pub(crate) async fn watch(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
 ) -> Result<watch_queue::Receiver<Result<Watched, Failure>>, Failure> {
@@ -240,9 +241,9 @@ pub(crate) async fn watch(
         _ if here => None,
         Some(machine) if node.is_here(&machine) => None,
         Some(machine) => Some(machine),
-        None => Some(crate::talk::locate(node, &resident).await?).filter(|machine| !node.is_here(machine)),
+        None => Some(crate::talk::locate_as(node, acting, &resident).await?).filter(|machine| !node.is_here(machine)),
     };
-    let mut following = follow(node, &resident, elsewhere, Follow::Tree, &Acting::Here);
+    let mut following = follow(node, &resident, elsewhere, Follow::Tree, acting);
     let (sender, receiver) = watch_queue::channel(|piece: &Result<Watched, Failure>| match piece {
         Ok(piece) => watch_queue::watched_size(piece),
         Err(error) => (error.message.len(), None),

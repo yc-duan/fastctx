@@ -6,7 +6,7 @@
 //! again before anything else is posted.
 
 use super::auth::{Auth, Refused};
-use super::{Handshake, Host, LOST, Outstanding, requests};
+use super::{Handshake, Host, LOST, Outstanding, cancelled, requests};
 use crate::mcp_remote::events::Events;
 use crate::mcp_remote::http::Client;
 use fastctx_platform::sync::Mutex;
@@ -53,7 +53,9 @@ pub(super) async fn run(
     });
     let streaming = fastctx_platform::task::spawn(link.clone().stream());
     while let Some(message) = from_host.recv().await {
-        link.handshake.lock().note(&message);
+        if let Some(id) = cancelled(&message) {
+            link.outstanding.remove(&[id]);
+        }
         link.post(message).await;
     }
     streaming.abort();
@@ -74,6 +76,7 @@ impl Link {
             }
         };
         self.outstanding.add(&ids);
+        self.handshake.lock().note(&message);
         if let Err(why) = self.send(&endpoint, &message).await {
             self.outstanding.remove(&ids);
             for id in ids {
@@ -111,14 +114,12 @@ impl Link {
     async fn stream(self: Arc<Self>) {
         let mut delay = 1;
         let mut refused: Option<Refused> = None;
-        let mut opened_before = false;
         loop {
-            match self.open(refused.take(), opened_before).await {
+            match self.open(refused.take()).await {
                 Ok(()) => delay = 1,
                 Err(Opened::Refused(again)) => refused = Some(again),
                 Err(Opened::Failed(why)) => eprintln!("fastctx mcp-bridge: {why}"),
             }
-            opened_before = true;
             self.endpoint.send_replace(None);
             self.outstanding.fail_all(&self.host, LOST).await;
             tokio::time::sleep(Duration::from_secs(delay)).await;
@@ -127,7 +128,7 @@ impl Link {
     }
 
     /// One stream, until it ends.
-    async fn open(&self, refused: Option<Refused>, opened_before: bool) -> Result<(), Opened> {
+    async fn open(&self, refused: Option<Refused>) -> Result<(), Opened> {
         let prepared = self.auth.headers(refused.as_ref()).await.map_err(Opened::Failed)?;
         let mut headers = prepared.headers.clone();
         headers.push(("Accept".into(), "text/event-stream".into()));
@@ -143,8 +144,9 @@ impl Link {
         while let Some(event) = events.next().await.map_err(Opened::Failed)? {
             if event.kind == "endpoint" {
                 let endpoint = self.resolve(event.data.trim()).map_err(Opened::Failed)?;
-                // A new stream is a new session: the host's handshake first.
-                let again = if opened_before { self.handshake.lock().again() } else { None };
+                // A new stream is a new session: the host's handshake first,
+                // where a stream before took it.
+                let again = self.handshake.lock().again();
                 match again {
                     Some((initialize, id, _)) => {
                         self.send(&endpoint, &initialize).await.map_err(Opened::Failed)?;
@@ -162,7 +164,7 @@ impl Link {
             if event.kind != "message" {
                 continue;
             }
-            let Ok(message) = mcp_message::parse(event.data.as_bytes()) else { continue };
+            let Ok(message) = mcp_message::parse_text(event.data.as_bytes()) else { continue };
             if let Some(id) = &handshake
                 && message["id"] == id.as_str()
             {

@@ -28,11 +28,29 @@ impl Link {
         &self,
         address: &fastctx_types::Address,
     ) -> Result<(AccountName, fastctx_types::Address), String> {
+        self.record_actor_among(address, None).await
+    }
+
+    /// As `record_actor`, of the accounts `among` alone where given: those a
+    /// conversation asking works for, never another logged in here.
+    pub async fn record_actor_among(
+        &self,
+        address: &fastctx_types::Address,
+        among: Option<&[AccountName]>,
+    ) -> Result<(AccountName, fastctx_types::Address), String> {
+        let allowed = |account: &AccountName| among.is_none_or(|among| among.contains(account));
+        let unowned = || "the accounts asking have no record of that conversation".to_string();
         if !self.view().shared_records {
-            return self.account_of(&address.machine, &address.resident).map(|account| (account, address.clone()));
+            let account = self.account_of_among(&address.machine, &address.resident, among).map_err(|_| unowned())?;
+            return Ok((account, address.clone()));
         }
         let view = self.view();
-        let mut logins: Vec<_> = view.me().into_iter().flat_map(|member| member.logins.iter().cloned()).collect();
+        let mut logins: Vec<_> = view
+            .me()
+            .into_iter()
+            .flat_map(|member| member.logins.iter().cloned())
+            .filter(|account| allowed(account))
+            .collect();
         logins.sort_by_key(|account| view.me().and_then(|member| member.home.as_ref()) != Some(account));
         let mut found: Option<(AccountName, fastctx_types::owned_records::Conversation)> = None;
         let mut unregistered = false;
@@ -56,7 +74,8 @@ impl Link {
         // A machine from before the records registered none: the
         // conversation's records are its account's, as before them.
         if found.is_none() && unregistered {
-            return self.account_of(&address.machine, &address.resident).map(|account| (account, address.clone()));
+            let account = self.account_of_among(&address.machine, &address.resident, among).map_err(|_| unowned())?;
+            return Ok((account, address.clone()));
         }
         found.map(|(actor, conversation)| (actor, conversation.address)).ok_or_else(|| {
             "this account has no registered record of that conversation; update an older conversation host".into()

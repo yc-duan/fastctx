@@ -738,7 +738,6 @@ pub async fn message(
         return Ok((asker, Landed::Sent));
     }
     let choices = crate::collab::require(node, &from, login).await?;
-    let here = node.machine();
     let at = Timestamp::now();
     let turn = node.residents.now(&from).and_then(|now| now.turn);
     let machine = match to_machine {
@@ -746,7 +745,6 @@ pub async fn message(
         None => locate(node, &from, &to).await?,
     };
     let to = Address { machine: machine.name.clone(), resident: to };
-    let sender = Address { machine: here, resident: from.clone() };
     let acting = match crate::collab::asked_account(node, &from, &to).await? {
         Some(account) if node.serves(&choices.acting, &account.hub, &account.account) => {
             Acting::one(account.hub, account.account)
@@ -778,6 +776,46 @@ pub async fn message(
             ));
         }
     }
+    deliver(node, from, to, machine, text, acting, turn, at, "message_colleague").await
+}
+
+/// `fastctx talk` from `from`, a conversation of this machine that is no
+/// colleague: its words to another it may act on (`town::voice`), owed the
+/// end of the turn they go into.
+pub async fn talk_from(
+    node: &Arc<Node>,
+    from: ResidentId,
+    to: ResidentId,
+    to_machine: Option<Written>,
+    text: String,
+) -> Result<(Address, Landed), Failure> {
+    let acting =
+        crate::here::acting(node, &from).ok_or_else(|| Failure::not_run(format!("no resident {from} lives here")))?;
+    let at = Timestamp::now();
+    let turn = node.residents.now(&from).and_then(|now| now.turn);
+    let machine = match to_machine {
+        Some(machine) => machine,
+        None => locate(node, &from, &to).await?,
+    };
+    let to = Address { machine: machine.name.clone(), resident: to };
+    deliver(node, from, to, machine, text, acting, turn, at, "talk").await
+}
+
+/// Words of `from`, of this machine, to `to` on `machine`, said as `acting`
+/// and recorded among `from`'s actions as done by `hand`.
+#[allow(clippy::too_many_arguments)]
+async fn deliver(
+    node: &Arc<Node>,
+    from: ResidentId,
+    to: Address,
+    machine: Written,
+    text: String,
+    acting: Acting,
+    turn: Option<String>,
+    at: Timestamp,
+    hand: &str,
+) -> Result<(Address, Landed), Failure> {
+    let sender = Address { machine: node.machine(), resident: from.clone() };
     let notice = Notice::Words {
         from: Speaker::Resident { address: sender.clone() },
         text,
@@ -795,14 +833,8 @@ pub async fn message(
         Landed::Handed { .. } => "handed to its session".to_string(),
         Landed::Uncertain { why } => format!("acceptance unknown: {why}"),
     };
-    let action = Action {
-        turn,
-        at,
-        machine: to.machine.clone(),
-        hand: "message_colleague".to_string(),
-        what: to.resident.to_string(),
-        result,
-    };
+    let action =
+        Action { turn, at, machine: to.machine.clone(), hand: hand.to_string(), what: to.resident.to_string(), result };
     record(node, &from, action).await;
     Ok((to, landed))
 }

@@ -26,7 +26,7 @@ type Days = BTreeMap<String, BTreeMap<(u64, String), Vec<u8>>>;
 
 /// What a report from the copies was asked for: the node's root, the
 /// machine, its network, the login, and whose use is shown.
-type Asked = (PathBuf, String, String, String, PathBuf, Option<HubAccount>, bool);
+type Asked = (PathBuf, String, String, String, PathBuf, Option<HubAccount>, bool, Vec<fastctx_types::AccountName>);
 
 /// Each copy the report was read from, by its scope, at the revision read.
 type Read = Vec<(String, u64)>;
@@ -62,7 +62,7 @@ struct Pieces {
 /// whole here (§28.58); none otherwise, or when its name could be two
 /// machines, the accounts here are several and none may work on it, the
 /// login's path could name two of its logins, or a piece is not all here.
-fn pieces(node: &Node, written: &Written, agent: &str, dir: &Path) -> Option<Pieces> {
+fn pieces(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Path) -> Option<Pieces> {
     let machine = &written.name;
     let away = crate::timeline::copy::away(node, machine);
     let library = &node.assets.as_ref()?.library;
@@ -76,7 +76,9 @@ fn pieces(node: &Node, written: &Written, agent: &str, dir: &Path) -> Option<Pie
         let view = link.view();
         let Some(member) = view.member(machine) else { continue };
         let named: String = member.key.as_bytes()[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-        let accounts = node.accounts_on(&link, &Acting::Here);
+        // The accounts asking, as the machine would take them: never another
+        // logged in here.
+        let accounts = node.accounts_on(&link, acting);
         let owner = member.home.as_ref().is_some_and(|home| accounts.contains(home));
         let hands = accounts.iter().any(|account| view.rights(account, machine).hands);
         let hub = link.membership().id.clone();
@@ -111,11 +113,11 @@ fn pieces(node: &Node, written: &Written, agent: &str, dir: &Path) -> Option<Pie
         }
         // An asking account's own records not pulled whole yet: what the
         // others hold is not all of it.
-        if crate::timeline::copy::records_coming(node, &scope) {
+        if crate::timeline::copy::records_coming_as(node, &scope, acting) {
             waiting |= of_account.contains_key(&scope.key);
             continue;
         }
-        if !crate::timeline::copy::records_here(node, &scope) {
+        if !crate::timeline::copy::records_here_as(node, &scope, acting) {
             continue;
         }
         // Taken only once read: asked for now where it is not here, and no
@@ -146,6 +148,7 @@ fn pieces(node: &Node, written: &Written, agent: &str, dir: &Path) -> Option<Pie
         dir.to_path_buf(),
         only.clone(),
         owner,
+        accounts.clone(),
     );
     // The accounts whose own records are read here: a line one shares with
     // another is in both, the other's copy naming no conversation, and is
@@ -254,8 +257,8 @@ fn in_folder<T>(node: &Node, pieces: &Pieces, make: impl FnOnce(&Path) -> std::i
 
 /// `agent`'s login `dir` on `written` as the copies here hold it (`pieces`):
 /// its report.
-pub(crate) fn report(node: &Node, written: &Written, agent: &str, dir: &Path) -> Option<UsageReport> {
-    let pieces = pieces(node, written, agent, dir)?;
+pub(crate) fn report(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Path) -> Option<UsageReport> {
+    let pieces = pieces(node, acting, written, agent, dir)?;
     // Made a moment ago of the copies as they stand: as made then.
     if let Some(read) = &pieces.read
         && let Some((kept, at, report)) = MADE.lock().get(&pieces.asked)
@@ -281,13 +284,13 @@ pub(crate) fn report(node: &Node, written: &Written, agent: &str, dir: &Path) ->
 /// the page of its calls `query` asks for.
 pub(crate) fn calls(
     node: &Node,
+    acting: &Acting,
     written: &Written,
     agent: &str,
     dir: &Path,
     query: &fastctx_types::usage_calls::UsageCallsQuery,
 ) -> Option<fastctx_types::usage_calls::UsageCallsPage> {
-    let pieces = pieces(node, written, agent, dir)?;
-    let here = Acting::Here;
+    let pieces = pieces(node, acting, written, agent, dir)?;
     in_folder(node, &pieces, |folder| {
         let mut book = super::ledger::Book::default();
         book.load_at(folder, jiff::Timestamp::now())?;
@@ -296,7 +299,7 @@ pub(crate) fn calls(
             &mut book,
             folder,
             pieces.only.as_ref(),
-            crate::admission::seen::Looker::Here(&here),
+            crate::admission::seen::Looker::Here(acting),
             query,
         )
     })

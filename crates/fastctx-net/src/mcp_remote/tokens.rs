@@ -20,6 +20,10 @@ pub const AGAIN: &str = "the server needs authorizing again";
 /// The credentials and the client they were granted to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
+    /// The server's address they were granted for, as it was asked then:
+    /// a bridge of another address never sends them.
+    #[serde(default)]
+    pub server: String,
     pub issuer: String,
     pub token_endpoint: String,
     pub resource: String,
@@ -93,21 +97,56 @@ pub async fn lock(path: &Path) -> Result<FileLock, String> {
         .map_err(|e| format!("locking the server's credentials: {e}"))
 }
 
-/// The access token to send: the one kept while it is fresh and is not
-/// `refused`, the token the server just refused; else a new one from the
-/// refresh token, kept before it is given.
-pub async fn bearer(client: &Arc<Client>, path: &Path, refused: Option<&str>) -> Result<String, String> {
+/// Takes the credentials at `path` away, under the lock a refresh holds: one
+/// under way is not written back after them. None kept means none is under
+/// way either, for a refresh holds the lock over credentials it read.
+pub async fn forget(path: &Path) -> Result<(), String> {
+    if !fastctx_platform::disk::exists(path).unwrap_or(true) {
+        return Ok(());
+    }
+    let _held = lock(path).await?;
+    remove(path)
+}
+
+/// `forget` without waiting: whether they are gone, or a refresh holds them
+/// now.
+pub fn forget_now(path: &Path) -> Result<bool, String> {
+    if !fastctx_platform::disk::exists(path).unwrap_or(true) {
+        return Ok(true);
+    }
+    let held = FileLock::try_acquire(&lock_of(path)).map_err(|e| format!("locking the server's credentials: {e}"))?;
+    if held.is_none() {
+        return Ok(false);
+    }
+    remove(path).map(|()| true)
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    match fastctx_platform::disk::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("removing {}: {e}", path.display())),
+    }
+}
+
+/// The access token to send to `server`: the one kept for it while it is
+/// fresh and is not `refused`, the token the server just refused; else a
+/// new one from the refresh token, kept before it is given. Credentials
+/// granted for another address are never sent.
+pub async fn bearer(client: &Arc<Client>, path: &Path, server: &str, refused: Option<&str>) -> Result<String, String> {
     let usable = |kept: &Kept| match refused {
         None => kept.fresh(),
         Some(refused) => kept.access_token.as_deref().is_some_and(|token| token != refused) && kept.fresh(),
     };
-    let kept = read(path)?.ok_or(AGAIN)?;
+    let ours = |kept: Kept| if kept.server == server { Ok(kept) } else { Err(format!("{AGAIN}: its address changed")) };
+    let kept = ours(read(path)?.ok_or(AGAIN)?)?;
     if usable(&kept) {
         return Ok(kept.access_token.expect("a fresh token"));
     }
     let _held = lock(path).await?;
-    // Another bridge may have refreshed it while this one waited.
-    let mut kept = read(path)?.ok_or(AGAIN)?;
+    // Another bridge may have refreshed it while this one waited, or the
+    // credentials been taken away.
+    let mut kept = ours(read(path)?.ok_or(AGAIN)?)?;
     if usable(&kept) {
         return Ok(kept.access_token.expect("a fresh token"));
     }

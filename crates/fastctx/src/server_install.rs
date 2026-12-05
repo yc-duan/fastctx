@@ -89,7 +89,7 @@ fn here(code: String, name: Option<MachineName>, proxy: Option<String>, account_
         }
         return Ok(());
     }
-    crate::keep::keep_connected().context("keeping the node running at boot")?;
+    crate::keep::keep_connected(true).context("keeping the node running at boot")?;
     println!("{joined}");
     Ok(())
 }
@@ -107,7 +107,12 @@ mod windows {
 
     const SYSTEM: &str = "S-1-5-18";
 
-    pub fn install(code: String, name: Option<MachineName>, proxy: Option<String>, account_part: bool) -> anyhow::Result<()> {
+    pub fn install(
+        code: String,
+        name: Option<MachineName>,
+        proxy: Option<String>,
+        account_part: bool,
+    ) -> anyhow::Result<()> {
         if fastctx_platform::current_user_sid()? == SYSTEM {
             ensure!(!account_part, "the account's part is never SYSTEM's");
             beside_the_account()?;

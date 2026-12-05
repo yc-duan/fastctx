@@ -12,6 +12,8 @@ use std::time::Duration;
 
 /// How long a headers helper may take.
 const HELPER_WITHIN: Duration = Duration::from_secs(30);
+/// The most a headers helper's output is read.
+const HELPER_MOST: u64 = 1024 * 1024;
 
 pub(super) struct Auth {
     name: String,
@@ -81,7 +83,7 @@ impl Auth {
         let mut token = None;
         if let Some(path) = &self.tokens {
             let refused_token = refused.and_then(|refused| refused.token.as_deref());
-            let bearer = tokens::bearer(&self.client, path, refused_token).await?;
+            let bearer = tokens::bearer(&self.client, path, &self.url, refused_token).await?;
             headers.retain(|(kept, _)| !kept.eq_ignore_ascii_case("authorization"));
             headers.push(("Authorization".into(), format!("Bearer {bearer}")));
             token = Some(bearer);
@@ -112,17 +114,33 @@ impl Auth {
             .env("FASTCTX_MCP_SERVER_NAME", &self.name)
             .env("FASTCTX_MCP_SERVER_URL", &self.url)
             .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let output = tokio::time::timeout(HELPER_WITHIN, command.output())
+        let run = async {
+            use tokio::io::AsyncReadExt as _;
+            let mut child = command.spawn().map_err(|e| format!("running the headers helper: {e}"))?;
+            let mut printed = Vec::new();
+            if let Some(stdout) = child.stdout.take() {
+                stdout
+                    .take(HELPER_MOST)
+                    .read_to_end(&mut printed)
+                    .await
+                    .map_err(|e| format!("reading the headers helper: {e}"))?;
+            }
+            let status = child.wait().await.map_err(|e| format!("running the headers helper: {e}"))?;
+            Ok::<_, String>((status, printed))
+        };
+        let (status, printed) = tokio::time::timeout(HELPER_WITHIN, run)
             .await
-            .map_err(|_| format!("the headers helper did not finish within {} s", HELPER_WITHIN.as_secs()))?
-            .map_err(|e| format!("running the headers helper: {e}"))?;
-        if !output.status.success() {
-            let said = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("the headers helper failed ({}): {}", output.status, said.trim()));
+            .map_err(|_| format!("the headers helper did not finish within {} s", HELPER_WITHIN.as_secs()))??;
+        // What it says of a failure may hold the very secrets it makes: it
+        // is not shown.
+        if !status.success() {
+            return Err(format!("the headers helper failed ({status})"));
         }
-        let printed: serde_json::Value = serde_json::from_slice(&output.stdout)
-            .map_err(|e| format!("the headers helper printed no JSON object: {e}"))?;
+        let printed: serde_json::Value =
+            serde_json::from_slice(&printed).map_err(|e| format!("the headers helper printed no JSON object: {e}"))?;
         let object = printed.as_object().ok_or("the headers helper printed no JSON object")?;
         let mut headers = Vec::new();
         for (name, value) in object {

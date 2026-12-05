@@ -4,6 +4,7 @@
 //! beside the commands, with its credentials in a private file of its own.
 
 use crate::Node;
+use fastctx_net::mcp_remote::tokens as credentials;
 use fastctx_types::{
     AccountName,
     access::HubId,
@@ -36,14 +37,39 @@ fn path(node: &Node, hub: &HubId, account: &AccountName) -> PathBuf {
     node.world.path().join("mcp").join(hub.as_str()).join(format!("{account}.json"))
 }
 
+/// The file name a server's own files go by: its name, or where the name
+/// holds capitals, the name lower-cased with a digest of it, so names that
+/// differ only in case keep apart where the file system ignores case.
+fn file_name(name: &str) -> String {
+    if !name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return name.to_string();
+    }
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(name.as_bytes());
+    let short: String = digest.iter().take(5).map(|byte| format!("{byte:02x}")).collect();
+    format!("{}~{short}", name.to_ascii_lowercase())
+}
+
 /// Where the credentials of a bridged server are kept.
 pub(super) fn tokens(node: &Node, hub: &HubId, account: &AccountName, name: &str) -> PathBuf {
-    node.world.path().join("mcp").join(hub.as_str()).join("oauth").join(account.as_str()).join(format!("{name}.json"))
+    node.world
+        .path()
+        .join("mcp")
+        .join(hub.as_str())
+        .join("oauth")
+        .join(account.as_str())
+        .join(format!("{}.json", file_name(name)))
 }
 
 /// Where a bridge is told what it bridges, as it starts.
 pub(super) fn spec(node: &Node, hub: &HubId, account: &AccountName, name: &str) -> PathBuf {
-    node.world.path().join("mcp").join(hub.as_str()).join("run").join(account.as_str()).join(format!("{name}.json"))
+    node.world
+        .path()
+        .join("mcp")
+        .join(hub.as_str())
+        .join("run")
+        .join(account.as_str())
+        .join(format!("{}.json", file_name(name)))
 }
 
 fn read(path: &std::path::Path) -> Result<BTreeMap<String, Kept>, String> {
@@ -90,8 +116,12 @@ pub(super) fn get(node: &Node, hub: &HubId, account: &AccountName, name: &str) -
 }
 
 /// Keeps a server this machine bridges, at the profile `version` that lists
-/// it here. Credentials kept for it go where its address or its client
-/// changed: they were granted for another.
+/// it here; `keeping`, an edit over the secrets kept for it
+/// (`BridgeMcp::over`). A bridge is kept only on a computer of the
+/// account's own: its credentials and headers are the account's.
+/// Credentials kept before go unless this same definition of the same
+/// account held them: they were granted for another server, client or
+/// account, or for one taken away.
 pub(super) async fn keep_bridge(
     node: &Node,
     hub: &HubId,
@@ -99,30 +129,34 @@ pub(super) async fn keep_bridge(
     name: String,
     version: u64,
     bridge: BridgeMcp,
+    keeping: bool,
 ) -> Result<(), String> {
     fastctx_types::profile::name_of(&name)?;
-    bridge.validate()?;
     let link = node.link_of(hub).ok_or("the account's hub is no longer joined")?;
-    link.refresh_unless_current().await?;
-    let _one = node.mcp_keeping.lock();
-    let view = link.view();
-    let profile =
-        view.account(account).and_then(|account| account.profile.as_ref()).ok_or("the account has no profile")?;
-    if profile.version != version
-        || !matches!(profile.servers.get(&name), Some(Entry::Command { machine }) if view.is_me(machine))
-    {
-        return Err("the profile changed before the server arrived; read it and add the server again".into());
-    }
+    seen(&link, account, version).await?;
     let path = path(node, hub, account);
-    let mut entries = read(&path)?;
-    if entries.get(&name).is_some_and(|kept| kept.version > version) {
-        return Err("a newer definition is already stored".into());
-    }
-    let granted_for =
-        |bridge: &BridgeMcp| (bridge.url.clone(), bridge.oauth.as_ref().map(|oauth| oauth.client_id.clone()));
-    let before = entries.get(&name).and_then(|kept| kept.bridge.as_ref()).map(granted_for);
-    if before.is_some_and(|before| before != granted_for(&bridge)) || bridge.oauth.is_none() {
-        delete_file(&tokens(node, hub, account, &name))?;
+    let granted_for = |bridge: &BridgeMcp| (bridge.url.clone(), bridge.oauth.clone());
+    let (bridge, stale) = {
+        let _one = node.mcp_keeping.lock();
+        let opened = listed_here(&link.view(), account, &name, version, true)?;
+        let entries = read(&path)?;
+        if entries.get(&name).is_some_and(|kept| kept.version > version) {
+            return Err("a newer definition is already stored".into());
+        }
+        let before =
+            entries.get(&name).filter(|kept| kept.account_opened == opened).and_then(|kept| kept.bridge.as_ref());
+        let bridge = match before {
+            Some(before) if keeping => bridge.over(before),
+            _ => bridge,
+        };
+        bridge.validate()?;
+        let same = before.is_some_and(|before| granted_for(before) == granted_for(&bridge));
+        let stale = !same || bridge.oauth.is_none();
+        (bridge, stale)
+    };
+    // Gone before the definition they do not belong to is in place.
+    if stale {
+        credentials::forget(&tokens(node, hub, account, &name)).await?;
     }
     let placeholder = CommandMcp {
         command: "fastctx".into(),
@@ -130,16 +164,57 @@ pub(super) async fn keep_bridge(
         env: BTreeMap::new(),
         cwd: None,
     };
-    entries.insert(
-        name,
-        Kept {
-            account_opened: view.account(account).expect("checked account").opened,
-            version,
-            server: placeholder,
-            bridge: Some(bridge),
-        },
-    );
+    let _one = node.mcp_keeping.lock();
+    let opened = listed_here(&link.view(), account, &name, version, true)?;
+    let mut entries = read(&path)?;
+    if entries.get(&name).is_some_and(|kept| kept.version > version) {
+        return Err("a newer definition is already stored".into());
+    }
+    entries.insert(name, Kept { account_opened: opened, version, server: placeholder, bridge: Some(bridge) });
     write(&path, &entries)
+}
+
+/// Waits a while for the view to show the account's profile at `version`
+/// or later: the hub committed it, and tells the view a moment after; a
+/// view brought whole from the hub meanwhile may not have it yet.
+async fn seen(link: &fastctx_net::link::Link, account: &AccountName, version: u64) -> Result<(), String> {
+    link.refresh_unless_current().await?;
+    let at = || link.view().account(account).and_then(|found| found.profile.as_ref()).map(|profile| profile.version);
+    for round in 0..50 {
+        if at().is_some_and(|at| at >= version) {
+            return Ok(());
+        }
+        if round == 25 {
+            link.refresh().await?;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    Ok(())
+}
+
+/// When the account was opened, where its profile at `version` lists `name`
+/// on this machine; a bridge, `own`, only where this machine is the
+/// account's own.
+fn listed_here(
+    view: &fastctx_net::directory::View,
+    account: &AccountName,
+    name: &str,
+    version: u64,
+    own: bool,
+) -> Result<jiff::Timestamp, String> {
+    let found = view.account(account).ok_or("the account was removed")?;
+    let profile = found.profile.as_ref().ok_or("the account has no profile")?;
+    if profile.version != version
+        || !matches!(profile.servers.get(name), Some(Entry::Command { machine }) if view.is_me(machine))
+    {
+        return Err("the profile changed before the server arrived; read it and add the server again".into());
+    }
+    if own && view.me().and_then(|member| member.home.as_ref()) != Some(account) {
+        return Err(format!(
+            "{name} is bridged with the account's own credentials, so it is kept only on a computer of the account's own"
+        ));
+    }
+    Ok(found.opened)
 }
 
 pub(super) async fn keep(
@@ -153,28 +228,27 @@ pub(super) async fn keep(
     fastctx_types::profile::name_of(&name)?;
     super::process::validate(&server)?;
     let link = node.link_of(hub).ok_or("the account's hub is no longer joined")?;
-    link.refresh_unless_current().await?;
-    let _one = node.mcp_keeping.lock();
-    let view = link.view();
-    let profile =
-        view.account(account).and_then(|account| account.profile.as_ref()).ok_or("the account has no profile")?;
-    if profile.version != version
-        || !matches!(profile.servers.get(&name), Some(Entry::Command { machine }) if view.is_me(machine))
-    {
-        return Err("the profile changed before the command arrived; read it and add the server again".into());
-    }
+    seen(&link, account, version).await?;
     let path = path(node, hub, account);
+    let bridged = {
+        let _one = node.mcp_keeping.lock();
+        listed_here(&link.view(), account, &name, version, false)?;
+        let entries = read(&path)?;
+        if entries.get(&name).is_some_and(|kept| kept.version > version) {
+            return Err("a newer command is already stored".into());
+        }
+        entries.get(&name).is_some_and(|kept| kept.bridge.is_some())
+    };
+    if bridged {
+        credentials::forget(&tokens(node, hub, account, &name)).await?;
+    }
+    let _one = node.mcp_keeping.lock();
+    let opened = listed_here(&link.view(), account, &name, version, false)?;
     let mut entries = read(&path)?;
     if entries.get(&name).is_some_and(|kept| kept.version > version) {
         return Err("a newer command is already stored".into());
     }
-    if entries.get(&name).is_some_and(|kept| kept.bridge.is_some()) {
-        delete_file(&tokens(node, hub, account, &name))?;
-    }
-    entries.insert(
-        name,
-        Kept { account_opened: view.account(account).expect("checked account").opened, version, server, bridge: None },
-    );
+    entries.insert(name, Kept { account_opened: opened, version, server, bridge: None });
     write(&path, &entries)
 }
 
@@ -191,6 +265,7 @@ pub(crate) fn sweep(node: &Node, hub: &HubId) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
+    let mut busy = Vec::new();
     for path in paths {
         let path = path.map_err(|e| e.to_string())?.path();
         if path.extension().is_none_or(|ext| ext != "json") {
@@ -201,43 +276,54 @@ pub(crate) fn sweep(node: &Node, hub: &HubId) -> Result<(), String> {
             continue;
         };
         let mut entries = read(&path)?;
-        let before = entries.len();
         let found = view.account(&account);
-        let mut deleted = Vec::new();
-        entries.retain(|name, kept| {
-            let retain = match found {
-                None => false,
-                Some(account) if account.opened != kept.account_opened => false,
-                Some(account) => account.profile.as_ref().is_none_or(|profile| {
-                    profile.version < kept.version
-                        || matches!(profile.servers.get(name), Some(Entry::Command { machine }) if view.is_me(machine))
+        let gone: Vec<String> = entries
+            .iter()
+            .filter(|(name, kept)| match found {
+                None => true,
+                Some(account) if account.opened != kept.account_opened => true,
+                Some(account) => account.profile.as_ref().is_some_and(|profile| {
+                    profile.version >= kept.version
+                        && !matches!(profile.servers.get(*name), Some(Entry::Command { machine }) if view.is_me(machine))
                 }),
-            };
-            if !retain {
-                deleted.push(name.clone());
-            }
-            retain
-        });
-        if entries.len() != before {
-            // Remove logs and credentials first, so a failed removal remains
-            // discoverable on the next sweep.
-            for name in deleted {
-                delete_file(&log(node, hub, &account, &name))?;
-                delete_file(&tokens(node, hub, &account, &name))?;
-                delete_file(&spec(node, hub, &account, &name))?;
-            }
-            if entries.is_empty() {
-                delete_file(&path)?;
-            } else {
-                write(&path, &entries)?;
-            }
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if gone.is_empty() {
+            continue;
         }
+        // Each server's own files go before its entry, so one left behind is
+        // found again on the next sweep; credentials a bridge is refreshing
+        // right now wait for it.
+        for name in gone {
+            if !credentials::forget_now(&tokens(node, hub, &account, &name))? {
+                busy.push(name);
+                continue;
+            }
+            delete_file(&log(node, hub, &account, &name))?;
+            delete_file(&spec(node, hub, &account, &name))?;
+            entries.remove(&name);
+        }
+        if entries.is_empty() {
+            delete_file(&path)?;
+        } else {
+            write(&path, &entries)?;
+        }
+    }
+    if !busy.is_empty() {
+        return Err(format!("the credentials of {} are in use; they go on a later sweep", busy.join(", ")));
     }
     Ok(())
 }
 
 pub(super) fn log(node: &Node, hub: &HubId, account: &AccountName, name: &str) -> PathBuf {
-    node.world.path().join("mcp").join(hub.as_str()).join("logs").join(account.as_str()).join(format!("{name}.log"))
+    node.world
+        .path()
+        .join("mcp")
+        .join(hub.as_str())
+        .join("logs")
+        .join(account.as_str())
+        .join(format!("{}.log", file_name(name)))
 }
 fn delete_file(path: &std::path::Path) -> Result<(), String> {
     match fastctx_platform::disk::remove_file(path) {

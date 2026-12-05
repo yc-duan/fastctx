@@ -2,19 +2,30 @@
 
 use clap::{Args, Subcommand};
 
+mod collab;
+mod notes;
+mod sentinels;
 mod subagents;
 
 #[derive(Subcommand)]
 enum ProfileCommand {
     Subagents(subagents::SubagentsArgs),
+    /// The account's model collaboration, as JSON: which logins may ask
+    /// colleagues, and which colleagues they ask.
+    Collab(collab::CollabArgs),
+    /// Whether the account keeps notes: on or off.
+    Notes(notes::NotesArgs),
+    /// The account's sentinels: where they live, their model and search,
+    /// the keys these take, and trying them once.
+    Sentinels(sentinels::SentinelsArgs),
 }
 use fastctx_types::{AccountName, Call, HubName, Reply};
 
 #[derive(Args)]
 pub(crate) struct ProfileArgs {
-    #[arg(long = "as")]
+    #[arg(long = "as", global = true)]
     account: Option<AccountName>,
-    #[arg(long)]
+    #[arg(long, global = true)]
     hub: Option<HubName>,
     /// Replace the user's instructions; an empty string clears them.
     #[arg(long, conflicts_with = "prompt_file")]
@@ -36,11 +47,16 @@ pub(crate) struct ProfileArgs {
 }
 
 pub(crate) fn run(args: ProfileArgs) -> anyhow::Result<()> {
-    if let Some(ProfileCommand::Subagents(command)) = args.command {
+    if let Some(command) = args.command {
         if args.prompt.is_some() || args.prompt_file.is_some() || args.claude.is_some() || args.codex.is_some() {
-            anyhow::bail!("edit subagents separately from the prompt and host settings");
+            anyhow::bail!("change these separately from the prompt and host settings");
         }
-        return subagents::run(args.hub, args.account, command);
+        return match command {
+            ProfileCommand::Subagents(command) => subagents::run(args.hub, args.account, command),
+            ProfileCommand::Collab(command) => collab::run(args.hub, args.account, command),
+            ProfileCommand::Notes(command) => notes::run(args.hub, args.account, command),
+            ProfileCommand::Sentinels(command) => sentinels::run(args.hub, args.account, command),
+        };
     }
     let (reply, _) = crate::ask::call(Call::ProfileRead { hub: args.hub.clone(), account: args.account.clone() })?;
     let Reply::Profile(mut view) = reply else {

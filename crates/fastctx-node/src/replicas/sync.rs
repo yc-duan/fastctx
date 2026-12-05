@@ -271,6 +271,10 @@ pub(crate) async fn apply(node: &Arc<Node>, link: &Arc<Link>, account: &HubAccou
     if copy.path != path {
         let left = std::mem::replace(&mut copy.path, path);
         copy.left.push(left);
+        // What it noted is of the path it leaves (`shown`, which `leave`
+        // takes away): whatever stands at this one was never written here,
+        // and is no edit made on what it showed.
+        copy.projected = None;
     }
     let current_path = state::path_key(&copy.path);
     copy.left.retain(|path| state::path_key(path) != current_path);

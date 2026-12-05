@@ -49,7 +49,8 @@ export interface OAuthClient {
 
 export type AuthState = "none" | "authorized" | "authorizing" | "needed";
 
-/** What its machine says of a server it bridges: never a header's value. */
+/** What its machine says of a server it bridges: never a header's value,
+ *  the helper or a secret. */
 export interface BridgeSaid {
   url: string;
   transport?: "http" | "sse" | "websocket";
@@ -57,6 +58,15 @@ export interface BridgeSaid {
   headers?: string[];
   helper?: boolean;
   auth: AuthState;
+  oauth?: OAuthSaid;
+}
+
+/** Its OAuth client, but for its secret: whether it has one. */
+export interface OAuthSaid {
+  client_id?: string;
+  scope?: string;
+  callback_port?: number;
+  secret?: boolean;
 }
 
 /** One server in the account's list. */
@@ -106,7 +116,9 @@ export type McpCall =
   | { do: "list" }
   /** Adds or replaces it: a remote one on the account, a command one on
    *  `machine`, or where none is named, where the node chooses. */
-  | { do: "keep"; name: string; server: Server; machine?: string }
+  /** `keeping`: an edit of a server a machine reaches, whose secrets it was
+   *  not shown; what it leaves empty of them stays as kept. */
+  | { do: "keep"; name: string; server: Server; machine?: string; keeping?: boolean }
   | { do: "remove"; name: string }
   | { do: "test"; name: string }
   /** Begins authorizing a bridged server on its machine, or, with the

@@ -18,6 +18,22 @@ pub struct DataArgs {
 
 #[derive(clap::Subcommand)]
 enum DataCommand {
+    /// How the account's conversations and files keep in step across its
+    /// machines over the last hours: what each machine has, lacks, and
+    /// where it stands.
+    Sync {
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+        /// The account, logged in on this computer.
+        #[arg(long = "as")]
+        account: Option<fastctx_types::AccountName>,
+        /// The network, where this computer is on several.
+        #[arg(long)]
+        hub: Option<fastctx_types::HubName>,
+        /// The machine whose line is drawn in full.
+        #[arg(long)]
+        machine: Option<fastctx_types::MachineName>,
+    },
     /// List the conversations this machine keeps, the largest first, and
     /// what everything here takes. The same as `fastctx data`.
     List {
@@ -100,6 +116,10 @@ enum Order {
 
 pub fn run(args: DataArgs) -> anyhow::Result<()> {
     match args.command.unwrap_or(DataCommand::List { sort: Order::Size, json: false }) {
+        DataCommand::Sync { hours, account, hub, machine } => {
+            let whose = crate::targets::account(hub.as_ref(), account, None)?;
+            crate::targets::ask_and_print(Call::SyncStatus { hub: whose.hub, account: whose.account, hours, machine })
+        }
         DataCommand::ClearCache => {
             let Reply::Data(DataReply::CacheCleared { bytes }) = call(DataCall::ClearCache)? else {
                 anyhow::bail!("the node answered something other than what it cleared");
@@ -239,11 +259,16 @@ fn copies(
 ) -> anyhow::Result<()> {
     let mut accounts = copied(call(DataCall::Copies)?)?;
     let asked = on
-        .map(|account| (account, true, false))
-        .or(pause.map(|account| (account, false, false)))
-        .or(auto.map(|account| (account, true, true)));
+        .map(|account| (account, Some(true), false))
+        .or(pause.map(|account| (account, Some(false), false)))
+        .or(auto.map(|account| (account, None, true)));
     if let Some((account, on, auto)) = asked {
         let hub = hub_of(&accounts, &account, hub)?;
+        // Back to automatic, sent with the tier its network shows now: a
+        // release that does not know `auto` keeps the tier as it is.
+        let on = on.unwrap_or_else(|| {
+            accounts.iter().find(|one| one.account == account && one.hub == hub).is_none_or(|one| one.on)
+        });
         accounts = copied(call(DataCall::SetCopies { hub, account, on, auto })?)?;
     }
     if json {
