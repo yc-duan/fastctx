@@ -100,6 +100,9 @@ pub enum Welcome {
         composer_documents: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         goal_commands: bool,
+        /// Takes the goal a conversation sets itself (`AgentRequest::Open`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goal_set: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         profiles: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

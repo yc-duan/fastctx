@@ -102,7 +102,7 @@ pub(super) async fn consent(base: &Path, root: &Path, at: &Address, held: &str, 
     record("it is refused on a machine its account does not hold", !ok && text.contains("holds it"), json!(text));
 }
 
-async fn current(owner: &World, at: &Address) -> Option<Goal> {
+pub(super) async fn current(owner: &World, at: &Address) -> Option<Goal> {
     match owner.goal(at.resident.clone(), Some(at.machine.clone().into()), None, GoalRequest::Read).await {
         Ok(Updated::Goal { view }) => view.goal,
         _ => None,
@@ -127,7 +127,7 @@ async fn told(root: &Path, at: &Address, words: &str) -> String {
 }
 
 /// The user's change to the goal, asked again over the goal's own changes.
-async fn change(world: &World, at: &Address, change: UserChange, prefix: &str) -> Result<()> {
+pub(super) async fn change(world: &World, at: &Address, change: UserChange, prefix: &str) -> Result<()> {
     for attempt in 0..60 {
         let Updated::Goal { view } =
             world.goal(at.resident.clone(), Some(at.machine.clone().into()), None, GoalRequest::Read).await?

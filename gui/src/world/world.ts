@@ -270,6 +270,8 @@ export interface MachineFacts {
   /** It takes goal commands from runs elsewhere, and a requester's pause
    *  and resume of its colleague. */
   goal_commands?: boolean;
+  /** A conversation there may set itself a goal. */
+  goal_set?: boolean;
   /** It takes a colleague's goal report and wakes a closed requester. */
   goal_reports?: boolean;
   name: MachineName;

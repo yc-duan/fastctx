@@ -49,6 +49,9 @@ pub struct MachineFacts {
     /// Routes resident goal commands to their home and supports requester controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_commands: bool,
+    /// Lets a conversation set itself a goal (`AgentRequest::Open`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_set: bool,
     /// Receives immutable colleague goal reports and wakes closed requesters.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_reports: bool,

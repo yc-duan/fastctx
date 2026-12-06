@@ -150,8 +150,10 @@ pub(super) async fn give(
 }
 
 /// Brings back the skill `name`, taken down at `head`, as the folder holds
-/// it now: its next version, the folder's files and no other; restored as it
-/// was where the folder holds just that.
+/// it now: its next version, the folder's files and no other. One commit on
+/// the version taken down, nothing changed included: the hub takes it only
+/// while that version is the newest, so a version another computer wrote
+/// meanwhile is never put over.
 async fn revive(place: &Place<'_>, name: &str, folder: &std::path::Path, scan: disk::Scan, head: Head) -> Outcome {
     let version = {
         let (replica, head) = (place.replica.clone(), head.clone());
@@ -163,25 +165,25 @@ async fn revive(place: &Place<'_>, name: &str, folder: &std::path::Path, scan: d
         Err(error) => return Outcome::Later(error),
     };
     let changes = replacing(&there, &scan.found);
-    let answered = if changes.is_empty() {
-        place.link.skill_files(place.account, Request::Restore { name: name.into(), version: Some(head.version) }).await
-    } else {
-        let leases = match give(place, folder, &changes, &BTreeMap::new()).await {
-            Ok(Some(leases)) => leases,
-            Ok(None) => return Outcome::Later("a file changed as it was read".into()),
-            Err(error) => return Outcome::Later(error),
-        };
-        let request = Request::Commit { name: name.into(), base: Some(head.version), changes };
-        let answered = place.link.skill_files(place.account, request).await;
-        let_go(place.replica, leases).await;
-        answered
+    let leases = match give(place, folder, &changes, &BTreeMap::new()).await {
+        Ok(Some(leases)) => leases,
+        Ok(None) => return Outcome::Later("a file changed as it was read".into()),
+        Err(error) => return Outcome::Later(error),
     };
+    let request = Request::Commit { name: name.into(), base: Some(head.version), changes };
+    let answered = place.link.skill_files(place.account, request).await;
+    let_go(place.replica, leases).await;
     match answered {
         Ok(Reply::Committed { head }) if !head.retired => Outcome::Taken(
             Written { skill: head.skill, name: head.name, version: head.version, files: scan.found, writing: None },
             format!("a skill taken down; brought back as version {} with what the folder holds", head.version),
             Vec::new(),
         ),
+        // Brought back elsewhere meanwhile: the folder is merged with that,
+        // as a folder new here is with a skill of its name.
+        Ok(Reply::Behind { head: Some(head), .. }) if !head.retired => {
+            super::merge::merge(place, name, None, scan, head).await
+        }
         Ok(Reply::Behind { .. }) => Outcome::Later(format!("{name} changed elsewhere meanwhile")),
         Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
         Err(error) if later(place.link, &error) => Outcome::Later(error),

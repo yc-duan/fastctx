@@ -342,6 +342,7 @@ fn nodes() -> Vec<NodesReply> {
         goal_questions: lifetime,
         goal_question_words: lifetime,
         goal_commands: lifetime,
+        goal_set: lifetime,
         goal_reports: lifetime,
         sentinels: false,
         inspects: false,

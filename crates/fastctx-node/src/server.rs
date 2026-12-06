@@ -69,6 +69,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         composer_documents: true,
         sentinels: true,
         goal_commands: true,
+        goal_set: true,
         profiles: true,
         account_records: true,
         conversation_plans: true,

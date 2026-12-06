@@ -1006,6 +1006,10 @@ pub struct View {
     /// The hub relays resident goal commands and requester controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_commands: bool,
+    /// The hub relays the goal a conversation sets itself
+    /// (`AgentRequest::Open`); an earlier one cannot read it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_set: bool,
     /// The hub accepts account-level Claude subagent changes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagents: bool,
@@ -1139,6 +1143,7 @@ impl View {
             file_changes: false,
             scratch_locations: false,
             goal_commands: false,
+            goal_set: false,
             subagents: false,
             family_prompts: false,
             collab_presets: false,

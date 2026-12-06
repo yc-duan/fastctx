@@ -41,3 +41,5 @@ pub const WATCH_ENDED: &str = "The goal watch ended.";
 pub const OLDER_HUB: &str = "The hub cannot carry goal controls; update it first.";
 pub const OLDER_COMMAND_HUB: &str = "The hub is too old to forward resident goal commands; update it first.";
 pub const OLDER_COMMAND_NODE: &str = "This node is too old to handle requester goal commands; update it first.";
+pub const OLDER_SET_HUB: &str = "The hub is too old to forward the goal a conversation sets itself; update it first.";
+pub const OLDER_SET_NODE: &str = "This node is too old to let a conversation set itself a goal; update it first.";

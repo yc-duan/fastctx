@@ -276,6 +276,7 @@ pub(crate) fn view_for_in(
         file_changes: true,
         scratch_locations: true,
         goal_commands: true,
+        goal_set: true,
         subagents: true,
         family_prompts: true,
         collab_presets: true,

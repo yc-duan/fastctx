@@ -254,7 +254,8 @@ impl Skills<'_> {
     }
 
     /// A version of `name` made from `base` with `changes`, or the skill made
-    /// anew where `base` is none.
+    /// anew where `base` is none. A commit on a version taken down brings the
+    /// skill back, with nothing changed too.
     fn commit(&mut self, name: &str, base: Option<u64>, changes: &[Change]) -> Result<Reply, String> {
         let trees = self.described()?;
         let mut leases: Vec<Lease> = Vec::new();
@@ -382,10 +383,10 @@ impl Skills<'_> {
         let tree = entries(&files);
         skill_tree::validate_tree(&tree)?;
         if written.is_empty()
-            && let Some(head) = previous
+            && let Some(head) = previous.as_ref().filter(|head| !head.retired)
         {
             trees.release(leases);
-            return Ok(Reply::Committed { head });
+            return Ok(Reply::Committed { head: head.clone() });
         }
         let said = match (&previous, written.contains_key("SKILL.md")) {
             (Some(head), false) => skill_tree::Said {

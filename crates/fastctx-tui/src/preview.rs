@@ -390,6 +390,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         goal_questions: false,
         goal_question_words: false,
         goal_commands: false,
+        goal_set: false,
         goal_reports: false,
         sentinels: false,
         inspects: false,

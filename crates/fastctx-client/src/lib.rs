@@ -145,6 +145,7 @@ pub struct Client {
     pub scratch_locations: bool,
     pub sentinels: bool,
     pub goal_commands: bool,
+    pub goal_set: bool,
     pub collaboration_watch: bool,
     pub timer_pages: bool,
     /// Answers the files a conversation changed (`TimelineAsk::Files`).
@@ -219,6 +220,7 @@ impl Client {
                 scratch_locations,
                 sentinels,
                 goal_commands,
+                goal_set,
                 collaboration_watch,
                 timer_pages,
                 file_changes,
@@ -241,6 +243,7 @@ impl Client {
                 scratch_locations,
                 sentinels,
                 goal_commands,
+                goal_set,
                 collaboration_watch,
                 timer_pages,
                 file_changes,
@@ -411,6 +414,11 @@ impl Client {
             )
         {
             return Err(CallError::Failed(Failure::not_run(fastctx_types::goals::words::OLDER_COMMAND_NODE)));
+        }
+        if !self.goal_set
+            && matches!(call, Call::GoalCommand { request: fastctx_types::goals::AgentRequest::Open { .. }, .. })
+        {
+            return Err(CallError::Failed(Failure::not_run(fastctx_types::goals::words::OLDER_SET_NODE)));
         }
         if !self.profiles
             && matches!(

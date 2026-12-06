@@ -691,6 +691,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         goal_questions: true,
         goal_question_words: true,
         goal_commands: true,
+        goal_set: true,
         goal_reports: true,
         name: node.machine(),
         os: std::env::consts::OS.to_string(),

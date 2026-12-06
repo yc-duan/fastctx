@@ -35,6 +35,7 @@ async fn cancelling_a_call_during_its_probe_keeps_the_original_arrival() {
                     composer_documents: false,
                     sentinels: false,
                     goal_commands: false,
+                    goal_set: false,
                     profiles: false,
                     account_records: false,
                     conversation_plans: false,

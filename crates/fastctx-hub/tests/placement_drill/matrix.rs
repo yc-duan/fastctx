@@ -44,6 +44,21 @@ async fn cell(id: &str, who: Who<'_>, args: &[&str], allow: bool, input: Option<
     (ok, text)
 }
 
+/// Waits for the conversation to stay idle for five seconds: a turn its goal
+/// began meanwhile has ended.
+async fn settled(host: &Path, resident: &str) -> bool {
+    let mut quiet = 0;
+    for _ in 0..480 {
+        let now = now(host, resident);
+        quiet = if now["activity"] == "idle" && now["turn"].is_null() { quiet + 1 } else { 0 };
+        if quiet >= 20 {
+            return true;
+        }
+        pause().await;
+    }
+    false
+}
+
 pub(super) async fn run(base: &Path) -> Result<()> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let listen = listener.local_addr()?;
@@ -399,7 +414,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             ca.resident.clone(),
             Some(A.parse()?),
             format!(
-                "MATRIX_REMOTE [[run: on {C} <<'ASK'\nfastctx profile notes > '{o}/m10' 2>&1\nfastctx machine room {C} 512 > '{o}/m11' 2>&1\nfastctx agent consent {C} > '{o}/f09' 2>&1\nASK]]"
+                "MATRIX_REMOTE [[run: on {C} <<'ASK'\nfastctx profile notes > '{o}/m10' 2>&1\nfastctx machine room {C} 512 > '{o}/m11' 2>&1\nfastctx agent consent {C} > '{o}/f09' 2>&1\nfastctx goal set MATRIX_REMOTE_GOAL > '{o}/g13' 2>&1\nASK]]"
             ),
         )
         .await?;
@@ -411,6 +426,19 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             said.contains("on the machine it lives on"),
             json!(said),
         );
+    }
+    // Its own goal, unlike those, is asked of the machine it lives on for it,
+    // as marking one is: a hub or node that cannot take it would refuse.
+    let answered = std::fs::read_to_string(out.join("g13")).unwrap_or_default();
+    let objective = super::voice_own::current(&owner, &ca).await.map(|goal| goal.objective);
+    record(
+        &format!("G13: J-a, C-a's job on {C}, sets C-a a goal while it has none"),
+        objective.as_deref() == Some("MATRIX_REMOTE_GOAL"),
+        json!({"said": answered, "objective": objective}),
+    );
+    if objective.is_some() {
+        super::voice_own::change(&owner, &ca, fastctx_types::goals::UserChange::Clear, "matrix-remote-clear").await?;
+        anyhow::ensure!(settled(&a, ca.resident.as_str()).await, "C-a did not settle after its goal was cleared");
     }
 
     // Bob shares his machine with the owner.
