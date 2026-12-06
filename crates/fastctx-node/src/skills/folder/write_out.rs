@@ -35,15 +35,22 @@ pub(super) fn bring(
     let folder = root.folder(name);
     let target = version.entries();
     let before: BTreeMap<String, Noted> = written.map(|written| written.files.clone()).unwrap_or_default();
+    // Its version counted as the skill it names: none where another skill
+    // stood here before.
     let mut journal = Written {
         skill: version.head.skill.clone(),
         name: name.clone(),
-        version: written.map_or(0, |written| written.version),
+        version: written.filter(|written| written.skill == version.head.skill).map_or(0, |written| written.version),
         files: before.clone(),
         writing: Some(Writing { version: version.head.version, files: target.clone() }),
     };
     root.save(&journal)?;
     fastctx_platform::disk::create_dir_all(&folder)?;
+    // What was put out of the way here once and stopped there is kept aside
+    // first.
+    for (at, left) in disk::left_out(&folder)? {
+        aside(&at, &left)?;
+    }
     let here = disk::scan(&folder, &before)?;
     let mut noted: BTreeMap<String, Noted> = BTreeMap::new();
     let mut whole = here.moving.is_empty();
@@ -100,6 +107,14 @@ pub(super) fn bring(
             continue;
         }
         let file = folder.join(path);
+        // Only recased by this version, on a file system that does not tell
+        // cases apart: it is the file just written, kept under this name.
+        if let Some(recased) = recased(&target, path)
+            && disk::same_file(&file, &folder.join(recased))
+        {
+            let _ = disk::recase(&file, &folder.join(recased));
+            continue;
+        }
         if let Some(standing) = here.found.get(path.as_str())
             && standing.digest != was.digest
             && let Ok(bytes) = disk::read(&file, u64::MAX)
@@ -125,6 +140,12 @@ pub(super) fn bring(
     journal.files = noted;
     root.save(&journal)?;
     Ok((journal, whole))
+}
+
+/// The path of `tree` that `path` differs from only by case, other than it.
+pub(super) fn recased<'a, T>(tree: &'a BTreeMap<String, T>, path: &str) -> Option<&'a String> {
+    let key = fastctx_types::skill_files::path_key(path);
+    tree.keys().find(|other| other.as_str() != path && fastctx_types::skill_files::path_key(other) == key)
 }
 
 /// Takes the files of a skill taken down or deleted away from its folder,

@@ -264,7 +264,10 @@ pub(super) fn make_way(
         fastctx_platform::disk::rename(&standing, &out)?;
         let as_written = if stands_folder { folder_known(&out, &at, known)? } else { as_known(&out, &at, known) };
         return match (as_written, stands_folder) {
-            (false, _) => aside(&at, &out),
+            // What could not be kept aside goes back where it stood.
+            (false, _) => aside(&at, &out).inspect_err(|_| {
+                let _ = fastctx_platform::disk::rename(&out, &standing);
+            }),
             (true, true) => fastctx_platform::disk::remove_dir_all(&out),
             (true, false) => remove(&out),
         };
@@ -306,6 +309,50 @@ fn folder_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> i
     Ok(true)
 }
 
+/// What this computer put out of the way under the folder and left there,
+/// stopped before it was kept aside or removed: by its path in the folder.
+pub(super) fn left_out(folder: &Path) -> io::Result<Vec<(String, std::path::PathBuf)>> {
+    fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, std::path::PathBuf)>) -> io::Result<()> {
+        for entry in fastctx_platform::disk::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            if name.starts_with(".fastctx-way-") && name.ends_with(".tmp") {
+                found.push((relative, entry.path()));
+                continue;
+            }
+            let metadata = fastctx_platform::disk::symlink_metadata(entry.path())?;
+            if metadata.is_dir() && !ignored(&name, true) {
+                walk(&entry.path(), &relative, found)?;
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
+    match walk(folder, "", &mut found) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(found),
+    }
+}
+
+/// Whether the paths `one` and `other` name a single file, as two names
+/// differing only by case do on a file system that does not tell them apart.
+pub(super) fn same_file(one: &Path, other: &Path) -> bool {
+    let identity = |path: &Path| {
+        fastctx_platform::disk::symlink_metadata(path).ok().filter(|metadata| metadata.file_type().is_file())?;
+        Some(number(path)).filter(|found| !found.is_empty())
+    };
+    identity(one).is_some_and(|found| identity(other) == Some(found))
+}
+
+/// Gives the file at `from` the name `to`, which differs from it only by
+/// case on a file system keeping one file for both: by way of a third name.
+pub(super) fn recase(from: &Path, to: &Path) -> io::Result<()> {
+    let between = to.with_file_name(format!(".fastctx-case-{}.tmp", jiff::Timestamp::now().as_nanosecond()));
+    fastctx_platform::disk::rename(from, &between)?;
+    fastctx_platform::disk::rename(&between, to)
+}
+
 /// Takes away a file the version before had and this one has not, where it
 /// still stands as a file: a folder of this version standing there now, or
 /// a file of this version standing where its folder was, stays.
@@ -334,11 +381,13 @@ pub(super) fn prune(folder: &Path, kept: &BTreeSet<String>) -> io::Result<()> {
         let mut empty = true;
         for entry in fastctx_platform::disk::read_dir(dir)? {
             let entry = entry?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            let relative =
-                if prefix.is_empty() { name } else { format!("{prefix}/{}", entry.file_name().to_string_lossy()) };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             let metadata = fastctx_platform::disk::symlink_metadata(entry.path())?;
-            if metadata.is_dir() && !fastctx_platform::owned_directory::is_link(&metadata) {
+            // What is left alone, a cache or a version control's folder or
+            // one this computer put out of the way, is neither walked nor
+            // taken away, and keeps its folder.
+            if metadata.is_dir() && !fastctx_platform::owned_directory::is_link(&metadata) && !ignored(&name, true) {
                 if walk(&entry.path(), &relative, kept)? && !kept.contains(&relative) {
                     let _ = fastctx_platform::disk::remove_dir(entry.path());
                 } else {

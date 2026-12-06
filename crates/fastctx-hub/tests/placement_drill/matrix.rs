@@ -44,22 +44,10 @@ async fn cell(id: &str, who: Who<'_>, args: &[&str], allow: bool, input: Option<
     (ok, text)
 }
 
-/// The numbers of the retention rule a `machine retention` read shows: those
-/// of its `rule`, not the times of its conversations.
-fn rule_days(read: &str) -> Vec<u64> {
-    fn numbers(value: &Value, found: &mut Vec<u64>) {
-        match value {
-            Value::Number(number) => found.extend(number.as_u64()),
-            Value::Object(map) => map.values().for_each(|value| numbers(value, found)),
-            Value::Array(items) => items.iter().for_each(|value| numbers(value, found)),
-            _ => {}
-        }
-    }
-    let mut found = Vec::new();
-    if let Ok(value) = serde_json::from_str::<Value>(read) {
-        numbers(&value["rule"], &mut found);
-    }
-    found
+/// The days a `machine retention` read says the owner's own idle
+/// conversations are kept, from its rule; none where it read no rule.
+fn own_days(read: &str) -> Option<u64> {
+    serde_json::from_str::<Value>(read).ok()?.get("rule")?.get("own_days")?.as_u64()
 }
 
 /// Waits for the conversation to stay idle for five seconds: a turn its goal
@@ -345,14 +333,14 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let read = said(&c, None, &["machine", "retention", C], None).await.1;
     record(
         "M05 read back: the other machine keeps idle conversations 60 days",
-        ok && rule_days(&read).contains(&60),
+        ok && own_days(&read) == Some(60),
         json!(read),
     );
     let (_, text) = cell("M06", w_ca, &["machine", "retention", B, "--own", "90"], false, None).await;
     let read = said(&b, None, &["machine", "retention", B], None).await.1;
     record(
         "M06 bob's machine keeps its rule, refused for who asks rather than what",
-        !rule_days(&read).contains(&90) && !text.contains("one of ["),
+        serde_json::from_str::<Value>(&read).is_ok() && own_days(&read) != Some(90) && !text.contains("one of ["),
         json!({"refused": text, "read": read}),
     );
     cell("F01", p_owner, &["agent", "consent", A], true, None).await;

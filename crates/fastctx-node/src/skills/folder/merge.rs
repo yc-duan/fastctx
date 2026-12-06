@@ -285,6 +285,11 @@ fn write_tree(
 ) -> std::io::Result<Brought> {
     let mut files = BTreeMap::new();
     let mut whole = true;
+    // What was put out of the way here once and stopped there is kept aside
+    // first.
+    for (at, left) in disk::left_out(folder)? {
+        aside(&at, &left)?;
+    }
     let mut order: Vec<&String> = tree.keys().filter(|path| path.as_str() != "SKILL.md").collect();
     order.extend(tree.keys().filter(|path| path.as_str() == "SKILL.md"));
     for path in order {
@@ -323,6 +328,14 @@ fn write_tree(
     }
     for (path, standing) in here {
         if tree.contains_key(path) || standing.digest.is_none() {
+            continue;
+        }
+        // Only recased by the tree, on a file system that does not tell
+        // cases apart: it is the file just written, kept under that name.
+        if let Some(recased) = super::write_out::recased(tree, path)
+            && disk::same_file(&folder.join(path), &folder.join(recased))
+        {
+            let _ = disk::recase(&folder.join(path), &folder.join(recased));
             continue;
         }
         disk::remove_left(&folder.join(path))?;
