@@ -20,15 +20,16 @@ fn busy(error: &io::Error) -> bool {
 
 /// Brings the folder of `version` under `root` to it, from what was written
 /// there before (`written`). What stood in a file and was neither, another
-/// program's, is given to `kept` before it is written over; a file or folder
-/// standing where the other goes, and not as written before, is moved aside
-/// whole by `aside`. What is written now, and whether all of it was.
+/// program's, is given to `kept`, which keeps it aside, before it is written
+/// over, and nothing is written over where that fails; a file or folder
+/// standing where the other goes is moved aside whole by `aside`, as it is.
+/// What is written now, and whether all of it was.
 pub(super) fn bring(
     root: &Root,
     replica: &Replica,
     version: &Version,
     written: Option<&Written>,
-    kept: &mut dyn FnMut(&str, Vec<u8>),
+    kept: &mut dyn FnMut(&str, Vec<u8>) -> io::Result<()>,
     aside: &mut dyn FnMut(&str, &std::path::Path) -> io::Result<()>,
 ) -> io::Result<(Written, bool)> {
     let name = &version.head.name;
@@ -77,7 +78,7 @@ pub(super) fn bring(
             && standing.digest != was
             && let Ok(bytes) = disk::read(&folder.join(path), u64::MAX)
         {
-            kept(path, bytes);
+            kept(path, bytes)?;
         }
         // Standing under another case of the name, the same file where cases
         // are not told apart: written over too, so kept first where it is not
@@ -88,14 +89,14 @@ pub(super) fn bring(
             && here.found.get(other).map(|noted| &noted.digest) != before.get(other).map(|noted| &noted.digest)
             && let Ok(bytes) = disk::read(&folder.join(other), u64::MAX)
         {
-            kept(other, bytes);
+            kept(other, bytes)?;
         }
         let bytes = replica.bytes(&version.files[path].1).map_err(io::Error::other)?;
         let expected = standing.and_then(|standing| standing.digest.clone());
         match disk::write(&folder.join(path), &bytes, entry.executable, expected.as_deref()) {
             Ok((written, raced)) => {
                 if let Some(raced) = raced {
-                    kept(path, raced);
+                    kept(path, raced)?;
                 }
                 noted.insert(path.clone(), written);
             }
@@ -126,7 +127,7 @@ pub(super) fn bring(
             && standing.digest != was.digest
             && let Ok(bytes) = disk::read(&file, u64::MAX)
         {
-            kept(path, bytes);
+            kept(path, bytes)?;
         }
         match disk::remove_left(&file) {
             Ok(()) => {}
@@ -159,7 +160,11 @@ pub(super) fn recased<'a, T>(tree: &'a BTreeMap<String, T>, path: &str) -> Optio
 /// and the folder where nothing else is left in it: what is left alone (a
 /// cache, a version control's folder) stays. What another program changed
 /// or added since it was written is given to `kept` first.
-pub(super) fn take_away(root: &Root, written: &Written, kept: &mut dyn FnMut(&str, Vec<u8>)) -> io::Result<()> {
+pub(super) fn take_away(
+    root: &Root,
+    written: &Written,
+    kept: &mut dyn FnMut(&str, Vec<u8>) -> io::Result<()>,
+) -> io::Result<()> {
     let folder = root.folder(&written.name);
     if fastctx_platform::disk::symlink_metadata(&folder).is_err() {
         return root.forget(&written.name);
@@ -172,7 +177,7 @@ pub(super) fn take_away(root: &Root, written: &Written, kept: &mut dyn FnMut(&st
         let file = folder.join(path);
         let changed = written.files.get(path).is_none_or(|was| was.digest != standing.digest);
         if changed && let Ok(bytes) = disk::read(&file, u64::MAX) {
-            kept(path, bytes);
+            kept(path, bytes)?;
         }
         disk::remove(&file)?;
     }

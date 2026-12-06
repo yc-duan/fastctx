@@ -273,11 +273,18 @@ fn tell(node: &Node, whose: &HubAccount, folder: &std::path::Path, said: &str) {
 /// Keeps `bytes`, what stood at `path` in the folder of `name`, aside under
 /// `world/unsaved/`; where, or why not.
 fn keep(node: &Node, root: &Root, name: &str, path: &str, bytes: &[u8]) -> String {
-    let file = root.folder(name).join(path);
-    match crate::replicas::intake::keep_aside(&node.world, &format!("skill:{name}"), &file, bytes) {
-        Ok(kept) => format!("{path} kept at {}", kept.display()),
+    match keep_now(node, root, name, path, bytes) {
+        Ok(said) => said,
         Err(error) => format!("{path} could not be kept: {error}"),
     }
+}
+
+/// Keeps `bytes`, what stood at `path` in the folder of `name`, aside now:
+/// what to say of where.
+fn keep_now(node: &Node, root: &Root, name: &str, path: &str, bytes: &[u8]) -> std::io::Result<String> {
+    let file = root.folder(name).join(path);
+    let kept = crate::replicas::intake::keep_aside(&node.world, &format!("skill:{name}"), &file, bytes)?;
+    Ok(format!("{path} kept at {}", kept.display()))
 }
 
 /// The folders of one network's owner account: taken in, then written out.
@@ -519,22 +526,25 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
         }) {
             continue;
         }
-        // What was kept from the folder as it was written over is kept aside
-        // whether or not all of the version went in: by then it is gone from
-        // the folder.
+        // What the folder held that is written over is kept aside before it
+        // is, whether or not all of the version goes in.
         let brought = {
             let (root, replica, version) =
                 (Root { dir: root.dir.clone(), state: root.state.clone() }, replica.clone(), version.clone());
             let (before, owner, name) = (before.clone(), node.clone(), name.clone());
             blocking(move || {
-                let (mut kept, mut moved) = (Vec::new(), Vec::new());
+                let mut moved = Vec::new();
+                let mut kept = Vec::new();
                 let known = before.as_ref().map(|before| before.files.clone()).unwrap_or_default();
                 let done = write_out::bring(
                     &root,
                     &replica,
                     &version,
                     before.as_ref(),
-                    &mut |path, bytes| kept.push((path.to_string(), bytes)),
+                    &mut |path, bytes| {
+                        kept.push(keep_now(&owner, &root, &name, path, &bytes)?);
+                        Ok(())
+                    },
                     &mut |at, standing| {
                         let named = at.rsplit('/').next().unwrap_or(at);
                         let id = format!("skill:{name}");
@@ -557,7 +567,7 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
                 continue;
             }
         };
-        said.extend(kept.iter().map(|(path, bytes)| keep(node, root, &name, path, bytes)));
+        said.extend(kept);
         match done {
             Ok((now, _whole)) => {
                 written.insert(name.clone(), now);
@@ -596,28 +606,31 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
         if !down && !gone_at_hub(place, &before).await {
             continue;
         }
-        let mut kept: Vec<(String, Vec<u8>)> = Vec::new();
         let taken = {
             let root = Root { dir: root.dir.clone(), state: root.state.clone() };
-            let before = before.clone();
+            let (before, owner, name) = (before.clone(), node.clone(), name.clone());
             blocking(move || {
-                let mut aside = Vec::new();
-                write_out::take_away(&root, &before, &mut |path, bytes| aside.push((path.to_string(), bytes)))
-                    .map(|()| aside)
-                    .map_err(|error| error.to_string())
+                // Kept aside before it is taken away, and nothing is where
+                // that fails.
+                let mut said = Vec::new();
+                write_out::take_away(&root, &before, &mut |path, bytes| {
+                    said.push(keep_now(&owner, &root, &name, path, &bytes)?);
+                    Ok(())
+                })
+                .map(|()| said)
+                .map_err(|error| error.to_string())
             })
             .await
         };
-        match taken {
-            Ok(aside) => kept.extend(aside),
+        let said = match taken {
+            Ok(said) => said,
             Err(error) => {
                 node.log.line(format_args!("{}: taking away: {error}", root.folder(&name).display()));
                 continue;
             }
-        }
+        };
         written.remove(&name);
-        if !kept.is_empty() {
-            let said: Vec<String> = kept.iter().map(|(path, bytes)| keep(node, root, &name, path, bytes)).collect();
+        if !said.is_empty() {
             tell(node, whose, &root.folder(&name), &format!("taken down elsewhere: {}", said.join("; ")));
         }
     }

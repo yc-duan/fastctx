@@ -58,6 +58,15 @@ pub(super) async fn merge(
         Ok(merged) => merged,
         Err(error) => return Outcome::Later(error),
     };
+    // What the folder holds that the newest version stands over is kept
+    // aside before anything is committed or written, and nothing is where
+    // that fails.
+    for (path, bytes) in std::mem::take(&mut merged.kept) {
+        match super::keep_now(place.node, place.root, name, &path, &bytes) {
+            Ok(said) => merged.said.push(said),
+            Err(error) => return Outcome::Later(format!("{path} could not be kept aside: {error}")),
+        }
+    }
     let leases = match give(place, &folder, &merged.changes, &merged.texts).await {
         Ok(Some(leases)) => leases,
         Ok(None) => return Outcome::Later("a file changed as it was read".into()),
