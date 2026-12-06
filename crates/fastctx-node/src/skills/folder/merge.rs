@@ -92,7 +92,8 @@ pub(super) async fn merge(
         blocking(move || {
             let (mut raced, mut moved) = (Vec::new(), Vec::new());
             let mut aside = |at: &str, standing: &Path| {
-                let to = crate::replicas::intake::set_aside(&owner.world, &id, standing)?;
+                let named = at.rsplit('/').next().unwrap_or(at);
+                let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
                 moved.push(format!("{at} kept at {}", to.display()));
                 Ok(())
             };

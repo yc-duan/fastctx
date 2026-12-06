@@ -23,15 +23,13 @@ pub(crate) fn delete(path: &Path) -> io::Result<()> {
             if fastctx_platform::owned_directory::is_link(&metadata) {
                 return fastctx_platform::owned_directory::delete(path);
             }
-            if metadata.file_type().is_file() {
-                writable(path)?;
+            // Made writable where it can be: a file this user may not change
+            // is still taken away where its folder lets it, and a folder kept
+            // read-only gives up what it holds only once it may be written.
+            if metadata.file_type().is_file() || metadata.permissions().readonly() {
+                let _ = writable(path);
             }
             if metadata.file_type().is_dir() {
-                // A folder kept read-only gives up what it holds only once it
-                // may be written.
-                if metadata.permissions().readonly() {
-                    writable(path)?;
-                }
                 for entry in fastctx_platform::disk::read_dir(path)? {
                     delete(&entry?.path())?;
                 }

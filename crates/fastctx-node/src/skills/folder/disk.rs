@@ -230,10 +230,10 @@ fn mode(_path: &Path, _executable: bool) -> io::Result<()> {
 
 /// Makes way at `path` under `folder` for a folder, where `wanted` says so,
 /// or a file: a file standing where a folder goes, on the way to `path` or
-/// at it, or a folder standing where the file goes, is taken away. What is
-/// as `known` notes it, files as written there before, is removed; anything
-/// else, a folder holding anything more, is moved aside whole by `aside`, as
-/// it is, before anything is written there.
+/// at it, or a folder standing where the file goes, is first put out of every
+/// program's way under a name scans leave alone, then removed where all of it
+/// is as `known` notes it (files as written there before), else moved aside
+/// whole by `aside`, as it is, before anything is written there.
 pub(super) fn make_way(
     folder: &Path,
     path: &str,
@@ -251,20 +251,23 @@ pub(super) fn make_way(
         let goes_folder = index + 1 < parts.len() || wanted;
         let standing = folder.join(&at);
         let Ok(metadata) = fastctx_platform::disk::symlink_metadata(&standing) else { return Ok(()) };
-        match (metadata.is_dir(), goes_folder) {
-            (true, true) => {}
-            (false, false) => return Ok(()),
-            (false, true) => {
-                return if as_known(&standing, &at, known) { remove(&standing) } else { aside(&at, &standing) };
+        let stands_folder = metadata.is_dir();
+        if stands_folder == goes_folder {
+            if stands_folder {
+                continue;
             }
-            (true, false) => {
-                return if all_known(&standing, &at, known)? {
-                    fastctx_platform::disk::remove_dir_all(&standing)
-                } else {
-                    aside(&at, &standing)
-                };
-            }
+            return Ok(());
         }
+        // Judged once nothing can write it by its path: a save made meanwhile
+        // lands where it stood, and is taken in or kept like any other.
+        let out = standing.with_file_name(format!(".fastctx-way-{}.tmp", jiff::Timestamp::now().as_nanosecond()));
+        fastctx_platform::disk::rename(&standing, &out)?;
+        let as_written = if stands_folder { folder_known(&out, &at, known)? } else { as_known(&out, &at, known) };
+        return match (as_written, stands_folder) {
+            (false, _) => aside(&at, &out),
+            (true, true) => fastctx_platform::disk::remove_dir_all(&out),
+            (true, false) => remove(&out),
+        };
     }
     Ok(())
 }
@@ -277,21 +280,22 @@ fn as_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> bool 
         && digested(standing, None).ok().flatten().and_then(|noted| noted.digest).as_deref() == Some(digest)
 }
 
-/// Whether everything under the folder `standing` (`at` in the folder) is a
-/// file as `known` notes it, or an empty folder it notes: nothing left
-/// alone, no link, nothing more.
-fn all_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> io::Result<bool> {
-    for entry in fastctx_platform::disk::read_dir(standing)? {
+/// Whether the folder `standing` (`at` in the folder) holds nothing but what
+/// `known` notes as it is: files as written there before, and folders whose
+/// own are so, an empty one only where `known` notes it; nothing left alone,
+/// no link.
+fn folder_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> io::Result<bool> {
+    let mut entries = fastctx_platform::disk::read_dir(standing)?.peekable();
+    if entries.peek().is_none() {
+        return Ok(known.get(at).is_some_and(|noted| noted.digest.is_none()));
+    }
+    for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let (inner, within) = (entry.path(), format!("{at}/{name}"));
         let metadata = fastctx_platform::disk::symlink_metadata(&inner)?;
         let whole = if metadata.is_dir() {
-            !ignored(&name, true)
-                && match fastctx_platform::disk::read_dir(&inner)?.next() {
-                    None => known.get(&within).is_some_and(|noted| noted.digest.is_none()),
-                    Some(_) => all_known(&inner, &within, known)?,
-                }
+            !ignored(&name, true) && folder_known(&inner, &within, known)?
         } else {
             !ignored(&name, false) && as_known(&inner, &within, known)
         };

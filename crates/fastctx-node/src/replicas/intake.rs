@@ -151,13 +151,14 @@ pub(crate) fn keep_aside(
 }
 
 /// Moves the file or folder at `standing` aside, as it is, into what is kept
-/// for the copy `id` (`unsaved::set_aside`).
+/// for the copy `id` as `name` (`unsaved::set_aside`).
 pub(crate) fn set_aside(
     world: &fastctx_types::layout::WorldDir,
     id: &str,
     standing: &Path,
+    name: &str,
 ) -> std::io::Result<PathBuf> {
-    unsaved::set_aside(world, id, standing)
+    unsaved::set_aside(world, id, standing, name)
 }
 
 /// Takes in what other programs wrote into the files at `paths`, those of

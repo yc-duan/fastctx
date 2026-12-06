@@ -47,20 +47,20 @@ pub(crate) fn keep(world: &WorldDir, id: &str, file: &Path, text: &[u8]) -> io::
 }
 
 /// Moves what stands at `standing`, a file or a whole folder, aside into
-/// what is kept for the copy `id`, as it is: in a folder of its own made now,
-/// so that it is kept as long as what is written there. On another volume
-/// it is copied there and then taken away. Where it went.
-pub(crate) fn set_aside(world: &WorldDir, id: &str, standing: &Path) -> io::Result<PathBuf> {
+/// what is kept for the copy `id` as `name`, as it is: in a folder of its own
+/// made now, so that it is kept as long as what is written there. On another
+/// volume it is copied there, and the original taken away where it may be;
+/// one that may not stays where it was. Where it went.
+pub(crate) fn set_aside(world: &WorldDir, id: &str, standing: &Path, name: &str) -> io::Result<PathBuf> {
     let _ = prune(world);
     let directory = folder(world, id);
     fastctx_platform::ensure_private_dir(&directory)?;
-    let name = standing.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-    let holder = directory.join(stamped(&name));
+    let holder = directory.join(stamped(name));
     fastctx_platform::ensure_private_dir(&holder)?;
-    let path = holder.join(&name);
+    let path = holder.join(name);
     if fastctx_platform::disk::rename(standing, &path).is_err() {
         copied(standing, &path)?;
-        super::files::delete(standing)?;
+        let _ = super::files::delete(standing);
     }
     Ok(path)
 }

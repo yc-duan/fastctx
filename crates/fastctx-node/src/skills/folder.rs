@@ -494,8 +494,11 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
             let old = old.clone();
             renamed(root, &old, &head.name, &mut written).await?;
         }
+        // Another skill under the name since is due whatever its version.
         let current = written.get(&head.name);
-        let due = current.is_none_or(|before| before.writing.is_some() || before.version < head.version || shared);
+        let due = current.is_none_or(|before| {
+            before.writing.is_some() || before.version < head.version || before.skill != head.skill || shared
+        });
         if !due {
             continue;
         }
@@ -508,10 +511,12 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
     for version in wanted {
         let name = version.head.name.clone();
         let before = written.get(&name).cloned();
-        if before
-            .as_ref()
-            .is_some_and(|before| before.version >= version.head.version && before.writing.is_none() && !shared)
-        {
+        if before.as_ref().is_some_and(|before| {
+            before.version >= version.head.version
+                && before.skill == version.head.skill
+                && before.writing.is_none()
+                && !shared
+        }) {
             continue;
         }
         // What was kept from the folder as it was written over is kept aside
@@ -530,7 +535,9 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
                     before.as_ref(),
                     &mut |path, bytes| kept.push((path.to_string(), bytes)),
                     &mut |at, standing| {
-                        let to = crate::replicas::intake::set_aside(&owner.world, &format!("skill:{name}"), standing)?;
+                        let named = at.rsplit('/').next().unwrap_or(at);
+                        let id = format!("skill:{name}");
+                        let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
                         moved.push(format!("{at} kept at {}", to.display()));
                         Ok(())
                     },
