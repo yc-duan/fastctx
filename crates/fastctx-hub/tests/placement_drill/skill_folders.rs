@@ -254,6 +254,25 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         .await,
         json!({"down": down, "head": head(&world, "demo-renamed").await}),
     );
+    // 8d. Made again with other words, the folder's words are the skill's,
+    // not merged with those taken down.
+    std::fs::remove_dir_all(skills_b.join("demo-renamed"))?;
+    let down = until(async || {
+        head(&world, "demo-renamed").await.is_some_and(|head| head.retired) && !skills_a.join("demo-renamed").exists()
+    })
+    .await;
+    let renewed = format!("{kept}MADE_AGAIN_WITH_OTHER_WORDS\n");
+    write(&skills_a.join("demo-renamed/SKILL.md"), &renewed)?;
+    record(
+        "made again with other words, the skill taken down comes back with the folder's words on both computers",
+        down && until(async || {
+            head(&world, "demo-renamed").await.is_some_and(|head| !head.retired)
+                && read(&skills_a.join("demo-renamed/SKILL.md")) == renewed
+                && read(&skills_b.join("demo-renamed/SKILL.md")) == renewed
+        })
+        .await,
+        json!({"down": down, "head": head(&world, "demo-renamed").await, "b": read(&skills_b.join("demo-renamed/SKILL.md"))}),
+    );
 
     // 9. A skill kept as one record, as a release before trees writes it.
     let legacy = "---\nname: legacy\ndescription: Kept as one record\n---\nLEGACY_BODY\n";

@@ -13,7 +13,7 @@ use fastctx_content::v2::Lease;
 use fastctx_net::link::Link;
 use fastctx_types::AccountName;
 use fastctx_types::skill_files::{Reply, Request};
-use fastctx_types::skill_tree::{self, Change, Entry};
+use fastctx_types::skill_tree::{self, Change, Entry, Head};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -46,6 +46,27 @@ pub(super) struct Place<'a> {
 /// there: what tells two of them apart.
 pub(super) fn sign(entry: Option<&Entry>) -> Option<(Option<&str>, bool)> {
     entry.map(|entry| (entry.digest.as_deref(), entry.executable && !entry.is_folder()))
+}
+
+/// Each change from a version's files (`there`) to what stands (`here`): the
+/// folder as it is, whatever the version held.
+fn replacing(there: &BTreeMap<String, Entry>, here: &BTreeMap<String, Noted>) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for (path, now) in here {
+        if sign(there.get(path)) == sign(Some(&now.entry(path))) {
+            continue;
+        }
+        changes.push(match &now.digest {
+            Some(digest) => {
+                Change::Put { path: path.clone(), digest: digest.clone(), size: now.size, executable: now.executable }
+            }
+            None => Change::Folder { path: path.clone() },
+        });
+    }
+    for path in there.keys().filter(|path| !here.contains_key(*path)) {
+        changes.push(Change::Delete { path: path.clone() });
+    }
+    changes
 }
 
 /// Each change from what was written (`base`) to what stands (`here`).
@@ -128,6 +149,46 @@ pub(super) async fn give(
     Ok(Some(leases))
 }
 
+/// Brings back the skill `name`, taken down at `head`, as the folder holds
+/// it now: its next version, the folder's files and no other; restored as it
+/// was where the folder holds just that.
+async fn revive(place: &Place<'_>, name: &str, folder: &std::path::Path, scan: disk::Scan, head: Head) -> Outcome {
+    let version = {
+        let (replica, head) = (place.replica.clone(), head.clone());
+        blocking(move || replica.version(&head)).await
+    };
+    let there = match version {
+        Ok(Some(version)) => version.entries(),
+        Ok(None) => return Outcome::Later(format!("version {} taken down is not all here yet", head.version)),
+        Err(error) => return Outcome::Later(error),
+    };
+    let changes = replacing(&there, &scan.found);
+    let answered = if changes.is_empty() {
+        place.link.skill_files(place.account, Request::Restore { name: name.into(), version: Some(head.version) }).await
+    } else {
+        let leases = match give(place, folder, &changes, &BTreeMap::new()).await {
+            Ok(Some(leases)) => leases,
+            Ok(None) => return Outcome::Later("a file changed as it was read".into()),
+            Err(error) => return Outcome::Later(error),
+        };
+        let request = Request::Commit { name: name.into(), base: Some(head.version), changes };
+        let answered = place.link.skill_files(place.account, request).await;
+        let_go(place.replica, leases).await;
+        answered
+    };
+    match answered {
+        Ok(Reply::Committed { head }) if !head.retired => Outcome::Taken(
+            Written { skill: head.skill, name: head.name, version: head.version, files: scan.found, writing: None },
+            format!("a skill taken down; brought back as version {} with what the folder holds", head.version),
+            Vec::new(),
+        ),
+        Ok(Reply::Behind { .. }) => Outcome::Later(format!("{name} changed elsewhere meanwhile")),
+        Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
+        Err(error) if later(place.link, &error) => Outcome::Later(error),
+        Err(error) => Outcome::Refused(error),
+    }
+}
+
 /// `Replica::let_go`, off the async threads.
 pub(super) async fn let_go(replica: &Replica, leases: Vec<Lease>) {
     if leases.is_empty() {
@@ -208,21 +269,12 @@ async fn commit(
                 Vec::new(),
             )
         }
-        // A folder made under the name of a skill taken down brings it back:
-        // merged against the version taken down, it would stay down, and the
-        // folder would go with it. Brought back first, what the folder holds
-        // is taken in at the next pass.
+        // A folder made under the name of a skill taken down brings it back
+        // as the folder holds it: merged against the version taken down, it
+        // stayed down and the folder went with it, or that version's lines
+        // came back over the folder's.
         Ok(Reply::Behind { head: Some(head), .. }) if head.retired && written.is_none() => {
-            let request = Request::Restore { name: name.into(), version: None };
-            match place.link.skill_files(place.account, request).await {
-                Ok(Reply::Committed { head }) => {
-                    super::poke(place.node);
-                    Outcome::Later(format!("brought back as version {}; the folder is taken in next", head.version))
-                }
-                Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
-                Err(error) if later(place.link, &error) => Outcome::Later(error),
-                Err(error) => Outcome::Refused(error),
-            }
+            revive(place, name, &folder, scan, head).await
         }
         Ok(Reply::Behind { head: Some(head), .. }) => super::merge::merge(place, name, written, scan, head).await,
         Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
