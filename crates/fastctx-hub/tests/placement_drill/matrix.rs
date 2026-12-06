@@ -340,7 +340,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let read = said(&b, None, &["machine", "retention", B], None).await.1;
     record(
         "M06 bob's machine keeps its rule, refused for who asks rather than what",
-        serde_json::from_str::<Value>(&read).is_ok() && own_days(&read) != Some(90) && !text.contains("one of ["),
+        serde_json::from_str::<Value>(&read).is_ok_and(|value| value.get("rule").is_some())
+            && own_days(&read) != Some(90)
+            && !text.contains("one of ["),
         json!({"refused": text, "read": read}),
     );
     cell("F01", p_owner, &["agent", "consent", A], true, None).await;

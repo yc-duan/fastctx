@@ -46,11 +46,6 @@ pub(super) fn bring(
     };
     root.save(&journal)?;
     fastctx_platform::disk::create_dir_all(&folder)?;
-    // What was put out of the way here once and stopped there is kept aside
-    // first.
-    for (at, left) in disk::left_out(&folder)? {
-        aside(&at, &left)?;
-    }
     let here = disk::scan(&folder, &before)?;
     let mut noted: BTreeMap<String, Noted> = BTreeMap::new();
     let mut whole = here.moving.is_empty();
@@ -67,9 +62,9 @@ pub(super) fn bring(
             noted.insert(path.clone(), standing.cloned().unwrap_or_default());
             continue;
         }
-        // A file where a folder goes, or the other way round: taken away
-        // first, what was not as written before moved aside.
-        disk::make_way(&folder, path, entry.is_folder(), &before, aside)?;
+        // A file where a folder goes, or the other way round: moved aside
+        // first, as it is.
+        disk::make_way(&folder, path, entry.is_folder(), aside)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             noted.insert(path.clone(), Noted::default());
@@ -83,6 +78,17 @@ pub(super) fn bring(
             && let Ok(bytes) = disk::read(&folder.join(path), u64::MAX)
         {
             kept(path, bytes);
+        }
+        // Standing under another case of the name, the same file where cases
+        // are not told apart: written over too, so kept first where it is not
+        // as written before.
+        if standing.is_none()
+            && let Some(other) = recased(&here.found, path)
+            && disk::same_file(&folder.join(other), &folder.join(path))
+            && here.found.get(other).map(|noted| &noted.digest) != before.get(other).map(|noted| &noted.digest)
+            && let Ok(bytes) = disk::read(&folder.join(other), u64::MAX)
+        {
+            kept(other, bytes);
         }
         let bytes = replica.bytes(&version.files[path].1).map_err(io::Error::other)?;
         let expected = standing.and_then(|standing| standing.digest.clone());
@@ -108,11 +114,12 @@ pub(super) fn bring(
         }
         let file = folder.join(path);
         // Only recased by this version, on a file system that does not tell
-        // cases apart: it is the file just written, kept under this name.
+        // cases apart: it is the file just written, given this version's case
+        // in one move where it does not have it yet.
         if let Some(recased) = recased(&target, path)
             && disk::same_file(&file, &folder.join(recased))
         {
-            let _ = disk::recase(&file, &folder.join(recased));
+            let _ = fastctx_platform::disk::rename(&file, folder.join(recased));
             continue;
         }
         if let Some(standing) = here.found.get(path.as_str())

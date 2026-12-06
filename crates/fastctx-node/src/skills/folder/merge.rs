@@ -94,10 +94,13 @@ pub(super) async fn merge(
             let mut aside = |at: &str, standing: &Path| {
                 let named = at.rsplit('/').next().unwrap_or(at);
                 let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
-                moved.push(format!("{at} kept at {}", to.display()));
+                // Said only where it holds more than was written here before.
+                if !disk::as_written(&to, at, &base) {
+                    moved.push(format!("{at} kept at {}", to.display()));
+                }
                 Ok(())
             };
-            let done = write_tree(&replica, &version, &folder, &tree, &here, &base, &texts, &mut raced, &mut aside);
+            let done = write_tree(&replica, &version, &folder, &tree, &here, &texts, &mut raced, &mut aside);
             Ok((done.map_err(|error| error.to_string()), raced, moved))
         })
         .await
@@ -269,8 +272,7 @@ type Brought = (BTreeMap<String, Noted>, bool);
 /// noted, a text merged here or a file of `version` is written, and what is
 /// not in the tree is taken away. What programs saved there just as it was
 /// written over goes to `raced`; a file or folder standing where the other
-/// goes, and not as `base` (what was written here before) has it, is moved
-/// aside whole by `aside`.
+/// goes is moved aside whole by `aside`, as it is.
 #[allow(clippy::too_many_arguments)]
 fn write_tree(
     replica: &Replica,
@@ -278,18 +280,12 @@ fn write_tree(
     folder: &Path,
     tree: &BTreeMap<String, Entry>,
     here: &BTreeMap<String, Noted>,
-    base: &BTreeMap<String, Noted>,
     texts: &BTreeMap<String, Vec<u8>>,
     raced: &mut Vec<(String, Vec<u8>)>,
     aside: &mut dyn FnMut(&str, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<Brought> {
     let mut files = BTreeMap::new();
     let mut whole = true;
-    // What was put out of the way here once and stopped there is kept aside
-    // first.
-    for (at, left) in disk::left_out(folder)? {
-        aside(&at, &left)?;
-    }
     let mut order: Vec<&String> = tree.keys().filter(|path| path.as_str() != "SKILL.md").collect();
     order.extend(tree.keys().filter(|path| path.as_str() == "SKILL.md"));
     for path in order {
@@ -299,9 +295,9 @@ fn write_tree(
             files.insert(path.clone(), standing.cloned().unwrap_or_default());
             continue;
         }
-        // A file where a folder goes, or the other way round: taken away
-        // first, what is not as written here before moved aside.
-        disk::make_way(folder, path, entry.is_folder(), base, aside)?;
+        // A file where a folder goes, or the other way round: moved aside
+        // first, as it is.
+        disk::make_way(folder, path, entry.is_folder(), aside)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             files.insert(path.clone(), Noted::default());
@@ -331,11 +327,12 @@ fn write_tree(
             continue;
         }
         // Only recased by the tree, on a file system that does not tell
-        // cases apart: it is the file just written, kept under that name.
+        // cases apart: it is the file just written, given the tree's case in
+        // one move where it does not have it yet.
         if let Some(recased) = super::write_out::recased(tree, path)
             && disk::same_file(&folder.join(path), &folder.join(recased))
         {
-            let _ = disk::recase(&folder.join(path), &folder.join(recased));
+            let _ = fastctx_platform::disk::rename(folder.join(path), folder.join(recased));
             continue;
         }
         disk::remove_left(&folder.join(path))?;

@@ -230,15 +230,13 @@ fn mode(_path: &Path, _executable: bool) -> io::Result<()> {
 
 /// Makes way at `path` under `folder` for a folder, where `wanted` says so,
 /// or a file: a file standing where a folder goes, on the way to `path` or
-/// at it, or a folder standing where the file goes, is first put out of every
-/// program's way under a name scans leave alone, then removed where all of it
-/// is as `known` notes it (files as written there before), else moved aside
-/// whole by `aside`, as it is, before anything is written there.
+/// at it, or a folder standing where the file goes, is moved aside whole by
+/// `aside`, as it is, before anything is written there; nothing in the way is
+/// removed.
 pub(super) fn make_way(
     folder: &Path,
     path: &str,
     wanted: bool,
-    known: &BTreeMap<String, Noted>,
     aside: &mut dyn FnMut(&str, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let parts: Vec<&str> = path.split('/').collect();
@@ -252,27 +250,24 @@ pub(super) fn make_way(
         let standing = folder.join(&at);
         let Ok(metadata) = fastctx_platform::disk::symlink_metadata(&standing) else { return Ok(()) };
         let stands_folder = metadata.is_dir();
-        if stands_folder == goes_folder {
-            if stands_folder {
-                continue;
-            }
+        if stands_folder != goes_folder {
+            return aside(&at, &standing);
+        }
+        if !stands_folder {
             return Ok(());
         }
-        // Judged once nothing can write it by its path: a save made meanwhile
-        // lands where it stood, and is taken in or kept like any other.
-        let out = standing.with_file_name(format!(".fastctx-way-{}.tmp", jiff::Timestamp::now().as_nanosecond()));
-        fastctx_platform::disk::rename(&standing, &out)?;
-        let as_written = if stands_folder { folder_known(&out, &at, known)? } else { as_known(&out, &at, known) };
-        return match (as_written, stands_folder) {
-            // What could not be kept aside goes back where it stood.
-            (false, _) => aside(&at, &out).inspect_err(|_| {
-                let _ = fastctx_platform::disk::rename(&out, &standing);
-            }),
-            (true, true) => fastctx_platform::disk::remove_dir_all(&out),
-            (true, false) => remove(&out),
-        };
     }
     Ok(())
+}
+
+/// Whether what is at `standing`, a file or a folder (`at` in the folder),
+/// is all as `known` notes it: what was written there before, nothing more.
+pub(super) fn as_written(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> bool {
+    match fastctx_platform::disk::symlink_metadata(standing) {
+        Ok(metadata) if metadata.is_dir() => folder_known(standing, at, known).unwrap_or(false),
+        Ok(_) => as_known(standing, at, known),
+        Err(_) => false,
+    }
 }
 
 /// Whether the file at `standing` (`at` in the folder) is a file as `known`
@@ -309,32 +304,6 @@ fn folder_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> i
     Ok(true)
 }
 
-/// What this computer put out of the way under the folder and left there,
-/// stopped before it was kept aside or removed: by its path in the folder.
-pub(super) fn left_out(folder: &Path) -> io::Result<Vec<(String, std::path::PathBuf)>> {
-    fn walk(dir: &Path, prefix: &str, found: &mut Vec<(String, std::path::PathBuf)>) -> io::Result<()> {
-        for entry in fastctx_platform::disk::read_dir(dir)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
-            if name.starts_with(".fastctx-way-") && name.ends_with(".tmp") {
-                found.push((relative, entry.path()));
-                continue;
-            }
-            let metadata = fastctx_platform::disk::symlink_metadata(entry.path())?;
-            if metadata.is_dir() && !ignored(&name, true) {
-                walk(&entry.path(), &relative, found)?;
-            }
-        }
-        Ok(())
-    }
-    let mut found = Vec::new();
-    match walk(folder, "", &mut found) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(found),
-    }
-}
-
 /// Whether the paths `one` and `other` name a single file, as two names
 /// differing only by case do on a file system that does not tell them apart.
 pub(super) fn same_file(one: &Path, other: &Path) -> bool {
@@ -343,14 +312,6 @@ pub(super) fn same_file(one: &Path, other: &Path) -> bool {
         Some(number(path)).filter(|found| !found.is_empty())
     };
     identity(one).is_some_and(|found| identity(other) == Some(found))
-}
-
-/// Gives the file at `from` the name `to`, which differs from it only by
-/// case on a file system keeping one file for both: by way of a third name.
-pub(super) fn recase(from: &Path, to: &Path) -> io::Result<()> {
-    let between = to.with_file_name(format!(".fastctx-case-{}.tmp", jiff::Timestamp::now().as_nanosecond()));
-    fastctx_platform::disk::rename(from, &between)?;
-    fastctx_platform::disk::rename(&between, to)
 }
 
 /// Takes away a file the version before had and this one has not, where it

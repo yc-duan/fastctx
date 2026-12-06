@@ -528,6 +528,7 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
             let (before, owner, name) = (before.clone(), node.clone(), name.clone());
             blocking(move || {
                 let (mut kept, mut moved) = (Vec::new(), Vec::new());
+                let known = before.as_ref().map(|before| before.files.clone()).unwrap_or_default();
                 let done = write_out::bring(
                     &root,
                     &replica,
@@ -538,7 +539,10 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
                         let named = at.rsplit('/').next().unwrap_or(at);
                         let id = format!("skill:{name}");
                         let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
-                        moved.push(format!("{at} kept at {}", to.display()));
+                        // Said only where it holds more than was written here before.
+                        if !disk::as_written(&to, at, &known) {
+                            moved.push(format!("{at} kept at {}", to.display()));
+                        }
                         Ok(())
                     },
                 );
