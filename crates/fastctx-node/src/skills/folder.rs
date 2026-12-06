@@ -479,6 +479,8 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
     };
     let mut wanted: Vec<Version> = records;
     let mut retired: Vec<Head> = Vec::new();
+    let standing: std::collections::BTreeSet<String> =
+        heads.iter().filter(|head| !head.retired).map(|head| head.skill.clone()).collect();
     for head in heads {
         if head.retired {
             retired.push(head);
@@ -570,10 +572,15 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
         let Some(before) = written.get(&name).cloned() else { continue };
         // The same skill taken down at a version this computer wrote or
         // after (one brought back here since the replica last heard stays),
-        // or another made under its name since and taken down.
+        // or another made under its name since and taken down while this
+        // one stands nowhere in the replica (one renamed onto the name is not
+        // taken away by the other's late word).
         let down = retired.iter().any(|head| {
-            let same = !before.skill.is_empty() && head.skill == before.skill;
-            if same { head.version >= before.version } else { head.name == name }
+            if !before.skill.is_empty() && head.skill == before.skill {
+                head.version >= before.version
+            } else {
+                head.name == name && !standing.contains(&before.skill)
+            }
         });
         if !down && !gone_at_hub(place, &before).await {
             continue;

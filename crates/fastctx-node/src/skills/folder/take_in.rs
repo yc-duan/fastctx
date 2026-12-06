@@ -288,6 +288,14 @@ async fn commit(
         Ok(Reply::Behind { head: Some(head), .. }) if head.retired && written.is_none() => {
             revive(place, name, &folder, scan, head).await
         }
+        // A skill kept as one record took the name of the tree written here:
+        // the folder is written again with it, what changed here kept aside
+        // as it is written over.
+        Ok(Reply::Behind { head: Some(head), .. })
+            if head.skill.is_empty() && written.is_some_and(|written| !written.skill.is_empty()) =>
+        {
+            Outcome::Refused(format!("{name} is a skill kept as one record now, made since"))
+        }
         Ok(Reply::Behind { head: Some(head), .. }) => super::merge::merge(place, name, written, scan, head).await,
         Ok(other) => Outcome::Later(format!("the hub answered {other:?}")),
         Err(error) if later(place.link, &error) => Outcome::Later(error),

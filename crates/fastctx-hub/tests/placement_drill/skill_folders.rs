@@ -60,6 +60,18 @@ fn kept_aside(root: &Path, marker: &str) -> bool {
     walk(&WorldDir::under(root).path().join("unsaved"), marker)
 }
 
+/// Whether a folder named `name` was kept aside under `root`'s World.
+fn kept_folder(root: &Path, name: &str) -> bool {
+    fn walk(path: &Path, name: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir(path) else { return false };
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.is_dir() && (entry.file_name() == name || walk(&path, name))
+        })
+    }
+    walk(&WorldDir::under(root).path().join("unsaved"), name)
+}
+
 #[cfg(unix)]
 fn runs(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
@@ -325,6 +337,27 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         "a file made in a folder turned into a file elsewhere meanwhile is kept aside, the file elsewhere standing on both",
         boxed && filed_elsewhere && settled && read(&skills_b.join("demo-renamed/box")) == "BOX_AS_A_FILE\n",
         json!({"boxed": boxed, "filed_elsewhere": filed_elsewhere, "settled": settled, "a": read(&turned.join("box"))}),
+    );
+    // 8h. The same with an empty folder made in it: an empty folder is
+    // something of its own, kept aside too.
+    write(&turned.join("crate/one.md"), "CRATE_ONE\n")?;
+    let crated = until(async || read(&skills_b.join("demo-renamed/crate/one.md")) == "CRATE_ONE\n").await;
+    let before_crate = head(&world, "demo-renamed").await.map(|head| head.version).unwrap_or_default();
+    a_node.kill()?;
+    a_node.wait()?;
+    std::fs::remove_dir_all(skills_b.join("demo-renamed/crate"))?;
+    write(&skills_b.join("demo-renamed/crate"), "CRATE_AS_A_FILE\n")?;
+    let crate_filed =
+        until(async || head(&world, "demo-renamed").await.is_some_and(|head| head.version > before_crate)).await;
+    std::fs::create_dir_all(turned.join("crate/EMPTY_MADE_ON_A"))?;
+    a_node = start(&a)?;
+    anyhow::ensure!(online(&a).await, "A did not come back");
+    let kept_empty =
+        until(async || read(&turned.join("crate")) == "CRATE_AS_A_FILE\n" && kept_folder(&a, "EMPTY_MADE_ON_A")).await;
+    record(
+        "an empty folder made in a folder turned into a file elsewhere meanwhile is kept aside too",
+        crated && crate_filed && kept_empty,
+        json!({"crated": crated, "crate_filed": crate_filed, "kept_empty": kept_empty, "a": read(&turned.join("crate"))}),
     );
     // 8f. Changed here, its node down, while taken down elsewhere with that
     // change and more: it stays down, the change being in the version taken

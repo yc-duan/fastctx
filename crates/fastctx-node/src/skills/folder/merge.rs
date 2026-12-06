@@ -48,10 +48,10 @@ pub(super) async fn merge(
         Err(error) => return Outcome::Later(error),
     };
     let folder = place.root.folder(name);
+    let base = written.map(|written| written.files.clone()).unwrap_or_default();
     let decided = {
-        let base = written.map(|written| written.files.clone()).unwrap_or_default();
-        let (replica, version, folder, here) =
-            (place.replica.clone(), version.clone(), folder.clone(), scan.found.clone());
+        let (replica, version, folder, base, here) =
+            (place.replica.clone(), version.clone(), folder.clone(), base.clone(), scan.found.clone());
         blocking(move || Ok(decide(&replica, &version, &folder, &base, &here))).await
     };
     let mut merged = match decided {
@@ -91,12 +91,12 @@ pub(super) async fn merge(
         let (owner, id) = (place.node.clone(), format!("skill:{name}"));
         blocking(move || {
             let (mut raced, mut moved) = (Vec::new(), Vec::new());
-            let done =
-                write_tree(&replica, &version, &folder, &tree, &here, &texts, &mut raced, &mut |at, standing| {
-                    let to = crate::replicas::intake::set_aside(&owner.world, &id, standing)?;
-                    moved.push(format!("{at} kept at {}", to.display()));
-                    Ok(())
-                });
+            let mut aside = |at: &str, standing: &Path| {
+                let to = crate::replicas::intake::set_aside(&owner.world, &id, standing)?;
+                moved.push(format!("{at} kept at {}", to.display()));
+                Ok(())
+            };
+            let done = write_tree(&replica, &version, &folder, &tree, &here, &base, &texts, &mut raced, &mut aside);
             Ok((done.map_err(|error| error.to_string()), raced, moved))
         })
         .await
@@ -268,7 +268,8 @@ type Brought = (BTreeMap<String, Noted>, bool);
 /// noted, a text merged here or a file of `version` is written, and what is
 /// not in the tree is taken away. What programs saved there just as it was
 /// written over goes to `raced`; a file or folder standing where the other
-/// goes, and not as read, is moved aside whole by `aside`.
+/// goes, and not as `base` (what was written here before) has it, is moved
+/// aside whole by `aside`.
 #[allow(clippy::too_many_arguments)]
 fn write_tree(
     replica: &Replica,
@@ -276,6 +277,7 @@ fn write_tree(
     folder: &Path,
     tree: &BTreeMap<String, Entry>,
     here: &BTreeMap<String, Noted>,
+    base: &BTreeMap<String, Noted>,
     texts: &BTreeMap<String, Vec<u8>>,
     raced: &mut Vec<(String, Vec<u8>)>,
     aside: &mut dyn FnMut(&str, &Path) -> std::io::Result<()>,
@@ -292,8 +294,8 @@ fn write_tree(
             continue;
         }
         // A file where a folder goes, or the other way round: taken away
-        // first, what is not as the folder was read moved aside.
-        disk::make_way(folder, path, entry.is_folder(), here, aside)?;
+        // first, what is not as written here before moved aside.
+        disk::make_way(folder, path, entry.is_folder(), base, aside)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             files.insert(path.clone(), Noted::default());

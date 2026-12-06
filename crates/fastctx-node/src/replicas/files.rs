@@ -27,6 +27,11 @@ pub(crate) fn delete(path: &Path) -> io::Result<()> {
                 writable(path)?;
             }
             if metadata.file_type().is_dir() {
+                // A folder kept read-only gives up what it holds only once it
+                // may be written.
+                if metadata.permissions().readonly() {
+                    writable(path)?;
+                }
                 for entry in fastctx_platform::disk::read_dir(path)? {
                     delete(&entry?.path())?;
                 }

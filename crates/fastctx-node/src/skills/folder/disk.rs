@@ -181,6 +181,9 @@ pub(super) fn write(
         fastctx_platform::disk::create_dir_all(parent)?;
     }
     let noted = fastctx_platform::publish_noted(path, bytes, fastctx_platform::Permissions::KeepExisting)?;
+    // Its mode first: what it displaced leaves the disk only once nothing
+    // more can fail here, and a failure leaves it where it was.
+    mode(path, executable)?;
     let raced = match &noted.displaced {
         Some(displaced) => {
             let held = fastctx_platform::disk::read(displaced)?;
@@ -190,7 +193,6 @@ pub(super) fn write(
         }
         None => None,
     };
-    mode(path, executable)?;
     let modified = noted
         .modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
@@ -276,7 +278,8 @@ fn as_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> bool 
 }
 
 /// Whether everything under the folder `standing` (`at` in the folder) is a
-/// file as `known` notes it: nothing left alone, no link, nothing more.
+/// file as `known` notes it, or an empty folder it notes: nothing left
+/// alone, no link, nothing more.
 fn all_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> io::Result<bool> {
     for entry in fastctx_platform::disk::read_dir(standing)? {
         let entry = entry?;
@@ -284,7 +287,11 @@ fn all_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> io::
         let (inner, within) = (entry.path(), format!("{at}/{name}"));
         let metadata = fastctx_platform::disk::symlink_metadata(&inner)?;
         let whole = if metadata.is_dir() {
-            !ignored(&name, true) && all_known(&inner, &within, known)?
+            !ignored(&name, true)
+                && match fastctx_platform::disk::read_dir(&inner)?.next() {
+                    None => known.get(&within).is_some_and(|noted| noted.digest.is_none()),
+                    Some(_) => all_known(&inner, &within, known)?,
+                }
         } else {
             !ignored(&name, false) && as_known(&inner, &within, known)
         };
