@@ -28,7 +28,7 @@
 //! back as before.
 
 use super::{
-    bodies::Text,
+    bodies::{Text, normalized},
     files,
     state::{self, Copy, Pending, Projected, Route, Slot},
     sync, unsaved, writing,
@@ -384,12 +384,6 @@ fn look(path: &Path, projected: &Projected, thorough: bool) -> std::io::Result<F
     }
 }
 
-/// `text` as a document is compared and kept: lines ended by LF alone, and
-/// no byte order mark.
-fn normalized(text: &str) -> String {
-    text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n")
-}
-
 /// Who an edit taken in from a file is by: the user, on this machine; which
 /// program wrote it is not known.
 fn author(node: &Node) -> Author {
@@ -570,10 +564,12 @@ async fn write_back(node: &Arc<Node>, copy: &mut Copy, text: &str) -> Result<(),
     let (path, text) = (copy.path.clone(), text.to_string());
     let written = fastctx_platform::task::blocking(move || -> std::io::Result<Option<files::Published>> {
         let Some(now) = files::settled(&path, READ_MOST)? else { return Ok(None) };
-        let held = Text::of_bytes(&now);
-        if held != noted.text {
+        // What was taken in, as a program saved it with a byte order mark or
+        // CRLF line ends, is what was noted: written again as it is kept.
+        if !noted.text.held_in(&now) {
             return Ok(None);
         }
+        let held = Text::of_bytes(&now);
         if now == text.as_bytes() {
             return files::noted(&path, held, false).map(|projected| Some(files::Published { projected, raced: None }));
         }
@@ -664,9 +660,10 @@ fn tell(node: &Node, copy: &Copy, said: String) {
 }
 
 /// Looks for what other programs wrote, every minute while commands run or
-/// ran in the last ten minutes and every ten minutes otherwise, and reads
-/// every file whole as the node starts and once a day. A drill may have it
-/// look as often as `FASTCTX_LAB_TAKE_IN_SECONDS` says.
+/// ran in the last ten minutes and every ten minutes otherwise
+/// (`crate::jobs::until_look`), and reads every file whole as the node starts
+/// and once a day. A drill may have it look as often as
+/// `FASTCTX_LAB_TAKE_IN_SECONDS` says.
 pub(crate) fn start(node: &Arc<Node>) {
     let node = Arc::downgrade(node);
     let lab = std::env::var("FASTCTX_LAB_TAKE_IN_SECONDS").ok().and_then(|seconds| seconds.parse::<u64>().ok());
@@ -690,14 +687,8 @@ pub(crate) fn start(node: &Arc<Node>) {
                     Ok(()) => {}
                     Err(error) => alive.log.line(format_args!("taking in what other programs wrote: {error}")),
                 }
-                let world = alive.world.clone();
-                let running = fastctx_platform::task::blocking(move || crate::job_index::running(&world))
-                    .await
-                    .is_ok_and(|running| !running.is_empty());
-                let busy = running || crate::jobs::lately(&alive, Duration::from_secs(10 * 60));
                 drop(alive);
-                let every = lab.unwrap_or(if busy { 60 } else { 600 });
-                tokio::time::sleep(Duration::from_secs(every)).await;
+                crate::jobs::until_look(&node, lab, None).await;
             }
         }
     });

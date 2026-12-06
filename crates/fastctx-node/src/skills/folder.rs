@@ -81,13 +81,14 @@ pub(crate) fn start(node: &Arc<Node>) {
                 let Some(alive) = node.upgrade() else { return };
                 pass(&alive).await;
                 watch.follow(&alive).await;
-                let busy = crate::jobs::lately(&alive, Duration::from_secs(10 * 60));
                 let gone = !alive.skill_folders.gone.lock().is_empty();
-                let every =
-                    if gone { LOOK_AGAIN } else { Duration::from_secs(lab.unwrap_or(if busy { 60 } else { 600 })) };
                 let woken = alive.clone();
                 drop(alive);
-                let _ = tokio::time::timeout(every, woken.skill_folders.wake.notified()).await;
+                if gone {
+                    let _ = tokio::time::timeout(LOOK_AGAIN, woken.skill_folders.wake.notified()).await;
+                } else {
+                    crate::jobs::until_look(&node, lab, Some(&woken.skill_folders.wake)).await;
+                }
             }
         }
     });

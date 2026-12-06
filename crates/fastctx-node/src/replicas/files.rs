@@ -102,10 +102,9 @@ fn put(path: &Path, text: &str, known: &[&Text]) -> io::Result<Published> {
     let raced = match &noted.displaced {
         Some(displaced) => {
             let bytes = fastctx_platform::disk::read(displaced)?;
-            let held = Text::of_bytes(&bytes);
             let _ = writable(displaced);
             fastctx_platform::disk::remove_file(displaced)?;
-            (held != named && !known.iter().any(|known| **known == held)).then_some(bytes)
+            (!named.held_in(&bytes) && !known.iter().any(|known| known.held_in(&bytes))).then_some(bytes)
         }
         None => None,
     };
@@ -338,8 +337,11 @@ fn looked(
     if text.is_some_and(|text| *text == held) {
         return Ok(Looked::Same);
     }
-    let ours =
-        projected.is_some_and(|projected| projected.text == held) || previous.is_some_and(|previous| *previous == held);
+    // The text to be written, or what this computer projected, saved again
+    // with a byte order mark or CRLF line ends is no other program's change.
+    let ours = text.is_some_and(|text| text.held_in(&bytes))
+        || projected.is_some_and(|projected| projected.text.held_in(&bytes))
+        || previous.is_some_and(|previous| previous.held_in(&bytes));
     writable(path)?;
     Ok(if ours { Looked::Ready } else { Looked::Other(bytes) })
 }

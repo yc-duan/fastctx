@@ -213,6 +213,27 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         .await,
         json!(plan(&world, &resident).await),
     );
+    // 3b. What was taken in so is written again LF-ended, and a version from
+    // the other machine then goes over it with nothing kept aside, as a
+    // version always did over a file whose bytes were not the text noted.
+    record(
+        "a plan file taken in with CRLF and a byte order mark is written again LF-ended, without the mark",
+        until(async || {
+            let held = read(&plan_a);
+            held.contains("PLAN_CRLF") && !held.contains('\r') && !held.starts_with('\u{feff}')
+        })
+        .await,
+        json!(read(&plan_a)),
+    );
+    if let Some(plan_b) = &plan_b {
+        let reached = until(async || read(plan_b).contains("PLAN_CRLF")).await;
+        std::fs::write(plan_b, format!("{}PLAN_AFTER_CRLF\n", read(plan_b)))?;
+        record(
+            "a version from the other machine goes over a file taken in with CRLF, nothing of it kept aside",
+            reached && until(async || read(&plan_a).contains("PLAN_AFTER_CRLF")).await && !kept_aside(&a, "PLAN_CRLF"),
+            json!({"a": read(&plan_a), "kept aside": kept_aside(&a, "PLAN_CRLF")}),
+        );
+    }
     // 4. An editor's save: a new file renamed over the old.
     let temporary = plan_a.with_extension("md.swp");
     std::fs::write(&temporary, format!("{}PLAN_RENAMED\n", read(&plan_a)))?;

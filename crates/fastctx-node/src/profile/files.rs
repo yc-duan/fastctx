@@ -26,7 +26,6 @@ use fastctx_types::profile::Profile;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// What the node keeps of the files between passes.
 #[derive(Default)]
@@ -57,11 +56,9 @@ pub(crate) fn start(node: &Arc<Node>) {
             loop {
                 let Some(alive) = node.upgrade() else { return };
                 pass(&alive).await;
-                let busy = crate::jobs::lately(&alive, Duration::from_secs(10 * 60));
-                let every = Duration::from_secs(lab.unwrap_or(if busy { 60 } else { 600 }));
                 let woken = alive.clone();
                 drop(alive);
-                let _ = tokio::time::timeout(every, woken.profile_files.wake.notified()).await;
+                crate::jobs::until_look(&node, lab, Some(&woken.profile_files.wake)).await;
             }
         }
     });

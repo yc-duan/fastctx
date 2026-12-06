@@ -57,6 +57,54 @@ pub(crate) fn lately(node: &Node, window: std::time::Duration) -> bool {
     jiff::Timestamp::now().as_second().max(0) as u64 <= began.saturating_add(window.as_secs())
 }
 
+/// Whether commands run here, or one began in the last ten minutes.
+pub(crate) async fn busy(node: &Node) -> bool {
+    if lately(node, Duration::from_secs(10 * 60)) {
+        return true;
+    }
+    let world = node.world.clone();
+    fastctx_platform::task::blocking(move || crate::job_index::running(&world))
+        .await
+        .is_ok_and(|running| !running.is_empty())
+}
+
+/// Waits for the next look at the files other programs write: a minute while
+/// the node is `busy`, ten otherwise, ended within a minute by a command that
+/// begins meanwhile and at once by `wake`. A drill may have it wait `lab`
+/// seconds instead.
+pub(crate) async fn until_look(node: &std::sync::Weak<Node>, lab: Option<u64>, wake: Option<&tokio::sync::Notify>) {
+    let wait = move |seconds: u64| async move {
+        let span = Duration::from_secs(seconds);
+        match wake {
+            Some(wake) => tokio::time::timeout(span, wake.notified()).await.is_ok(),
+            None => {
+                tokio::time::sleep(span).await;
+                false
+            }
+        }
+    };
+    if let Some(seconds) = lab {
+        wait(seconds).await;
+        return;
+    }
+    let Some(alive) = node.upgrade() else { return };
+    let busy = busy(&alive).await;
+    drop(alive);
+    if busy {
+        wait(60).await;
+        return;
+    }
+    for _ in 0..10 {
+        if wait(60).await {
+            return;
+        }
+        let Some(alive) = node.upgrade() else { return };
+        if lately(&alive, Duration::from_secs(10 * 60)) {
+            return;
+        }
+    }
+}
+
 impl Jobs {
     pub fn new() -> Self {
         // A waiter that falls this far behind reads its job's record again,
