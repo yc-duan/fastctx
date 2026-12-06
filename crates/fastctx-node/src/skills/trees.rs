@@ -328,7 +328,7 @@ async fn commit(
     let objects: Vec<_> = leases.iter().map(|lease| lease.object).collect();
     let given = if objects.is_empty() { Ok(()) } else { crate::assets::give(node, link, &scope, &objects).await };
     let committed = match given {
-        Ok(()) => link.skill_files(account, Request::Commit { name: name.into(), base, changes }).await,
+        Ok(()) => link.skill_files(account, Request::Commit { name: name.into(), base, changes, skill: None }).await,
         Err(error) => Err(error),
     };
     // Kept no longer once the commit is answered: what no record refers to

@@ -226,6 +226,73 @@ fn mode(_path: &Path, _executable: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes way at `path` under `folder` for a folder, where `wanted` says so,
+/// or a file: a file standing where a folder goes, on the way to `path` or
+/// at it, or a folder standing where the file goes, is taken away. Each file
+/// taken that `known` does not note as it is goes to `kept` first, by path.
+pub(super) fn make_way(
+    folder: &Path,
+    path: &str,
+    wanted: bool,
+    known: &BTreeMap<String, Noted>,
+    kept: &mut dyn FnMut(&str, Vec<u8>),
+) -> io::Result<()> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut at = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if !at.is_empty() {
+            at.push('/');
+        }
+        at.push_str(part);
+        let goes_folder = index + 1 < parts.len() || wanted;
+        let standing = folder.join(&at);
+        let Ok(metadata) = fastctx_platform::disk::symlink_metadata(&standing) else { return Ok(()) };
+        match (metadata.is_dir(), goes_folder) {
+            (true, true) => {}
+            (false, false) => return Ok(()),
+            (false, true) => {
+                aside(&standing, &at, known, kept);
+                return remove(&standing);
+            }
+            (true, false) => {
+                emptied(&standing, &at, known, kept)?;
+                return fastctx_platform::disk::remove_dir_all(&standing);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Gives the file at `standing` (`at` in the folder) to `kept`, unless
+/// `known` notes it as it is.
+fn aside(standing: &Path, at: &str, known: &BTreeMap<String, Noted>, kept: &mut dyn FnMut(&str, Vec<u8>)) {
+    let Ok(bytes) = read(standing, u64::MAX) else { return };
+    let digest = fastctx_types::skill_tree::digest_of(&bytes);
+    if known.get(at).and_then(|noted| noted.digest.as_deref()) != Some(digest.as_str()) {
+        kept(at, bytes);
+    }
+}
+
+/// Every file under the folder `standing` (`at` in the folder) given to
+/// `kept` as `aside` gives one.
+fn emptied(
+    standing: &Path,
+    at: &str,
+    known: &BTreeMap<String, Noted>,
+    kept: &mut dyn FnMut(&str, Vec<u8>),
+) -> io::Result<()> {
+    for entry in fastctx_platform::disk::read_dir(standing)? {
+        let entry = entry?;
+        let (inner, within) = (entry.path(), format!("{at}/{}", entry.file_name().to_string_lossy()));
+        if fastctx_platform::disk::symlink_metadata(&inner)?.is_dir() {
+            emptied(&inner, &within, known, kept)?;
+        } else {
+            aside(&inner, &within, known, kept);
+        }
+    }
+    Ok(())
+}
+
 /// Takes the file at `path` away; one already gone is no failure.
 pub(super) fn remove(path: &Path) -> io::Result<()> {
     match fastctx_platform::disk::remove_file(path) {

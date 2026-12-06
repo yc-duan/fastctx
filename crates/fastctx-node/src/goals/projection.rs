@@ -36,6 +36,7 @@ fn project_live(node: &Node, id: &ResidentId, exchange: Option<&Path>) -> io::Re
     let directory = node.world.conversation(id);
     loop {
         let (version, bridge) = local::projection(&directory)?;
+        let mut written = None;
         // A sealed conversation's host takes nothing new (`risk`).
         if let (Some(exchange), Some(bridge)) = (exchange, bridge)
             && node.residents.sealed(id).is_none()
@@ -43,12 +44,14 @@ fn project_live(node: &Node, id: &ResidentId, exchange: Option<&Path>) -> io::Re
         {
             let exchange = fastctx_platform::disk::canonicalize(exchange)?;
             fastctx_hosts::claude::control::write(&exchange.join("goal.json"), &bridge)?;
-            // What the goal held, let go of by this, goes once the mod looks.
-            if let Some(session) = exchange.file_name().and_then(|name| name.to_str()) {
-                crate::claude::channel::wake(node, session);
-            }
+            written = exchange.file_name().and_then(|name| name.to_str()).map(str::to_string);
         }
         if local::projected(&directory, version)? {
+            // What the goal held, let go of by this, goes once the mod looks:
+            // woken only for the state that stands, never one passed since.
+            if let Some(session) = written {
+                crate::claude::channel::wake(node, &session);
+            }
             return Ok(());
         }
     }

@@ -66,7 +66,12 @@ pub(super) async fn merge(
     let committed = if merged.changes.is_empty() {
         head
     } else {
-        let request = Request::Commit { name: name.into(), base: Some(head.version), changes: merged.changes.clone() };
+        let request = Request::Commit {
+            name: name.into(),
+            base: Some(head.version),
+            changes: merged.changes.clone(),
+            skill: Some(head.skill.clone()),
+        };
         let answered = place.link.skill_files(place.account, request).await;
         super::take_in::let_go(place.replica, leases).await;
         match answered {
@@ -260,6 +265,9 @@ fn write_tree(
             files.insert(path.clone(), standing.cloned().unwrap_or_default());
             continue;
         }
+        // A file where a folder goes, or the other way round: taken away
+        // first, what changed since the folder was read kept aside.
+        disk::make_way(folder, path, entry.is_folder(), here, &mut |at, bytes| raced.push((at.to_string(), bytes)))?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             files.insert(path.clone(), Noted::default());

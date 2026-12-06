@@ -103,6 +103,10 @@ pub enum Request {
         name: String,
         base: Option<u64>,
         changes: Vec<crate::skill_tree::Change>,
+        /// The skill `base` is a version of, by its number: a skill made
+        /// anew under the name since is not it. None leaves it unchecked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skill: Option<String>,
     },
     /// Takes the skill down, as it is at `version`.
     Retire {

@@ -401,6 +401,12 @@ async fn take_in_all(place: &Place<'_>, whose: &HubAccount) -> Result<(), String
         if on_disk.contains(name) {
             continue;
         }
+        // To be written again with a version that came since (`stale`): it
+        // comes back with that, and is not taken down before, whatever
+        // stands then.
+        if before.version == 0 {
+            continue;
+        }
         let folder = root.folder(name);
         let first = *node.skill_folders.gone.lock().entry(folder.clone()).or_insert_with(Instant::now);
         if first.elapsed() < GONE_FOR {
@@ -548,8 +554,12 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
     let live: std::collections::BTreeSet<String> = written.keys().cloned().collect();
     for name in live {
         let Some(before) = written.get(&name).cloned() else { continue };
-        let down =
-            retired.iter().any(|head| head.name == name || (!before.skill.is_empty() && head.skill == before.skill));
+        // Taken down at a version this computer wrote or after: one brought
+        // back here since the replica last heard stays.
+        let down = retired.iter().any(|head| {
+            (head.name == name || (!before.skill.is_empty() && head.skill == before.skill))
+                && head.version >= before.version
+        });
         if !down && !gone_at_hub(place, &before).await {
             continue;
         }

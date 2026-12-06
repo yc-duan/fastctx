@@ -1650,7 +1650,12 @@ async fn stop_turn_as(
     if let Some(turn) = &targeted {
         crate::composer::stop_asked(node, resident, turn);
     }
-    let stopped = match (about.host.agent.as_str(), about.world_managed(), &about.session) {
+    // The goal is paused before the host is asked, its state written where
+    // the host's mod reads it: the turn's end, and what waits behind it, is
+    // never let through by a goal still on (`turns::finish_at` pauses only
+    // a stop it did not ask).
+    pause_goal(node, resident, targeted.clone(), source).await;
+    match (about.host.agent.as_str(), about.world_managed(), &about.session) {
         ("codex", true, Some(thread)) => match &targeted {
             Some(turn) => node.codex.of(node, &about)?.interrupt_turn(thread, turn).await.map_err(Failure::new),
             None => Ok(false),
@@ -1660,11 +1665,7 @@ async fn stop_turn_as(
             None => Ok(false),
         },
         _ => Err(Failure::new(format!("{resident} is a session the World does not hold; stop it where it is open"))),
-    };
-    // The host is asked first; the goal is paused after, and again from the
-    // turn's end as one the user stopped (`turns::finish_at`).
-    pause_goal(node, resident, targeted, source).await;
-    stopped
+    }
 }
 
 /// What a stop asked while no turn ran is for.

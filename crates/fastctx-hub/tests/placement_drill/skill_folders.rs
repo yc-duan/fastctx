@@ -111,7 +111,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         pause().await;
     }
     let (_device, world) = device(base, "skills-phone", "owner", listen).await?;
-    let (a, a_node) = node(base, A, "owner", listen).await?;
+    let (a, mut a_node) = node(base, A, "owner", listen).await?;
     let (b, b_node) = node(base, B, "owner", listen).await?;
     let (skills_a, skills_b) = (a.join("skills"), b.join("skills"));
 
@@ -244,15 +244,24 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     })
     .await;
     write(&skills_b.join("demo-renamed/SKILL.md"), &kept)?;
-    record(
-        "a folder made again under the name of a skill taken down brings it back on both computers",
-        down && until(async || {
+    let mut vanished = false;
+    let back = down
+        && until(async || {
+            vanished |= !skills_b.join("demo-renamed/SKILL.md").exists();
             head(&world, "demo-renamed").await.is_some_and(|head| !head.retired)
                 && read(&skills_a.join("demo-renamed/SKILL.md")) == kept
                 && read(&skills_b.join("demo-renamed/SKILL.md")) == kept
         })
-        .await,
+        .await;
+    record(
+        "a folder made again under the name of a skill taken down brings it back on both computers",
+        back,
         json!({"down": down, "head": head(&world, "demo-renamed").await}),
+    );
+    record(
+        "the folder that brought it back stays where it was made, never taken away meanwhile",
+        back && !vanished,
+        json!({"vanished": vanished}),
     );
     // 8d. Made again with other words, the folder's words are the skill's,
     // not merged with those taken down.
@@ -272,6 +281,52 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         })
         .await,
         json!({"down": down, "head": head(&world, "demo-renamed").await, "b": read(&skills_b.join("demo-renamed/SKILL.md"))}),
+    );
+    // 8e. A file turned into a folder of the same name, and back: written
+    // out on the other computer either way.
+    let turned = skills_a.join("demo-renamed");
+    write(&turned.join("notes"), "NOTES_AS_A_FILE\n")?;
+    let filed = until(async || read(&skills_b.join("demo-renamed/notes")) == "NOTES_AS_A_FILE\n").await;
+    std::fs::remove_file(turned.join("notes"))?;
+    write(&turned.join("notes/inside.md"), "NOTES_IN_A_FOLDER\n")?;
+    let foldered = until(async || read(&skills_b.join("demo-renamed/notes/inside.md")) == "NOTES_IN_A_FOLDER\n").await;
+    std::fs::remove_dir_all(turned.join("notes"))?;
+    write(&turned.join("notes"), "NOTES_A_FILE_AGAIN\n")?;
+    let refiled = until(async || read(&skills_b.join("demo-renamed/notes")) == "NOTES_A_FILE_AGAIN\n").await;
+    record(
+        "a file turned into a folder of the same name, and back, is written out on the other computer either way",
+        filed && foldered && refiled,
+        json!({"filed": filed, "foldered": foldered, "refiled": refiled}),
+    );
+    // 8f. Changed here, its node down, while taken down elsewhere with that
+    // change and more: it stays down, the change being in the version taken
+    // down, and leaves this computer too.
+    let downed = "---\nname: downed\ndescription: Taken down while changed\n---\nBASE\n";
+    write(&skills_a.join("downed/SKILL.md"), downed)?;
+    let made = until(async || read(&skills_b.join("downed/SKILL.md")) == downed).await;
+    let before = head(&world, "downed").await.map(|head| head.version).unwrap_or_default();
+    a_node.kill()?;
+    a_node.wait()?;
+    write(&skills_b.join("downed/SKILL.md"), &format!("{downed}COMMON\nEXTRA\n"))?;
+    let changed =
+        until(async || head(&world, "downed").await.is_some_and(|head| head.version > before && !head.retired)).await;
+    std::fs::remove_dir_all(skills_b.join("downed"))?;
+    let taken = until(async || head(&world, "downed").await.is_some_and(|head| head.retired)).await;
+    write(&skills_a.join("downed/SKILL.md"), &format!("{downed}COMMON\n"))?;
+    a_node = start(&a)?;
+    anyhow::ensure!(online(&a).await, "A did not come back");
+    let gone = until(async || !skills_a.join("downed").exists()).await;
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    let still = head(&world, "downed").await;
+    record(
+        "changed here while taken down elsewhere with that change and more, a skill stays down and leaves both computers",
+        made && changed
+            && taken
+            && gone
+            && still.as_ref().is_some_and(|head| head.retired)
+            && !skills_a.join("downed").exists()
+            && !skills_b.join("downed").exists(),
+        json!({"made": made, "changed": changed, "taken": taken, "gone": gone, "head": still}),
     );
 
     // 9. A skill kept as one record, as a release before trees writes it.

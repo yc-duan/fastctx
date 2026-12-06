@@ -58,6 +58,9 @@ pub(super) fn bring(
             noted.insert(path.clone(), standing.cloned().unwrap_or_default());
             continue;
         }
+        // A file where a folder goes, or the other way round: taken away
+        // first, what was not as written before kept aside.
+        disk::make_way(&folder, path, entry.is_folder(), &before, kept)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             noted.insert(path.clone(), Noted::default());

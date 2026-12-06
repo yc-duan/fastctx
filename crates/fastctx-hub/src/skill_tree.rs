@@ -57,7 +57,7 @@ pub(crate) fn ask(
     Ok(Some(match request {
         Request::Trees => at.listed()?,
         Request::Tree { name } => at.tree(name)?,
-        Request::Commit { name, base, changes } => at.commit(name, *base, changes)?,
+        Request::Commit { name, base, changes, skill } => at.commit(name, *base, changes, skill.as_deref())?,
         Request::Retire { name, version } => at.retire(name, *version)?,
         Request::Restore { name, version } => at.restore(name, *version)?,
         Request::Forget { name } => at.forget(name)?,
@@ -223,7 +223,7 @@ impl Skills<'_> {
             };
         }
         let Some((metadata, _)) = self.record(name)? else { return Err(words::missing(name)) };
-        match self.commit(name, Some(metadata.version), &[])? {
+        match self.commit(name, Some(metadata.version), &[], None)? {
             Reply::Committed { head } => Ok(head),
             _ => Err(format!("the skill {name} changed meanwhile; try again")),
         }
@@ -254,15 +254,28 @@ impl Skills<'_> {
     }
 
     /// A version of `name` made from `base` with `changes`, or the skill made
-    /// anew where `base` is none. A commit on a version taken down brings the
-    /// skill back, with nothing changed too.
-    fn commit(&mut self, name: &str, base: Option<u64>, changes: &[Change]) -> Result<Reply, String> {
+    /// anew where `base` is none; `skill`, where given, the skill `base` is of.
+    /// A commit on a version taken down brings the skill back where it
+    /// changes something, or where it names no change at all; one whose
+    /// changes leave it as it was leaves it down.
+    fn commit(
+        &mut self,
+        name: &str,
+        base: Option<u64>,
+        changes: &[Change],
+        skill: Option<&str>,
+    ) -> Result<Reply, String> {
         let trees = self.described()?;
         let mut leases: Vec<Lease> = Vec::new();
         let mut written: BTreeMap<String, Option<(FileRecord, Option<ObjectRef>)>> = BTreeMap::new();
         let (skill, mut files, previous, converted) = match trees.named(name)? {
             Some(head) if head.name != name => return Err(words::taken(&head.name)),
             Some(head) => {
+                // Made anew under the name since: its versions are not those
+                // `base` counts.
+                if skill.is_some_and(|skill| skill != head.skill) {
+                    return Ok(Reply::Behind { head: Some(head), changed: Vec::new() });
+                }
                 if base != Some(head.version) {
                     let changed = Self::changed_since(&trees, &head, base)?;
                     return Ok(Reply::Behind { head: Some(head), changed });
@@ -383,7 +396,7 @@ impl Skills<'_> {
         let tree = entries(&files);
         skill_tree::validate_tree(&tree)?;
         if written.is_empty()
-            && let Some(head) = previous.as_ref().filter(|head| !head.retired)
+            && let Some(head) = previous.as_ref().filter(|head| !head.retired || !changes.is_empty())
         {
             trees.release(leases);
             return Ok(Reply::Committed { head: head.clone() });
@@ -493,7 +506,7 @@ impl Skills<'_> {
             self.next(&trees, &head, |next| next.retired = false)?;
         }
         let current = trees.named(name)?.ok_or_else(|| words::missing(name))?;
-        self.commit(name, Some(current.version), &changes)
+        self.commit(name, Some(current.version), &changes, Some(&current.skill))
     }
 
     fn forget(&mut self, name: &str) -> Result<Reply, String> {
