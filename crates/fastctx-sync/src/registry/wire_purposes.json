@@ -1127,5 +1127,12 @@
     "purpose": "AssetSync",
     "capability": "asset_sync.transport",
     "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/goals.rs::AgentRequest",
+    "variant": "Open",
+    "purpose": "ExecutionControl",
+    "capability": "goal_commands",
+    "mapping": "crates/fastctx-types/src/goals.rs"
   }
 ]

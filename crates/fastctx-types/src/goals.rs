@@ -280,6 +280,15 @@ pub enum ColleagueControl {
 }
 
 impl AgentRequest {
+    /// What the request is for, as the protocol's registry routes it.
+    pub fn purpose(&self) -> crate::sync::transfer::Purpose {
+        use crate::sync::transfer::Purpose;
+        match self {
+            Self::Read => Purpose::Observation,
+            Self::Mark { .. } | Self::ControlColleague { .. } | Self::Open { .. } => Purpose::ExecutionControl,
+        }
+    }
+
     /// The conversation whose goal this command changes or reads.
     pub fn resident<'a>(&'a self, actor: &'a crate::Address) -> &'a crate::ResidentId {
         match self {
