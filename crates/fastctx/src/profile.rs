@@ -5,6 +5,7 @@ use clap::{Args, Subcommand};
 mod collab;
 mod notes;
 mod sentinels;
+mod settings_file;
 mod subagents;
 
 #[derive(Subcommand)]

@@ -13,8 +13,8 @@ pub(crate) struct SentinelsArgs {
 
 #[derive(Subcommand)]
 enum SentinelsCommand {
-    /// Write the settings in this JSON file, as `fastctx profile sentinels`
-    /// shows their `settings`.
+    /// Write the settings in this JSON file: their `settings` as `fastctx
+    /// profile sentinels` shows them, or all it shows.
     Set {
         #[arg(value_parser = crate::paths::parser())]
         file: std::path::PathBuf,
@@ -35,8 +35,7 @@ pub(super) fn run(hub: Option<HubName>, account: Option<AccountName>, args: Sent
     match args.command {
         None => crate::targets::ask_and_print(Call::SentinelSettings { hub, account, change: None }),
         Some(SentinelsCommand::Set { file }) => {
-            let settings = serde_json::from_slice(&std::fs::read(&file)?)
-                .map_err(|error| anyhow::anyhow!("{} is not the settings as JSON: {error}", file.display()))?;
+            let settings = super::settings_file::read(&file, &["view", "settings"])?;
             let Reply::SentinelSettings(read) =
                 crate::ask::call(Call::SentinelSettings { hub: hub.clone(), account: account.clone(), change: None })?
                     .0
