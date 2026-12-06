@@ -286,7 +286,9 @@ impl Skills<'_> {
             None => match self.record(name)? {
                 Some((metadata, record)) => {
                     let found = record_entries(&record)?;
-                    if base != Some(metadata.version) {
+                    // A tree's version is not one of a skill kept as one
+                    // record: a tree named for it is gone, this one is new.
+                    if base != Some(metadata.version) || skill.is_some() {
                         let entries: Vec<Entry> = found.iter().map(|(entry, _)| entry.clone()).collect();
                         let head = record_head(&metadata, &record, &entries);
                         return Ok(Reply::Behind { head: Some(head), changed: Vec::new() });

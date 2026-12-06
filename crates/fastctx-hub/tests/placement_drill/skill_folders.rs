@@ -290,13 +290,41 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     std::fs::remove_file(turned.join("notes"))?;
     write(&turned.join("notes/inside.md"), "NOTES_IN_A_FOLDER\n")?;
     let foldered = until(async || read(&skills_b.join("demo-renamed/notes/inside.md")) == "NOTES_IN_A_FOLDER\n").await;
+    // Changed where it was written out: it reached that version whole and
+    // takes in again.
+    write(&skills_b.join("demo-renamed/notes/inside.md"), "NOTES_IN_A_FOLDER_FROM_B\n")?;
+    let back_in_folder = until(async || read(&turned.join("notes/inside.md")) == "NOTES_IN_A_FOLDER_FROM_B\n").await;
     std::fs::remove_dir_all(turned.join("notes"))?;
     write(&turned.join("notes"), "NOTES_A_FILE_AGAIN\n")?;
     let refiled = until(async || read(&skills_b.join("demo-renamed/notes")) == "NOTES_A_FILE_AGAIN\n").await;
+    write(&skills_b.join("demo-renamed/notes"), "NOTES_A_FILE_FROM_B\n")?;
+    let back_as_file = until(async || read(&turned.join("notes")) == "NOTES_A_FILE_FROM_B\n").await;
     record(
-        "a file turned into a folder of the same name, and back, is written out on the other computer either way",
-        filed && foldered && refiled,
-        json!({"filed": filed, "foldered": foldered, "refiled": refiled}),
+        "a file turned into a folder of the same name, and back, is written out on the other computer either way, and takes in there again",
+        filed && foldered && back_in_folder && refiled && back_as_file,
+        json!({"filed": filed, "foldered": foldered, "back_in_folder": back_in_folder, "refiled": refiled, "back_as_file": back_as_file}),
+    );
+    // 8g. A file made here in a folder, its node down, while the folder was
+    // turned into a file elsewhere: the file elsewhere stands, and what was
+    // made here is kept aside, never lost.
+    write(&turned.join("box/one.md"), "BOX_ONE\n")?;
+    let boxed = until(async || read(&skills_b.join("demo-renamed/box/one.md")) == "BOX_ONE\n").await;
+    let before_box = head(&world, "demo-renamed").await.map(|head| head.version).unwrap_or_default();
+    a_node.kill()?;
+    a_node.wait()?;
+    std::fs::remove_dir_all(skills_b.join("demo-renamed/box"))?;
+    write(&skills_b.join("demo-renamed/box"), "BOX_AS_A_FILE\n")?;
+    let filed_elsewhere =
+        until(async || head(&world, "demo-renamed").await.is_some_and(|head| head.version > before_box)).await;
+    write(&turned.join("box/draft.md"), "DRAFT_MADE_ON_A\n")?;
+    a_node = start(&a)?;
+    anyhow::ensure!(online(&a).await, "A did not come back");
+    let settled =
+        until(async || read(&turned.join("box")) == "BOX_AS_A_FILE\n" && kept_aside(&a, "DRAFT_MADE_ON_A")).await;
+    record(
+        "a file made in a folder turned into a file elsewhere meanwhile is kept aside, the file elsewhere standing on both",
+        boxed && filed_elsewhere && settled && read(&skills_b.join("demo-renamed/box")) == "BOX_AS_A_FILE\n",
+        json!({"boxed": boxed, "filed_elsewhere": filed_elsewhere, "settled": settled, "a": read(&turned.join("box"))}),
     );
     // 8f. Changed here, its node down, while taken down elsewhere with that
     // change and more: it stays down, the change being in the version taken

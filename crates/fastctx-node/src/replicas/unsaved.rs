@@ -29,6 +29,21 @@ pub(crate) fn keep(world: &WorldDir, id: &str, file: &Path, text: &[u8]) -> io::
     Ok(path)
 }
 
+/// Moves what stands at `standing`, a file or a whole folder, aside into
+/// what is kept for the copy `id`, as it is: in a folder of its own made now,
+/// so that it is kept as long as what is written there. Where it went.
+pub(crate) fn set_aside(world: &WorldDir, id: &str, standing: &Path) -> io::Result<PathBuf> {
+    prune(world)?;
+    let directory = folder(world, id);
+    fastctx_platform::ensure_private_dir(&directory)?;
+    let name = standing.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let holder = directory.join(format!("{}-{name}", jiff::Timestamp::now().as_nanosecond()));
+    fastctx_platform::ensure_private_dir(&holder)?;
+    let path = holder.join(&name);
+    fastctx_platform::disk::rename(standing, &path)?;
+    Ok(path)
+}
+
 /// Lets go of what is kept aside for the copy `id`.
 pub(crate) fn forget(world: &WorldDir, id: &str) -> io::Result<()> {
     super::files::delete(&folder(world, id))

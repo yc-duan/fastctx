@@ -20,14 +20,16 @@ fn busy(error: &io::Error) -> bool {
 
 /// Brings the folder of `version` under `root` to it, from what was written
 /// there before (`written`). What stood in a file and was neither, another
-/// program's, is given to `kept` before it is written over. What is written
-/// now, and whether all of it was.
+/// program's, is given to `kept` before it is written over; a file or folder
+/// standing where the other goes, and not as written before, is moved aside
+/// whole by `aside`. What is written now, and whether all of it was.
 pub(super) fn bring(
     root: &Root,
     replica: &Replica,
     version: &Version,
     written: Option<&Written>,
     kept: &mut dyn FnMut(&str, Vec<u8>),
+    aside: &mut dyn FnMut(&str, &std::path::Path) -> io::Result<()>,
 ) -> io::Result<(Written, bool)> {
     let name = &version.head.name;
     let folder = root.folder(name);
@@ -59,8 +61,8 @@ pub(super) fn bring(
             continue;
         }
         // A file where a folder goes, or the other way round: taken away
-        // first, what was not as written before kept aside.
-        disk::make_way(&folder, path, entry.is_folder(), &before, kept)?;
+        // first, what was not as written before moved aside.
+        disk::make_way(&folder, path, entry.is_folder(), &before, aside)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             noted.insert(path.clone(), Noted::default());
@@ -104,7 +106,7 @@ pub(super) fn bring(
         {
             kept(path, bytes);
         }
-        match disk::remove(&file) {
+        match disk::remove_left(&file) {
             Ok(()) => {}
             Err(error) if busy(&error) => {
                 whole = false;

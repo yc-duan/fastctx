@@ -1653,7 +1653,7 @@ async fn stop_turn_as(
     // The goal is paused before the host is asked, its state written where
     // the host's mod reads it: the turn's end, and what waits behind it, is
     // never let through by a goal still on (`turns::finish_at` pauses only
-    // a stop it did not ask).
+    // for a stop the World did not ask, one made in the host itself).
     pause_goal(node, resident, targeted.clone(), source).await;
     match (about.host.agent.as_str(), about.world_managed(), &about.session) {
         ("codex", true, Some(thread)) => match &targeted {

@@ -170,8 +170,12 @@ async fn revive(place: &Place<'_>, name: &str, folder: &std::path::Path, scan: d
         Ok(None) => return Outcome::Later("a file changed as it was read".into()),
         Err(error) => return Outcome::Later(error),
     };
-    let request =
-        Request::Commit { name: name.into(), base: Some(head.version), changes, skill: Some(head.skill.clone()) };
+    let request = Request::Commit {
+        name: name.into(),
+        base: Some(head.version),
+        changes,
+        skill: Some(head.skill.clone()).filter(|skill| !skill.is_empty()),
+    };
     let answered = place.link.skill_files(place.account, request).await;
     let_go(place.replica, leases).await;
     match answered {

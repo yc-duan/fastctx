@@ -228,14 +228,16 @@ fn mode(_path: &Path, _executable: bool) -> io::Result<()> {
 
 /// Makes way at `path` under `folder` for a folder, where `wanted` says so,
 /// or a file: a file standing where a folder goes, on the way to `path` or
-/// at it, or a folder standing where the file goes, is taken away. Each file
-/// taken that `known` does not note as it is goes to `kept` first, by path.
+/// at it, or a folder standing where the file goes, is taken away. What is
+/// as `known` notes it, files as written there before, is removed; anything
+/// else, a folder holding anything more, is moved aside whole by `aside`, as
+/// it is, before anything is written there.
 pub(super) fn make_way(
     folder: &Path,
     path: &str,
     wanted: bool,
     known: &BTreeMap<String, Noted>,
-    kept: &mut dyn FnMut(&str, Vec<u8>),
+    aside: &mut dyn FnMut(&str, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let parts: Vec<&str> = path.split('/').collect();
     let mut at = String::new();
@@ -251,46 +253,58 @@ pub(super) fn make_way(
             (true, true) => {}
             (false, false) => return Ok(()),
             (false, true) => {
-                aside(&standing, &at, known, kept);
-                return remove(&standing);
+                return if as_known(&standing, &at, known) { remove(&standing) } else { aside(&at, &standing) };
             }
             (true, false) => {
-                emptied(&standing, &at, known, kept)?;
-                return fastctx_platform::disk::remove_dir_all(&standing);
+                return if all_known(&standing, &at, known)? {
+                    fastctx_platform::disk::remove_dir_all(&standing)
+                } else {
+                    aside(&at, &standing)
+                };
             }
         }
     }
     Ok(())
 }
 
-/// Gives the file at `standing` (`at` in the folder) to `kept`, unless
-/// `known` notes it as it is.
-fn aside(standing: &Path, at: &str, known: &BTreeMap<String, Noted>, kept: &mut dyn FnMut(&str, Vec<u8>)) {
-    let Ok(bytes) = read(standing, u64::MAX) else { return };
-    let digest = fastctx_types::skill_tree::digest_of(&bytes);
-    if known.get(at).and_then(|noted| noted.digest.as_deref()) != Some(digest.as_str()) {
-        kept(at, bytes);
-    }
+/// Whether the file at `standing` (`at` in the folder) is a file as `known`
+/// notes it; a link never is.
+fn as_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> bool {
+    let Some(digest) = known.get(at).and_then(|noted| noted.digest.as_deref()) else { return false };
+    fastctx_platform::disk::symlink_metadata(standing).is_ok_and(|metadata| metadata.file_type().is_file())
+        && digested(standing, None).ok().flatten().and_then(|noted| noted.digest).as_deref() == Some(digest)
 }
 
-/// Every file under the folder `standing` (`at` in the folder) given to
-/// `kept` as `aside` gives one.
-fn emptied(
-    standing: &Path,
-    at: &str,
-    known: &BTreeMap<String, Noted>,
-    kept: &mut dyn FnMut(&str, Vec<u8>),
-) -> io::Result<()> {
+/// Whether everything under the folder `standing` (`at` in the folder) is a
+/// file as `known` notes it: nothing left alone, no link, nothing more.
+fn all_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> io::Result<bool> {
     for entry in fastctx_platform::disk::read_dir(standing)? {
         let entry = entry?;
-        let (inner, within) = (entry.path(), format!("{at}/{}", entry.file_name().to_string_lossy()));
-        if fastctx_platform::disk::symlink_metadata(&inner)?.is_dir() {
-            emptied(&inner, &within, known, kept)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let (inner, within) = (entry.path(), format!("{at}/{name}"));
+        let metadata = fastctx_platform::disk::symlink_metadata(&inner)?;
+        let whole = if metadata.is_dir() {
+            !ignored(&name, true) && all_known(&inner, &within, known)?
         } else {
-            aside(&inner, &within, known, kept);
+            !ignored(&name, false) && as_known(&inner, &within, known)
+        };
+        if !whole {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
+}
+
+/// Takes away a file the version before had and this one has not, where it
+/// still stands as a file: a folder of this version standing there now, or
+/// a file of this version standing where its folder was, stays.
+pub(super) fn remove_left(path: &Path) -> io::Result<()> {
+    match fastctx_platform::disk::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => remove(path),
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Takes the file at `path` away; one already gone is no failure.

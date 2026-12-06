@@ -512,36 +512,50 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
         {
             continue;
         }
-        let mut kept: Vec<(String, Vec<u8>)> = Vec::new();
+        // What was kept from the folder as it was written over is kept aside
+        // whether or not all of the version went in: by then it is gone from
+        // the folder.
         let brought = {
             let (root, replica, version) =
                 (Root { dir: root.dir.clone(), state: root.state.clone() }, replica.clone(), version.clone());
-            let before = before.clone();
+            let (before, owner, name) = (before.clone(), node.clone(), name.clone());
             blocking(move || {
-                let mut aside = Vec::new();
-                let done = write_out::bring(&root, &replica, &version, before.as_ref(), &mut |path, bytes| {
-                    aside.push((path.to_string(), bytes))
-                });
-                done.map(|done| (done, aside)).map_err(|error| error.to_string())
+                let (mut kept, mut moved) = (Vec::new(), Vec::new());
+                let done = write_out::bring(
+                    &root,
+                    &replica,
+                    &version,
+                    before.as_ref(),
+                    &mut |path, bytes| kept.push((path.to_string(), bytes)),
+                    &mut |at, standing| {
+                        let to = crate::replicas::intake::set_aside(&owner.world, &format!("skill:{name}"), standing)?;
+                        moved.push(format!("{at} kept at {}", to.display()));
+                        Ok(())
+                    },
+                );
+                Ok((done.map_err(|error| error.to_string()), kept, moved))
             })
             .await
         };
-        match brought {
-            Ok(((now, _whole), aside)) => {
-                kept.extend(aside);
-                written.insert(name.clone(), now);
-            }
+        let (done, kept, mut said) = match brought {
+            Ok(brought) => brought,
             Err(error) => {
-                node.log.line(format_args!(
-                    "{}: writing version {}: {error}",
-                    root.folder(&name).display(),
-                    version.head.version
-                ));
+                node.log.line(format_args!("{}: writing version: {error}", root.folder(&name).display()));
                 continue;
             }
+        };
+        said.extend(kept.iter().map(|(path, bytes)| keep(node, root, &name, path, bytes)));
+        match done {
+            Ok((now, _whole)) => {
+                written.insert(name.clone(), now);
+            }
+            Err(error) => node.log.line(format_args!(
+                "{}: writing version {}: {error}",
+                root.folder(&name).display(),
+                version.head.version
+            )),
         }
-        if !kept.is_empty() {
-            let said: Vec<String> = kept.iter().map(|(path, bytes)| keep(node, root, &name, path, bytes)).collect();
+        if !said.is_empty() {
             tell(
                 node,
                 whose,
@@ -554,11 +568,12 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
     let live: std::collections::BTreeSet<String> = written.keys().cloned().collect();
     for name in live {
         let Some(before) = written.get(&name).cloned() else { continue };
-        // Taken down at a version this computer wrote or after: one brought
-        // back here since the replica last heard stays.
+        // The same skill taken down at a version this computer wrote or
+        // after (one brought back here since the replica last heard stays),
+        // or another made under its name since and taken down.
         let down = retired.iter().any(|head| {
-            (head.name == name || (!before.skill.is_empty() && head.skill == before.skill))
-                && head.version >= before.version
+            let same = !before.skill.is_empty() && head.skill == before.skill;
+            if same { head.version >= before.version } else { head.name == name }
         });
         if !down && !gone_at_hub(place, &before).await {
             continue;

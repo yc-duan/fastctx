@@ -70,7 +70,7 @@ pub(super) async fn merge(
             name: name.into(),
             base: Some(head.version),
             changes: merged.changes.clone(),
-            skill: Some(head.skill.clone()),
+            skill: Some(head.skill.clone()).filter(|skill| !skill.is_empty()),
         };
         let answered = place.link.skill_files(place.account, request).await;
         super::take_in::let_go(place.replica, leases).await;
@@ -88,16 +88,37 @@ pub(super) async fn merge(
     let brought = {
         let (replica, version, folder, tree, here, texts) =
             (place.replica.clone(), version, folder, tree.clone(), scan.found, merged.texts.clone());
+        let (owner, id) = (place.node.clone(), format!("skill:{name}"));
         blocking(move || {
-            write_tree(&replica, &version, &folder, &tree, &here, &texts).map_err(|error| error.to_string())
+            let (mut raced, mut moved) = (Vec::new(), Vec::new());
+            let done =
+                write_tree(&replica, &version, &folder, &tree, &here, &texts, &mut raced, &mut |at, standing| {
+                    let to = crate::replicas::intake::set_aside(&owner.world, &id, standing)?;
+                    moved.push(format!("{at} kept at {}", to.display()));
+                    Ok(())
+                });
+            Ok((done.map_err(|error| error.to_string()), raced, moved))
         })
         .await
     };
-    let (files, whole, raced) = match brought {
+    let (done, raced, moved) = match brought {
         Ok(brought) => brought,
         Err(error) => return Outcome::Later(error),
     };
     merged.kept.extend(raced);
+    merged.said.extend(moved);
+    let (files, whole) = match done {
+        Ok(done) => done,
+        Err(error) => {
+            // What was read from the folder before it was written over is
+            // kept aside however the writing ended.
+            for (path, bytes) in &merged.kept {
+                let said = super::keep(place.node, place.root, name, path, bytes);
+                place.node.log.line(format_args!("{}: {said}", place.root.folder(name).display()));
+            }
+            return Outcome::Later(error);
+        }
+    };
     let mut said = format!("written by another program and merged with version {}", committed.version - 1);
     if !merged.said.is_empty() {
         said = format!("{said} ({})", merged.said.join("; "));
@@ -239,13 +260,16 @@ fn tree_of(version: &Version, changes: &[Change]) -> BTreeMap<String, Entry> {
     tree
 }
 
-/// What a folder brought to a tree holds now, by path; whether all of it
-/// was written; and what programs saved there just as it was written over.
-type Brought = (BTreeMap<String, Noted>, bool, Vec<(String, Vec<u8>)>);
+/// What a folder brought to a tree holds now, by path, and whether all of it
+/// was written.
+type Brought = (BTreeMap<String, Noted>, bool);
 
 /// Brings `folder`, holding `here`, to `tree`: a file as the tree has it is
 /// noted, a text merged here or a file of `version` is written, and what is
-/// not in the tree is taken away.
+/// not in the tree is taken away. What programs saved there just as it was
+/// written over goes to `raced`; a file or folder standing where the other
+/// goes, and not as read, is moved aside whole by `aside`.
+#[allow(clippy::too_many_arguments)]
 fn write_tree(
     replica: &Replica,
     version: &Version,
@@ -253,9 +277,11 @@ fn write_tree(
     tree: &BTreeMap<String, Entry>,
     here: &BTreeMap<String, Noted>,
     texts: &BTreeMap<String, Vec<u8>>,
+    raced: &mut Vec<(String, Vec<u8>)>,
+    aside: &mut dyn FnMut(&str, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<Brought> {
     let mut files = BTreeMap::new();
-    let (mut whole, mut raced) = (true, Vec::new());
+    let mut whole = true;
     let mut order: Vec<&String> = tree.keys().filter(|path| path.as_str() != "SKILL.md").collect();
     order.extend(tree.keys().filter(|path| path.as_str() == "SKILL.md"));
     for path in order {
@@ -266,8 +292,8 @@ fn write_tree(
             continue;
         }
         // A file where a folder goes, or the other way round: taken away
-        // first, what changed since the folder was read kept aside.
-        disk::make_way(folder, path, entry.is_folder(), here, &mut |at, bytes| raced.push((at.to_string(), bytes)))?;
+        // first, what is not as the folder was read moved aside.
+        disk::make_way(folder, path, entry.is_folder(), here, aside)?;
         if entry.is_folder() {
             fastctx_platform::disk::create_dir_all(folder.join(path))?;
             files.insert(path.clone(), Noted::default());
@@ -296,10 +322,10 @@ fn write_tree(
         if tree.contains_key(path) || standing.digest.is_none() {
             continue;
         }
-        disk::remove(&folder.join(path))?;
+        disk::remove_left(&folder.join(path))?;
     }
     let folders: BTreeSet<String> =
         tree.iter().filter(|(_, entry)| entry.is_folder()).map(|(path, _)| path.clone()).collect();
     disk::prune(folder, &folders)?;
-    Ok((files, whole, raced))
+    Ok((files, whole))
 }
