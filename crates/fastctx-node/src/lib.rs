@@ -14,6 +14,7 @@ mod account_records;
 mod accounts_narrowed;
 pub mod activity;
 mod activity_book;
+mod antigravity;
 mod admission;
 mod admitted;
 mod adoption;
@@ -194,6 +195,7 @@ mod stuck;
 mod submission_fallback;
 mod submitted;
 mod talk;
+mod thread_host;
 pub mod thumbnail;
 mod thumbnail_cache;
 mod thumbnail_room;
@@ -339,6 +341,8 @@ pub(crate) struct Node {
     codex_agents: codex::spawned::Agents,
     /// Claude sessions, as the World's plugin reports them.
     claude: claude::Claude,
+    /// The processes of the Antigravity conversations the World holds.
+    antigravity: antigravity::Antigravity,
     desk: desk::Desk,
     watchers: watch::Watchers,
     attached: lifecycle::attached::Attached,
@@ -929,6 +933,7 @@ pub async fn run_prepared(
                 environment.push(("CODEX_HOME".into(), codex_home));
             }
             let home = fastctx_platform::user_home().context("finding the home directory")?;
+            let antigravity = antigravity::Antigravity::new(environment.clone());
             let codex_log = log.clone();
             let (codex, codex_heard) = codex::hosts::CodexHosts::new(
                 launch::codex_home(&home, &environment),
@@ -1052,6 +1057,7 @@ pub async fn run_prepared(
                 unclaimed: codex::Unclaimed::default(),
                 codex_agents: Default::default(),
                 claude,
+                antigravity,
                 desk: desk::Desk::default(),
                 watchers: watch::Watchers::default(),
                 attached: Default::default(),

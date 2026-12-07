@@ -8,7 +8,7 @@
 //! receipt in a record file of its own (`apply::agent_apply_expecting`).
 
 mod amp;
-mod antigravity;
+pub mod antigravity;
 mod auggie;
 mod claude_desktop;
 mod cline;

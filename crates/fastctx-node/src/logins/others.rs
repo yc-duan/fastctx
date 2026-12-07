@@ -72,6 +72,27 @@ pub(super) fn dirs(context: &Context, kept: &Kept, agent: &Agent) -> Result<Vec<
     Ok(dirs)
 }
 
+/// Takes up `dir` as a login of `agent`, one the user chose: kept among the
+/// logins the World knows here, with who its files say is logged in.
+pub(super) fn take_up(node: &crate::Node, agent: &Agent, dir: PathBuf) -> Result<(), Failure> {
+    if !fastctx_platform::disk::is_dir(&dir) {
+        return Err(Failure::not_run(format!("{} is not a directory on {}", dir.display(), node.machine())));
+    }
+    if agent.name == crate::antigravity::HOST && !crate::antigravity::is_login_folder(&dir) {
+        return Err(crate::antigravity::not_login_folder(&dir));
+    }
+    let context = Context::of(node)?;
+    let found =
+        if crate::homes::same_dir(&dir, &default_home(&context, agent)) { Found::Default } else { Found::Added };
+    let login = asked(&context, dir.clone(), found, agent);
+    super::kept::change(node, |kept| {
+        let logins = &mut kept.of_mut(agent.name).logins;
+        logins.retain(|known| !crate::homes::same_dir(&known.dir, &dir));
+        logins.push(login);
+    })
+    .map_err(|error| Failure::new(format!("keeping the login: {error}")))
+}
+
 /// What a scan keeps of `agent`: its default home, where it is there, with
 /// who its files say is logged in.
 pub(super) fn scanned(context: &Context, agent: &Agent) -> Vec<KeptLogin> {
@@ -101,6 +122,28 @@ fn asked(context: &Context, dir: PathBuf, found: Found, agent: &Agent) -> KeptLo
     }
 }
 
+/// The login `dir` of Antigravity (its default one where none) when Fastctx
+/// is connected to it, as a conversation records it: `None` for the default
+/// one. Only such a login is the World's to use.
+pub(super) fn listed(node: &crate::Node, context: &Context, dir: Option<&Path>) -> Result<Option<PathBuf>, Failure> {
+    let agent = fastctx_install::agents::find(crate::antigravity::HOST).expect("Antigravity is listed");
+    let default = default_home(context, agent);
+    let dir = dir.map(Path::to_path_buf).unwrap_or_else(|| default.clone());
+    let connected = apply::agent_connected(&context.places, agent, &dir)
+        .map_err(|error| Failure::new(format!("reading how {} stands: {error}", dir.display())))?;
+    if !connected {
+        return Err(Failure::not_run(format!(
+            "the antigravity login {} on {} is not connected: the World uses a login once its tools are put into it on the agents page",
+            dir.display(),
+            node.machine()
+        )));
+    }
+    if !fastctx_platform::disk::is_dir(&dir) {
+        return Err(Failure::not_run(format!("{} is no longer a directory on {}", dir.display(), node.machine())));
+    }
+    Ok((!crate::homes::same_dir(&dir, &default)).then_some(dir))
+}
+
 /// The agent's logins as the interface lists them: connected ones listed,
 /// the rest candidates, and what a connected one waits for the user for.
 pub(super) fn side(
@@ -124,7 +167,11 @@ pub(super) fn side(
                     .map(|login| login.identified.clone())
                     .unwrap_or_else(|| asked(context, dir.clone(), found, agent).identified),
             ),
-            limits: Fact::unavailable("only the workbench reads limits"),
+            limits: if agent.name == crate::antigravity::HOST && connected {
+                crate::antigravity::limits::kept(node, &dir)
+            } else {
+                Fact::unavailable("only the workbench reads limits")
+            },
             programs: Vec::new(),
             integration: if connected { Integration::In } else { Integration::Absent },
             unattended: None,
@@ -132,13 +179,20 @@ pub(super) fn side(
             reset_in_place: false,
             week: None,
             swing: None,
-            launcher: None,
-            models: Vec::new(),
+            launcher: (agent.name == crate::antigravity::HOST)
+                .then(|| crate::antigravity::program::locate(&node.root, &context.env, &context.user_home))
+                .flatten()
+                .map(|(path, version)| fastctx_types::logins::Launcher { path, version, desktop_app: false }),
+            models: if agent.name == crate::antigravity::HOST && connected {
+                crate::antigravity::models::of(node, &dir)
+            } else {
+                Vec::new()
+            },
             model_edits: None,
             idle_compaction: None,
             change: change_of(changes, agent, &dir),
             drift: if connected { super::refresh::of(node, agent.name, &dir) } else { None },
-            workbench: false,
+            workbench: connected && super::workbench::known(node, agent.name, &dir) == Some(true),
             ledger: None,
             mine: None,
             pauses: Vec::new(),

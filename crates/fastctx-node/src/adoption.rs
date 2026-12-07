@@ -38,8 +38,10 @@ pub(crate) enum Login {
 pub(crate) fn owners_own(node: &Node, agent: &str, arrival: &Arrival) -> io::Result<Option<PathBuf>> {
     let default = default_login(node, agent)?;
     // As `crate::homes::assistance` writes a login, with the default found once.
-    let written =
-        |home: Option<&Path>| home.filter(|home| !crate::homes::same_dir(home, &default)).map(Path::to_path_buf);
+    let written = |home: Option<&Path>| {
+        home.filter(|home| default.as_deref().is_none_or(|default| !crate::homes::same_dir(home, default)))
+            .map(Path::to_path_buf)
+    };
     let home = match &arrival.login {
         Login::Named(home) => Some(written(home.as_deref())),
         Login::Unknown => None,
@@ -65,13 +67,19 @@ pub(crate) fn owners_own(node: &Node, agent: &str, arrival: &Arrival) -> io::Res
     }
 }
 
-/// Where `agent` keeps its default login on this machine.
-fn default_login(node: &Node, agent: &str) -> io::Result<PathBuf> {
-    if agent == "codex" {
-        return Ok(node.codex.default().config_home().to_path_buf());
+/// Where `agent` keeps its default login on this machine; none for an
+/// agent the World holds no logins of, such as another program speaking to
+/// `fastctx serve`.
+fn default_login(node: &Node, agent: &str) -> io::Result<Option<PathBuf>> {
+    match agent {
+        "codex" => Ok(Some(node.codex.default().config_home().to_path_buf())),
+        crate::antigravity::HOST => Ok(Some(fastctx_platform::user_home()?.join(".gemini"))),
+        "claude" => {
+            let env = crate::claude::environment().map_err(|failure| io::Error::other(failure.message))?;
+            Ok(Some(crate::homes::claude_default(&env, &fastctx_platform::user_home()?)))
+        }
+        _ => Ok(None),
     }
-    let env = crate::claude::environment().map_err(|failure| io::Error::other(failure.message))?;
-    Ok(crate::homes::claude_default(&env, &fastctx_platform::user_home()?))
 }
 
 /// This machine's logins of `agent` that serve other accounts: those its

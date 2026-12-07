@@ -25,8 +25,8 @@ pub async fn here(node: &Arc<Node>) -> Result<AgentsReply, Failure> {
 pub(crate) fn reply(logins: MachineLogins, program: impl Fn(&Login) -> Fact<Option<AgentProgram>>) -> AgentsReply {
     let checked_at = logins.scan.as_ref().map(|scan| scan.started_at).unwrap_or_else(jiff::Timestamp::now);
     let mut agents = Vec::new();
-    for agent in crate::logins::AGENTS {
-        let side = logins.of(agent).expect("an agent that keeps logins");
+    for agent in crate::logins::WORKBENCH {
+        let Some(side) = logins.of(agent) else { continue };
         for login in side.listed.iter().chain(&side.candidates) {
             agents.push(facts(agent, login, program(login)));
         }
@@ -82,7 +82,7 @@ fn facts(agent: &str, login: &Login, program: Fact<Option<AgentProgram>>) -> Age
         models: Fact::known(login.models.clone()),
         integration: Fact::known(login.integration),
         unattended: match (agent, login.unattended) {
-            ("codex", _) => Fact::known(true),
+            ("codex" | crate::antigravity::HOST, _) => Fact::known(true),
             (_, Some(unattended)) => Fact::known(unattended),
             (_, None) => Fact::unavailable("granted when the World's tools are put in"),
         },

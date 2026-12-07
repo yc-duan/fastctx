@@ -68,9 +68,16 @@ export function planName(plan: string): string {
 }
 
 /** A home in a few words: who is logged in there, else the directory's
- *  name. */
+ *  name, with the folder it is in where every login of its agent has that
+ *  name (Antigravity's `.gemini`) and it is not the default one. */
 export function homeLabel(facts: AgentFacts, words: HomeWords): string {
-  return accountOf(facts).email ?? (facts.home ? dirName(facts.home.dir) : words.defaultHome);
+  const email = accountOf(facts).email;
+  if (email) return email;
+  if (!facts.home) return words.defaultHome;
+  const name = dirName(facts.home.dir);
+  if (name.toLowerCase() !== ".gemini" || isDefault(facts)) return name;
+  const parts = facts.home.dir.split(/[\\/]+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[parts.length - 2]}/${name}` : name;
 }
 
 export interface HomeWords {

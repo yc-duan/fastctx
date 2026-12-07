@@ -1345,6 +1345,7 @@ pub fn run() {
             logins::preview_agent_change,
             logins::change_agent_login,
             logins::read_agent_limits,
+            logins::sign_in_agent_login,
             logins::set_agent_title,
             logins::change_agent_models,
             logins::set_idle_compaction,

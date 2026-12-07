@@ -68,6 +68,7 @@ impl RemoteCall {
             Self::AddAgentLogin { .. }
             | Self::Ask { .. }
             | Self::ChangeAgentLogin { .. }
+            | Self::SignInAgentLogin { .. }
             | Self::EnterProject { .. }
             | Self::Forget { .. }
             | Self::Manage { .. }
@@ -205,6 +206,7 @@ impl Call {
             Self::AddAgentLogin { .. }
             | Self::Ask { .. }
             | Self::ChangeAgentLogin { .. }
+            | Self::SignInAgentLogin { .. }
             | Self::CollabWrite { .. }
             | Self::CompactBetweenTurns { .. }
             | Self::Forget { .. }

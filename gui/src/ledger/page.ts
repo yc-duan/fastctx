@@ -15,20 +15,21 @@ import type { AgentLoginsWords } from "../app/agent-logins-words";
 import { dirName, programLine } from "../app/agent-login-row";
 import { LoginIdleSheet } from "../app/login-idle-sheet";
 import { LoginModelsSheet } from "../app/login-models-sheet";
-import { link, type LoginTab, type Place as AppPlace } from "../app/places";
+import { LoginSignInSheet } from "../app/login-sign-in-sheet";
+import { link, type LoginTab, type Place as AppPlace, type UsageAgent } from "../app/places";
 import type { Page } from "../app/shell";
 import { effect } from "../app/signals";
 import type { Store } from "../app/store";
 import { glyph } from "../conversation/glyphs";
 import { sameHome } from "../app/reach";
 import { loginsOf, type AccountChange, type Login as AccountLogin } from "../world/accounts";
-import { IDLE_DEFAULT, type ChangePreview, type FolderChange, type IdleCompaction, type LoginChange, type MachineLogins, type ModelChange, type WorldLogins } from "../world/logins";
+import { IDLE_DEFAULT, type ChangePreview, type FolderChange, type IdleCompaction, type LoginChange, type MachineLogins, type ModelChange, type SignIn, type SignInStep, type WorldLogins } from "../world/logins";
 import { followStates, LOGINS, LOGINS_ELSEWHERE, type Following } from "../world/topics";
 import type { Folders } from "../world/focus";
 import type { UsageReport } from "../world/usage";
 import type { RetentionAsking } from "../world/retention";
 import type { UsageCallsPage, UsageCallsQuery } from "../world/usage-calls";
-import { forget, grantsOf, lines, logins as shownLogins, ME, plateOf, setHost, setNet, SWING, type Deeds, type Feed, type Login, type Looked } from "./data";
+import { familyName, forget, grantsOf, lines, logins as shownLogins, ME, plateOf, setHost, setNet, SWING, type Deeds, type Feed, type Login, type Looked } from "./data";
 import { homePage } from "./home";
 import { askedOf, callsFrom, daysFrom, idOf, limitOf, managesOf, netOf, partsOf, reckonedBy, type Seen } from "./live";
 import { fillCharts, loginPage, setUntils } from "./login-page";
@@ -51,6 +52,9 @@ export interface AgentsPageOptions {
   preview(machine: string, agent: string, dir: string, into: boolean, takeBack: boolean, workbench?: boolean): Promise<ChangePreview>;
   change(machine: string, agent: string, dir: string, into: boolean, raise: boolean, takeBack: boolean, expected?: string, workbench?: boolean): Promise<LoginChange>;
   limits(machine: string, agent: string, dir: string): Promise<MachineLogins>;
+  /** Takes a step of signing a login in through its own program, on its
+   *  machine: Antigravity's, whose sign-in gives a link and takes a code. */
+  signIn(machine: string, agent: string, dir: string, step: SignInStep): Promise<SignIn>;
   setTitle(machine: string, agent: string, dir: string, on: boolean): Promise<MachineLogins>;
   setWeek(machine: string, agent: string, dir: string, week: number | null, swing?: number): Promise<MachineLogins>;
   /** Resets the week's usage to tenths of a percent of the week's figure,
@@ -94,7 +98,7 @@ export function appPlaceOf(place: Place): AppPlace {
   if (place.kind === "quota") return { kind: "agents", machine: null };
   if (place.kind === "attach") return { kind: "agents", machine: place.machine };
   const { machine, agent, dir } = partsOf(place.id);
-  return { kind: "usage", machine, agent: agent as "claude" | "codex", dir, ...(place.tab === "usage" ? {} : { tab: place.tab as LoginTab }) };
+  return { kind: "usage", machine, agent: agent as UsageAgent, dir, ...(place.tab === "usage" ? {} : { tab: place.tab as LoginTab }) };
 }
 export function placeOfApp(place: AppPlace): Place {
   if (place.kind === "usage") return { kind: "login", id: idOf(place.machine, place.agent, place.dir), tab: place.turn ? "calls" : (place.tab ?? "usage") };
@@ -130,6 +134,7 @@ export class AgentsPage implements Page {
   private readonly seen: Seen = kept;
   private readonly sheet: AgentChangeSheet;
   private readonly models: LoginModelsSheet;
+  private readonly signInSheet = new LoginSignInSheet();
   private readonly idleSheet: LoginIdleSheet;
   private readonly choosing: FolderPicker;
   private readonly people = { models: new Map<string, Set<string>>(), people: new Map<string, Set<string>>() };
@@ -352,7 +357,7 @@ export class AgentsPage implements Page {
     const { machine, agent, dir, side, one, picked } = this.recordOf(login);
     return {
       agent,
-      ...(agent === "claude" || agent === "codex" ? {} : { title: login.family }),
+      ...(agent === "claude" || agent === "codex" ? {} : { title: side?.title ?? familyName(login.family) }),
       machine,
       dir,
       who: login.who || dirName(dir),
@@ -540,6 +545,20 @@ export class AgentsPage implements Page {
         const { machine, agent, dir } = this.recordOf(login);
         forget(login);
         refreshed(options.limits(machine, agent, dir)).then(() => toast("已重新读取额度"), (error: unknown) => toast(error instanceof Error ? error.message : "读取失败"));
+      },
+      // Signed in, a login whose workbench is open has its limits read
+      // again: what the new sign-in may use.
+      signIn: (login) => {
+        const { machine, agent, dir } = this.recordOf(login);
+        this.signInSheet.open({
+          title: `${login.machine} 上的 ${login.who}`,
+          step: (step) => options.signIn(machine, agent, dir, step),
+          done: () => {
+            if (!login.workbench) return;
+            forget(login);
+            refreshed(options.limits(machine, agent, dir)).catch((error: unknown) => toast(error instanceof Error ? error.message : "读取失败"));
+          },
+        });
       },
       models: (login) => {
         const { machine, dir, one } = this.recordOf(login);

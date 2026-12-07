@@ -754,6 +754,11 @@ async fn measure(node: &Arc<Node>, name: &str) -> Result<Measured, Stop> {
 /// says whether anything of that record went before.
 async fn host(node: &Arc<Node>, about: &About, measured: &Measured) -> Result<(), Stopped> {
     match about.host.agent.as_str() {
+        // Antigravity keeps its session itself, and the World asks nothing
+        // of it to delete it: its process is let go.
+        crate::antigravity::HOST => {
+            crate::antigravity::forget(node, &about.id);
+        }
         "codex" => {
             if about.session.is_none() {
                 return Ok(());

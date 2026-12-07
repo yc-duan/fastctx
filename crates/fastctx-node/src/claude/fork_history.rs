@@ -102,7 +102,9 @@ pub(super) fn retained(
         .collect())
 }
 
-pub(super) fn seed(node: &Arc<Node>, resident: &ResidentId, recorded: &[SessionEvent]) -> Result<(), Failure> {
+/// Seeds a fork's own record with what its source recorded; an Antigravity
+/// fork takes its source's record whole, as the World alone keeps it.
+pub(crate) fn seed(node: &Arc<Node>, resident: &ResidentId, recorded: &[SessionEvent]) -> Result<(), Failure> {
     if !node.residents.knows(resident) {
         return Err(Failure::new("unknown fork resident"));
     }

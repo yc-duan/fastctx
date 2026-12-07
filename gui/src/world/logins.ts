@@ -274,6 +274,14 @@ export type Stage =
   | { state: "stopped"; at: Timestamp }
   | { state: "failed"; at: Timestamp; reason: string };
 
+/** A step of signing a login in through its own program
+ *  (`fastctx_types::sign_in::SignInStep`): a finish or a cancel names the
+ *  attempt its begin answered with. */
+export type SignInStep = { step: "begin" } | { step: "finish"; code: string; attempt?: string } | { step: "cancel"; attempt?: string };
+
+/** Where a sign-in stands after a step (`fastctx_types::sign_in::SignIn`). */
+export type SignIn = { state: "waiting"; url: string; minutes: number; attempt: string } | { state: "done"; said: string } | { state: "ended" };
+
 /** Putting the World's tools into a login (`into`), or taking them out. */
 export interface LoginChange {
   into: boolean;

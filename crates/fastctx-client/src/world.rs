@@ -557,6 +557,21 @@ impl World {
         }
     }
 
+    /// Takes a step of signing a login in through its own program, on its
+    /// machine.
+    pub async fn sign_in_agent_login(
+        &self,
+        machine: Written,
+        agent: fastctx_types::AgentName,
+        dir: std::path::PathBuf,
+        step: fastctx_types::sign_in::SignInStep,
+    ) -> Result<fastctx_types::sign_in::SignIn, Error> {
+        match self.ask(Call::SignInAgentLogin { machine, agent, dir, step }).await? {
+            Reply::AgentSignIn(state) => Ok(state),
+            other => Err(unexpected(other)),
+        }
+    }
+
     /// Reads a login's limits afresh on its machine.
     pub async fn read_agent_limits(
         &self,

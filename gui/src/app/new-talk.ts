@@ -49,7 +49,7 @@ import type { WorldNow } from "../world/bridge";
 import type { Offers } from "../world/control";
 import type { Address } from "../world/events";
 import { accountOf, homeChoice, homeLabel, homesOf, installed, listed, loggedOut, type HomeWords } from "./agent-homes";
-import { agentKinds, agentPicker, foldInPicker, type PickerKind, type PickerMachine, type PickerRow } from "./agent-picker";
+import { agentKinds, agentPicker, foldInPicker, kindOf, markOf, pickerKinds, programName, type PickerKind, type PickerMachine, type PickerRow } from "./agent-picker";
 import { resizeUpward } from "./resize-upward";
 import { keepChoice, keptEffort, keptModel } from "./model-memory";
 import type { ProfileDefaults } from "./profile-defaults";
@@ -200,9 +200,7 @@ interface Line {
 /** What a label above the input opens. */
 type Pop = "agent" | "town" | "focus";
 
-const agentsKnown = ["codex", "claude"];
-const programName = (agent: string) => (agent === "codex" ? "Codex" : agent === "claude" ? "Claude" : agent);
-const markOf = (agent: string) => (agent === "claude" ? "claude" : "codex");
+const agentsKnown: readonly string[] = pickerKinds;
 const coarse = () => matchMedia("(pointer: coarse)").matches;
 
 /** What is known of the agents on one machine. */
@@ -374,15 +372,7 @@ export class NewTalk {
         },
         marks: (machine) => this.projectMarks(machine),
         resize: (change) => resizeUpward(this.pop, this.popSteady, change),
-        servers: options.servers
-          ? {
-              ...options.servers(() => this.loginFor(this.options.store.world.peek(), this.chosenOption())),
-              off: () => this.mcpOff,
-              changed: (off) => {
-                this.mcpOff = off;
-              },
-            }
-          : undefined,
+        servers: options.servers ? this.serversOf(options.servers) : undefined,
       },
       this.focus,
     );
@@ -497,7 +487,24 @@ export class NewTalk {
   private narrowed = "";
   /** Which agent's logins the picker shows, and the machines and people
    *  opened or closed in it. */
-  private kind: PickerKind = remembered("agent") === "claude" ? "claude" : "codex";
+  private kind: PickerKind = kindOf(remembered("agent"));
+
+  /** The account's MCP servers for the panel: none for Antigravity, whose
+   *  conversations take only the World's tools, its own server being the
+   *  login's and shared by them all. */
+  private serversOf(servers: NonNullable<NewTalkOptions["servers"]>): FocusServers {
+    const shown = servers(() => this.loginFor(this.options.store.world.peek(), this.chosenOption()));
+    return {
+      ...shown,
+      // The agent the conversation begins with is the one chosen, not the
+      // tab being looked at.
+      list: () => (this.chosenOption()?.agent === "antigravity" ? [] : shown.list()),
+      off: () => this.mcpOff,
+      changed: (off) => {
+        this.mcpOff = off;
+      },
+    };
+  }
   private readonly pickerFolds = rememberedFolds();
   /** The table as last drawn, so it is drawn again only when it differs. */
   private agentsDrawn = "";
@@ -678,7 +685,9 @@ export class NewTalk {
               .filter((home) => installed(home) && listed(home) && (!byLogin || !!home.workbench))
               .map((home) => this.option(machine.name, machine.written, agent, homeChoice(home), null)),
           )
-        : agentsKnown.map((agent) => this.option(machine.name, machine.written, agent, null, null));
+        : // Unknown is not none: each agent the World has always driven stands
+          // for itself until the machine says; another waits to be said.
+          ["codex", "claude"].map((agent) => this.option(machine.name, machine.written, agent, null, null));
       lines.push({ hold: mine ? "mine" : "others", machine: machine.name, written: machine.written, here: machine.here, online: machine.here ? true : machine.online, owner, shared, options });
     }
     for (const assistant of assistantsOf(world)) {
@@ -875,7 +884,7 @@ export class NewTalk {
     // The agents open at the one chosen.
     if (opening && pop === "agent") {
       const chosen = this.chosenOption();
-      if (chosen) this.kind = chosen.agent === "claude" ? "claude" : "codex";
+      if (chosen) this.kind = kindOf(chosen.agent);
     }
     this.opened = pop;
     this.narrowed = "";
@@ -912,7 +921,7 @@ export class NewTalk {
       case "kind": {
         // The panel takes the other agent's table, growing or shrinking
         // upward, the choice under the pointer where it was.
-        const kind: PickerKind = value === "claude" ? "claude" : "codex";
+        const kind: PickerKind = kindOf(value);
         if (kind !== this.kind) {
           this.kind = kind;
           this.pickerReach = PICKER_ROWS;
@@ -1075,7 +1084,8 @@ ${words.assistantWorks(option.assistant.owner ?? "")}` : said,
     }
     let html = "";
     if (this.opened === "agent") {
-      this.drawAgents(agentKinds(this.pickerWords(), this.kind), this.agentsHtml(lines, logins));
+      const present = [...new Set(lines.flatMap((line) => line.options.map((option) => option.agent)))];
+      this.drawAgents(agentKinds(this.pickerWords(), this.kind, present), this.agentsHtml(lines, logins));
       if (!this.keepSize) this.popSteady?.settle();
       this.keepSize = false;
       return;

@@ -92,7 +92,7 @@ pub(crate) async fn born(
         node.log.line(format_args!("starting {id} where its requester works: {}", error.message));
     }
     let origin = Origin::Colleague { asked_by: asker.clone(), label };
-    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone());
+    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref());
     crate::profile::session::ready(node, &acting).await?;
     // A login assisting another account starts without the browser of this
     // machine, as kept now.

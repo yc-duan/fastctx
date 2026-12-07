@@ -103,9 +103,9 @@ fn target(named: &str, machine: Option<&str>) -> anyhow::Result<(Target, Option<
         None => (named, None),
     };
     let machine = named.or(machine).map(Written::parse).transpose()?;
-    // A colleague is a conversation in either host, Codex or Claude Code;
-    // anything else is a job.
-    let target = if job.starts_with("codex-") || job.starts_with("claude-") {
+    // A colleague is a conversation in a host the World drives: Codex,
+    // Claude Code or Antigravity; anything else is a job.
+    let target = if ["codex-", "claude-", "antigravity-"].iter().any(|host| job.starts_with(host)) {
         Target::Colleague(job.try_into()?)
     } else {
         Target::Job(job.try_into()?)

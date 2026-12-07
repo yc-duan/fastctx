@@ -162,7 +162,17 @@ async fn usual(node: &Arc<Node>, started_at: Timestamp) -> Result<(), Failure> {
                 let before = before.iter().find(|login| crate::homes::same_dir(&login.dir, &dir));
                 kept.of_mut(agent).logins.push(KeptLogin::asked(dir, found, asked, signed, credential, before));
             }
-            for (agent, logins) in others {
+            for (agent, mut logins) in others {
+                // What the user took up stays while it is there: a scan finds
+                // the usual places alone.
+                let known = &kept.of(agent).logins;
+                let added: Vec<KeptLogin> = known
+                    .iter()
+                    .filter(|login| login.found == Found::Added && fastctx_platform::disk::is_dir(&login.dir))
+                    .filter(|login| !logins.iter().any(|found| crate::homes::same_dir(&found.dir, &login.dir)))
+                    .cloned()
+                    .collect();
+                logins.extend(added);
                 kept.of_mut(agent).logins = logins;
             }
             if let Some(scan) = &mut kept.scan

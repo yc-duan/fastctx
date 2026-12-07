@@ -97,6 +97,7 @@ on("line-more", (anchor) => {
     [
       ...(login.workbench ? [{ act: "usage", icon: "rows" as const, label: "用量与调用" }, { act: "talk", icon: "plus" as const, label: "新对话" }, { act: "reread", icon: "scan" as const, label: "重新读取额度" }] : []),
       ...(login.family === "claude" && login.standing === "in" ? [{ act: "models", icon: "tune" as const, label: "模型…" }] : []),
+      ...(login.family === "antigravity" ? [{ act: "sign-in", icon: "key" as const, label: "登录 Google 账号…" }] : []),
       { act: "copy", icon: "copy" as const, label: "复制目录" },
       { rule: true as const },
       { act: "detach", icon: "trash" as const, label: "移除", danger: true },
@@ -106,6 +107,7 @@ on("line-more", (anchor) => {
       else if (act === "talk") (deeds ? deeds.newTalk(login) : say(`新对话：${login.who}（样品未实现）`));
       else if (act === "reread") (deeds ? deeds.reread(login) : say("已请求重新读取额度"));
       else if (act === "models") (deeds ? deeds.models(login) : say("模型（样品未实现）"));
+      else if (act === "sign-in") (deeds?.signIn ? deeds.signIn(login) : say("登录（样品未实现）"));
       else if (act === "copy") {
         void navigator.clipboard?.writeText(login.dir).catch(() => {});
         say("已复制目录");

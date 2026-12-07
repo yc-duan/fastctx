@@ -5,7 +5,7 @@
 // the work stands on. Names are the only words; everything else is said
 // where the pointer rests, or a click away.
 
-import { glyph } from "../conversation/glyphs";
+import { agentMark, glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { HomeWords } from "../home/words";
 import type { Address } from "../world/events";
@@ -28,7 +28,7 @@ export interface HubViewOptions {
   now: Date;
 }
 
-const markOf = (r: ResidentNow) => (r.about.host.agent === "codex" ? "codex" : "claude");
+const markOf = (r: ResidentNow) => agentMark(r.about.host.agent);
 /** A state as the hub's classes name it. */
 const stateOf = (r: ResidentNow) => (r.now?.activity === "busy" ? "ph-busy" : r.now?.activity === "asleep" || !r.now ? "ph-asleep" : "ph-idle");
 const addressOf = (r: ResidentNow): Address => ({ resident: r.about.id, machine: r.about.machine });

@@ -192,9 +192,10 @@ impl Profile {
     /// What the agents of the family `agent` are given: its own prompt, or
     /// the one every agent is.
     pub fn prompt_for(&self, agent: &str) -> &str {
+        // Antigravity reads AGENTS.md, the file agents of every maker read.
         let own = self.prompts.as_ref().and_then(|prompts| match agent {
             "claude" => prompts.claude.as_deref(),
-            "codex" => prompts.codex.as_deref(),
+            "codex" | "antigravity" => prompts.codex.as_deref(),
             _ => None,
         });
         own.unwrap_or(&self.prompt)

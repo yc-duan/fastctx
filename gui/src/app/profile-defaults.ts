@@ -33,9 +33,11 @@ export class ProfileDefaults {
       this.kept.set(key, { at: Date.now(), profile: held?.profile ?? null });
       void this.read(login, key);
     }
-    const table = held?.profile?.[agentKind(agent)];
-    if (!table) return null;
     const kind = agentKind(agent);
+    // An account's preferences name models for Claude Code and Codex alone.
+    if (kind === "antigravity") return null;
+    const table = held?.profile?.[kind];
+    if (!table) return null;
     const model = table[MODEL[kind]];
     const effort = table[EFFORT[kind]];
     return { model: typeof model === "string" ? model : null, effort: typeof effort === "string" ? effort : null };

@@ -15,6 +15,7 @@ import { bars, calendar, INKS, punch, readout, rise, type Column } from "./chart
 import {
   admin,
   byId,
+  byTokens,
   callsOf,
   daysKeptAt,
   daysOf,
@@ -66,12 +67,15 @@ export function loginPage(): string {
   // nothing else of it.
   // One who holds its machine pauses its uses and reads what was sealed on
   // it (`risk-tab.ts`).
-  const risk: [Tab, string][] = login.holds ? [["risk", "风控"]] : [];
+  // An Antigravity login assists no one and is never paused.
+  const lends = login.family !== "antigravity";
+  const risk: [Tab, string][] = login.holds && lends ? [["risk", "风控"]] : [];
+  const assists: [Tab, string][] = lends ? [["assist", "协助"]] : [];
   const tabs: [Tab, string][] = login.lent
     ? login.lent.manages
-      ? [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ...risk, ["settings", "设置"]]
+      ? [["usage", "用量"], ["calls", "调用"], ...assists, ...risk, ["settings", "设置"]]
       : [["usage", "用量"], ["calls", "调用"], ...risk, ["settings", "设置"]]
-    : [["usage", "用量"], ["calls", "调用"], ["assist", "协助"], ...risk, ["settings", "设置"]];
+    : [["usage", "用量"], ["calls", "调用"], ...assists, ...risk, ["settings", "设置"]];
   const wanted = (state.place as { tab: Tab }).tab;
   const tab = tabs.some(([id]) => id === wanted) ? wanted : "usage";
   const body = tab === "usage" ? usage(login) : tab === "calls" ? callsView(login) : tab === "assist" ? assist(login) : tab === "risk" ? riskView(login) : settings(login);
@@ -93,9 +97,9 @@ export function loginPage(): string {
 
 // ---- 用量
 
-/** The unit drawn: as the page is set, but tokens for Codex, which tells
- *  no prices. */
-const unitNow = (): "quota" | "tokens" => (current()?.family === "codex" ? "tokens" : state.unit);
+/** The unit drawn: as the page is set, but tokens for Codex and
+ *  Antigravity, which tell no prices. */
+const unitNow = (): "quota" | "tokens" => (byTokens(current()?.family ?? "") ? "tokens" : state.unit);
 /** An amount in the unit drawn. */
 const amount = (value: number) => (unitNow() === "tokens" ? tokens(value) : dollars(value));
 
@@ -179,7 +183,7 @@ function usage(login: Login): string {
         <div class="ledger-switch">${kinds.map(([id, name]) => `<button type="button" class="${id === state.chart ? "current" : ""}" data-act="chart" data-value="${id}">${name}</button>`).join("")}</div>
         <span class="lg-head-end">
           ${splits.length ? `<button type="button" class="lg-field"${split ? " data-set" : ""} data-act="split">${split ? `按${splitNames[state.split as Split]}` : "分组"}${chevron()}</button>` : ""}
-          ${state.chart === "hours" || login.family === "codex" ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="额度美元：请求的 API 价，Fable 另乘倍率">额度</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
+          ${state.chart === "hours" || byTokens(login.family) ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="额度美元：请求的 API 价，Fable 另乘倍率">额度</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
         </span>
       </header>
       ${aged}
@@ -396,8 +400,8 @@ function field(act: string, name: string, value: string | null): string {
 
 function callsView(login: Login): string {
   const many = shared(login);
-  // Codex tells no prices: its requests are counted in tokens.
-  const priced = login.family !== "codex";
+  // Codex and Antigravity tell no prices: their requests are counted in tokens.
+  const priced = !byTokens(login.family);
   const fetched = callsOf(login, queryOf());
   const of = JSON.stringify({ login: login.id, ...queryOf(), from: null, until: null, time: state.time, range: state.range });
   const read: CallsPage | null = usable(fetched);
@@ -469,7 +473,7 @@ function callsView(login: Login): string {
 function detail(login: Login, row: Call, index: number): string {
   const fact = (name: string, value: string) => `<dt>${name}</dt><dd>${value}</dd>`;
   const part = (row.quota / plateOf(login)) * 100;
-  const codex = login.family === "codex";
+  const codex = byTokens(login.family);
   const speed = row.took > row.first ? `${Math.round(row.output / Math.max(row.took - row.first, 0.1))} token/s` : "";
   return `<div class="lg-detail">
     <dl>${fact("来源", row.source === "agent" ? `子代理 ${escape(row.agent ?? "")}` : row.source === "background" && purposeOf(row) ? `后台 · ${escape(purposeOf(row)!)}` : sourceNames[row.source])}${row.effort ? fact("推理强度", escape(row.effort)) : ""}${fact("结果", outcomeNames[row.outcome])}</dl>
@@ -904,15 +908,16 @@ function settings(login: Login): string {
     ${set("工作台", "在 Fastctx 中对话，记录用量与额度", toggle("bench", login.workbench, "", `data-id="${id}"`))}
     ${set("接入", login.drift ? `已接入　<span class="lg-caution">${escape(login.drift)}</span>` : "已接入 Fastctx", `${login.drift ? word("attach", "更新接入") : ""}${word("detach", "移除", true)}`)}
     ${plan}
-    ${claude ? set("模型", `${escape(models)}${login.modelsChanged ? "　已修改" : ""}`, word("models", "编辑")) : set("自动命名对话", "为新对话生成标题，计一次请求", toggle("auto-title", login.autoTitle ?? true, "", `data-id="${id}"`))}
+    ${claude ? set("模型", `${escape(models)}${login.modelsChanged ? "　已修改" : ""}`, word("models", "编辑")) : login.family === "codex" ? set("自动命名对话", "为新对话生成标题，计一次请求", toggle("auto-title", login.autoTitle ?? true, "", `data-id="${id}"`)) : ""}
     ${idle}
     ${paused ? set("暂停", pausedSaid(paused), "") : ""}
     ${autoRow(login, set)}
     ${claude ? set("周额度", expectLine(login, (days?.weeks ?? []).map((week) => week.value)), word("expect", "编辑")) : ""}
-    ${claude ? set("Fable 倍率", `× ${FABLE_TIMES}　其他型号按 API 价计`, "") : set("计量", "按 API 价计", "")}
+    ${claude ? set("Fable 倍率", `× ${FABLE_TIMES}　其他型号按 API 价计`, "") : login.family === "antigravity" ? set("计量", "只记 Antigravity 自己报的用量，不估价", "") : set("计量", "按 API 价计", "")}
     ${claude ? set("重置用量", "厂商重置或部分重置额度后，将本周用量调至相应比例", word("reset-usage", "重置")) : ""}
     ${resets ? `<div class="lg-set lg-set-fold"><div class="lg-set-what"><b>重置记录</b><small>${resets[0] ? `最近：${escape(resets[0].at)}　${escape(resets[0].how)}` : "暂无记录"}</small></div><span class="lg-set-end">${resets.length ? `<button type="button" class="lg-word" data-act="show-resets">${state.editing === "resets" ? "收起" : "查看"}</button>` : ""}</span>${history}</div>` : ""}
     ${set("额度读数", login.readAt ? `最近读取：${escape(login.readAt)}` : "尚未读取", word("reread", "重新读取"))}
+    ${login.family === "antigravity" ? set("Google 账号", "以 Google 账号登录或更换账号；登录保存在系统的凭据存储中，这台机器上同一用户的 Antigravity 登录共用", word("sign-in", "登录…")) : ""}
     ${set("目录", escape(login.dir), word("copy-dir", "复制"))}
     ${login.program ? set("程序", escape(login.program), "") : ""}
   </div></div>`;
@@ -936,6 +941,11 @@ on("reread", () => {
   const login = current();
   if (login && deeds) deeds.reread(login);
   else say("已请求重新读取额度");
+});
+on("sign-in", () => {
+  const login = current();
+  if (login && deeds?.signIn) deeds.signIn(login);
+  else say("登录（样品未实现）");
 });
 /** A switch on the login that the World keeps: flipped at once, put back
  *  where the World did not take it. */

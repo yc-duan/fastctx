@@ -68,7 +68,8 @@ export function keepTab(tab: AgentTab): void {
  *  with no section, as from a machine's page, is that machine's logins; the
  *  preferences with none, the last agent's. */
 export function sectionOf(place: Place): AgentSection | null {
-  if (place.kind === "usage") return place.agent;
+  // Antigravity has no section of its own: its logins' pages are the agents'.
+  if (place.kind === "usage") return place.agent === "antigravity" ? null : place.agent;
   if (place.kind === "subagents") return "claude";
   if (place.kind === "prompt") return place.agent;
   if (place.kind !== "agents") return null;

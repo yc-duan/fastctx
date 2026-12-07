@@ -306,6 +306,7 @@ import {
   pickFolder,
   previewAgentChange,
   readAgentLimits,
+  signInAgentLogin,
   setAgentTitle,
   setAgentWeek,
   resetAgentUsage,
@@ -698,6 +699,7 @@ function agentsPage(next: Place): Page {
       preview: (machine, agent, dir, into, takeBack, workbench) => (live ? previewAgentChange(machine, agent, dir, into, takeBack, workbench) : specimenPreview(machine, agent, dir, into, workbench)),
       change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => (live ? changeAgentLogin(machine, agent, dir, into, raise, takeBack, expected, workbench) : specimenLoginChange(machine, agent, dir, into, workbench)),
       limits: (machine, agent, dir) => (live ? readAgentLimits(machine, agent, dir) : notLive()),
+      signIn: (machine, agent, dir, step) => (live ? signInAgentLogin(machine, agent, dir, step) : notLive()),
       setTitle: (machine, agent, dir, on) => (live ? setAgentTitle(machine, agent, dir, on) : specimenSetTitle(machine, agent, dir, on, specimen!.now)),
       setWeek: (machine, agent, dir, week, swing) => (live ? setAgentWeek(machine, agent, dir, week, swing) : notLive()),
       resetUsage: (machine, agent, dir, id, toTenths, weekEnd, holder) => (live ? resetAgentUsage(machine, agent, dir, id, toTenths, weekEnd, holder) : notLive()),
@@ -2397,6 +2399,8 @@ function liveTalk(address: Address): DeskTalk {
       machineLink: (name) => link({ kind: "machine", name }),
       reveal: onComputer() ? reveal : undefined,
       servers: async (hub, account) => {
+        // Antigravity's conversations take only the World's tools.
+        if (listedAt(store.world.peek(), address)?.about.host.agent === "antigravity") return [];
         const reply = await profileCalls.mcp(hub, account, { do: "list" });
         return reply.reply === "listed" ? reply.servers.filter((one) => one.server.kind !== "unknown").map((one) => one.name) : [];
       },
@@ -2864,9 +2868,10 @@ function openTurn(address: Address, turn: string | null): void {
  *  read, or read now. */
 async function openCalls(about: { machine: string; host: { agent: string }; home?: string | undefined }, address: Address, turn: string): Promise<void> {
   const agent = about.host.agent;
-  if (agent !== "claude" && agent !== "codex") return;
+  if (agent !== "claude" && agent !== "codex" && agent !== "antigravity") return;
   const machine = about.machine;
-  const defaultOf = (logins: MachineLogins | null) => logins?.[agent].listed.find((login) => login.default)?.dir ?? null;
+  const sideOf = (logins: MachineLogins | null) => (agent === "antigravity" ? logins?.others?.[agent] : logins?.[agent]);
+  const defaultOf = (logins: MachineLogins | null) => sideOf(logins)?.listed.find((login) => login.default)?.dir ?? null;
   let dir = about.home ?? defaultOf(keptRecord(machine));
   if (!dir) {
     const read = await (live ? agentLogins(machine) : specimenLoginsRead(machine)).catch(() => null);

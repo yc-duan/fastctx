@@ -120,13 +120,13 @@ fn logins(answer: Answer) -> Result<MachineLogins, Failure> {
 }
 
 pub(crate) async fn add(node: &Arc<Node>, agent: AgentName, dir: PathBuf) -> Result<MachineLogins, Failure> {
-    super::host(agent.as_str())?;
+    agent_known(&agent)?;
     absolute(&dir)?;
     logins(submit(node, &directory(&dir), &Asked::Add { agent, dir }).await?)
 }
 
 pub(crate) async fn add_home(node: &Arc<Node>, agent: AgentName, dir: PathBuf) -> Result<(), Failure> {
-    super::host(agent.as_str())?;
+    agent_known(&agent)?;
     absolute(&dir)?;
     match submit(node, &directory(&dir), &Asked::AddHome { agent, dir }).await? {
         Answer::Set => Ok(()),
@@ -180,6 +180,12 @@ pub(super) async fn read_limits(
 ) -> Result<MachineLogins, Failure> {
     if !super::workbench::is_open(node, &fastctx_types::access::Acting::Here, agent.as_str(), Some(&dir)) {
         return Err(Failure::refused(super::workbench::CLOSED));
+    }
+    if agent.as_str() == crate::antigravity::HOST {
+        crate::antigravity::limits::read(node, &dir).await?;
+        super::snapshot::ask(node);
+        super::snapshot::refresh(node).await;
+        return super::here(node).await;
     }
     if agent.as_str() != "codex" {
         return Err(Failure::not_run(

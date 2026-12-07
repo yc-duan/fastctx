@@ -437,6 +437,13 @@ pub enum RemoteCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workbench: Option<bool>,
     },
+    /// Sign a login there in through its own program, a step at a time;
+    /// only for the machine's holders.
+    SignInAgentLogin {
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        step: crate::sign_in::SignInStep,
+    },
     /// Read a login's limits there afresh.
     ReadAgentLimits {
         agent: AgentName,
@@ -814,6 +821,7 @@ impl RemoteCall {
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
+            | RemoteCall::SignInAgentLogin { .. }
             | RemoteCall::UpdateWorld
             | RemoteCall::Updates { .. }
             | RemoteCall::Stats { .. }
@@ -949,6 +957,7 @@ pub enum RemoteReply {
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
     AgentLoginChanged(Box<crate::logins::LoginChange>),
+    AgentSignIn(crate::sign_in::SignIn),
     FileRead {
         result: crate::file_read::FileReadResult,
     },
@@ -1044,7 +1053,8 @@ impl RemoteCall {
             | Self::ResetAgentUsage { .. }
             | Self::RiskPause { .. }
             | Self::RiskAuto { .. }
-            | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
+            | Self::SetIdleCompaction { .. }
+            | Self::SignInAgentLogin { .. } => Some(Purpose::ExecutionControl),
             Self::AddAgentLogin { .. }
             | Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
@@ -1145,7 +1155,9 @@ impl RemoteReply {
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } | Self::AgentSignIn(_) => {
+                Some(Purpose::ExecutionControl)
+            }
             Self::RiskArchive(_) | Self::RiskEvents { .. } => Some(Purpose::Observation),
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }

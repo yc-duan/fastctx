@@ -31,7 +31,7 @@ use fastctx_types::residents::{
     PendingState,
 };
 use fastctx_types::session::{Speaker, TurnHow};
-use fastctx_types::{Address, AgentName, MachineName, ResidentId, TownName};
+use fastctx_types::{Address, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 
 use crate::Node;
@@ -231,6 +231,13 @@ pub(crate) struct Requester {
 /// another, with `prompt` as its first words. Returns its id once its
 /// thread exists; the words go in after, as its tools may take a while to
 /// start.
+/// How a colleague's session began: a thread in its Codex login's
+/// app-server, or an Antigravity process of its own.
+enum Begun {
+    Codex { thread: String, model: Option<String> },
+    Antigravity(Box<crate::antigravity::open::Begun>),
+}
+
 /// Leaves a colleague whose start failed idle, with the reason it shows.
 async fn troubled(node: &Arc<Node>, id: &ResidentId, text: String) -> Result<(), Failure> {
     let (node, id) = (node.clone(), id.clone());
@@ -277,22 +284,32 @@ pub async fn ask_here(
     if !node.is_me(&started.callee.login.machine) {
         return Err(Failure::not_run("the configured callee lives on another machine"));
     }
-    if started.callee.login.agent.as_str() == "claude" {
-        let asked = crate::claude::colleague::Asked { asker, requester_turn, acting, town, label, prompt };
-        return crate::claude::colleague::born(node, asked, started, admitted).await;
+    let agent = started.callee.login.agent.clone();
+    match agent.as_str() {
+        "claude" => {
+            let asked = crate::claude::colleague::Asked { asker, requester_turn, acting, town, label, prompt };
+            return crate::claude::colleague::born(node, asked, started, admitted).await;
+        }
+        "codex" | crate::antigravity::HOST => {}
+        other => return Err(Failure::not_run(format!("a {other} login cannot be asked in as a colleague"))),
     }
-    let home = crate::homes::listed(node, "codex", started.callee.login.home.as_deref()).map_err(|failure| {
+    // An Antigravity colleague has a process of its own; a Codex one a
+    // thread in its login's app-server.
+    let antigravity = agent.as_str() == crate::antigravity::HOST;
+    let home = crate::homes::listed(node, agent.as_str(), started.callee.login.home.as_deref()).map_err(|failure| {
         Failure::not_run(format!("{}; the user changes it on the Model collaboration page", failure.message))
     })?;
     // Asked before anything of the colleague is kept or its login started.
-    crate::logins::workbench::may_start(node, &acting, "codex", home.as_deref())?;
-    let agent = AgentName::try_from("codex").expect("a valid agent name");
+    crate::logins::workbench::may_start(node, &acting, agent.as_str(), home.as_deref())?;
     // Given its id, and whom it works for and by what right read, before the
     // colleague is kept or its login started.
     let (login, born_as) = {
         let (giving, home, working, agent) = (node.clone(), home.clone(), acting.clone(), agent.clone());
         fastctx_platform::task::blocking(move || {
             let born_as = crate::assists::born_as(&giving, &working, &agent, home.as_deref())?;
+            if antigravity {
+                return Ok::<_, Failure>((None, born_as));
+            }
             let login = crate::logins::ids::codex_born(&giving, home.as_deref());
             crate::assists::evidenced(&born_as, login.as_ref())?;
             Ok::<_, Failure>((login, born_as))
@@ -309,44 +326,73 @@ pub async fn ask_here(
     let _permit = crate::purges::permit(node, &born_as)?;
     let id = node.residents.new_id(&agent)?;
     crate::record_migration::born(node, &id);
-    node.codex.home(home.as_deref())?.require_login().await.map_err(|error| {
-        Failure::not_run(format!(
-            "this callee's Codex login is unavailable: {error}; the user changes it on the Model collaboration page"
-        ))
-    })?;
+    if !antigravity {
+        node.codex.home(home.as_deref())?.require_login().await.map_err(|error| {
+            Failure::not_run(format!(
+                "this callee's Codex login is unavailable: {error}; the user changes it on the Model collaboration page"
+            ))
+        })?;
+    }
     crate::collab::keep(node, &id, &started).await?;
-    crate::session_options::keep(
-        node,
-        &id,
-        &fastctx_types::agents::SessionOptions {
-            mcp_off: Default::default(),
-            model: started.callee.model.clone(),
-            reasoning_effort: started.callee.effort.clone(),
-        },
-    )
-    .await?;
+    let options = fastctx_types::agents::SessionOptions {
+        mcp_off: Default::default(),
+        model: started.callee.model.clone(),
+        reasoning_effort: started.callee.effort.clone(),
+    };
+    crate::session_options::keep(node, &id, &options).await?;
     // Where the requester works is only a first guess at where the colleague
     // speaks from; without it the colleague still chooses its own place.
     if let Err(error) = crate::placement::location::inherit(node, &id, &acting, &asker).await {
         node.log.line(format_args!("starting {id} where its requester works: {}", error.message));
     }
     let origin = Origin::Colleague { asked_by: asker.clone(), label };
-    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone());
-    let (spec, heard) = thread_spec(node, &id, &origin, town.as_ref(), &acting, home.as_deref()).await?;
-    // Until it is claimed below, reports of threads nobody claims are kept.
-    let _starting = crate::codex::starting(node);
-    // Still born by that right as the thread is asked for.
-    let still = crate::assists::still(node, &acting, &agent, home.as_deref(), &born_as);
-    let (thread, model) = node
-        .codex
-        .session(home.as_deref(), crate::assists::host::kept(node, &id)?.unwrap_or(false))?
-        .start_thread(spec, still.ask())
-        .await
-        .map_err(|error| {
-            still.refused().unwrap_or_else(|| {
-                Failure::new(format!("starting Codex on {}, where colleagues live: {error}", node.machine()))
-            })
-        })?;
+    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref());
+    // Until it is claimed below, reports of threads nobody claims are kept;
+    // an Antigravity colleague is held still until its process is.
+    let _starting = (!antigravity).then(|| crate::codex::starting(node));
+    let starting = node.antigravity.starting(&id);
+    let _held = if antigravity { Some(starting.lock().await) } else { None };
+    let (heard, begun) = if antigravity {
+        crate::profile::session::ready(node, &acting).await?;
+        let (mut words, context, heard) =
+            instructions_parts(node, &id, town.as_ref(), &origin, &acting, true, started.callee.kind()).await?;
+        words.push_str(&added_rules(&started));
+        let cwd = {
+            let (node, town) = (node.clone(), town.clone());
+            fastctx_platform::task::blocking(move || standing(&node, town.as_ref())).await?
+        };
+        let instructions = crate::antigravity::open::Instructions { words, context };
+        let begun = crate::antigravity::open::begin(node, &id, home.as_deref(), cwd, instructions, &options)
+            .await
+            .map_err(|failure| {
+                Failure::new(format!("starting Antigravity on {}, where colleagues live: {}", node.machine(), failure.message))
+            })?;
+        (heard, Begun::Antigravity(Box::new(begun)))
+    } else {
+        let (spec, heard) = thread_spec(node, &id, &origin, town.as_ref(), &acting, home.as_deref()).await?;
+        // Still born by that right as the thread is asked for.
+        let still = crate::assists::still(node, &acting, &agent, home.as_deref(), &born_as);
+        let (thread, model) = node
+            .codex
+            .session(home.as_deref(), crate::assists::host::kept(node, &id)?.unwrap_or(false))?
+            .start_thread(spec, still.ask())
+            .await
+            .map_err(|error| {
+                still.refused().unwrap_or_else(|| {
+                    Failure::new(format!("starting Codex on {}, where colleagues live: {error}", node.machine()))
+                })
+            })?;
+        (heard, Begun::Codex { thread, model })
+    };
+    let (session, model, client, version) = match &begun {
+        Begun::Codex { thread, model } => (thread.clone(), model.clone(), "codex app-server", String::new()),
+        Begun::Antigravity(begun) => (
+            begun.session.clone(),
+            begun.model.clone(),
+            "agy acp",
+            begun.conversation.version().unwrap_or_default(),
+        ),
+    };
     let born_at = Timestamp::now();
     let about = About {
         side: false,
@@ -354,11 +400,11 @@ pub async fn ask_here(
         mcp_off: Default::default(),
         idle_compaction: Default::default(),
         id: id.clone(),
-        host: Host { agent, client: "codex app-server".to_string(), version: String::new() },
+        host: Host { agent, client: client.to_string(), version },
         machine: node.machine(),
         born_at,
         origin,
-        session: Some(thread.clone()),
+        session: Some(session.clone()),
         world_started: true,
         native_resumed: false,
         model,
@@ -395,11 +441,26 @@ pub async fn ask_here(
         crate::town::access::check(node, &about.acting, town)?;
     }
     let (creating, born, at) = (node.clone(), about.clone(), town.clone());
-    fastctx_platform::task::spawn_blocking(move || creating.residents.create(&creating.world, born, at, now))
+    let created = fastctx_platform::task::spawn_blocking(move || creating.residents.create(&creating.world, born, at, now))
         .await
         .map_err(std::io::Error::other)
         .and_then(|result| result)
-        .map_err(|error| Failure::new(format!("recording the colleague: {error}")))?;
+        .map_err(|error| Failure::new(format!("recording the colleague: {error}")));
+    if let Err(failure) = created {
+        if let Begun::Antigravity(begun) = &begun {
+            begun.conversation.kill();
+        }
+        return Err(failure);
+    }
+    // An Antigravity colleague's process is held for it at once, so nothing
+    // that fails after leaves it behind.
+    let thread = match begun {
+        Begun::Antigravity(begun) => {
+            begun.keep(node, &id, &options)?;
+            None
+        }
+        Begun::Codex { thread, .. } => Some(thread),
+    };
     // Its asker's work stopped for good as it was being born: it stops too.
     crate::risk::born_for(node, &id, &asker).await?;
     crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
@@ -408,7 +469,9 @@ pub async fn ask_here(
         return Err(Failure::new(fastctx_types::collab_prompt::goal_failed(&id, failure)));
     }
     node.residents.set_instructed(&id, heard);
-    crate::codex::claim(node, &thread, &id).await;
+    if let Some(thread) = &thread {
+        crate::codex::claim(node, thread, &id).await;
+    }
     let directory = node.world.conversation(&id);
     let asked = MessageLine {
         at: born_at,
@@ -659,17 +722,55 @@ pub(crate) async fn instructions(
     record: bool,
     kind: fastctx_types::collab_presets::Kind,
 ) -> Result<(String, Heard), Failure> {
-    let mut heard = {
-        let (reading, town) = (node.clone(), town.cloned());
-        fastctx_platform::task::blocking(move || heard_now(&reading, town.as_ref()))
-            .await
-            .map_err(|error| Failure::new(format!("reading the town's ledger: {error}")))?
-    };
+    let (words, context, heard) = instructions_parts(node, id, town, origin, acting, record, kind).await?;
+    Ok((joined(&words, &context), heard))
+}
+
+/// The two parts of what `instructions` tells: who it is and its hands, and
+/// its town's record and the rest of its context, none where `record` is
+/// false; and what it is told of its town by that.
+pub(crate) async fn instructions_parts(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    town: Option<&TownName>,
+    origin: &Origin,
+    acting: &Acting,
+    record: bool,
+    kind: fastctx_types::collab_presets::Kind,
+) -> Result<(String, String, Heard), Failure> {
+    let mut heard = ledger_heard(node, town).await?;
     let words = words(id, town, origin, record, kind);
     let (context, receipt) = crate::context::prepare(node, id, town, origin, acting).await?;
     heard.context = record.then_some(receipt);
-    let text = if record && !context.is_empty() { format!("{words}\n\n{context}") } else { words };
-    Ok((text, heard))
+    Ok((words, if record { context } else { String::new() }, heard))
+}
+
+/// What a resident the World holds is told as its host takes it up again
+/// with instructions given anew (Antigravity's `systemPrompt.append` holds on
+/// resume): `words`, then its context as it stands now, read without asking
+/// anyone; and what it is told of its town by that.
+pub(crate) async fn instructions_again(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    town: Option<&TownName>,
+    words: &str,
+) -> Result<(String, Heard), Failure> {
+    let mut heard = ledger_heard(node, town).await?;
+    let (context, receipt) = crate::context::current(node, id).await?;
+    heard.context = Some(receipt);
+    Ok((joined(words, &context), heard))
+}
+
+/// Instructions as their words, then their context where there is any.
+pub(crate) fn joined(words: &str, context: &str) -> String {
+    if context.is_empty() { words.to_string() } else { format!("{words}\n\n{context}") }
+}
+
+async fn ledger_heard(node: &Arc<Node>, town: Option<&TownName>) -> Result<Heard, Failure> {
+    let (reading, town) = (node.clone(), town.cloned());
+    fastctx_platform::task::blocking(move || heard_now(&reading, town.as_ref()))
+        .await
+        .map_err(|error| Failure::new(format!("reading the town's ledger: {error}")))
 }
 
 pub(crate) fn words(

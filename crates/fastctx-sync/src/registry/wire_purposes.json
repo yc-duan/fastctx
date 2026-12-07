@@ -1134,5 +1134,33 @@
     "purpose": "ExecutionControl",
     "capability": "goal_set",
     "mapping": "crates/fastctx-types/src/goals.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "SignInAgentLogin",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "AgentSignIn",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "SignInAgentLogin",
+    "purpose": "ExecutionControl",
+    "capability": "timeline_reads",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "AgentSignIn",
+    "purpose": "ExecutionControl",
+    "capability": "timeline_reads",
+    "mapping": "crates/fastctx-types/src/remote.rs"
   }
 ]

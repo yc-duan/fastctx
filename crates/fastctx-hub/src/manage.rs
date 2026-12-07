@@ -549,6 +549,11 @@ fn apply(
             if assisting && directory.is_visitor(&owner) {
                 return Err(format!("{machine} is a visitor's machine, and a visitor's agents assist no one"));
             }
+            // Antigravity's logins work for those who may work on their
+            // machine alone (用户 2026-12-07: 他不开协助功能).
+            if assisting && agent.as_str() == "antigravity" {
+                return Err("an Antigravity login assists no one".to_string());
+            }
             if assisting && until.is_some_and(|until| until <= Timestamp::now()) {
                 return Err("the assistance's deadline has already passed".to_string());
             }

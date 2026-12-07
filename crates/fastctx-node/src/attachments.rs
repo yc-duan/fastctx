@@ -661,7 +661,7 @@ async fn prepare(
             (resident, town)
         }
         UploadTarget::New { agent, town } => {
-            if !matches!(agent.as_str(), "codex" | "claude") {
+            if !matches!(agent.as_str(), "codex" | "claude" | crate::antigravity::HOST) {
                 return Err(failure(format!("the World cannot open {agent} sessions")));
             }
 

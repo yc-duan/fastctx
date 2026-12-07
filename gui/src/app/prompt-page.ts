@@ -140,7 +140,7 @@ export class PromptPage implements Page {
         const { name } = this.options;
         this.body.innerHTML = `<div class="prompt-sheet">
             <div class="prompt-paper"><textarea class="prompt-text" spellcheck="false" placeholder="${escape(words.prompt.placeholder(name))}" aria-label="${escape(this.title)}"></textarea></div>
-            <footer class="prompt-foot"><span class="prompt-size"></span><span class="prompt-note" role="status"></span><button class="sheet-go prompt-save" type="button" data-save title="${escape(words.prompt.reaches(name))}">${escape(words.prompt.save)}</button></footer>
+            <footer class="prompt-foot"><span class="prompt-size"></span><span class="prompt-note" role="status"></span><button class="sheet-go prompt-save" type="button" data-save title="${escape(words.prompt.reaches(name, this.options.agent))}">${escape(words.prompt.save)}</button></footer>
           </div>`;
         this.text = this.body.querySelector<HTMLTextAreaElement>(".prompt-text")!;
         this.text.value = this.draft() ?? saved;

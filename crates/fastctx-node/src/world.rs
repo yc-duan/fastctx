@@ -1168,6 +1168,7 @@ impl fastctx_net::link::Node for Handler {
                     | RemoteCall::SetIdleCompaction { .. }
                     | RemoteCall::PreviewAgentChange { .. }
                     | RemoteCall::ChangeAgentLogin { .. }
+                    | RemoteCall::SignInAgentLogin { .. }
                     | RemoteCall::ReadAgentLimits { .. }
                     | RemoteCall::AgentUsage { .. }
                     | RemoteCall::AgentCalls { .. }) => {

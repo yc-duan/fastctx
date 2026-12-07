@@ -90,7 +90,7 @@ const NAMING_MS = 60_000;
 const NAMING_LOOK_MS = 50;
 
 /** The mark of an agent named "Claude" or "Codex". */
-const markOf = (agent: string) => (/claude/i.test(agent) ? "claude" : "codex");
+const markOf = (agent: string) => (/claude/i.test(agent) ? "claude" : /antigravity/i.test(agent) ? "antigravity" : "codex");
 
 /** The lines of a write, read where its machine keeps them: a record to a
  *  line, no more of them than a change is drawn to. */
@@ -661,7 +661,7 @@ export class ConversationPage {
           folders: options.filesLink,
         });
       this.side = new SideParts(this.element, {
-        host: markOf(someone.agent) === "codex" ? "codex" : "claude",
+        host: markOf(someone.agent) === "claude" ? "claude" : "codex",
         seams: options.side,
         ...(reading ? { reading } : {}),
         say: (text, detail) => this.say(text, detail ?? ""),

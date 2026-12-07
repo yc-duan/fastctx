@@ -57,6 +57,10 @@ pub struct Births(Mutex<HashMap<ResidentId, Born>>);
 struct Born {
     acting: Acting,
     origin: Origin,
+    /// The agent it runs on, and its login's directory, none for the
+    /// agent's default one.
+    agent: String,
+    home: Option<std::path::PathBuf>,
 }
 
 /// A resident whose initial setup is in progress; dropping it ends the birth,
@@ -73,10 +77,34 @@ impl Drop for Birth {
     }
 }
 
-/// `id` is being born here, working for `acting`, from `origin`.
-pub(crate) fn born(node: &Arc<Node>, id: &ResidentId, acting: Acting, origin: Origin) -> Birth {
-    node.births.0.lock().insert(id.clone(), Born { acting, origin });
+/// `id` is being born here, working for `acting`, from `origin`, in
+/// `agent`'s login `home`.
+pub(crate) fn born(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    acting: Acting,
+    origin: Origin,
+    agent: &str,
+    home: Option<&std::path::Path>,
+) -> Birth {
+    let born = Born { acting, origin, agent: agent.to_string(), home: home.map(std::path::Path::to_path_buf) };
+    node.births.0.lock().insert(id.clone(), born);
     Birth { node: node.clone(), id: id.clone() }
+}
+
+/// The login `id` is being born in, until its record is written: whom it
+/// works for, its agent and the login's directory.
+pub(crate) fn born_in(node: &Node, id: &ResidentId) -> Option<(Acting, String, Option<std::path::PathBuf>)> {
+    node.births.0.lock().get(id).map(|born| (born.acting.clone(), born.agent.clone(), born.home.clone()))
+}
+
+/// The agent `id` runs on, as its record says, or as its birth does until
+/// the record is written.
+pub(crate) fn agent_of(node: &Node, id: &ResidentId) -> Option<String> {
+    match node.residents.about(id) {
+        Some((about, _)) => Some(about.host.agent.as_str().to_string()),
+        None => node.births.0.lock().get(id).map(|born| born.agent.clone()),
+    }
 }
 
 /// Initial setup may still be publishing the first input after the resident record exists.

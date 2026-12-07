@@ -1,6 +1,7 @@
 use fastctx_types::agents::*;
 use fastctx_types::logins::*;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
+use fastctx_types::sign_in::{OneTimeCode, SignIn, SignInStep};
 use fastctx_types::{Call, Reply};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -18,6 +19,7 @@ pub fn fixtures() -> Fixtures {
     let at: jiff::Timestamp = "2026-10-11T12:00:00Z".parse().unwrap();
     let codex: fastctx_types::AgentName = "codex".parse().unwrap();
     let claude: fastctx_types::AgentName = "claude".parse().unwrap();
+    let antigravity: fastctx_types::AgentName = "antigravity".parse().unwrap();
     let listed = Login {
         dir: "C:/Users/me/.codex".into(),
         default: true,
@@ -501,6 +503,27 @@ pub fn fixtures() -> Fixtures {
                 agent: codex.clone(),
                 dir: "C:/Users/me/.codex".into(),
             },
+            Call::SignInAgentLogin {
+                machine: machine.clone().into(),
+                agent: antigravity.clone(),
+                dir: "C:/Users/me/.gemini".into(),
+                step: SignInStep::Begin,
+            },
+            Call::SignInAgentLogin {
+                machine: machine.clone().into(),
+                agent: antigravity.clone(),
+                dir: "C:/Users/me/.gemini".into(),
+                step: SignInStep::Finish {
+                    code: OneTimeCode("4/0AVMBsJh-sample".into()),
+                    attempt: Some("3-5f0c2a9e41d7b3c8".into()),
+                },
+            },
+            Call::SignInAgentLogin {
+                machine: machine.clone().into(),
+                agent: antigravity.clone(),
+                dir: "C:/Users/me/.gemini".into(),
+                step: SignInStep::Cancel { attempt: Some("3-5f0c2a9e41d7b3c8".into()) },
+            },
             Call::ChangeAgentModels {
                 machine: machine.clone().into(),
                 agent: claude.clone(),
@@ -542,6 +565,13 @@ pub fn fixtures() -> Fixtures {
             Reply::AgentChangePreview(Box::new(preview.clone())),
             Reply::AgentChangePreview(Box::new(codex_preview)),
             Reply::AgentLoginChanged(Box::new(change.clone())),
+            Reply::AgentSignIn(SignIn::Waiting {
+                url: "https://accounts.google.com/o/oauth2/auth?client_id=sample&code_challenge=sample".into(),
+                minutes: 10,
+                attempt: "3-5f0c2a9e41d7b3c8".into(),
+            }),
+            Reply::AgentSignIn(SignIn::Done { said: "Logged in as me@example.com".into() }),
+            Reply::AgentSignIn(SignIn::Ended),
         ],
         remote_calls: vec![
             RemoteCall::AgentLogins,
@@ -575,11 +605,24 @@ pub fn fixtures() -> Fixtures {
                 workbench: Some(false),
             },
             RemoteCall::ReadAgentLimits { agent: codex, dir: "C:/Users/me/.codex".into() },
+            RemoteCall::SignInAgentLogin {
+                agent: antigravity,
+                dir: "/home/me/.gemini".into(),
+                step: SignInStep::Finish {
+                    code: OneTimeCode("https://antigravity.google/oauth-callback?code=sample".into()),
+                    attempt: None,
+                },
+            },
         ],
         remote_replies: vec![
             RemoteReply::AgentLogins(Box::new(record)),
             RemoteReply::AgentChangePreview(Box::new(preview)),
             RemoteReply::AgentLoginChanged(Box::new(change)),
+            RemoteReply::AgentSignIn(SignIn::Waiting {
+                url: "https://accounts.google.com/o/oauth2/auth".into(),
+                minutes: 10,
+                attempt: "0-0a1b2c3d4e5f6071".into(),
+            }),
         ],
     }
 }

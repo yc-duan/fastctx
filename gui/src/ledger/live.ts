@@ -12,7 +12,7 @@ import type { WorldNow } from "../world/bridge";
 import type { AgentLogins, FoundProgram, Login as WorldLogin, MachineLogins, MachineLoginsHeard } from "../world/logins";
 import type { UsageHandReset, UsageReport } from "../world/usage";
 import type { CallOutcome, UsageCall, UsageCallsPage, UsageCallsQuery } from "../world/usage-calls";
-import { FABLE_LINE, FABLE_TIMES, isFable, planNames, PLATE, SWING, timesOf, type Call, type CallsPage, type CallsQuery, type Days, type Expect, type Grant, type Line, type Login, type Machine, type Net, type Outcome, type PlanLabel, type Reset, type Series, type Split, type Unit } from "./data";
+import { byTokens, FABLE_LINE, FABLE_TIMES, isFable, planNames, PLATE, SWING, timesOf, type Call, type CallsPage, type CallsQuery, type Days, type Expect, type Grant, type Line, type Login, type Machine, type Net, type Outcome, type PlanLabel, type Reset, type Series, type Split, type Unit } from "./data";
 import { resetsSaid } from "./format";
 
 /** A login's key in the pages and their addresses. */
@@ -240,7 +240,7 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     family: agent,
     machine: machine.name,
     dir: one.dir,
-    who: identity?.email ?? dirName(one.dir),
+    who: identity?.email ?? loginName(agent, one),
     plan: token ? (plan ? planNames[plan] : null) : identity?.plan ? planShown(identity.plan) : null,
     standing: !listed ? "found" : one.integration === "old" || one.drift ? "renew" : "in",
     workbench: listed && !!one.workbench,
@@ -272,6 +272,16 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     // are of their own accounts.
     ...(machine.hold === "mine" || machine.hold === "shared" ? { holds: true, me: loginsOf(world?.accounts).map((own) => ({ hub: own.hub, account: own.account })) } : {}),
   };
+}
+
+/** A login known by its directory alone: the directory's name, with the
+ *  folder it is in for one of Antigravity's, whose folders are all named
+ *  `.gemini`, where it is not the default one. */
+function loginName(agent: string, one: WorldLogin): string {
+  const name = dirName(one.dir);
+  if (agent !== "antigravity" || one.default) return name;
+  const parts = one.dir.split(/[\\/]+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[parts.length - 2]}/${name}` : name;
 }
 
 function planOf(world: WorldNow | null, machine: string, agent: string, one: WorldLogin): PlanLabel | null {
@@ -351,7 +361,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
       byPerson.quota[who]![index]! += dollars;
       byPerson.tokens[who]![index]! += hour.tokens;
     }
-    if (at.getTime() >= since) hours[(at.getDay() + 6) % 7]![at.getHours()]! += login.family === "codex" ? hour.tokens : dollars;
+    if (at.getTime() >= since) hours[(at.getDay() + 6) % 7]![at.getHours()]! += byTokens(login.family) ? hour.tokens : dollars;
   }
   // Days from older nodes carry API dollars alone; the week's Fable is
   // known apart, so the week's figures carry its multiplier either way.
@@ -383,7 +393,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
   const weeks = (
     report.reckoning
       ? (report.reckoning.weeks ?? []).filter((one) => one.came_to !== undefined).map((one) => ({ start: new Date(one.start), value: one.came_to! / 1_000_000 }))
-      : (login.family === "codex" ? [] : (report.weeks ?? [])).filter((span) => (span.used_tenths ?? 0) >= 50).map((span) => ({ start: new Date(span.start), value: span.used.reduce((sum, one) => sum + (one.usd ?? 0), 0) / 1_000_000 / ((span.used_tenths ?? 0) / 1000) }))
+      : (byTokens(login.family) ? [] : (report.weeks ?? [])).filter((span) => (span.used_tenths ?? 0) >= 50).map((span) => ({ start: new Date(span.start), value: span.used.reduce((sum, one) => sum + (one.usd ?? 0), 0) / 1_000_000 / ((span.used_tenths ?? 0) / 1000) }))
   ).slice(-8);
   const how: Record<string, string> = { automatic: "自动检测", scheduled: "周期重置", recorded: "已记录" };
   // The resets on record: those the vendor's week made as it turned, and
@@ -407,7 +417,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
     total,
     parts,
     hours,
-    hoursAre: login.family === "codex" ? "tokens" : "quota",
+    hoursAre: byTokens(login.family) ? "tokens" : "quota",
     people: [...merged.values()],
     weeks,
     resets: report.resets || report.reckoning?.resets ? resets.map(({ when: _, ...reset }) => reset) : null,
@@ -424,7 +434,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
 const outcomes: Record<CallOutcome, Outcome> = { completed: "done", failed: "failed", interrupted: "stopped", held: "held", unknown: "done" };
 
 /** One of the ledger's rows, as the requests' page draws it. */
-function callOf(row: UsageCall, codex: boolean, world: WorldNow | null, nameOf: (conversation: string) => string | null): Call {
+function callOf(row: UsageCall, counted: boolean, world: WorldNow | null, nameOf: (conversation: string) => string | null): Call {
   const model = row.model ?? "未知型号";
   const api = (row.usd ?? 0) / 1_000_000;
   const times = timesOf(model);
@@ -443,7 +453,8 @@ function callOf(row: UsageCall, codex: boolean, world: WorldNow | null, nameOf: 
     times,
     fresh: tokens.input ?? 0,
     cacheRead: tokens.cache_read ?? 0,
-    cacheWrite: codex ? (tokens.reasoning ?? 0) : (tokens.cache_write ?? 0),
+    // Rows counted in tokens keep reasoning where Claude's keep cache writes.
+    cacheWrite: counted ? (tokens.reasoning ?? 0) : (tokens.cache_write ?? 0),
     output: tokens.output ?? 0,
     api,
     quota: api * times,
@@ -476,7 +487,7 @@ export function askedOf(query: CallsQuery, person: UsageCallsQuery["person"], le
 }
 
 export function callsFrom(page: UsageCallsPage, query: CallsQuery, skip: number, login: Login, world: WorldNow | null, seen: { models: Set<string>; people: Set<string> }, nameOf: (conversation: string) => string | null): CallsPage {
-  const rows = page.rows.slice(skip, skip + query.size).map((row) => callOf(row, login.family === "codex", world, nameOf));
+  const rows = page.rows.slice(skip, skip + query.size).map((row) => callOf(row, byTokens(login.family), world, nameOf));
   for (const row of page.rows) {
     if (row.model) seen.models.add(row.model);
     const who = personOf(row.who, world);

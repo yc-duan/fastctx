@@ -101,6 +101,12 @@ pub(crate) fn born_by(
         .opened;
     let (assisted, grant) = if view.rights(account, &here).hands {
         (false, None)
+    } else if agent.as_str() == crate::antigravity::HOST {
+        // Antigravity's logins assist no one: they work for those who may
+        // work on their machine alone.
+        return Err(Failure::refused(format!(
+            "an Antigravity login on {here} works only for those who may work on {here}; it assists no other account"
+        )));
     } else {
         let may = crate::homes::may_use_login(node, view, account, &here, agent, home)?;
         match crate::homes::assistance(node, view, account, &here, agent, home)? {

@@ -1,6 +1,7 @@
 //! Per-login usage, measured locally by the hosts and committed as complete ledger entries.
 pub(crate) mod accounts;
 mod allowance;
+mod antigravity;
 mod calls;
 mod checkpoint;
 mod checks;
@@ -250,6 +251,8 @@ pub(crate) async fn measurement(
         }
     } else if about.host.agent.as_str() == "codex" {
         codex::measured(node, &path, id, about, event)?
+    } else if about.host.agent.as_str() == crate::antigravity::HOST {
+        antigravity::measured(node, &path, id, about, event)?
     } else {
         false
     };
@@ -413,6 +416,10 @@ fn with(about: &About) -> Vec<HubAccount> {
 pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<PathBuf> {
     match about.host.agent.as_str() {
         "codex" => Some(about.home.clone().unwrap_or_else(|| node.codex.default().config_home().to_path_buf())),
+        crate::antigravity::HOST => about
+            .home
+            .clone()
+            .or_else(|| fastctx_platform::user_home().ok().map(|home| home.join(".gemini"))),
         "claude" => {
             if let Some(home) = &about.home {
                 return Some(home.clone());

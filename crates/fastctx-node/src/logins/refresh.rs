@@ -112,7 +112,7 @@ fn every(node: &Node) -> Option<(Waiting, bool)> {
             Vec::new()
         }
     };
-    let connected: Vec<(&str, PathBuf)> = integrations
+    let mut connected: Vec<(&str, PathBuf)> = integrations
         .iter()
         .map(|integration| {
             let agent = match integration.host {
@@ -122,6 +122,11 @@ fn every(node: &Node) -> Option<(Waiting, bool)> {
             (agent, fastctx_hosts::inventory::plain(&integration.home))
         })
         .collect();
+    // Antigravity's workbench opens in a login connected through its
+    // configuration alone.
+    connected.extend(others.iter().filter_map(|(name, home)| {
+        fastctx_install::agents::find(name).map(|agent| (agent.name, fastctx_hosts::inventory::plain(home)))
+    }));
     super::workbench::prune(node, &connected);
     let mut waiting = Vec::new();
     let mut again = false;

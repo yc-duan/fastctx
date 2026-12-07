@@ -48,7 +48,11 @@ pub(crate) fn asked(connection: u64, id: u64, kind: &str, call: &Call) {
     if !real_order::on() {
         return;
     }
-    let serialized = serde_json::to_string(call).unwrap_or_default();
+    // A sign-in's code goes to its program alone, never to a record.
+    let serialized = match call {
+        Call::SignInAgentLogin { .. } => String::new(),
+        _ => serde_json::to_string(call).unwrap_or_default(),
+    };
     real_order::told(
         "asked",
         &format!(
@@ -65,6 +69,8 @@ pub(crate) fn answered(connection: u64, id: u64, kind: &str, reply: &Result<Repl
         return;
     }
     let (ok, serialized) = match reply {
+        // What a sign-in's program said may hold what it was given.
+        _ if kind == "sign_in_agent_login" => (reply.is_ok(), String::new()),
         Ok(reply) => (true, serde_json::to_string(reply).unwrap_or_default()),
         Err(failure) => (false, failure.message.clone()),
     };

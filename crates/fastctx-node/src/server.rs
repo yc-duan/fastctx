@@ -1517,6 +1517,11 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
         }
         Call::Run { resident, request, node: target, call_id, .. } => {
             let town = town_of(node, &resident)?;
+            // Antigravity names no call; its conversation's own does.
+            let call_id = match call_id {
+                Some(id) => Some(id),
+                None => crate::antigravity::calls::run_call(node, &resident, &request).await?,
+            };
             let reply = run(node, resident.clone(), town, request, target, call_id.as_deref()).await?;
             Ok(Reply::Run(reply))
         }
@@ -1818,6 +1823,12 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             )
             .await
             .map(|change| Reply::AgentLoginChanged(Box::new(change)))
+        }
+        Call::SignInAgentLogin { machine, agent, dir, step } => {
+            let acting = crate::town::voice::acting(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
+            crate::managed::refuse(node)?;
+
+            crate::logins::remote::sign_in(node, &acting, machine, agent, dir, step).await.map(Reply::AgentSignIn)
         }
         Call::ReadAgentLimits { machine, agent, dir } => {
             let acting = crate::town::voice::acting(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;

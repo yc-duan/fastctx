@@ -2,7 +2,7 @@
 //! an open workbench in the conversation's login.
 
 use crate::{Node, town::caller::Caller};
-use fastctx_types::{ipc::Failure, residents::About};
+use fastctx_types::{ResidentId, access::Acting, ipc::Failure, residents::About};
 
 /// Said where this build does not offer history.
 const UNOFFERED: &str = "history is not enabled in this release";
@@ -12,14 +12,29 @@ const CLOSED: &str =
 
 /// Whether the conversation `about` is offered history.
 pub(crate) fn to(node: &Node, about: &About) -> bool {
+    open_to(node, &about.acting, about.host.agent.as_str(), about.home.as_deref())
+}
+
+/// Whether the conversation `id` is offered history: as its record says,
+/// or, while it is being born and its record is not written yet, as its
+/// birth does, so that what it is first told already holds its history.
+pub(crate) fn to_conversation(node: &Node, id: &ResidentId) -> bool {
+    match node.residents.about(id) {
+        Some((about, _)) => to(node, &about),
+        None => crate::here::born_in(node, id)
+            .is_some_and(|(acting, agent, home)| open_to(node, &acting, &agent, home.as_deref())),
+    }
+}
+
+fn open_to(node: &Node, acting: &Acting, agent: &str, home: Option<&std::path::Path>) -> bool {
     let enabled = if node.connected_anywhere() {
         node.links()
             .iter()
-            .any(|link| node.accounts_on(link, &about.acting).iter().any(|account| super::switch::on(link, account)))
+            .any(|link| node.accounts_on(link, acting).iter().any(|account| super::switch::on(link, account)))
     } else {
         super::switch::alone(node)
     };
-    enabled && crate::logins::workbench::is_open(node, &about.acting, about.host.agent.as_str(), about.home.as_deref())
+    enabled && crate::logins::workbench::is_open(node, acting, agent, home)
 }
 
 /// Refuses `caller` history where it is not offered. A conversation of

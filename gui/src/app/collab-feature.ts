@@ -158,7 +158,7 @@ export class CollabFeature {
       const known: Known[] = [];
       for (const machine of answer.machines) {
         if (machine.kind !== "answered") continue;
-        for (const agent of ["claude", "codex"] as const) {
+        for (const agent of ["claude", "codex", "antigravity"] as const) {
           for (const home of homesOf(machine.reply.agents, agent).filter((home) => usableHome(home) && listed(home))) {
             known.push({
               login: { machine: machine.reply.machine, agent, home: homeChoice(home) },
@@ -175,11 +175,11 @@ export class CollabFeature {
     this.draw();
   }
 
-  /** The logins a preset may run in: Codex's first, then Claude Code's;
-   *  Codex's alone where presets are not kept, as a hub from before them
-   *  keeps a callee in a Codex login alone. */
+  /** The logins a preset may run in: Codex's first, then Claude Code's,
+   *  then Antigravity's; Codex's alone where presets are not kept, as a hub
+   *  from before them keeps a callee in a Codex login alone. */
   private logins(): CalleeLogin[] {
-    const order = (agent: string) => (agent === "codex" ? 0 : 1);
+    const order = (agent: string) => (agent === "codex" ? 0 : agent === "claude" ? 1 : 2);
     const legacy = this.legacy();
     return [...this.known]
       .filter((one) => !legacy || one.login.agent === "codex")
@@ -462,7 +462,7 @@ export class CollabFeature {
   private callers(collab: Collab): string {
     const { words } = this.frame;
     const chosen = collab.callers;
-    const counts = (["claude", "codex"] as const)
+    const counts = (["claude", "codex", "antigravity"] as const)
       .map((agent) => ({ agent, count: chosen.filter((login) => login.agent === agent).length }))
       .filter((one) => one.count > 0)
       .map(({ agent, count }) => `<span class="cp-count" title="${escape(agentName(agent))}">${glyph(agent, 16)}<span>${count}</span></span>`)

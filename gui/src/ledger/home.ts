@@ -9,7 +9,7 @@ import { reachDrawing } from "../app/agents-reach";
 import type { Pickable } from "../app/agent-machines";
 import { agentGlyph, glyph } from "../conversation/glyphs";
 import { waiting } from "../app/waiting";
-import { converses, daysOf, deeds, FABLE_LINE, familyName, logins, machines, plateOf, unread, usable, type Family, type Login, type Machine } from "./data";
+import { benched, daysOf, deeds, FABLE_LINE, familyName, logins, machines, plateOf, unread, usable, type Family, type Login, type Machine } from "./data";
 import { resetsSaid, whole } from "./format";
 import { rule } from "./marks";
 import { pausedCount, pausedMark, pausedSaid, usePaused } from "./risk-tab";
@@ -161,7 +161,10 @@ function quotaBody(): string {
   const cell = (drawn: string, head: string) => (drawn ? drawn.replace('<span class="lg-cell"', `<span class="lg-cell" data-head="${head}"`) : "<span></span>");
   const row = (login: Login, heads: [string, string, string]) => {
     const lent = login.lent;
-    const cells = lent && !lent.manages ? ["", ...allotted(login)] : windows(login);
+    // Antigravity says one window of a week for its group of models; not
+    // read, that it is not read stands in its place.
+    const shown = windows(login);
+    const cells = lent && !lent.manages ? ["", ...allotted(login)] : login.family === "antigravity" ? ["", shown[1] || shown[0], ""] : shown;
     // Each part wraps whole: a date or a machine's name does not break where
     // there is room for it on the next line.
     const parts = lent
@@ -196,6 +199,7 @@ function quotaBody(): string {
   return `<div class="lg-body lg-sheet"><div class="lg-quota">
     ${group(familyName("claude"), agentGlyph("claude", 20), working.filter((login) => login.family === "claude"), ["5 小时", "7 天", "Fable 推算"], 1)}
     ${group(familyName("codex"), agentGlyph("codex", 20), working.filter((login) => login.family === "codex"), ["5 小时", "7 天", ""], 2)}
+    ${group(familyName("antigravity"), agentGlyph("antigravity", 20), working.filter((login) => login.family === "antigravity"), ["", "7 天", ""], 1)}
     ${group("协助我的", glyph("colleague", 20), lent, ["5 小时", "7 天", "Fable 推算"], 3)}
   </div></div>`;
 }
@@ -222,7 +226,7 @@ function rowOf(login: Login): string {
   const where = login.under ? tail(login.under) : login.who.includes("@") && !login.isDefault ? tail(login.dir) : "";
   const id = escape(login.id);
   const connected = !login.busy && !login.lent && login.standing !== "found" && login.standing !== "renew";
-  const bench = connected && converses(login.family) ? toggle("bench", login.workbench, "", `data-id="${id}" aria-label="工作台" title="在 Fastctx 中对话，记录用量与额度"`) : "";
+  const bench = connected && benched(login.family) ? toggle("bench", login.workbench, "", `data-id="${id}" aria-label="工作台" title="在 Fastctx 中对话，记录用量与额度"`) : "";
   const act = login.busy
     ? `<span class="lg-soft">${escape(login.busy)}</span>`
     : login.lent
@@ -231,7 +235,7 @@ function rowOf(login: Login): string {
         ? `<button type="button" class="lg-word lg-accent" data-act="attach" data-id="${id}">接入</button>`
         : login.standing === "renew"
           ? `<button type="button" class="lg-word lg-accent" data-act="attach" data-id="${id}" title="${escape(login.drift ?? "接入后其设置被修改")}">更新接入</button>`
-          : converses(login.family)
+          : benched(login.family)
             ? `<button type="button" class="lg-more" data-act="line-more" data-id="${id}" aria-label="更多">${glyph("more", 16)}</button>`
             : `<button type="button" class="lg-word" data-act="detach" data-id="${id}">移除</button>`;
   const who = login.workbench
@@ -267,7 +271,7 @@ function attachBody(machine: Machine): string {
   const group = (family: Family, at: number) => {
     const rank = (login: Login) => (login.under ? 2 : login.standing === "found" ? 1 : 0);
     const of = here.filter((login) => login.family === family).sort((a, b) => rank(a) - rank(b));
-    const heads = [of.some((login) => login.under || (login.who.includes("@") && !login.isDefault)) ? "位置" : "", of.some((login) => login.plan) ? "套餐" : "", converses(family) && !machine.owner ? "工作台" : ""];
+    const heads = [of.some((login) => login.under || (login.who.includes("@") && !login.isDefault)) ? "位置" : "", of.some((login) => login.plan) ? "套餐" : "", benched(family) && !machine.owner ? "工作台" : ""];
     return `<section class="lg-family"><div class="lg-family-head lg-cols"><h2>${agentGlyph(family as never, 20)}<span>${escape(familyName(family))}</span></h2>${heads.map((head) => `<span>${head}</span>`).join("")}<span></span></div>${rule(((at % 3) + 1) as 1 | 2 | 3)}${of.map(rowOf).join("")}</section>`;
   };
   const groups = families.map(group).join("");

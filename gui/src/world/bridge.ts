@@ -12,7 +12,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { HomeChange, WorldAgents } from "./agents";
 import type { CopiesAnswer, CopiesAsk } from "./data";
 import type { MoveAsk, Moved } from "./login-move";
-import type { ChangePreview, FolderChange, IdleCompaction, LoginChange, MachineLogins, ModelChange, WorldLogins } from "./logins";
+import type { ChangePreview, FolderChange, IdleCompaction, LoginChange, MachineLogins, ModelChange, SignIn, SignInStep, WorldLogins } from "./logins";
 import type { Control, Controlled, Offers } from "./control";
 import type { WorldSince } from "./since";
 import type { FileRange } from "./file-read";
@@ -486,6 +486,12 @@ export function changeAgentLogin(
 /** Reads a login's limits afresh on its machine. */
 export function readAgentLimits(machine: MachineName, agent: string, dir: string): Promise<MachineLogins> {
   return invoke("read_agent_limits", { machineName: machine, agentName: agent, dir });
+}
+
+/** Takes a step of signing a login in through its own program, on its
+ *  machine: the link to open first, then the code the page showed. */
+export function signInAgentLogin(machine: MachineName, agent: string, dir: string, step: SignInStep): Promise<SignIn> {
+  return invoke("sign_in_agent_login", { machineName: machine, agentName: agent, dir, step });
 }
 
 /** Turns naming new Codex conversations in a login on or off. */

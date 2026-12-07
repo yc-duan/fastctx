@@ -85,3 +85,5 @@ crates/fastctx-node/src/assets/copies.rs::note_read One read noted. A fault leav
 crates/fastctx/src/mcp_auth.rs::read_pasted Reads the terminal while one command waits. A fault leaves the browser's own return to finish the authorization.
 crates/fastctx-net/src/mcp_remote/bridge/mod.rs::read_input The input of one bridge process. A fault ends its input and the bridge with it; the session's host starts another.
 crates/fastctx-net/src/mcp_remote/bridge/streamable.rs::listen The server's own stream within one bridge process. A fault ends it; what the server says on its own waits for the session's next bridge.
+crates/fastctx-hosts/src/acp/connection.rs::spawn One ACP agent process. A fault in a thread serving its pipes ends the process (EndsOnFault), and the exit thread, which only waits, locks and sends, tells everything waiting on it.
+crates/fastctx-node/src/antigravity/events.rs::listen The Antigravity report listener guards each event with task::guarded.

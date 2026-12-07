@@ -48,7 +48,7 @@ export interface AgentChangeWords {
   restoreWhat: string;
   kept: string;
   keepsWhat: string;
-  openSessions(agent: string, into: boolean): string;
+  openSessions(agent: string, name: string, into: boolean): string;
   permission: string;
   programs: string;
   programsWhat: string;
@@ -96,11 +96,11 @@ export const zhAgentChange: AgentChangeWords = {
   restoreWhat: "按记录还原接入时的改动",
   kept: "保留",
   keepsWhat: "此后的手动改动",
-  openSessions: (agent, into) =>
+  openSessions: (agent, name, into) =>
     into
       ? agent === "claude"
         ? "已开启的 Claude Code 会话即刻停用自带的 Bash，重新打开后方可使用 run"
-        : "已开启的 Codex 会话需重新打开，方可使用 run"
+        : `已开启的 ${name} 会话需重新打开，方可使用 run`
       : "已开启的会话需重新打开，方可恢复自带的工具",
   permission: "Fastctx 发起的 Claude 对话此后不再逐项请求批准命令与文件改动；你自行开启的会话仍逐项请求",
   programs: "程序",
@@ -144,11 +144,11 @@ export const enAgentChange: AgentChangeWords = {
   restoreWhat: "What connecting changed, from its record",
   kept: "Keeps",
   keepsWhat: "What you changed since",
-  openSessions: (agent, into) =>
+  openSessions: (agent, name, into) =>
     into
       ? agent === "claude"
         ? "Claude Code sessions already open lose their own Bash at once and get run once reopened"
-        : "Codex sessions already open get run once reopened"
+        : `${name} sessions already open get run once reopened`
       : "Sessions already open get their own tools back once reopened",
   permission: "Claude conversations Fastctx opens stop asking you to approve each command and edit; sessions you open ask as before",
   programs: "Programs",
@@ -532,7 +532,7 @@ export class AgentChangeSheet {
       : [row(words.restore, words.restoreWhat, `<span class="agent-change-said">${escape(words.restoreWhat)}</span>`), row(words.kept, words.keepsWhat, `<span class="agent-change-said">${escape(words.keepsWhat)}</span>`)];
     const lines = [
       ...(target.takeBack ? [words.takeBack] : []),
-      words.openSessions(target.agent, target.into),
+      words.openSessions(target.agent, agentName(target), target.into),
       // Only the workbench opens Claude conversations of its own.
       ...(target.into && target.agent === "claude" && workbenchShown.on.peek() ? [words.permission] : []),
       ...(target.here ? [] : [words.elsewhere(target.machine)]),

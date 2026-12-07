@@ -91,6 +91,7 @@ pub mod sentinel_settings;
 pub mod sentinel_words;
 pub mod session;
 pub mod sharing;
+pub mod sign_in;
 pub mod since;
 pub mod skill_files;
 pub mod skill_sources;

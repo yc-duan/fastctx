@@ -1,6 +1,6 @@
 // Choosing which agent a new conversation goes to (`world-gui.md`, 新对话):
-// every login of one agent the user may begin with, Codex or Claude, as one
-// table. The user's own machines come first, then those shared with them and
+// every login of one agent the user may begin with, Codex, Claude or
+// Antigravity, as one table. The user's own machines come first, then those shared with them and
 // other members' an administrator may use, each person a row that opens onto
 // their machines, then those whose agents assist them. A machine is a row
 // that opens and closes onto its logins, as a project does in the sidebar:
@@ -12,7 +12,7 @@
 // narrows it to the machines and logins that hold what is typed
 // (`new-talk.ts`). A table of thousands is drawn as far as it is read.
 
-import { glyph, type GlyphName } from "../conversation/glyphs";
+import { agentMark, glyph, type GlyphName } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { AgentFacts } from "../world/agents";
 import { accountOf, windowsShort } from "./agent-homes";
@@ -21,7 +21,14 @@ import { readOn } from "./read-on";
 export type PickerHold = "mine" | "shared" | "others" | "assist";
 
 /** Which agent's logins the table shows. */
-export type PickerKind = "codex" | "claude";
+export type PickerKind = "codex" | "claude" | "antigravity";
+
+/** The agents a new conversation can go to, in the order they are offered. */
+export const pickerKinds: readonly PickerKind[] = ["codex", "claude", "antigravity"];
+
+/** The kind a remembered or chosen word names; Codex for one it does not. */
+export const kindOf = (word: string | null | undefined): PickerKind =>
+  pickerKinds.find((kind) => kind === word) ?? "codex";
 
 /** One machine as the picker shows it. */
 export interface PickerMachine {
@@ -112,8 +119,9 @@ const HOLDS: PickerHold[] = ["mine", "shared", "others", "assist"];
  *  this many logins; a member an administrator oversees waits closed. */
 const OPEN_PERSON = 6;
 
-export const programName = (agent: string) => (agent === "codex" ? "Codex" : agent === "claude" ? "Claude" : agent);
-const markOf = (agent: string): GlyphName => (agent === "claude" ? "claude" : "codex");
+const programNames: Record<string, string> = { codex: "Codex", claude: "Claude", antigravity: "Antigravity" };
+export const programName = (agent: string) => programNames[agent] ?? agent;
+export const markOf = (agent: string): GlyphName => agentMark(agent);
 
 /** The key a machine's row opens and closes by. */
 export const machineKey = (written: string) => `machine:${written}`;
@@ -149,11 +157,13 @@ export function agentPicker(machines: PickerMachine[], words: PickerWords, view:
   return { html: `<div class="agent-picker" role="radiogroup" aria-label="${escape(words.agent)}">${body || `<p class="agent-none">${escape(none)}</p>`}${more}</div>`, inside };
 }
 
-/** The choice of Codex or Claude, over the table. */
-export function agentKinds(words: PickerWords, kind: PickerKind): string {
+/** The choice of agent, over the table: Codex and Claude always, and each
+ *  other agent where one of the machines has a login of it. */
+export function agentKinds(words: PickerWords, kind: PickerKind, present: readonly string[] = []): string {
   const choice = (value: PickerKind) =>
     `<button type="button" class="segment picker-kind${kind === value ? " chosen" : ""}" role="radio" aria-checked="${kind === value}" data-choice="kind" data-value="${value}">${glyph(markOf(value), 14)}<span>${programName(value)}</span></button>`;
-  return `<div class="segmented picker-kinds" role="radiogroup" aria-label="${escape(words.agent)}">${choice("codex")}${choice("claude")}</div>`;
+  const shown = pickerKinds.filter((value) => value === "codex" || value === "claude" || value === kind || present.includes(value));
+  return `<div class="segmented picker-kinds" role="radiogroup" aria-label="${escape(words.agent)}">${shown.map(choice).join("")}</div>`;
 }
 
 /** A row that opens and closes what is under it, and what is under it. */

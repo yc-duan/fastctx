@@ -270,3 +270,25 @@
 .li-number::placeholder {
   color: var(--text-3);
 }
+
+/* Signing an Antigravity login in: what to do, the link in its box with
+   its copy mark, a quiet way to open it here, and the field for the code. */
+.si-lead {
+  margin: 0 0 var(--space-3);
+  font-size: var(--size-text);
+  line-height: var(--leading-ui);
+  color: var(--text-2);
+}
+
+.si-open {
+  margin-top: var(--space-2);
+}
+
+.si-done {
+  color: var(--text-strong);
+}
+
+.si-said {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

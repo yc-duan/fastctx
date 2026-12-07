@@ -10,7 +10,8 @@
 // page is its cache alone.
 
 import { bytesSaid } from "../bytes";
-import { glyph } from "../conversation/glyphs";
+import { agentMark, glyph } from "../conversation/glyphs";
+import { familyName } from "../ledger/data";
 import { escape } from "../conversation/prose";
 import { enProblems, known, zhProblems } from "./problem";
 import { bar } from "../pen/bar";
@@ -314,7 +315,7 @@ export class DataPage implements Page {
     const { words } = this.options;
     const name = one.title ?? words.untitled;
     const open = this.open.has(one.name);
-    const agent = one.agent === "claude" ? "Claude Code" : "Codex";
+    const agent = familyName(one.agent);
     const host =
       one.parts.host.kept === "kept"
         ? size(one.parts.host.bytes)
@@ -336,7 +337,7 @@ export class DataPage implements Page {
       <div class="data-row-line">
         <input type="checkbox" data-choose="${escape(one.name)}"${this.chosen.has(one.name) ? " checked" : ""}${one.held ? ` disabled title="${escape(one.held)}"` : ""} aria-label="${escape(name)}">
         <button class="data-row-open" type="button" data-open="${escape(one.name)}" aria-expanded="${open}">
-          <span class="data-agent">${glyph(one.agent === "claude" ? "claude" : "codex", 16)}</span>
+          <span class="data-agent">${glyph(agentMark(one.agent), 16)}</span>
           <span class="data-name"${narrow.matches && (one.town || one.last_activity) ? ` title="${escape([one.town ?? "", one.last_activity ? words.ago(new Date(one.last_activity), now) : ""].filter(Boolean).join("\n"))}"` : ""}>${escape(name)}</span>
           ${one.town ? `<span class="tag">${escape(one.town)}</span>` : ""}
           <span class="data-when">${one.last_activity ? escape(words.ago(new Date(one.last_activity), now)) : ""}</span>

@@ -101,7 +101,7 @@ pub(crate) async fn change(
     // starts in the login once the user closed it; opening it, after they
     // changed. The files follow what is kept (`super::refresh`), so a change
     // broken off between the two comes right at the next look.
-    let after = if into { workbench } else { Some(false) }.filter(|_| matches!(agent.as_str(), "codex" | "claude"));
+    let after = if into { workbench } else { Some(false) }.filter(|_| super::WORKBENCH.contains(&agent.as_str()));
     let closing = after == Some(false) && super::workbench::known(node, agent.as_str(), &dir) == Some(true);
     if closing && let Err(error) = keep_workbench(node, &agent, &dir, false) {
         let end = ChangeEnd::Failed {

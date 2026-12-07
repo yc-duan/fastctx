@@ -100,8 +100,8 @@ fn resolve(
             (resident.clone(), town)
         }
         UploadTarget::New { agent, town } => {
-            if !matches!(agent.as_str(), "codex" | "claude") {
-                return Err(failure("the agent must be codex or claude"));
+            if !matches!(agent.as_str(), "codex" | "claude" | crate::antigravity::HOST) {
+                return Err(failure("the agent must be codex, claude or antigravity"));
             }
 
             let digest = format!("{:x}", Sha256::digest(format!("{}\0{operation}", from.key())));

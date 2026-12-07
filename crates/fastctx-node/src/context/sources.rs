@@ -5,6 +5,10 @@ use crate::Node;
 use fastctx_types::{Address, ResidentId, TownName, access::Acting, ipc::Failure, project::Writer, residents::Origin};
 use std::{io, sync::Arc};
 
+/// How long a conversation's start waits for its history to be read, as a
+/// turn's words wait for their context (`turn::AFRESH_WAITS`).
+const HISTORY_WAITS: std::time::Duration = std::time::Duration::from_secs(2);
+
 static SOURCES: std::sync::LazyLock<crate::record_gates::Gates> = std::sync::LazyLock::new(|| {
     crate::record_gates::Gates::new(fastctx_platform::doing::Rank::EMITTING, "local context source")
 });
@@ -50,8 +54,9 @@ fn local_part(
     }
     match part {
         Part::User => {
-            let agent =
-                node.residents.about(id).map(|(about, _)| about.host.agent.as_str().to_string()).unwrap_or_default();
+            // Being born, its record not written yet, it is the agent its
+            // birth names: what it is first told holds that agent's prompt.
+            let agent = crate::here::agent_of(node, id).unwrap_or_default();
             let prompt = crate::profile::session::text(&crate::profile::session::prompt(node, acting, &agent));
             storage::set(
                 &node.world,
@@ -174,7 +179,23 @@ pub(crate) async fn prepare(
         node.contexts.owe_guide(id);
     }
     crate::plan::context(node, id, acting).await?;
-    map(node, id, town, origin, acting).await?;
+    // History a hub cannot list now, or not soon, is told with a later turn:
+    // the start waits for it as a turn's words wait for their context, and
+    // the reading goes on meanwhile rather than being cut as it writes.
+    let reading = {
+        let (node, id, town, origin, acting) =
+            (node.clone(), id.clone(), town.cloned(), origin.clone(), acting.clone());
+        fastctx_platform::task::spawn(async move { map(&node, &id, town.as_ref(), &origin, &acting).await })
+    };
+    match tokio::time::timeout(HISTORY_WAITS, reading).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(failure))) => node.log.line(format_args!("telling {id} its history: {}", failure.message)),
+        Ok(Err(error)) => node.log.line(format_args!("telling {id} its history: {error}")),
+        Err(_) => node.log.line(format_args!(
+            "telling {id} its history: not read within {} s; a later turn tells it",
+            HISTORY_WAITS.as_secs()
+        )),
+    }
     super::blocking::with(node, id, |node, id| storage::opening(&node.world, id, &node.context_bodies))
         .await
         .map_err(crate::record_migration::failure)
@@ -313,7 +334,7 @@ pub(crate) async fn plan_guide(
                 let replicated = crate::plan::load_account(node, id, acting).await.ok().flatten().and_then(|account| node.link_of(&account.hub)).is_some_and(|link| link.view().shared_records);
                 (words::plan_guide(&path,location.machine.as_str(),replicated,asker,
                     crate::account_features::conversation(node, id).await.sentinels,
-                    node.residents.about(id).is_some_and(|(about, _)| crate::history::offered::to(node, &about))),format!("The plan file is now on {} at {path}.",location.machine))
+                    crate::history::offered::to_conversation(node, id)),format!("The plan file is now on {} at {path}.",location.machine))
             },
             Ok(None) => ("YOUR PLAN\n\nYour plan remains in your account. There is no online working computer for its file now; the app can still read and edit it.".into(),"There is no online working computer for the plan file now.".into()),
             Err(error) => {

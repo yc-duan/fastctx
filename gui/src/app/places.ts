@@ -13,6 +13,9 @@ const sections: AgentSection[] = ["claude", "codex", "prompt", "skills", "mcp"];
 export type LoginTab = "calls" | "assist" | "risk" | "settings";
 const loginTabs: LoginTab[] = ["calls", "assist", "risk", "settings"];
 
+/** The agents whose logins have a page of their own, for usage and calls. */
+export type UsageAgent = "codex" | "claude" | "antigravity";
+
 export type Place =
   | { kind: "home" }
   /** What agents did with run on the user's machines (`world-layers.md`). */
@@ -47,7 +50,7 @@ export type Place =
   | { kind: "prompt"; agent: "claude" | "codex" }
   /** What an agent's login on a machine was used for; opened on one
    *  turn's requests when a conversation asks for them. */
-  | { kind: "usage"; machine: string; agent: "codex" | "claude"; dir: string; tab?: LoginTab; turn?: { conversation: string; turn: string } }
+  | { kind: "usage"; machine: string; agent: UsageAgent; dir: string; tab?: LoginTab; turn?: { conversation: string; turn: string } }
   /** The features, one card each, and a feature's own page. */
   | { kind: "features" }
   | { kind: "feature"; feature: Feature }
@@ -190,7 +193,7 @@ export function placeOf(hash: string): Place {
       if (parts[1]) return { kind: "machine", name: parts[1] };
       break;
     case "agents":
-      if (parts[1] && (parts[2] === "codex" || parts[2] === "claude") && parts[3]) {
+      if (parts[1] && (parts[2] === "codex" || parts[2] === "claude" || parts[2] === "antigravity") && parts[3]) {
         const turn = parts[4] === "calls" && parts[5] && parts[6] ? { turn: { conversation: parts[5], turn: parts[6] } } : {};
         const tab = loginTabs.includes(parts[4] as LoginTab) ? { tab: parts[4] as LoginTab } : {};
         return { kind: "usage", machine: parts[1], agent: parts[2], dir: parts[3], ...tab, ...turn };

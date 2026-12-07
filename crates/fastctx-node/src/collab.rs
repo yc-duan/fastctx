@@ -47,13 +47,16 @@ struct Applies {
     label: String,
 }
 
-fn home_default(node: &Node, agent: &AgentName) -> Result<PathBuf, Failure> {
-    if agent.as_str() == "codex" {
-        return Ok(node.codex.default().config_home().to_path_buf());
+/// The default login of `agent` here; none for an agent the World holds no
+/// logins of, such as another program speaking to `fastctx serve`.
+fn home_default(node: &Node, agent: &AgentName) -> Result<Option<PathBuf>, Failure> {
+    let home = || fastctx_platform::user_home().map_err(|error| Failure::new(error.to_string()));
+    match agent.as_str() {
+        "codex" => Ok(Some(node.codex.default().config_home().to_path_buf())),
+        crate::antigravity::HOST => Ok(Some(home()?.join(".gemini"))),
+        "claude" => Ok(Some(crate::homes::claude_default(&crate::claude::environment()?, &home()?))),
+        _ => Ok(None),
     }
-    let env = crate::claude::environment()?;
-    let home = fastctx_platform::user_home().map_err(|error| Failure::new(error.to_string()))?;
-    Ok(crate::homes::claude_default(&env, &home))
 }
 
 pub(crate) fn matches_home(
@@ -63,7 +66,11 @@ pub(crate) fn matches_home(
     actual: Option<&Path>,
 ) -> Result<bool, Failure> {
     let default = home_default(node, agent)?;
-    Ok(crate::homes::same_dir(configured.unwrap_or(&default), actual.unwrap_or(&default)))
+    Ok(match (configured.or(default.as_deref()), actual.or(default.as_deref())) {
+        (Some(configured), Some(actual)) => crate::homes::same_dir(configured, actual),
+        (None, None) => true,
+        _ => false,
+    })
 }
 
 /// Listing before a session has called a tool uses only its login, without

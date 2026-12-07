@@ -1,6 +1,7 @@
 //! Controls that take long in their host run outside the conversation's
 //! action gate (`world-concurrency.md`): a Claude compaction answers only
-//! once it is done, a minute or two later. While one runs, words wait in
+//! once it is done, a minute or two later, and so does an Antigravity one,
+//! which the World waits on to its turn's end. While one runs, words wait in
 //! the inbox and other controls in the queue, a stop goes through at once,
 //! and as it ends both go on. A Codex compaction needs none of this: its
 //! host answers as it starts, and it ends with a turn of its own.
@@ -32,7 +33,11 @@ impl Running {
 pub(crate) fn long(node: &Node, id: &ResidentId, control: &Control) -> bool {
     let compacts = matches!(control, Control::Compact)
         || matches!(control, Control::Command { name, path: None, .. } if name == "compact");
-    compacts && node.residents.about(id).is_some_and(|(about, _)| about.host.agent.as_str() == "claude")
+    compacts
+        && node
+            .residents
+            .about(id)
+            .is_some_and(|(about, _)| matches!(about.host.agent.as_str(), "claude" | crate::antigravity::HOST))
 }
 
 /// Runs `row`'s control in a task of its own once the caller lets the gate

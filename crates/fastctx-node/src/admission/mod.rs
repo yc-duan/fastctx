@@ -201,6 +201,7 @@ fn admit_inner(
             | RemoteCall::ChangeAgentModels { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
+            | RemoteCall::SignInAgentLogin { .. }
             | RemoteCall::ClaudeConsent { .. }
             | RemoteCall::Homes { .. }
     );

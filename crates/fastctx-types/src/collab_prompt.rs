@@ -218,6 +218,7 @@ pub fn preset_host_old(machine: impl std::fmt::Display, name: &str) -> String {
 pub fn runs_it(agent: Option<&str>) -> &'static str {
     match agent {
         Some("claude") => "It is Claude, run by Claude Code. ",
+        Some("antigravity") => "It is Gemini, run by Antigravity. ",
         _ => "It is GPT, run by Codex. ",
     }
 }

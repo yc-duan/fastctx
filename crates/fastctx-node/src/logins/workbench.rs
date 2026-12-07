@@ -83,10 +83,17 @@ fn publish(node: &Node, state: &Open) {
 /// where none; before the logins it was open in are worked out, whether the
 /// account `acting` works for was on it.
 pub(crate) fn is_open(node: &Node, acting: &Acting, agent: &str, home: Option<&Path>) -> bool {
-    if !matches!(agent, "codex" | "claude") {
+    if !super::WORKBENCH.contains(&agent) {
         return false;
     }
     let state = state(node);
+    // Antigravity's workbench was never kept by account: it is open where it
+    // was opened alone.
+    if agent == crate::antigravity::HOST {
+        let default = state.defaults.iter().find(|(name, _)| name == agent).map(|(_, dir)| dir.clone());
+        let Some(dir) = home.map(Path::to_path_buf).or(default) else { return false };
+        return state.dirs.iter().any(|(name, open)| name == agent && crate::homes::same_dir(open, &dir));
+    }
     if !state.seeded {
         drop(state);
         return crate::layers::of(node, acting) == Layer::Workbench;
@@ -106,11 +113,12 @@ pub(crate) fn is_open(node: &Node, acting: &Acting, agent: &str, home: Option<&P
 /// was open in by account were worked out; before that, nothing is said, and
 /// a change leaves the login holding what it holds.
 pub(crate) fn known(node: &Node, agent: &str, dir: &Path) -> Option<bool> {
-    if !matches!(agent, "codex" | "claude") {
+    if !super::WORKBENCH.contains(&agent) {
         return None;
     }
     let state = state(node);
-    state.seeded.then(|| state.dirs.iter().any(|(name, open)| name == agent && crate::homes::same_dir(open, dir)))
+    (state.seeded || agent == crate::antigravity::HOST)
+        .then(|| state.dirs.iter().any(|(name, open)| name == agent && crate::homes::same_dir(open, dir)))
 }
 
 /// Whether one of this machine's logins has the workbench open, once the
@@ -246,7 +254,7 @@ fn state(node: &Node) -> std::sync::MutexGuard<'_, Open> {
         match kept::read(node) {
             Ok(record) => {
                 state.seeded = record.workbench_seeded;
-                state.dirs = ["codex", "claude"]
+                state.dirs = super::WORKBENCH
                     .into_iter()
                     .flat_map(|agent| record.of(agent).workbench.iter().map(move |dir| (agent.to_owned(), dir.clone())))
                     .collect();
@@ -273,10 +281,8 @@ pub(crate) fn know_defaults(node: &Node) {
 /// a conversation that records none (`About::home`).
 pub(super) fn defaults(node: &Node, context: &Context) {
     let mut state = node.logins.workbench.lock();
-    state.defaults = ["codex", "claude"]
-        .into_iter()
-        .map(|agent| (agent.to_owned(), context.default_of(agent).to_path_buf()))
-        .collect();
+    state.defaults =
+        super::WORKBENCH.into_iter().map(|agent| (agent.to_owned(), context.default_of(agent).to_path_buf())).collect();
 }
 
 /// Works out once the logins the workbench was open in while it was kept by

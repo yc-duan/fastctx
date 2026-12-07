@@ -256,7 +256,7 @@ pub(crate) async fn execute(node: &Arc<Node>, resident: &ResidentId, control: Co
     // Answers also pass a queued lifecycle writer so a dialog cannot deadlock it.
     let forking = matches!(control, Control::Fork { .. })
         || matches!(&control, Control::Command { name, path: None, .. } if name == "fork");
-    let _reading = if host == "Codex" && !matches!(control, Control::Answer { .. }) && !forking {
+    let _reading = if matches!(host, "Codex" | "Antigravity") && !matches!(control, Control::Answer { .. }) && !forking {
         Some(crate::gate_waits::shared(node, resident, &gate).await?)
     } else {
         None
@@ -270,6 +270,7 @@ pub(crate) async fn execute(node: &Arc<Node>, resident: &ResidentId, control: Co
             let (node, resident) = (node.clone(), resident.clone());
             crate::blocking::on(async move { crate::claude::control::control(&node, &resident, control).await }).await
         }
+        "Antigravity" => crate::antigravity::control::control(node, resident, control).await,
         _ => Err(Failure::new(format!("{host} sessions take nothing but words yet"))),
     }
 }
@@ -284,6 +285,7 @@ pub async fn offers_here(node: &Arc<Node>, resident: &ResidentId) -> Result<Offe
             let (node, resident) = (node.clone(), resident.clone());
             crate::blocking::on(async move { crate::claude::control::offers(&node, &resident).await }).await?
         }
+        "Antigravity" => crate::antigravity::control::offers(node, resident).await?,
         _ => Offers::default(),
     };
     // The account's own skills, which its words can ask for with `$name`.
@@ -313,6 +315,7 @@ fn host_of(node: &Node, resident: &ResidentId) -> Result<&'static str, Failure> 
     match (about.host.agent.as_str(), about.world_managed(), &about.session) {
         ("codex", true, Some(_)) => Ok("Codex"),
         ("claude", _, _) => Ok("Claude"),
+        (crate::antigravity::HOST, true, Some(_)) => Ok("Antigravity"),
         _ => Err(Failure::new(format!("{resident} is a session the World does not hold; do this where it is open"))),
     }
 }

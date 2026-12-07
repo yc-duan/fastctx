@@ -5,11 +5,11 @@
 // effort is kept for each model, as Claude Code keeps it, and the last one
 // chosen besides, for a model that has none kept yet.
 
-export type AgentKind = "codex" | "claude";
+export type AgentKind = "codex" | "claude" | "antigravity";
 
 /** Which agent a program's name, as the pages write it, belongs to. */
 export function agentKind(agent: string): AgentKind {
-  return /claude/i.test(agent) ? "claude" : "codex";
+  return /claude/i.test(agent) ? "claude" : /antigravity|agy/i.test(agent) ? "antigravity" : "codex";
 }
 
 function read(key: string): string | null {

@@ -3,9 +3,11 @@
 //!
 //! Each host is reached only through what it publishes for programs to use
 //! (`world.md`, 接入宿主只靠它们写明的接口): Codex through its app-server,
-//! Claude Code through its plugin and mod. Whatever a host reports comes
-//! out in the World's own terms, `fastctx_types::session`.
+//! Claude Code through its plugin and mod, Antigravity through its ACP
+//! server. Whatever a host reports comes out in the World's own terms,
+//! `fastctx_types::session`.
 
+pub mod acp;
 pub mod agents;
 pub mod claude;
 pub mod codex;

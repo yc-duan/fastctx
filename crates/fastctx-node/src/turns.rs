@@ -81,7 +81,19 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
         event = crate::claude::turn_facts::observe(&directory, event).await?;
     }
     // Claude's durable event remains pending until its accounting row is committed.
-    if let Err(error) = crate::usage::measurement(node, id, &about, &event).await {
+    let mut measured = crate::usage::measurement(node, id, &about, &event).await;
+    // Antigravity tells a turn's tokens once, with its end: a write that
+    // failed is tried again a moment later before the turn goes on without it.
+    if measured.is_err() && about.host.agent.as_str() == crate::antigravity::HOST {
+        for _ in 0..2 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            measured = crate::usage::measurement(node, id, &about, &event).await;
+            if measured.is_ok() {
+                break;
+            }
+        }
+    }
+    if let Err(error) = measured {
         node.log.line(format_args!("recording {id}'s usage: {error}"));
         if about.host.agent.as_str() == "claude" {
             return Err(error);
@@ -747,6 +759,27 @@ async fn recover_one(node: &Arc<Node>, id: &ResidentId, turn: &str) -> std::io::
         && claude_runs(node, session)?
     {
         return Ok(());
+    }
+    // A turn's start goes into its conversation's record a moment after the
+    // conversation says it runs (`apply`): one the node stopped between the
+    // two is kept now, ahead of its end, so that the turn reads whole.
+    if !turn.is_empty() {
+        let directory = node.world.conversation(id);
+        let looked = turn.to_string();
+        let kept =
+            crate::delivery::local(&directory, move |directory| crate::delivery::started(directory, &looked)).await?;
+        if kept.is_none() {
+            let at = node.residents.now(id).map(|now| now.since).unwrap_or_else(Timestamp::now);
+            let started = SessionEvent { at, happened: Happened::TurnStarted { turn: turn.to_string() } };
+            let key = format!("started:{turn}");
+            let (recorded, started) = crate::delivery::local(&directory, move |directory| {
+                Ok((crate::delivery::event(directory, &key, &started)?, started))
+            })
+            .await?;
+            if recorded {
+                node.watchers.publish(id, &started);
+            }
+        }
     }
     let end = TurnEnd {
         facts: None,

@@ -181,13 +181,13 @@ impl Collab {
             if !names.insert(&callee.name) {
                 return Err(format!("callee name {} is repeated in this account", callee.name));
             }
-            if !matches!(callee.login.agent.as_str(), "codex" | "claude") {
-                return Err(format!("{} must use a Codex or a Claude Code login", callee.name));
+            if !matches!(callee.login.agent.as_str(), "codex" | "claude" | "antigravity") {
+                return Err(format!("{} must use a Codex, Claude Code or Antigravity login", callee.name));
             }
         }
         for caller in &self.callers {
-            if !matches!(caller.agent.as_str(), "codex" | "claude") {
-                return Err(format!("{} is not a Codex or Claude login", caller.agent));
+            if !matches!(caller.agent.as_str(), "codex" | "claude" | "antigravity") {
+                return Err(format!("{} is not a Codex, Claude or Antigravity login", caller.agent));
             }
         }
         Ok(())

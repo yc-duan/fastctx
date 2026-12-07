@@ -114,6 +114,7 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::SetIdleCompaction { .. }
             | RemoteCall::PreviewAgentChange { .. }
             | RemoteCall::ChangeAgentLogin { .. }
+            | RemoteCall::SignInAgentLogin { .. }
             | RemoteCall::ReadAgentLimits { .. }
             | RemoteCall::AgentUsage { .. }
             | RemoteCall::AgentCalls { .. }

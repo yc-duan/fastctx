@@ -789,6 +789,15 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workbench: Option<bool>,
     },
+    /// Signs a login on `machine` in through its own program, a step at a
+    /// time (`sign_in::SignInStep`); done by that machine's node, for its
+    /// holders.
+    SignInAgentLogin {
+        machine: Written,
+        agent: AgentName,
+        dir: std::path::PathBuf,
+        step: crate::sign_in::SignInStep,
+    },
     /// Reads a login's usage limits afresh on its machine.
     ReadAgentLimits {
         machine: Written,
@@ -1382,6 +1391,7 @@ pub enum Reply {
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
     AgentLoginChanged(Box<crate::logins::LoginChange>),
+    AgentSignIn(crate::sign_in::SignIn),
     Towns {
         towns: Vec<TownSummary>,
     },
@@ -1751,6 +1761,8 @@ impl Call {
             | Self::RiskPause { .. }
             | Self::RiskAuto { .. }
             | Self::SetIdleCompaction { .. } => Some(Purpose::ExecutionControl),
+            // Signs a login in through its own program.
+            Self::SignInAgentLogin { .. } => Some(Purpose::ExecutionControl),
             // Reads a sealed conversation's archive, or the pauses the
             // classifier set on a login, as a holder of the machine.
             Self::RiskArchive { .. } | Self::RiskEvents { .. } => Some(Purpose::Observation),
@@ -1857,7 +1869,9 @@ impl Reply {
             | Self::WorldNow { .. }
             | Self::Written { .. } => None,
             Self::Timeline(_) | Self::MachineCopies { .. } => Some(Purpose::AssetSync),
-            Self::ConversationRetention(_) | Self::RiskPauses { .. } => Some(Purpose::ExecutionControl),
+            Self::ConversationRetention(_) | Self::RiskPauses { .. } | Self::AgentSignIn(_) => {
+                Some(Purpose::ExecutionControl)
+            }
             Self::RiskArchive(_) | Self::RiskEvents { .. } => Some(Purpose::Observation),
             Self::Topics(_) | Self::RemoteTopics(_) | Self::SyncStatus { .. } => Some(Purpose::Observation),
             Self::DoctorChecks { .. } => Some(Purpose::Observation),

@@ -6,7 +6,7 @@ import type { ResidentNow } from "./world";
 export const osName = (os: string): string => ({ windows: "Windows", linux: "Linux", macos: "macOS" } as Record<string, string>)[os] ?? os;
 
 /** An agent's own name, as its makers write it. */
-export const agentName = (agent: string): string => (agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent);
+export const agentName = (agent: string): string => (agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent === "antigravity" ? "Antigravity" : agent);
 
 /** What a conversation calls itself, when anything: a colleague by the
  *  task it was asked to do, any other by the name its host gave it, or else

@@ -38,8 +38,9 @@ export interface ProfileWords {
     of(agent: string): string;
     placeholder(agent: string): string;
     save: string;
-    /** Said on hover over saving it. */
-    reaches(agent: string): string;
+    /** Said on hover over saving it; `family` is the agent the prompt is
+     *  of, and Codex's is Antigravity's too. */
+    reaches(agent: string, family: string): string;
     /** On the family's row of its card where none is written. */
     none: string;
     /** The hub writes each family's own prompt away: it runs an earlier
@@ -350,7 +351,7 @@ export const zhProfile: ProfileWords = {
     of: (agent) => `${agent} 的`,
     placeholder: (agent) => `写给为你工作的 ${agent}`,
     save: "保存",
-    reaches: (agent) => `为你工作的 ${agent} 均会读取；运行中的对话在下次调用 Fastctx 工具时生效`,
+    reaches: (agent, family) => `为你工作的 ${family === "codex" ? `${agent} 与 Antigravity` : agent} 均会读取；运行中的对话在下次调用 Fastctx 工具时生效`,
     none: "无",
     olderHub: "本网络的中枢服务器需先升级，才能分别设置 CLAUDE.md 与 AGENTS.md",
     size: (used, most) => `${used} / ${most}`,
@@ -606,7 +607,7 @@ export const enProfile: ProfileWords = {
     of: (agent) => `${agent} `,
     placeholder: (agent) => `To ${agent} working for you`,
     save: "Save",
-    reaches: (agent) => `${agent} reads it wherever it works for you; one at work takes it at its next call to the World's tools`,
+    reaches: (agent, family) => `${family === "codex" ? `${agent} and Antigravity read` : `${agent} reads`} it wherever they work for you; one at work takes it at its next call to the World's tools`,
     none: "None",
     olderHub: "This network's hub server needs an update before CLAUDE.md and AGENTS.md can be set apart",
     size: (used, most) => `${used} / ${most}`,

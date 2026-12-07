@@ -119,12 +119,14 @@ pub fn texts() -> Vec<Texts> {
 /// Code is Claude, in the same words otherwise. An account's own text is
 /// its own and is never put through this.
 pub fn in_host<'a>(text: &'a str, agent: &str) -> std::borrow::Cow<'a, str> {
-    if agent != "claude" {
-        return std::borrow::Cow::Borrowed(text);
-    }
+    let (model, host) = match agent {
+        "claude" => ("Claude", "Claude Code"),
+        "antigravity" => ("Gemini", "Antigravity"),
+        _ => return std::borrow::Cow::Borrowed(text),
+    };
     std::borrow::Cow::Owned(
-        text.replace("GPT, run by Codex", "Claude, run by Claude Code")
-            .replace("unless you are GPT too", "unless you are Claude too"),
+        text.replace("GPT, run by Codex", &format!("{model}, run by {host}"))
+            .replace("unless you are GPT too", &format!("unless you are {model} too")),
     )
 }
 

@@ -44,8 +44,8 @@ pub(super) fn overlay(value: &MachineLogins, prior: Option<&AgentsReply>) -> Age
         reply.checked_at = scan.started_at;
     }
     let mut rows = HashMap::new();
-    for agent in crate::logins::AGENTS {
-        let side = value.of(agent).expect("a known agent");
+    for agent in crate::logins::WORKBENCH {
+        let Some(side) = value.of(agent) else { continue };
         rows.extend(side.listed.iter().chain(&side.candidates).map(|login| ((agent, walk::key(&login.dir)), login)));
     }
     for facts in &mut reply.agents {

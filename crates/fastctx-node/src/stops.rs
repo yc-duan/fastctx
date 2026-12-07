@@ -151,6 +151,9 @@ async fn apply(node: &Arc<Node>, resident: &ResidentId, turn: &str, inputs: &[No
                     .map_err(failure)?;
                 crate::claude::channel::wake(node, session);
             }
+            crate::antigravity::HOST => {
+                crate::antigravity::stop(node, resident, turn)?;
+            }
             _ => return Err(Failure::new("the consuming host has no stop entrance")),
         }
     }

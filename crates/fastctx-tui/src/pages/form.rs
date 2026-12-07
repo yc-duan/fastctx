@@ -119,7 +119,11 @@ impl FormPage {
     }
 
     pub fn open_agent(preset: Option<TownName>) -> Self {
-        let agents = vec![("Codex".to_string(), "codex".to_string()), ("Claude".to_string(), "claude".to_string())];
+        let agents = vec![
+            ("Codex".to_string(), "codex".to_string()),
+            ("Claude".to_string(), "claude".to_string()),
+            ("Antigravity".to_string(), "antigravity".to_string()),
+        ];
         Self::new(
             Kind::OpenAgent { preset },
             vec![

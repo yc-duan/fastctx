@@ -86,10 +86,12 @@ pub(super) fn register(node: &Arc<Node>) {
 }
 
 fn supported(agent: &AgentName) -> Result<(), Failure> {
-    if matches!(agent.as_str(), "codex" | "claude") {
+    if matches!(agent.as_str(), "codex" | "claude" | crate::antigravity::HOST) {
         Ok(())
     } else {
-        Err(Failure::not_run(format!("the World opens codex and claude sessions; it cannot open {agent} ones")))
+        Err(Failure::not_run(format!(
+            "the World opens codex, claude and antigravity sessions; it cannot open {agent} ones"
+        )))
     }
 }
 

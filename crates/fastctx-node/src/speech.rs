@@ -644,7 +644,7 @@ async fn hand_over_locked(
     let why = None;
     let sentinel = matches!(pending.delivery.notice, Notice::Sentinel { .. });
     if about.world_managed()
-        && about.host.agent.as_str() == "codex"
+        && matches!(about.host.agent.as_str(), "codex" | crate::antigravity::HOST)
         && let Some(thread) = &about.session
     {
         if !about.world_started && !native_requested(node, about).await? {
@@ -679,7 +679,7 @@ async fn hand_over_locked(
 /// plugin runs in, no others.
 fn answered(node: &Node, to: &ResidentId, about: &About) -> bool {
     match about.host.agent.as_str() {
-        "codex" => about.world_managed(),
+        "codex" | crate::antigravity::HOST => about.world_managed(),
         "claude" => about.world_started || about.session.is_some() || crate::claude::paired(node, to),
         _ => false,
     }
@@ -753,7 +753,7 @@ pub async fn send_composer(
     let (about, _) = node.residents.about(id).ok_or_else(|| Failure::new("unknown resident"))?;
     let directory = node.world.conversation(id);
     if about.world_managed()
-        && about.host.agent.as_str() == "codex"
+        && matches!(about.host.agent.as_str(), "codex" | crate::antigravity::HOST)
         && let Some(thread) = &about.session
         && (about.world_started || native_requested(node, &about).await?)
     {
@@ -806,17 +806,13 @@ async fn submit_thread(
     single: bool,
     idle_only: bool,
 ) -> Result<Option<Landed>, Failure> {
-    // A Codex turn is started holding its conversation's gates, by design:
-    // one start at a time, in order with its controls.
+    // A turn is started holding its conversation's gates, by design: one
+    // start at a time, in order with its controls.
     let _through = fastctx_platform::doing::held_through("codex-turn");
-    // Its home's app-server holds its thread.
+    // Its home's app-server holds a Codex thread; an Antigravity
+    // conversation has a process of its own.
     let (about, _) = node.residents.about(id).ok_or_else(|| Failure::new(format!("{id} has no record here")))?;
-    let finding = {
-        // Finding its host may read its host mode from its disk.
-        let (node, about) = (node.clone(), about.clone());
-        fastctx_platform::task::blocking(move || node.codex.of(&node, &about)).await
-    };
-    let codex = match finding {
+    let codex = match crate::thread_host::ThreadHost::of(node, &about, thread).await {
         Ok(host) => host,
         Err(error) => {
             return crate::lifecycle::retry::defer(node, id, &pending.delivery.id, &error.message).await.map(Some);
@@ -825,8 +821,7 @@ async fn submit_thread(
     // Its tools start before the words go in, outside the lock others' words
     // and its turns' ends wait on.
     if single {
-        if idle_only
-            && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn(thread).is_some())
+        if idle_only && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn().is_some())
         {
             withdraw(directory, &pending.delivery.id).await?;
             let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
@@ -849,7 +844,7 @@ async fn submit_thread(
     // A turn these words would start waits for room in its login
     // (`turn_slots`); words for a running turn go in with it.
     if pending.delivery.notice.along().is_none()
-        && codex.running_turn(thread).is_none()
+        && codex.running_turn().is_none()
         && node.residents.now(id).is_none_or(|now| now.turn.is_none())
         && let Err(queued) = crate::turn_slots::admit(node, id, &about)
     {
@@ -874,7 +869,7 @@ async fn submit_thread(
     if single
         && idle_only
         && (node.residents.now(id).is_some_and(|now| now.activity == fastctx_types::residents::Activity::Busy)
-            || codex.running_turn(thread).is_some())
+            || codex.running_turn().is_some())
     {
         withdraw(directory, &pending.delivery.id).await?;
         let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
@@ -946,9 +941,8 @@ async fn submit_thread(
     }
     crate::assists::may_turn(node, id, &current).await?;
     let along_only = batch.iter().all(|input| input.delivery.notice.along().is_some());
-    let opening = !along_only
-        && node.residents.now(id).is_none_or(|now| now.turn.is_none())
-        && codex.running_turn(thread).is_none();
+    let opening =
+        !along_only && node.residents.now(id).is_none_or(|now| now.turn.is_none()) && codex.running_turn().is_none();
     // The context a new turn's words carry, read afresh for it, and held for
     // it until its words went in: an answer of the turn leaves it out
     // meanwhile, as answers leave out what another holds.
@@ -1014,9 +1008,9 @@ async fn submit_thread(
     }
     let sending = if along_only {
         let Input::Text(text) = input else { unreachable!("non-waking notices are text facts") };
-        codex.send_to_running(thread, text, client).await
+        codex.send_to_running(text, client).await
     } else {
-        codex.send(thread, input, client).await.map(Some)
+        codex.send(input, client).await.map(Some)
     };
     let sent = match sending {
         Ok(Some(sent)) => sent,

@@ -163,6 +163,17 @@ pub(crate) async fn instructed(
     .await
 }
 
+/// The blocks a conversation holds now, as one text, and their receipt: what
+/// a host given its instructions anew is told, read without asking anyone.
+pub(crate) async fn current(
+    node: &std::sync::Arc<Node>,
+    id: &ResidentId,
+) -> Result<(String, Receipt), fastctx_types::ipc::Failure> {
+    blocking::with(node, id, |node, id| storage::opening(&node.world, id, &node.context_bodies))
+        .await
+        .map_err(crate::record_migration::failure)
+}
+
 pub(crate) fn compacted(node: &Node, id: &ResidentId, marker: &str) -> io::Result<()> {
     storage::compacted(&node.world, id, marker)
 }

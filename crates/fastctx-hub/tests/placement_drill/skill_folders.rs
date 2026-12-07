@@ -601,12 +601,15 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         })
         .await;
         record("a node of the release before lists the folders' skills", found, json!(listed));
-        let shown = said(&c, &["skill", "demo-renamed"]);
-        record(
-            "and reads one through its own command, as the skill it knows",
-            shown.contains("DEMO_BODY"),
-            json!(shown),
-        );
+        // Listed before its files are there: a release that keeps skills as
+        // folders says it is on its way until they are.
+        let mut shown = String::new();
+        let read = until(async || {
+            shown = said(&c, &["skill", "demo-renamed"]);
+            shown.contains("DEMO_BODY")
+        })
+        .await;
+        record("and reads one through its own command, as the skill it knows", read, json!(shown));
     }
 
     for mut child in children {

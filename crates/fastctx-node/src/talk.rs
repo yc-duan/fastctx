@@ -1386,9 +1386,12 @@ pub async fn open_here(
     match agent.as_str() {
         "codex" => {}
         "claude" => return crate::claude::open_here(node, typed_on, opened, town, text, options, attachments).await,
+        crate::antigravity::HOST => {
+            return crate::antigravity::open::open_here(node, typed_on, opened, town, text, options, attachments).await;
+        }
         _ => {
             return Err(Failure::new(format!(
-                "the World opens codex and claude sessions; it cannot open {agent} ones"
+                "the World opens codex, claude and antigravity sessions; it cannot open {agent} ones"
             )));
         }
     }
@@ -1404,7 +1407,7 @@ pub async fn open_here(
         .await?;
     }
     let origin = Origin::User;
-    let _birth = crate::here::born(node, &id, opened.acting.clone(), origin.clone());
+    let _birth = crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref());
     crate::session_options::keep(node, &id, &options).await?;
     // What it is told of its machines and folders goes into the instructions
     // its thread starts with.
@@ -1662,6 +1665,10 @@ async fn stop_turn_as(
         },
         ("claude", _, _) => match &targeted {
             Some(turn) => crate::claude::stop(node, resident, turn),
+            None => Ok(false),
+        },
+        (crate::antigravity::HOST, true, Some(_)) => match &targeted {
+            Some(turn) => crate::antigravity::stop(node, resident, turn),
             None => Ok(false),
         },
         _ => Err(Failure::new(format!("{resident} is a session the World does not hold; stop it where it is open"))),

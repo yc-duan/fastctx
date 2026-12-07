@@ -86,6 +86,10 @@ pub(crate) struct Logins {
 /// The agents that keep logins.
 pub(crate) const AGENTS: [&str; 2] = ["codex", "claude"];
 
+/// The agents the workbench opens in: those that keep logins, and
+/// Antigravity, connected through its configuration and driven over ACP.
+pub(crate) const WORKBENCH: [&str; 3] = ["codex", "claude", crate::antigravity::HOST];
+
 fn host(agent: &str) -> Result<Host, Failure> {
     match agent {
         "codex" => Ok(Host::Codex),
@@ -101,6 +105,7 @@ pub(crate) struct Context {
     pub user_home: PathBuf,
     pub codex_default: PathBuf,
     pub claude_default: PathBuf,
+    pub antigravity_default: PathBuf,
     pub places: apply::Places,
 }
 
@@ -111,17 +116,30 @@ impl Context {
             .map_err(|error| Failure::new(format!("finding the home directory: {error}")))?;
         let claude_default = crate::homes::claude_default(&env, &user_home);
         let places = crate::agents::places(node, &env, &user_home, crate::claude::program());
+        let antigravity_default = fastctx_install::agents::find(crate::antigravity::HOST)
+            .expect("Antigravity is connected through its configuration")
+            .home
+            .resolve(&user_home, |name| {
+                env.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone())
+            });
         Ok(Self {
             codex_default: node.codex.default().config_home().to_path_buf(),
             claude_default,
+            antigravity_default,
             env,
             user_home,
             places,
         })
     }
 
+    /// The default login of `agent`; Claude Code's for a name the World does
+    /// not drive, whose callers refuse it first.
     pub(crate) fn default_of(&self, agent: &str) -> &Path {
-        if agent == "codex" { &self.codex_default } else { &self.claude_default }
+        match agent {
+            "codex" => &self.codex_default,
+            crate::antigravity::HOST => &self.antigravity_default,
+            _ => &self.claude_default,
+        }
     }
 }
 
@@ -362,6 +380,13 @@ pub(crate) fn codex_auto_title(node: &Node, dir: Option<&Path>) -> bool {
 /// The login `dir` of `agent` is one the World knows here, listed or a
 /// candidate; it must still be a directory.
 pub(crate) fn known(node: &Node, agent: &AgentName, dir: &Path) -> Result<(), Failure> {
+    known_dir(node, agent, dir).map(|_| ())
+}
+
+/// The login of `agent` that `dir` names here, by the folder the World
+/// knows it by, whatever other spelling of that folder `dir` is; listed or
+/// a candidate, and still a directory.
+pub(crate) fn known_dir(node: &Node, agent: &AgentName, dir: &Path) -> Result<PathBuf, Failure> {
     let other = fastctx_install::agents::find(agent.as_str());
     if other.is_none() {
         host(agent.as_str())?;
@@ -372,17 +397,17 @@ pub(crate) fn known(node: &Node, agent: &AgentName, dir: &Path) -> Result<(), Fa
         Some(other) => others::dirs(&context, &kept, other)?,
         None => dirs(node, &context, &kept, agent.as_str())?,
     };
-    if !dirs.iter().any(|(known, _)| crate::homes::same_dir(known, dir)) {
+    let Some((known, _)) = dirs.into_iter().find(|(known, _)| crate::homes::same_dir(known, dir)) else {
         return Err(Failure::not_run(format!(
             "{} is not a {agent} login known on {}; add it first",
             dir.display(),
             node.machine()
         )));
+    };
+    if !fastctx_platform::disk::is_dir(&known) {
+        return Err(Failure::not_run(format!("{} is not a directory on {}", known.display(), node.machine())));
     }
-    if !fastctx_platform::disk::is_dir(dir) {
-        return Err(Failure::not_run(format!("{} is not a directory on {}", dir.display(), node.machine())));
-    }
-    Ok(())
+    Ok(known)
 }
 
 /// Whether the World's tools are in `agent`'s login `dir` here, `None`
@@ -390,6 +415,9 @@ pub(crate) fn known(node: &Node, agent: &AgentName, dir: &Path) -> Result<(), Fa
 /// Answers the login as a session records it: `None` for the default one.
 pub(crate) fn listed(node: &Node, agent: &str, dir: Option<&Path>) -> Result<Option<PathBuf>, Failure> {
     let context = Context::of(node)?;
+    if agent == crate::antigravity::HOST {
+        return others::listed(node, &context, dir);
+    }
     let wanted = host(agent)?;
     let default = context.default_of(agent).to_path_buf();
     let dir = dir.map(Path::to_path_buf).unwrap_or_else(|| default.clone());
@@ -424,6 +452,16 @@ pub(crate) async fn query(
 /// is read (`identify::asked`), never its limits; the directory is kept
 /// among those the user took up.
 pub(crate) async fn take_up(node: &Arc<Node>, agent: AgentName, dir: PathBuf) -> Result<MachineLogins, Failure> {
+    if let Some(other) = fastctx_install::agents::find(agent.as_str()) {
+        if !dir.is_absolute() {
+            return Err(Failure::not_run(format!("{} is not an absolute path", dir.display())));
+        }
+        let node_here = node.clone();
+        fastctx_platform::task::spawn_blocking(move || others::take_up(&node_here, other, dir))
+            .await
+            .map_err(|error| Failure::new(error.to_string()))??;
+        return changed_here(node).await;
+    }
     let agent: &'static str = match host(agent.as_str())? {
         Host::Codex => "codex",
         Host::Claude => "claude",

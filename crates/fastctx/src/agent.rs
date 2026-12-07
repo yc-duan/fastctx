@@ -3,8 +3,9 @@
 //! one, the folders looked in, a Codex login naming its conversations, a
 //! Claude Code login's models, idle compaction, the plan shown for a login,
 //! its limits now, its usage and its calls, resetting the week's usage, the
-//! risk events of a login and whether it pauses by itself, and Claude Code's
-//! record that it runs the World's sessions without approvals.
+//! risk events of a login and whether it pauses by itself, Claude Code's
+//! record that it runs the World's sessions without approvals, and signing
+//! an Antigravity login in.
 
 use std::path::PathBuf;
 
@@ -139,6 +140,20 @@ enum AgentCommand {
     Limits {
         #[command(flatten)]
         login: Login,
+    },
+    /// Signs an Antigravity login in with its own program: `begin` prints
+    /// the link to open in any browser and the attempt it begins; `finish`
+    /// hands back the code the page shows, or the address the browser landed
+    /// on, read from standard input; `cancel` ends a sign-in that waits.
+    SignIn {
+        #[command(flatten)]
+        login: Login,
+        #[arg(value_parser = ["begin", "finish", "cancel"])]
+        step: String,
+        /// The attempt `begin` printed: a finish or cancel for it never
+        /// reaches a later one. Without it, whichever waits.
+        #[arg(long)]
+        attempt: Option<String>,
     },
     /// Its usage, by day and by model.
     Usage {
@@ -288,6 +303,7 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
             agent: login.agent,
             dir: login.home,
         }),
+        A::SignIn { login, step, attempt } => sign_in(login, &step, attempt),
         A::Usage { login } => crate::targets::ask_and_print(Call::AgentUsage {
             machine: login.machine,
             agent: login.agent,
@@ -404,4 +420,41 @@ fn changed(call: Call) -> anyhow::Result<()> {
     crate::ask::call(call)?;
     println!("set");
     Ok(())
+}
+
+/// A step of signing a login in; the code comes on standard input, so that
+/// no command line holds it.
+fn sign_in(login: Login, step: &str, attempt: Option<String>) -> anyhow::Result<()> {
+    use fastctx_types::sign_in::{OneTimeCode, SignIn, SignInStep};
+    let step = match step {
+        "begin" => SignInStep::Begin,
+        "cancel" => SignInStep::Cancel { attempt },
+        _ => {
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code)?;
+            SignInStep::Finish { code: OneTimeCode(code.trim().to_string()), attempt }
+        }
+    };
+    let (machine, home) = (login.machine.clone(), login.home.clone());
+    let call = Call::SignInAgentLogin { machine: login.machine, agent: login.agent.clone(), dir: login.home, step };
+    match crate::ask::call(call)?.0 {
+        Reply::AgentSignIn(SignIn::Waiting { url, minutes, attempt }) => {
+            println!("open this link in a browser and choose the account:\n\n  {url}\n");
+            println!(
+                "then, within {minutes} minutes, give the code the page shows, or the address it landed on, on the standard input of:\n  fastctx agent sign-in {machine} --agent {} --home '{}' finish --attempt {attempt}",
+                login.agent,
+                home.display()
+            );
+            Ok(())
+        }
+        Reply::AgentSignIn(SignIn::Done { said }) => {
+            println!("signed in: {said}");
+            Ok(())
+        }
+        Reply::AgentSignIn(SignIn::Ended) => {
+            println!("no sign-in waits");
+            Ok(())
+        }
+        other => anyhow::bail!("the node answered something else: {other:?}"),
+    }
 }

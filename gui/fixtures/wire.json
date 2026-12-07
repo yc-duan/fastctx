@@ -20612,6 +20612,36 @@
         "dir": "C:/Users/me/.codex"
       },
       {
+        "call": "sign_in_agent_login",
+        "machine": "desktop",
+        "agent": "antigravity",
+        "dir": "C:/Users/me/.gemini",
+        "step": {
+          "step": "begin"
+        }
+      },
+      {
+        "call": "sign_in_agent_login",
+        "machine": "desktop",
+        "agent": "antigravity",
+        "dir": "C:/Users/me/.gemini",
+        "step": {
+          "step": "finish",
+          "code": "4/0AVMBsJh-sample",
+          "attempt": "3-5f0c2a9e41d7b3c8"
+        }
+      },
+      {
+        "call": "sign_in_agent_login",
+        "machine": "desktop",
+        "agent": "antigravity",
+        "dir": "C:/Users/me/.gemini",
+        "step": {
+          "step": "cancel",
+          "attempt": "3-5f0c2a9e41d7b3c8"
+        }
+      },
+      {
         "call": "change_agent_models",
         "machine": "desktop",
         "agent": "claude",
@@ -21687,6 +21717,22 @@
           "end": "done",
           "at": "2026-10-11T12:00:00Z"
         }
+      },
+      {
+        "reply": "agent_sign_in",
+        "state": "waiting",
+        "url": "https://accounts.google.com/o/oauth2/auth?client_id=sample&code_challenge=sample",
+        "minutes": 10,
+        "attempt": "3-5f0c2a9e41d7b3c8"
+      },
+      {
+        "reply": "agent_sign_in",
+        "state": "done",
+        "said": "Logged in as me@example.com"
+      },
+      {
+        "reply": "agent_sign_in",
+        "state": "ended"
       }
     ],
     "remote_calls": [
@@ -21745,6 +21791,15 @@
         "call": "read_agent_limits",
         "agent": "codex",
         "dir": "C:/Users/me/.codex"
+      },
+      {
+        "call": "sign_in_agent_login",
+        "agent": "antigravity",
+        "dir": "/home/me/.gemini",
+        "step": {
+          "step": "finish",
+          "code": "https://antigravity.google/oauth-callback?code=sample"
+        }
       }
     ],
     "remote_replies": [
@@ -22284,6 +22339,13 @@
           "end": "done",
           "at": "2026-10-11T12:00:00Z"
         }
+      },
+      {
+        "reply": "agent_sign_in",
+        "state": "waiting",
+        "url": "https://accounts.google.com/o/oauth2/auth",
+        "minutes": 10,
+        "attempt": "0-0a1b2c3d4e5f6071"
       }
     ]
   },

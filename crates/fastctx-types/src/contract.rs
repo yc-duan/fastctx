@@ -310,6 +310,7 @@ impl RemoteCall {
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }
+            | Self::SignInAgentLogin { .. }
             | Self::MemoryRoom { bytes: Some(_) }
             | Self::Open { .. }
             | Self::Control { .. }
@@ -592,6 +593,7 @@ impl Call {
             | Self::ChangeAgentModels { .. }
             | Self::SetIdleCompaction { .. }
             | Self::ChangeAgentLogin { .. }
+            | Self::SignInAgentLogin { .. }
             | Self::Talk { .. }
             | Self::Upload { .. }
             | Self::Open { .. }

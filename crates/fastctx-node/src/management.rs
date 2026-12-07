@@ -246,6 +246,12 @@ async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> R
                         Err(error) => Err(error),
                     }
                 }
+                // Its process is let go; Antigravity keeps the session itself.
+                (crate::antigravity::HOST, Some(_), true) => {
+                    crate::lifecycle::release_locked(node, &about, crate::lifecycle::ReleaseReason::Archive, None)
+                        .await
+                        .map(|_| ())
+                }
                 _ => {
                     step(
                         &mut result,
@@ -391,6 +397,16 @@ async fn manage_here(node: &Arc<Node>, id: &ResidentId, action: Management) -> R
                             .await
                     }
                     ("claude", false) => {
+                        crate::lifecycle::wake::wake(node, id, crate::lifecycle::wake::Source::Management, None)
+                            .await
+                            .map(|_| true)
+                            .map_err(|error| error.failure)
+                    }
+                    (crate::antigravity::HOST, true) => {
+                        crate::lifecycle::release_locked(node, &about, crate::lifecycle::ReleaseReason::Sleep, None)
+                            .await
+                    }
+                    (crate::antigravity::HOST, false) => {
                         crate::lifecycle::wake::wake(node, id, crate::lifecycle::wake::Source::Management, None)
                             .await
                             .map(|_| true)

@@ -164,6 +164,9 @@ pub(crate) async fn read(node: &Arc<Node>, agent: &AgentName, dir: &Path) -> Res
             .await
             .map_err(|error| Failure::new(error.to_string()))??;
     }
+    if agent.as_str() == crate::antigravity::HOST {
+        return crate::antigravity::limits::read(node, dir).await.map(|_| ());
+    }
     if agent.as_str() != "codex" {
         return Err(Failure::not_run(
             "Claude Code reads its limits only in a session at work; they are shown as its sessions last read them",

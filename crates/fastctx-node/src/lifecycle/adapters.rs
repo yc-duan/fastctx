@@ -8,11 +8,14 @@ use std::sync::Arc;
 pub(crate) enum Adapter {
     Claude,
     Codex,
+    Antigravity,
 }
 
 pub(crate) enum Candidate {
     Worker(fastctx_hosts::claude::lifecycle::IdleWorker),
     Subscription,
+    /// An Antigravity conversation's own process, idle.
+    Process,
 }
 
 impl Adapter {
@@ -20,6 +23,7 @@ impl Adapter {
         match about.host.agent.as_str() {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            crate::antigravity::HOST => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -53,6 +57,10 @@ impl Adapter {
                 let codex = fastctx_platform::task::blocking(move || finding.codex.of(&finding, &host)).await?;
                 codex.prepare(session).await.map_err(|error| Failure::new(error).into())
             }
+            Self::Antigravity => {
+                crate::antigravity::wake(node, about).await?;
+                Ok(None)
+            }
         }
     }
 
@@ -69,6 +77,14 @@ impl Adapter {
                 let host = node.codex.of(node, about)?;
                 Ok(about.session.as_ref().filter(|thread| host.releasable(thread)).map(|_| Candidate::Subscription))
             }
+            // Its process is kept while its model works, and for as long
+            // after it last acted as a Claude worker is (`retention`).
+            Self::Antigravity => Ok(node
+                .antigravity
+                .live(&about.id)
+                .filter(|conversation| conversation.running_turn().is_none())
+                .filter(|_| node.residents.now(&about.id).is_some_and(|now| super::retention::rested(now.since, None)))
+                .map(|_| Candidate::Process)),
         }
     }
 
@@ -100,6 +116,12 @@ impl Adapter {
                         .await?
                     }
                 }
+                Ok(true)
+            }
+            // What Antigravity keeps of the session stays with it: an
+            // archived or deleted conversation lets go of its process alone.
+            Self::Antigravity => {
+                crate::antigravity::release(node, &about.id);
                 Ok(true)
             }
             Self::Codex => {

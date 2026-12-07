@@ -18,8 +18,15 @@ import type { RetentionAnswer } from "../world/retention";
 export type Family = string;
 const named: Record<string, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor", opencode: "OpenCode" };
 export const familyName = (family: Family): string => named[family] ?? family;
-/** The agents the workbench talks with; the others are only connected. */
+/** The agents the workbench talks with through pages of their own; the
+ *  others are only connected. */
 export const converses = (family: Family) => family === "claude" || family === "codex";
+/** The agents whose logins the workbench opens in: those, and Antigravity,
+ *  driven over ACP. */
+export const benched = (family: Family) => converses(family) || family === "antigravity";
+/** The agents whose usage the ledger keeps in tokens as each counts them,
+ *  priced at nothing: Codex, and Antigravity, which reports no price. */
+export const byTokens = (family: Family) => family === "codex" || family === "antigravity";
 
 export interface Machine {
   id: string;
@@ -326,6 +333,8 @@ export interface Deeds {
   newTalk(login: Login): void;
   openTurn(login: Login, call: Call): void;
   reread(login: Login): void;
+  /** Signs the login in with its own program: Antigravity's. */
+  signIn?(login: Login): void;
   models(login: Login): void;
   autoTitle(login: Login, on: boolean): Promise<void>;
   /** Compacting the reader's idle conversations in it: turned on or off,

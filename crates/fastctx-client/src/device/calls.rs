@@ -500,6 +500,9 @@ impl Device {
                 RemoteCall::ChangeAgentLogin { agent, dir, into, raise_output_limit, take_back, expected, workbench },
                 None,
             ),
+            Call::SignInAgentLogin { machine, agent, dir, step } => {
+                (machine, RemoteCall::SignInAgentLogin { agent, dir, step }, None)
+            }
             Call::AgentCalls { machine, agent, dir, query } => {
                 (machine, RemoteCall::AgentCalls { agent, dir, query }, None)
             }
@@ -870,6 +873,7 @@ impl Device {
             (RemoteCall::ChangeAgentLogin { .. }, RemoteReply::AgentLoginChanged(change)) => {
                 Reply::AgentLoginChanged(change)
             }
+            (RemoteCall::SignInAgentLogin { .. }, RemoteReply::AgentSignIn(state)) => Reply::AgentSignIn(state),
             (RemoteCall::ClaudeConsent { .. }, RemoteReply::ClaudeConsent { accepted, changed }) => {
                 Reply::ClaudeConsent { machine: machine.clone(), accepted, changed }
             }

@@ -328,6 +328,25 @@ pub(crate) async fn change(
     }
 }
 
+/// Takes a step of signing the login `dir` in, on its machine.
+pub(crate) async fn sign_in(
+    node: &Arc<Node>,
+    acting: &Acting,
+    machine: Written,
+    agent: AgentName,
+    dir: PathBuf,
+    step: fastctx_types::sign_in::SignInStep,
+) -> Result<fastctx_types::sign_in::SignIn, Failure> {
+    if node.is_here(&machine) {
+        return crate::antigravity::sign_in::step(node, &agent, dir, step).await;
+    }
+    let call = RemoteCall::SignInAgentLogin { agent, dir, step };
+    match ask(node, acting, &machine, Purpose::Hands, call).await? {
+        RemoteReply::AgentSignIn(state) => Ok(state),
+        _ => Err(other(&machine)),
+    }
+}
+
 pub(crate) async fn read_limits(
     node: &Arc<Node>,
     acting: &Acting,
@@ -685,6 +704,9 @@ pub(crate) async fn answer(
             super::submitted::change(node, agent, dir, into, raise_output_limit, take_back, expected, workbench)
                 .await
                 .map(|change| RemoteReply::AgentLoginChanged(Box::new(change)))
+        }
+        RemoteCall::SignInAgentLogin { agent, dir, step } => {
+            crate::antigravity::sign_in::step(node, &agent, dir, step).await.map(RemoteReply::AgentSignIn)
         }
         RemoteCall::ReadAgentLimits { agent, dir } => {
             // Only a holder reads account windows. Check before recording work;

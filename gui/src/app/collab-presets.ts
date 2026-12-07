@@ -16,7 +16,7 @@ export interface Shown {
   offered: boolean;
 }
 
-/** A login a preset may run in, Codex's or Claude Code's. */
+/** A login a preset may run in: Codex's, Claude Code's or Antigravity's. */
 export interface CalleeLogin {
   login: AgentLogin;
   /** The agent, the machine, then whose login it is. */

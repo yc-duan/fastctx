@@ -173,7 +173,19 @@ async fn relieve_now(node: &Arc<Node>, target: u64, except: Option<&ResidentId>,
             break;
         }
         let about = resident.about;
-        if except == Some(&about.id) || !eligible(node, &about, false).await.unwrap_or(false) {
+        if except == Some(&about.id) {
+            continue;
+        }
+        // An Antigravity conversation's process of its own, idle.
+        if about.host.agent.as_str() == crate::antigravity::HOST {
+            if node.antigravity.live(&about.id).is_some_and(|live| live.running_turn().is_none())
+                && let Some(now) = node.residents.now(&about.id)
+            {
+                idle.push((now.since, about));
+            }
+            continue;
+        }
+        if !eligible(node, &about, false).await.unwrap_or(false) {
             continue;
         }
         let Ok(Some(worker)) = scan.idle(node, &about).await else { continue };
@@ -187,7 +199,12 @@ async fn relieve_now(node: &Arc<Node>, target: u64, except: Option<&ResidentId>,
         if available >= target || late() {
             break;
         }
-        match release_idle(node, &about, Going::ForMemory { acted }).await {
+        let released = if about.host.agent.as_str() == crate::antigravity::HOST {
+            release_process(node, &about).await
+        } else {
+            release_idle(node, &about, Going::ForMemory { acted }).await
+        };
+        match released {
             Ok(true) => {
                 went += 1;
                 node.log.line(format_args!(
@@ -201,6 +218,22 @@ async fn relieve_now(node: &Arc<Node>, target: u64, except: Option<&ResidentId>,
         }
     }
     went
+}
+
+/// Lets go of the idle process of the Antigravity conversation `about` for
+/// memory, under its gates, unless something holds it now.
+async fn release_process(node: &Arc<Node>, about: &About) -> Result<bool, Failure> {
+    let id = &about.id;
+    let action = crate::control_queue::gate(node, id);
+    let Ok(_action) = action.try_lock() else { return Ok(false) };
+    let management = node.residents.management(id)?;
+    let Ok(_exclusive) = management.try_write() else { return Ok(false) };
+    // Held alone while its idle process is let go, by design.
+    let _through = fastctx_platform::doing::held_through("rest");
+    if retention::held(node, id).await? || node.antigravity.running_turn(id).is_some() {
+        return Ok(false);
+    }
+    super::release_locked(node, about, ReleaseReason::Idle, Some(&Candidate::Process)).await
 }
 
 pub(super) fn start(node: &Arc<Node>) {

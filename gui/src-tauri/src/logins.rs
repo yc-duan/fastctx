@@ -175,6 +175,23 @@ pub(crate) async fn read_agent_limits(
         .map_err(|error| error.to_string())
 }
 
+/// Takes a step of signing a login in through its own program, on its
+/// machine (`fastctx_types::sign_in`).
+#[fastctx_gui_command::command]
+pub(crate) async fn sign_in_agent_login(
+    shell: tauri::State<'_, Shell>,
+    machine_name: String,
+    agent_name: String,
+    dir: PathBuf,
+    step: fastctx_types::sign_in::SignInStep,
+) -> Result<fastctx_types::sign_in::SignIn, String> {
+    shell
+        .world()
+        .sign_in_agent_login(machine(machine_name)?, agent(agent_name)?, dir, step)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// Sets what a login's week is expected to hold, in quota dollars
 /// (millionths), or the default again; and, where given, how far a week's
 /// figure may stand from it, in percent either way.
