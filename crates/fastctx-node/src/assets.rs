@@ -30,11 +30,28 @@ mod vouch;
 
 pub(crate) use session::{Proposal, committed, pushed, shared_elsewhere, wake};
 
+/// Puts `objects`, held in this machine's library, to the hub of `link`
+/// under `scope`: what a request naming them by their digests needs there
+/// first (`skills::folder`).
+pub(crate) async fn give(
+    node: &crate::Node,
+    link: &std::sync::Arc<fastctx_net::link::Link>,
+    scope: &str,
+    objects: &[fastctx_content::ObjectRef],
+) -> Result<(), String> {
+    let assets = node.assets.as_ref().ok_or("this computer keeps no asset library")?;
+    let named: Vec<fastctx_types::assets::ObjectRef> = objects
+        .iter()
+        .map(|object| fastctx_types::assets::ObjectRef { hash: object.hash.into(), size: object.size })
+        .collect();
+    objects::put(&assets.library, link, scope, &named, false).await.map(drop)
+}
+
 /// Brings what the records taken from `hub` refer to and this machine has
 /// not yet, off the passes, now: a reader waits on one of them.
 pub(crate) fn fetch_soon(node: &Arc<crate::Node>, hub: &HubId) {
     objects::lane(node, hub);
-    wake(node, hub);
+    wake(node, hub, "fetch_soon");
 }
 
 use fastctx_content::v2::{HubVerifier, Library, Signer};
@@ -186,6 +203,10 @@ pub(crate) struct Assets {
     /// The hubs whose driver comes round a little later for what went up by
     /// itself (`session::committed`): asked again meanwhile, it is one round.
     pub(crate) rounds_later: Mutex<std::collections::BTreeSet<HubId>>,
+    /// The hubs whose driver comes round a while later for where this
+    /// machine stands, frames told moved all taken by themselves
+    /// (`session::moved`).
+    pub(crate) rounds_after_taken: Mutex<std::collections::BTreeSet<HubId>>,
     /// Whether each account's copies of conversations living elsewhere are
     /// taken in here (`copies`).
     pub(crate) copies: copies::Copies,
@@ -276,6 +297,8 @@ impl Assets {
                 .register::<fastctx_content::v2::ConversationSentinel>()
                 .register::<fastctx_content::v2::AccountSettings>()
                 .register::<fastctx_content::v2::AccountSkill>()
+                .register::<fastctx_content::v2::AccountSkillHead>()
+                .register::<fastctx_content::v2::AccountSkillFile>()
                 .register::<fastctx_content::v2::ProjectLedger>()
                 .register::<fastctx_content::v2::MachineAudit>()
                 .register::<fastctx_content::v2::AccountNotice>()
@@ -339,6 +362,7 @@ impl Assets {
             cleared_times: std::sync::atomic::AtomicU64::new(0),
             quick: Arc::new(tokio::sync::Semaphore::new(2)),
             rounds_later: Mutex::new(std::collections::BTreeSet::new()),
+            rounds_after_taken: Mutex::new(std::collections::BTreeSet::new()),
             copies: copies::Copies::open(&dir),
             lazy: lazy::Wanted::new(&dir),
             direct: direct::Direct::default(),

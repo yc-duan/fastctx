@@ -90,7 +90,8 @@ fn bundled(text: &str) -> Map<String, Value> {
         };
         spec.insert(key.into(), value);
     }
-    spec.insert("prompt".into(), prompt.into());
+    // As a subagent's file reads back (`agent_file`): no blank lines around.
+    spec.insert("prompt".into(), prompt.trim_start_matches('\n').trim_end().into());
     spec
 }
 

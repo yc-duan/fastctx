@@ -283,10 +283,25 @@ impl Call {
             Self::SkillFiles { request, .. } => {
                 use crate::skill_files::Request;
                 match request {
-                    Request::Limits | Request::List | Request::Read { .. } | Request::ReadFile { .. } => {
-                        Response::Answer
-                    }
-                    Request::Write { .. } | Request::Edit { .. } | Request::Delete { .. } => Response::Submit,
+                    Request::Limits
+                    | Request::List
+                    | Request::Read { .. }
+                    | Request::ReadFile { .. }
+                    | Request::Trees
+                    | Request::Tree { .. }
+                    | Request::Log { .. }
+                    | Request::Sources => Response::Answer,
+                    Request::Write { .. }
+                    | Request::Edit { .. }
+                    | Request::Delete { .. }
+                    | Request::Commit { .. }
+                    | Request::Retire { .. }
+                    | Request::Restore { .. }
+                    | Request::Forget { .. }
+                    | Request::Rename { .. }
+                    | Request::UseSource { .. }
+                    | Request::SourceFolder { .. }
+                    | Request::SourceSkill { .. } => Response::Submit,
                 }
             }
             Self::AccountRecords { request, .. } => {
@@ -390,7 +405,9 @@ fn goal_command(request: &crate::goals::AgentRequest) -> Response {
     use crate::goals::AgentRequest;
     match request {
         AgentRequest::Read => Response::Answer,
-        AgentRequest::Mark { .. } | AgentRequest::ControlColleague { .. } => Response::Submit,
+        AgentRequest::Mark { .. } | AgentRequest::ControlColleague { .. } | AgentRequest::Open { .. } => {
+            Response::Submit
+        }
     }
 }
 
@@ -436,7 +453,11 @@ fn machine_mcp(request: &crate::mcp::MachineCall) -> Response {
         | MachineCall::Found
         | MachineCall::Candidates
         | MachineCall::ImportRemote { .. } => Response::Answer,
-        MachineCall::Keep { .. } | MachineCall::Import { .. } | MachineCall::Test { .. } => Response::Submit,
+        MachineCall::Keep { .. }
+        | MachineCall::KeepBridge { .. }
+        | MachineCall::Authorize { .. }
+        | MachineCall::Import { .. }
+        | MachineCall::Test { .. } => Response::Submit,
     }
 }
 
@@ -444,9 +465,11 @@ fn local_mcp(request: &crate::mcp::McpCall) -> Response {
     use crate::mcp::McpCall;
     match request {
         McpCall::List | McpCall::Found { .. } | McpCall::Candidates { .. } => Response::Answer,
-        McpCall::Keep { .. } | McpCall::Remove { .. } | McpCall::Import { .. } | McpCall::Test { .. } => {
-            Response::Submit
-        }
+        McpCall::Keep { .. }
+        | McpCall::Remove { .. }
+        | McpCall::Import { .. }
+        | McpCall::Test { .. }
+        | McpCall::Authorize { .. } => Response::Submit,
     }
 }
 

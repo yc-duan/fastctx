@@ -110,26 +110,29 @@ pub(crate) fn gone(node: &Node, resident: &ResidentId) -> Failure {
 /// The user asks, on this computer, that the conversation of `resident` on
 /// `machine` be deleted from every machine and device keeping something of
 /// it.
+/// Deletes `resident` of `machine` as `acting`, whom the asker works for:
+/// one elsewhere is asked of as one of those accounts alone.
 pub(crate) async fn ask(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: fastctx_types::access::Written,
 ) -> Result<How, Failure> {
-    submission::ask(node, resident, machine).await
+    submission::ask(node, acting, resident, machine).await
 }
 
-fn allowed_here(node: &Node, resident: &ResidentId) -> Result<(), Failure> {
+fn allowed_here(node: &Node, acting: &Acting, resident: &ResidentId) -> Result<(), Failure> {
     if node.residents.about(resident).is_some()
-        && !crate::admission::seen::resident(node, crate::admission::seen::Looker::Here(&Acting::Here), resident)
+        && !crate::admission::seen::resident(node, crate::admission::seen::Looker::Here(acting), resident)
     {
         return Err(Failure::refused("this account does not own that conversation"));
     }
     Ok(())
 }
 
-async fn ask_here(node: &Arc<Node>, resident: ResidentId) -> Result<How, Failure> {
+async fn ask_here(node: &Arc<Node>, acting: &Acting, resident: ResidentId) -> Result<How, Failure> {
     let _call = handing(node)?;
-    allowed_here(node, &resident)?;
+    allowed_here(node, acting, &resident)?;
     let asking = delete_here(node, &resident).await?;
     node.log.line(format_args!("deleted {resident}, which lived here, as the user asked"));
     if !asking {

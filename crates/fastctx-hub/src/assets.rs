@@ -37,6 +37,7 @@ mod retired;
 mod scopes;
 mod sentinel_homes;
 pub(crate) mod serve;
+pub(crate) mod skill_trees;
 pub(crate) mod standing;
 mod whole_bytes;
 pub(crate) mod witness;

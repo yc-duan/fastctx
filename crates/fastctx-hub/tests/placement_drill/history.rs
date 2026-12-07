@@ -94,13 +94,13 @@ pub(super) async fn exercise(
         .await?;
     let body = current(world, &scope, "large-history").await?;
     record(
-        "a full 512 KiB history roundtrips through the hub and reaches a computer",
+        "a history document as large as one may be roundtrips through the hub and reaches a computer",
         body.text == large && file_is(&folder.path().join("history/large-history.md"), &large).await,
         json!(large.len()),
     );
     large.push('x');
     record(
-        "history over 512 KiB is refused without creating another version",
+        "a history document past the most one holds is refused without creating another version",
         world
             .history(HistoryCall::Save {
                 scope: scope.clone(),
@@ -113,17 +113,37 @@ pub(super) async fn exercise(
             && current(world, &scope, "large-history").await?.versions.len() == 1,
         json!(null),
     );
+    // A description is one line of up to 4 KiB, no longer the old 1,024
+    // bytes: one of two thousand bytes is kept as it was written.
+    let long = format!("Covers {}", "the words someone would search for it with, ".repeat(48));
+    let described_long = format!("---\nname: long-description\ndescription: {long}\n---\nBODY\n");
+    world
+        .history(HistoryCall::Save {
+            scope: scope.clone(),
+            name: "long-description".into(),
+            text: described_long.clone(),
+            expected: None,
+        })
+        .await?;
+    record(
+        "a history description over the old 1,024 bytes is kept as written",
+        current(world, &scope, "long-description").await?.text == described_long
+            && file_is(&folder.path().join("history/long-description.md"), &described_long).await,
+        json!(long.len()),
+    );
     let alice_pc = host.parent().unwrap().join("alice-pc");
     let target = WorldDir::under(&alice_pc).town(&town).path().join("history/placement-contract.md");
     let patch = format!(
         "*** Begin Patch\n*** Update File: {}\n@@\n-ALICE_CONTRACT_CANARY\n+PATCH_BYPASS\n*** End Patch",
         target.display()
     );
-    let rejected = operation_as(&alice_pc, actor, json!({"tool":"apply_patch","input":patch})).await;
+    // A host's own patch tool may change a note's file: what it writes is
+    // taken in as any program's is, not refused on its way.
+    let allowed = operation_as(&alice_pc, actor, json!({"tool":"apply_patch","input":patch})).await;
     record(
-        "apply_patch has no history submission bypass",
-        rejected.is_err() && current(world, &scope, "placement-contract").await?.text.contains("ALICE_CONTRACT_CANARY"),
-        json!(format!("{rejected:?}")),
+        "apply_patch on a note is let through, its file taken in once written",
+        allowed.is_ok() && current(world, &scope, "placement-contract").await?.text.contains("ALICE_CONTRACT_CANARY"),
+        json!(format!("{allowed:?}")),
     );
     let invalid = target.parent().unwrap().join("invalid-copy.md");
     let refused = write_as(&alice_pc, actor, &invalid, "not a history header").await;
@@ -181,6 +201,14 @@ async fn described(world: &World, host: &Path, working: &Path, id: &ResidentId, 
             serde_json::to_vec(&json!({ "told": told, "host": on_host.display().to_string() }))?,
         )?;
     }
+    // A description past the old 32 KB is the record's as written.
+    let long = format!("ALICE_LONG_DESCRIPTION\n{}", "A line of the project's description, kept whole.\n".repeat(800));
+    world.edit_town(Some(town.clone()), RecordFields { description: Some(long.clone()), ..Default::default() }).await?;
+    record(
+        "a project's description over the old 32 KB is kept whole and reaches the computer that keeps it",
+        file_is(&file, &long).await,
+        json!(long.len()),
+    );
     // Changed from the phone, it reaches that computer's file.
     let phone = "ALICE_DESCRIPTION_FROM_PHONE";
     world.edit_town(Some(town.clone()), RecordFields { description: Some(phone.into()), ..Default::default() }).await?;

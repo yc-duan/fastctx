@@ -22,6 +22,7 @@ fastctx-platform = { path = "../fastctx-platform" }
 fastctx-pdf = { path = "../fastctx-pdf" }
 fastctx-types = { path = "../fastctx-types" }
 getrandom = { version = "0.3", features = ["std"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 jiff.workspace = true
 imara-diff = { version = "0.2", default-features = false }
 memchr = "2"

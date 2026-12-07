@@ -1032,4 +1032,42 @@ pub(super) const KINDS: &[Registration] = &[
         Confirmed,
         GenericTombstone
     ),
+    // An account's skills kept as trees of files: a head record for each
+    // version, naming the digest of the whole tree, and a record for each
+    // file, its bytes the record's one object; in the account's records, a
+    // stream the hub orders (`skills/tree`).
+    kind!(
+        "account.skill-head",
+        Asset,
+        Account,
+        Hub,
+        DirectoryMerge,
+        UntilDeleted,
+        Metadata,
+        "fastctx-hub::skill_tree",
+        Assets,
+        Json,
+        false,
+        false,
+        false,
+        Confirmed,
+        GenericTombstone
+    ),
+    kind!(
+        "account.skill-file",
+        Asset,
+        Account,
+        Hub,
+        DirectoryMerge,
+        UntilDeleted,
+        Metadata,
+        "fastctx-hub::skill_tree",
+        Assets,
+        Json,
+        false,
+        false,
+        false,
+        Confirmed,
+        GenericTombstone
+    ),
 ];

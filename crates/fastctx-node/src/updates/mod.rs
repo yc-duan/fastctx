@@ -284,14 +284,6 @@ fn look(node: &Arc<Node>) {
     });
 }
 
-/// What kind of device this machine is, once what was kept of its
-/// application was read (`start`): none before, when a computer with the
-/// application would be taken for one without.
-pub(crate) fn install_kind(node: &Node) -> Option<Kind> {
-    let held = node.updates.held.lock();
-    held.read.then(|| kind(node, &held))
-}
-
 /// What kind of device this machine is for its updates.
 fn kind(node: &Node, held: &Held) -> Kind {
     if crate::managed::is_managed(node) {

@@ -34,5 +34,9 @@ export function whereOf(world: WorldNow | null, address: Address, link: (machine
   const host = entry(address.machine, focus.find((one) => lives(one.machine))?.folders ?? []);
   const others = focus.filter((one) => !lives(one.machine)).map((one) => entry(one.machine, one.folders));
   const assistant = assistantOf(world, known);
-  return { machines: [host, ...others], from: assistant ? (assistant.owner ?? assistant.machine) : assistedBy(world, known) };
+  return {
+    machines: [host, ...others],
+    from: assistant ? (assistant.owner ?? assistant.machine) : assistedBy(world, known),
+    mcpOff: known.about.mcp_off ?? [],
+  };
 }

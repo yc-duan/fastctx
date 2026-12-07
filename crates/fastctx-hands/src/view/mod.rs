@@ -400,25 +400,51 @@ fn image(
         );
         return Ok((Section::note(path, options, &facts), None));
     }
-    let note = format!("{}\n", head(path, options, &format!("image {width}x{height}, {mime}")));
-    let cost = note.len() + bytes(IMAGE_COST);
-    if cost > budget {
+    let least = head(path, options, &format!("image {width}x{height}, {mime}")).len() + 1 + bytes(IMAGE_COST);
+    if least > budget {
         let mut section = Section::note(path, options, &format!("not shown: image {width}x{height}, {}", size(length)));
         section.partial = true;
         return Ok((section, None));
     }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    // No more than it was as it was looked at, however it grows meanwhile.
+    let mut content = Vec::new();
+    std::io::Read::take(&mut file, length).read_to_end(&mut content)?;
+    // Given as a model may be given it, made smaller here at its source
+    // where it is too large, so that only what is given travels.
+    let (given, facts) = if crate::image::fit::fits(width, height, content.len()) {
+        (None, format!("image {width}x{height}, {mime}"))
+    } else {
+        match crate::image::fit::fit(&content, mime) {
+            Ok(fitted) => {
+                let facts = format!(
+                    "image {}x{}, {}, scaled from {width}x{height} {mime}",
+                    fitted.width, fitted.height, fitted.mime
+                );
+                (Some(fitted.bytes), facts)
+            }
+            Err(why) => {
+                let facts = format!(
+                    "not shown: image {width}x{height}, {}, too large to give and not made smaller ({why}); \
+                     make a smaller copy to look at",
+                    size(length)
+                );
+                return Ok((Section::note(path, options, &facts), None));
+            }
+        }
+    };
+    let note = format!("{}\n", head(path, options, &facts));
+    let cost = note.len() + bytes(IMAGE_COST);
     let seen = Seen {
         path: path.to_string_lossy().into_owned(),
         at: Timestamp::now(),
-        sha256: Some(hex(&Sha256::digest(&bytes))),
-        size: bytes.len() as u64,
+        sha256: Some(hex(&Sha256::digest(&content))),
+        size: content.len() as u64,
         modified: None,
         encoding: None,
         encoding_selection: None,
     };
-    let text = format!("{note}\x1b]1337;File=inline=1;size={}:{}\x07\n", bytes.len(), STANDARD.encode(&bytes));
+    let shown = given.as_deref().unwrap_or(&content);
+    let text = format!("{note}\x1b]1337;File=inline=1;size={}:{}\x07\n", shown.len(), STANDARD.encode(shown));
     let picture = fastctx_types::run_facts::StepPicture {
         path: path.to_string_lossy().into_owned(),
         page: None,
@@ -426,7 +452,10 @@ fn image(
         height,
         mime: mime.to_string(),
     };
-    Ok((Section { text, cost, shown: true, partial: false, failed: false, whole: true, pictures: vec![picture] }, Some(seen)))
+    Ok((
+        Section { text, cost, shown: true, partial: false, failed: false, whole: true, pictures: vec![picture] },
+        Some(seen),
+    ))
 }
 
 fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {

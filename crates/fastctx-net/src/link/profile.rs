@@ -79,6 +79,41 @@ impl Link {
         self.inner.node.directory_changed();
         Ok(())
     }
+    /// The account's subagents made `subagents` whole, over the profile's
+    /// version `version`; the version it is at then.
+    pub async fn profile_subagents_set(
+        &self,
+        account: &AccountName,
+        version: u64,
+        subagents: fastctx_types::profile::Subagents,
+    ) -> Result<u64, String> {
+        let current = self.profile_read(account)?;
+        if !self.view().subagents {
+            return Err(format!("upgrade hub {} to configure Claude subagents", self.hub_name()));
+        }
+        if version != current.profile.version {
+            return Err(format!(
+                "the profile changed: version {version} was read, current version is {}",
+                current.profile.version
+            ));
+        }
+        subagents.validate()?;
+        let told = self
+            .inner
+            .ask(Question::Manage {
+                account: account.clone(),
+                change: Change::Subagents { version, subagents: Some(subagents.clone()) },
+            })
+            .await?;
+        let Told::ProfileWritten { version } = told else {
+            return Err("the hub did not confirm the subagent change".into());
+        };
+        let mut profile = current.profile;
+        profile.subagents = Some(subagents);
+        self.confirm_profile(account, profile, version).await?;
+        Ok(version)
+    }
+
     pub async fn profile_subagents(
         &self,
         account: &AccountName,

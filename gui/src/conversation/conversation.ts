@@ -160,7 +160,7 @@ const STALE_MS = 3 * 60_000;
  *  it; `differs`, what it shows of its latest part is not what the same
  *  records show folded anew. */
 export interface SelfCheck {
-  kind: "stale" | "differs";
+  kind: "stale" | "differs" | "sent-twice";
   /** What tells it apart from findings of other causes: kinds, no words. */
   fingerprint: string;
   /** The rows about it, as shown and, for `differs`, as folded anew. */
@@ -737,6 +737,15 @@ export class Conversation {
       const rows = stale.map((event): Row => ({ id: itemOf(event) ?? "", kind: event.event === "finished" ? event.item.kind : event.event, turn: turnOf(event) ?? "", said: "stale" }));
       return { kind: "stale", fingerprint: `stale:${kinds.join(",")}`, rows };
     }
+    // Words sent from here still shown as on their way beside their own
+    // record, by the delivery both carry: shown twice, however long anything
+    // else takes.
+    const recorded = new Set(this.live.entries.flatMap((entry) => entry.kind === "heard" && entry.sending === undefined && typeof entry.delivery === "string" ? [entry.delivery] : []));
+    const twice = this.live.entries.flatMap((entry): Row[] =>
+      entry.kind === "heard" && entry.sending !== undefined && typeof entry.delivery === "string" && recorded.has(entry.delivery)
+        ? [{ id: `/heard:${entry.delivery}`, kind: "heard", turn: "", said: entry.sending.state }]
+        : []);
+    if (twice.length) return { kind: "sent-twice", fingerprint: "sent-twice", rows: twice };
     if (this.aheadEvents.length || this.live.busy() || this.live.entries.some((entry) => entry.kind === "heard" && entry.sending !== undefined)) return null;
     const span = this.spans.get(this.tail);
     if (!span) return null;

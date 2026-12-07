@@ -40,6 +40,8 @@ DISPATCHERS = {
     "crates/fastctx-types/src/remote.rs::Letter": ("source_stops", "letter_purpose"),
     "crates/fastctx-types/src/composer/sync.rs::Frame": ("composer_documents", "purpose"),
     "crates/fastctx-types/src/assets.rs::Request": ("asset_sync", "purpose"),
+    "crates/fastctx-types/src/skill_files.rs::Request": ("skill_tree", "purpose"),
+    "crates/fastctx-types/src/goals.rs::AgentRequest": ("goal_set", "purpose"),
 }
 FROZEN_SHA256 = "fbccea156dd77cd25a679487d83a21a85a82a0c64f51235f878e020b9b3c5ca2"
 

@@ -160,6 +160,7 @@ impl AssetLine {
 
     /// Asks the hub `request`, answered as on the control connection.
     pub async fn ask(&mut self, request: Request) -> Result<Reply, String> {
+        fastctx_platform::readings::counter_of("net.asked.line", super::asked::asset(&request)).add(1);
         let stream = self.begin();
         stream.tell(&Ask::Request { request }).await?;
         let told: Told = stream.told("the hub's answer").await?;
@@ -180,6 +181,7 @@ impl AssetLine {
     /// `from`, each whole: `Reply::Frames`, or what the hub answers of a
     /// scope revoked or assets sealed.
     pub async fn frames(&mut self, scope: &str, stream: &str, from: u64, frames: u32) -> Result<Reply, String> {
+        fastctx_platform::readings::counter_of("net.asked.line", "sync.frames").add(1);
         let ask = Ask::Frames { scope: scope.to_string(), stream: stream.to_string(), from, frames };
         let line = self.begin();
         line.tell(&ask).await?;
@@ -311,6 +313,7 @@ impl AssetLine {
     /// Gives the hub `frames` of one stream of `scope`, in order, each
     /// whole: answered as `Request::TakeMany` is.
     pub async fn take(&mut self, scope: &str, frames: &[Frame]) -> Result<Reply, String> {
+        fastctx_platform::readings::counter_of("net.asked.line", "sync.take").add(1);
         let mut bodies = Vec::with_capacity(frames.iter().map(|frame| frame.body.0.len()).sum());
         let mut heads = Vec::with_capacity(frames.len());
         for frame in frames {

@@ -84,6 +84,35 @@ pub fn publish_new_unsynced(path: &Path, bytes: &[u8], permissions: Permissions)
         .map_err(|failure| failure.error)
 }
 
+/// What `publish_noted` wrote, taken from the new file itself before it was
+/// moved into place — its length, time and identity, which the move keeps —
+/// and, where the platform swaps two names in one step, the file it
+/// displaced.
+#[derive(Debug)]
+pub struct Noted {
+    pub len: u64,
+    pub modified: Option<std::time::SystemTime>,
+    pub identity: Option<crate::file_read::FileIdentity>,
+    /// What stood at the path until the new file took its place, left
+    /// beside it for the caller to look at and remove; none where nothing
+    /// stood there, or the platform or filesystem cannot swap.
+    pub displaced: Option<PathBuf>,
+}
+
+/// Replaces `path` with `bytes`, or creates it, as `publish` does, noting
+/// the new file before it moves: a program saving to the path just after the
+/// move cannot pass for it. On Linux and macOS the two names are swapped in
+/// one step, so what stood there at that moment is seen, never lost
+/// (`Noted::displaced`).
+#[track_caller]
+pub fn publish_noted(path: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<Noted> {
+    crate::roles::in_place("publish", || imp::publish_noted(path, bytes, permissions).map_err(|error| PublishFailure {
+        error,
+        published: false,
+    }))
+    .map_err(|failure| failure.error)
+}
+
 /// A publication failure distinguishes a failed replacement from a failure to
 /// make an already-visible replacement durable. Callers must record the latter.
 #[derive(Debug)]
@@ -244,6 +273,85 @@ mod imp {
         result
     }
 
+    pub fn publish_noted(path: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<super::Noted> {
+        let temporary = temporary_beside(path)?;
+        let creation_mode = match permissions {
+            Permissions::Private => 0o600,
+            Permissions::KeepExisting => 0o666,
+        };
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(creation_mode).open(&temporary)?;
+        let mut swapped = false;
+        let result = (|| {
+            file.write_all(bytes)?;
+            if permissions == Permissions::KeepExisting
+                && let Ok(existing) = fs::metadata(path)
+            {
+                file.set_permissions(fs::Permissions::from_mode(existing.permissions().mode() & 0o7777))?;
+            }
+            owned_as_directory(&file, path)?;
+            file.sync_all()?;
+            let metadata = file.metadata()?;
+            let identity = crate::file_read::snapshot(&file, &metadata).ok().map(|snapshot| snapshot.identity());
+            swapped = swap(&temporary, path)?;
+            if !swapped {
+                fs::rename(&temporary, path)?;
+            }
+            // In place now: a directory entry not made durable is not worth
+            // losing what was displaced over.
+            let _ = sync_directory(path);
+            Ok(super::Noted {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                identity,
+                displaced: swapped.then(|| temporary.clone()),
+            })
+        })();
+        if result.is_err() && !swapped {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
+    }
+
+    /// Swaps `from` and `to` in one step: false where `to` is not there, or
+    /// the platform or filesystem cannot swap.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn swap(from: &Path, to: &Path) -> io::Result<bool> {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from = CString::new(from.as_os_str().as_bytes())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let to = CString::new(to.as_os_str().as_bytes())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        #[cfg(target_os = "linux")]
+        // SAFETY: two NUL-terminated paths, both relative to the current directory.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_EXCHANGE,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        // SAFETY: two NUL-terminated paths.
+        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } as i64;
+        if result == 0 {
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::ENOENT | libc::EINVAL | libc::ENOSYS | libc::ENOTSUP | libc::EXDEV) => Ok(false),
+            _ => Err(error),
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn swap(_from: &Path, _to: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+
     #[cfg(target_os = "android")]
     fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         use std::ffi::CString;
@@ -392,6 +500,31 @@ mod imp {
             rename_by_handle(handle.0, &target, replace)?;
             *published = true;
             Ok(())
+        })();
+        if result.is_err() {
+            delete_on_close(handle.0);
+        }
+        drop(handle);
+        result
+    }
+
+    pub fn publish_noted(path: &Path, bytes: &[u8], _permissions: Permissions) -> io::Result<super::Noted> {
+        let temporary = temporary_beside(path)?;
+        let target = std::path::absolute(path)?;
+        let handle = Handle(create_temporary(&temporary)?);
+        let result = (|| {
+            write_all(handle.0, bytes)?;
+            // SAFETY: a valid handle opened for writing.
+            if unsafe { FlushFileBuffers(handle.0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Noted before it moves: the move keeps its index, length and time.
+            let file = crate::file_read::open(&temporary)?;
+            let metadata = file.metadata()?;
+            let identity = crate::file_read::snapshot(&file, &metadata).ok().map(|snapshot| snapshot.identity());
+            drop(file);
+            rename_by_handle(handle.0, &target, true)?;
+            Ok(super::Noted { len: metadata.len(), modified: metadata.modified().ok(), identity, displaced: None })
         })();
         if result.is_err() {
             delete_on_close(handle.0);

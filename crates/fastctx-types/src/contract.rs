@@ -232,8 +232,16 @@ impl RemoteCall {
                     | crate::mcp::MachineCall::Candidates
                     | crate::mcp::MachineCall::ImportRemote { .. },
             } => Contract::QUERY,
-            Self::Mcp { mcp: crate::mcp::MachineCall::Keep { .. } | crate::mcp::MachineCall::Import { .. } } => {
-                Contract::CHANGE
+            Self::Mcp {
+                mcp:
+                    crate::mcp::MachineCall::Keep { .. }
+                    | crate::mcp::MachineCall::KeepBridge { .. }
+                    | crate::mcp::MachineCall::Import { .. },
+            } => Contract::CHANGE,
+            // Beginning finds the server's authorization server; finishing
+            // trades the code for a token.
+            Self::Mcp { mcp: crate::mcp::MachineCall::Authorize { .. } } => {
+                Contract { within: Some(Duration::from_secs(90)), ..Contract::CHANGE }
             }
             Self::Mcp { mcp: crate::mcp::MachineCall::Test { .. } } => Contract::ASKS_AGENT,
             Self::McpServe { .. } | Self::Assets => Contract { cancellable: true, ..Contract::STREAM },
@@ -425,7 +433,7 @@ impl Call {
         match self {
             Self::Composer { request: crate::composer::Request::Read, .. } => Leaving::Stop,
             Self::SkillFiles { request, .. } => {
-                if request.writes() {
+                if request.changes() {
                     Leaving::Finish
                 } else {
                     Leaving::Stop
@@ -545,7 +553,10 @@ impl Call {
             | Self::ProfileWrite { .. }
             | Self::ProfileSubagents { .. }
             | Self::ClaudeSubagents { .. }
-            | Self::Mcp { mcp: McpCall::Keep { .. } | McpCall::Remove { .. } | McpCall::Import { .. }, .. }
+            | Self::Mcp {
+                mcp: McpCall::Keep { .. } | McpCall::Remove { .. } | McpCall::Import { .. } | McpCall::Authorize { .. },
+                ..
+            }
             | Self::SetFeature { .. }
             | Self::MemoryRoom { bytes: Some(_), .. }
             | Self::SetLanguage { .. }

@@ -68,6 +68,7 @@ fastctx-uninstall = { path = "../fastctx-uninstall" }
 fastctx-update = { path = "../fastctx-update" }
 getrandom = { version = "0.3", features = ["std"] }
 http-body-util = "0.1"
+toml = "0.9"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

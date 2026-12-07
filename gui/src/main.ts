@@ -1975,7 +1975,7 @@ function specimenTalk(address: Address): DeskTalk {
     ? streamSpecimen(params)
     : name.endsWith("-ag3nts")
     ? agentsSpecimen(name.startsWith("codex") ? "codex" : "claude")
-    : (specimens[name === "codex-a51c" ? "asking" : name === "claude-5teps" ? "steps" : name === "trips-1" ? "trips" : name === "deeds-1" ? "deeds" : name === "claude-t0ur" ? "tour" : name === "claude-c0ntrols" ? "controls" : name === "claude-v01c" ? "voice" : name === "codex-91c0" ? "colleague" : name === "codex-order" ? "interruptions" : name.startsWith("codex") ? "codex" : "claude"] ?? specimens.claude!)());
+    : (specimens[name === "codex-a51c" ? "asking" : name === "claude-5teps" ? "steps" : name === "trips-1" ? "trips" : name === "deeds-1" ? "deeds" : name === "claude-t0ur" ? "tour" : name === "claude-c0ntrols" ? "controls" : name === "claude-g0al" ? "goaling" : name === "claude-v01c" ? "voice" : name === "codex-91c0" ? "colleague" : name === "codex-order" ? "interruptions" : name.startsWith("codex") ? "codex" : "claude"] ?? specimens.claude!)());
   const conversation = new Conversation();
   conversation.thoughtWords = sample.agent !== "codex";
   // A specimen keeps its whole history as a shell would, and its page holds
@@ -2396,6 +2396,14 @@ function liveTalk(address: Address): DeskTalk {
       openId: (id) => openWorldId(id),
       machineLink: (name) => link({ kind: "machine", name }),
       reveal: onComputer() ? reveal : undefined,
+      servers: async (hub, account) => {
+        const reply = await profileCalls.mcp(hub, account, { do: "list" });
+        return reply.reply === "listed" ? reply.servers.filter((one) => one.server.kind !== "unknown").map((one) => one.name) : [];
+      },
+      mcpOff: async (off) => {
+        if (!live) throw new Error("not in the shell");
+        await manageResident(address, { do: "mcp", off });
+      },
     })),
     filesLink: (machine, path) => link({ kind: "files", machine, path, tab: null }),
     controls: {

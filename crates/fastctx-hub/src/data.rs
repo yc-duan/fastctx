@@ -23,6 +23,7 @@
 #[cfg(feature = "change-drill")]
 pub(crate) mod change_probe;
 mod lifetime;
+pub(crate) mod pace;
 
 pub(crate) use lifetime::expire;
 
@@ -51,6 +52,9 @@ const WAITING_FOR_ONE: usize = 1024;
 const WAITING: usize = 8192;
 /// How many pairs the hub relays at once.
 const LIVE: usize = 8192;
+/// How many of those may be background sync: never so many that what
+/// someone waits for finds no room.
+const LIVE_BACKGROUND: usize = LIVE / 2;
 
 #[derive(Default)]
 pub(crate) struct Pairing {
@@ -70,6 +74,8 @@ struct Registration {
     standings: Vec<Standing>,
     /// The sessions of the members whose calls or answers named it.
     by: Vec<(MachineName, u64)>,
+    /// A call naming it asked for background sync (`pace`).
+    background: bool,
 }
 
 #[derive(Clone)]
@@ -91,6 +97,7 @@ struct Live {
     serial: u64,
     standings: Vec<Standing>,
     cut: Option<oneshot::Sender<String>>,
+    background: bool,
 }
 
 /// How many ends wait for the other, pairs are relayed, and connections
@@ -116,6 +123,7 @@ pub(crate) fn register(
     standing: &Standing,
     by: &MachineName,
     generation: u64,
+    background: bool,
 ) -> Result<(), String> {
     // Sealed meanwhile, no stream but an answer to work's is paired: one a
     // call answered after the seal's cutting looked would go on unseen
@@ -140,6 +148,7 @@ pub(crate) fn register(
         sink: sink.clone(),
         standings: Vec::new(),
         by: Vec::new(),
+        background: false,
     });
     if registration.source != source || registration.sink != sink {
         drop(pairing);
@@ -148,6 +157,7 @@ pub(crate) fn register(
         ));
         return Ok(());
     }
+    registration.background |= background;
     if !registration.standings.contains(standing) {
         if registration.standings.len() >= STANDINGS {
             return Err(format!("its data connection is named by {STANDINGS} calls already"));
@@ -352,6 +362,10 @@ pub(crate) async fn end(
                         Some("the data connection's registration ended before pairing".to_string())
                     } else if pairing.live.len() >= LIVE {
                         Some(format!("the hub relays {} transfers already; try again", pairing.live.len()))
+                    } else if pairing.registered.get(&stream).is_some_and(|found| found.background)
+                        && pairing.live.values().filter(|live| live.background).count() >= LIVE_BACKGROUND
+                    {
+                        Some(pace::BUSY.to_string())
                     } else {
                         None
                     };
@@ -360,7 +374,10 @@ pub(crate) async fn end(
                         Err((socket, reason))
                     } else {
                         let first = pairing.waiting.remove(&stream).expect("still waiting under this lock");
-                        pairing.live.insert(stream, Live { serial: waiting.serial, standings, cut: Some(cut) });
+                        let background = pairing.registered.get(&stream).is_some_and(|found| found.background);
+                        pairing
+                            .live
+                            .insert(stream, Live { serial: waiting.serial, standings, cut: Some(cut), background });
                         first.hand_over.send((socket, cutting)).map_err(|(socket, _)| {
                             pairing.live.remove(&stream);
                             pairing.delete_registration(stream);
@@ -405,21 +422,55 @@ pub(crate) async fn end(
                 Ok(handed) => handed,
             };
             match peer {
-                Ok((peer, cutting)) => {
+                Ok((mut peer, mut cutting)) => {
                     let began = Instant::now();
-                    // Whom the other end is, as what the pair was allowed under
-                    // names it: what passes to each is counted as written to it
-                    // (`crate::egress`).
-                    let other = hub.data.lock().live.get(&stream).and_then(|live| {
-                        live.standings.first().map(|standing| {
-                            if standing.from == me { standing.to.clone() } else { standing.from.clone() }
+                    // Whom the other end is, and what for, as what the pair
+                    // was allowed under names it: what passes to each is
+                    // counted as written to it as it goes (`crate::egress`).
+                    // Background sync is paced, by the account it is for and
+                    // the machine that asked (`pace`).
+                    let (other, purpose, paced, asker_first) = hub
+                        .data
+                        .lock()
+                        .live
+                        .get(&stream)
+                        .and_then(|live| {
+                            live.standings.first().map(|standing| {
+                                let other =
+                                    if standing.from == me { standing.to.clone() } else { standing.from.clone() };
+                                let paced = live.background.then(|| (standing.account.clone(), standing.from.clone()));
+                                // The end that asked sends what begins each
+                                // exchange (`pace::Place::pass`).
+                                (Some(other), Some(standing.purpose), paced, standing.from == me)
+                            })
                         })
-                    });
-                    let passed = relay(socket, peer, cutting).await;
-                    hub.health.egress.added(&me, "data/relay", passed.returned.0, passed.returned.1);
-                    if let Some(other) = &other {
-                        hub.health.egress.added(other, "data/relay", passed.carried.0, passed.carried.1);
-                    }
+                        .unwrap_or_default();
+                    // A pair cut while it waits its turn ends there.
+                    let admitted = match paced {
+                        Some((account, device)) => tokio::select! {
+                            admitted = hub.pace.admit(&account, &device, pace::admit_wait()) => admitted.map(Some),
+                            _ = &mut cutting => Err("the transfer was ended as it waited its turn"),
+                        },
+                        None => Ok(None),
+                    };
+                    let place = match admitted {
+                        Ok(place) => place,
+                        Err(why) => {
+                            // Told to both ends: the machine that asked asks
+                            // again in a later pass.
+                            refuse(&mut socket, Refusal::Broken { reason: why.into() }).await;
+                            refuse(&mut peer, Refusal::Broken { reason: why.into() }).await;
+                            drop(active);
+                            return;
+                        }
+                    };
+                    let counted = Counted {
+                        hub: &hub,
+                        kind: crate::egress::relayed(purpose, place.is_some()),
+                        first: &me,
+                        second: other.as_ref(),
+                    };
+                    let passed = relay(socket, peer, cutting, &counted, place, asker_first).await;
                     let carried = passed.carried.1 + passed.returned.1;
                     drop(active);
                     let took = began.elapsed();
@@ -506,16 +557,86 @@ struct Passed {
     returned: (u64, u64),
 }
 
+/// How much passes one way before it is counted, short of the transfer's
+/// end: a transfer that goes on for minutes shows in the hub's health
+/// while it goes.
+const COUNTED_EVERY: u64 = 256 * 1024;
+
+/// Where a relay counts what it passes: as written to the end it went to,
+/// under `kind`.
+struct Counted<'a> {
+    hub: &'a Hub,
+    kind: &'static str,
+    first: &'a MachineName,
+    second: Option<&'a MachineName>,
+}
+
+impl Counted<'_> {
+    /// Counts what went to the second end since `noted`, or to the first.
+    fn note(&self, to_second: bool, passed: (u64, u64), noted: &mut (u64, u64)) {
+        let (messages, bytes) = (passed.0 - noted.0, passed.1 - noted.1);
+        if messages == 0 && bytes == 0 {
+            return;
+        }
+        let member = if to_second { self.second } else { Some(self.first) };
+        if let Some(member) = member {
+            self.hub.health.egress.added(member, self.kind, messages, bytes);
+        }
+        *noted = passed;
+    }
+}
+
+/// Waits until the hub's pace lets a message of data pass in `place`, the
+/// place let go of while waiting so the other way goes on: pings and the
+/// like pass at once; one booked at a rate since set anew is booked again.
+/// `asks`: the message is of the end that asked, which begins exchanges.
+/// Why the transfer ends instead (`pace::Place::pass`).
+async fn paced(
+    place: &tokio::sync::Mutex<Option<pace::Place>>,
+    message: &crate::WsMessage,
+    asks: bool,
+) -> Option<&'static str> {
+    if !matches!(message, crate::WsMessage::Binary(_) | crate::WsMessage::Text(_)) {
+        return None;
+    }
+    let mut asks = asks;
+    loop {
+        let booked = match place.lock().await.as_mut() {
+            Some(place) => place.pass(message.len(), asks),
+            None => return None,
+        };
+        let (until, epoch) = match booked {
+            Ok(booked) => booked,
+            Err(busy) => return Some(busy),
+        };
+        tokio::time::sleep_until(until).await;
+        if place.lock().await.as_ref().is_none_or(|place| place.current(epoch)) {
+            return None;
+        }
+        asks = false;
+    }
+}
+
 /// Relays between the two ends until either is done or the pair is cut;
 /// returns what passed, each way (codex-d515b194). An end that does not
 /// take a message within the silence ends the pair, as one that says
-/// nothing ends it at its own end.
-async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver<String>) -> Passed {
+/// nothing ends it at its own end. Background sync passes in its `place`,
+/// each message as the hub's pace lets it (`pace`).
+async fn relay(
+    mut first: Socket,
+    mut second: Socket,
+    cutting: oneshot::Receiver<String>,
+    counted: &Counted<'_>,
+    place: Option<pace::Place>,
+    asker_first: bool,
+) -> Passed {
+    let place = tokio::sync::Mutex::new(place);
     if !paired(&mut first).await || !paired(&mut second).await {
         return Passed::default();
     }
     let mut carried = (0_u64, 0_u64);
     let mut returned = (0_u64, 0_u64);
+    let (mut carried_noted, mut returned_noted) = ((0_u64, 0_u64), (0_u64, 0_u64));
     let (first_pulse, second_pulse) = (crate::pulse_of(&first), crate::pulse_of(&second));
     let (mut first_sink, mut first_stream) = first.split();
     let (mut second_sink, mut second_stream) = second.split();
@@ -528,13 +649,19 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
             told(&first_pulse, &message);
             carried.0 += 1;
             carried.1 += message.len() as u64;
+            if carried.1 - carried_noted.1 >= COUNTED_EVERY {
+                counted.note(true, carried, &mut carried_noted);
+            }
             if message.is_close() {
                 break;
+            }
+            if let Some(busy) = paced(&place, &message, asker_first).await {
+                return Some(Ended::Busy(busy));
             }
             match second_pulse.writing(second_sink.send(message)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => break,
-                Err(quiet) => return Some(quiet.to_string()),
+                Err(quiet) => return Some(Ended::Quiet(quiet.to_string())),
             }
         }
         None
@@ -544,13 +671,19 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
             told(&second_pulse, &message);
             returned.0 += 1;
             returned.1 += message.len() as u64;
+            if returned.1 - returned_noted.1 >= COUNTED_EVERY {
+                counted.note(false, returned, &mut returned_noted);
+            }
             if message.is_close() {
                 break;
+            }
+            if let Some(busy) = paced(&place, &message, !asker_first).await {
+                return Some(Ended::Busy(busy));
             }
             match first_pulse.writing(first_sink.send(message)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => break,
-                Err(quiet) => return Some(quiet.to_string()),
+                Err(quiet) => return Some(Ended::Quiet(quiet.to_string())),
             }
         }
         None
@@ -564,14 +697,40 @@ async fn relay(mut first: Socket, mut second: Socket, cutting: oneshot::Receiver
     // A WebSocket close does not pass through as half a close: when either
     // side is done, the transfer is. The end whose far end took nothing is
     // told so in the close, as its own write would have found out.
-    let (first_why, second_why) = tokio::select! {
-        why = forward => (why, None),
-        why = backward => (None, why),
-        () = cut => (None, None),
+    // A place idle a while is given back (`pace::Place::look`).
+    let idle = async {
+        loop {
+            tokio::time::sleep(pace::idle_look()).await;
+            if let Some(place) = place.lock().await.as_mut() {
+                place.look();
+            }
+        }
+    };
+    // The end whose far end took nothing is told so; a pace that ends the
+    // transfer is told to both, the end that asked asking again later.
+    let (first_why, second_why) = match tokio::select! {
+        why = forward => why.map(|why| (why, true)),
+        why = backward => why.map(|why| (why, false)),
+        () = cut => None,
+        () = idle => None,
+    } {
+        Some((Ended::Busy(busy), _)) => (Some(busy.to_string()), Some(busy.to_string())),
+        Some((Ended::Quiet(quiet), true)) => (Some(quiet), None),
+        Some((Ended::Quiet(quiet), false)) => (None, Some(quiet)),
+        None => (None, None),
     };
     close(&mut first_sink, first_why).await;
     close(&mut second_sink, second_why).await;
+    counted.note(true, carried, &mut carried_noted);
+    counted.note(false, returned, &mut returned_noted);
     Passed { carried, returned }
+}
+
+/// Why a direction of a pair ended: the end it wrote to took nothing, or
+/// the hub's pace ended the transfer.
+enum Ended {
+    Quiet(String),
+    Busy(&'static str),
 }
 
 /// Closes an end of a pair, saying `why` when there is something to say.

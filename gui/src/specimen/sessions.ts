@@ -921,4 +921,49 @@ function colleague(): Specimen {
   return { title: "造出让 Q32 积分溢出的输入", agent: "codex", resident: "codex-91c0", machine: "laptop", model: "gpt-6.1-sol", town: "ctrl", here: "desktop", events: s.recent() };
 }
 
-export const specimens: Record<string, () => Specimen> = { claude, codex, asking, steps, trips, tour, deeds, controls, voice, colleague, interruptions };
+/** A Claude conversation given a goal: set with `/goal`, the engine's word
+ *  that it is on (said where it was set), a turn the user stopped and the
+ *  goal paused with it, and the goal's sentinel's suggestion after a later
+ *  stop (`#/talk/claude-g0al%40laptop`). */
+function goaling(): Specimen {
+  const s = new Script("2026-11-02T09:00:00Z");
+  s.heard("t1", user, "看一下 ingest 的迁移还差什么。");
+  s.started("t1");
+  s.say("t1", "message", "还差两件：测试网上没有跑过，MIGRATING.md 也没写。", 4);
+  s.ended("t1", "completed");
+  s.push({
+    event: "changed",
+    turn: null,
+    change: {
+      kind: "metadata",
+      metadata: {
+        fastctx_control: {
+          id: "control-1793610060000-1-0",
+          control: { do: "goal", objective: "把 ingest 的迁移做完：本地跑通、测试网验过、写好 MIGRATING.md。\n不打标签，只把 CI 跑绿。" },
+          at: "2026-11-02T09:01:00Z",
+          state: "completed",
+          result: { kind: "done", said: null },
+          error: null,
+        },
+      } as unknown as JsonValue,
+    },
+  }, 3);
+  s.heard("t2", { kind: "world" }, "The goal is on.", 2);
+  s.started("t2");
+  s.say("t2", "message", "先在本地把迁移跑一遍。", 3);
+  s.ended("t2", "interrupted");
+  s.heard(null, { kind: "world" }, "The user stopped this turn; the goal is paused.", 2);
+  s.heard("t3", user, "继续吧，先跑测试网。", 6);
+  s.started("t3");
+  s.say("t3", "message", "测试网上跑完了，CI 已经推上去，正在跑。", 5);
+  s.ended("t3", "completed");
+  s.heard(
+    null,
+    { kind: "world" },
+    "The goal's sentinel, a smaller model that checks this goal while the user is away, looked\nafter your turn ended with the goal still on and nothing to wake you.\nIt looked at: the CI run of ci/ingest\nIt saw: the run is still going, and nothing of yours waits on it\nIt thinks: leave a sentinel on the run, so its end wakes you\nThis is a suggestion; you decide.",
+    3,
+  );
+  return { title: "ingest 迁移目标", agent: "claude", resident: "claude-g0al", machine: "laptop", model: "claude-opus-5-5", town: "ingest", here: "desktop", events: s.recent() };
+}
+
+export const specimens: Record<string, () => Specimen> = { claude, codex, asking, steps, trips, tour, deeds, controls, goaling, voice, colleague, interruptions };

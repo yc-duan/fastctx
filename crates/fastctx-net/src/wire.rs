@@ -1303,6 +1303,11 @@ pub enum Change {
     /// The super administrator opens the assets the hub sealed as it
     /// started.
     OpenAssets,
+    /// How many bytes a second of background sync the hub passes on between
+    /// machines, at most; none for no limit (`fastctx_hub::data::pace`).
+    BackgroundRate {
+        rate: Option<u64>,
+    },
     /// Opens a project in the account.
     OpenProject {
         town: TownId,
@@ -1449,6 +1454,8 @@ impl Change {
         match self {
             // The hub's assets sealed at each start, and opened (design §17 (b)).
             Self::AssetSeal { .. } | Self::OpenAssets { .. } => Some(Purpose::AssetSync),
+            // How fast the hub passes background sync on.
+            Self::BackgroundRate { .. } => Some(Purpose::AssetSync),
             Self::AcceptRole { .. }
             | Self::Assist { .. }
             | Self::Collab { .. }

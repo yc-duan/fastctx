@@ -13,10 +13,10 @@ pub(crate) fn seed(hub: &Hub, standings: &[Standing]) -> Vec<oneshot::Receiver<S
         )
         .expect("one standing for each probe stream");
         let (cut, receiver) = oneshot::channel();
-        hub.data
-            .lock()
-            .live
-            .insert(1000 + i as u64, Live { serial: i as u64, standings: vec![standing.clone()], cut: Some(cut) });
+        hub.data.lock().live.insert(
+            1000 + i as u64,
+            Live { serial: i as u64, standings: vec![standing.clone()], cut: Some(cut), background: false },
+        );
         receivers.push(receiver);
         let (hand_over, _connection) = oneshot::channel();
         let (called_off, waiting) = oneshot::channel();

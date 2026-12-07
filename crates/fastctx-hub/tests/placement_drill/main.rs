@@ -19,10 +19,13 @@ mod goals;
 mod held_events;
 mod history;
 mod hub_move;
+mod intake;
 mod lifecycle;
+mod matrix;
 mod read_scale;
 mod release_colleague;
 mod resume;
+mod skill_folders;
 #[path = "../../../../gui/src-tauri/src/transcript/core.rs"]
 #[allow(dead_code)]
 mod transcript;
@@ -38,6 +41,8 @@ use conversation_piece::Piece;
 fn epoch_ms(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
+mod mcp;
+mod pace;
 mod rename;
 mod risk;
 mod risk_seal;
@@ -48,7 +53,10 @@ mod skills;
 mod submissions;
 mod succession;
 mod succession_facts;
+mod traffic;
 mod visitors;
+mod voice;
+mod voice_own;
 use anyhow::{Context, Result};
 use fastctx_client::World;
 use fastctx_net::{
@@ -69,6 +77,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 static KERNEL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// How often the nodes a drill starts look for what programs wrote into the
+/// documents' files, where the drill says (`FASTCTX_LAB_TAKE_IN_SECONDS`).
+static TAKE_IN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 const PASS: &str = "Testing-Waters-74!";
 static PASSED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -142,6 +153,14 @@ fn command(root: &Path, bin: &Path) -> Command {
     // The conversations a drill asks to be sealed as an event would seal them.
     if let Some(seal) = std::env::var_os("FASTCTX_LAB_SEAL_FROM") {
         c.env("FASTCTX_LAB_SEAL_FROM", seal);
+    }
+    // Claude Code sessions, where a drill has them, run as root in its
+    // namespace as a sandbox's do.
+    if let Some(sandbox) = std::env::var_os("IS_SANDBOX") {
+        c.env("IS_SANDBOX", sandbox);
+    }
+    if let Some(seconds) = TAKE_IN.get() {
+        c.env("FASTCTX_LAB_TAKE_IN_SECONDS", seconds.to_string());
     }
     strictly(&mut c);
     c
@@ -259,6 +278,18 @@ async fn node_with(
     anyhow::ensure!(online(&root).await, "node {label} not ready");
     Ok((root, child))
 }
+/// Whether any skill folder on `computer` holds `text` in its SKILL.md.
+fn holds(computer: &Path, text: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(computer) else { return false };
+    entries.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("skills")).any(|root| {
+        std::fs::read_dir(root.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|skill| std::fs::read_to_string(skill.path().join("SKILL.md")).is_ok_and(|said| said.contains(text)))
+    })
+}
+
 fn block(host: &Path, resident: &str, name: &str) -> String {
     std::fs::read_to_string(
         host.join("world/conversations").join(resident).join("context").join(format!("{name}.json")),
@@ -373,25 +404,46 @@ async fn main() -> Result<()> {
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
     if std::env::args().any(|argument| argument == "--read-scale") {
-        return read_scale::run(&base).await;
+        return scene(read_scale::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--scale") {
-        return scale::run(&base).await;
+        return scene(scale::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--succession") {
-        return succession::run(&base).await;
+        return scene(succession::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--risk") {
-        return risk::run(&base).await;
+        return scene(risk::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--risk-seal") {
-        return risk_seal::run(&base).await;
+        return scene(risk_seal::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--rename") {
-        return rename::run(&base).await;
+        return scene(rename::run(&base)).await;
     }
     if std::env::args().any(|argument| argument == "--hub-move") {
-        return hub_move::run(&base).await;
+        return scene(hub_move::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--traffic") {
+        return scene(traffic::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--pace") {
+        return scene(pace::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--mcp") {
+        return scene(mcp::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--voice") {
+        return scene(voice::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--matrix") {
+        return scene(matrix::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--intake") {
+        return scene(intake::run(&base)).await;
+    }
+    if std::env::args().any(|argument| argument == "--skill-folders") {
+        return scene(skill_folders::run(&base)).await;
     }
     let mock_configuration = std::fs::read(base.join("codex/config.toml"))?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -578,7 +630,7 @@ async fn main() -> Result<()> {
     );
     record(
         "sharing does not materialize the recipient's skill on the provider",
-        !host.join("world/skill-copies").exists(),
+        !host.join("world/skill-copies").exists() && !holds(&host, "MOBILE_SKILL_DESCRIPTION"),
         json!(null),
     );
     let script = "ALICE_SKILL_RUN [[run: on alice-pc <<'SKILL'\nset -e\ntext=$(fastctx skill kit)\nprintf '%s\\n' \"$text\"\nfolder=$(printf '%s\\n' \"$text\" | sed -n 's/^Skill folder on [^:]*: //p')\n\"$folder/scripts/run.sh\"\ncat \"$folder/references/note.txt\"\nSKILL]]";
@@ -592,10 +644,10 @@ async fn main() -> Result<()> {
     );
     record(
         "skill folders are not materialized on the assisting host",
-        !host.join("world/skill-copies").exists(),
+        !host.join("world/skill-copies").exists() && !holds(&host, "ALICE_SKILL_DESCRIPTION"),
         json!(null),
     );
-    skills::exercise(&wa, &host, &alice_pc, &sa.to.resident, script).await?;
+    skills::exercise(&wa, &alice_pc, &sa.to.resident).await?;
     let before = last_turn(&host, &a);
     wa.talk(sa.to.resident.clone(), Some("host".parse()?), format!("ALICE_FILE_WRITE [[run: on alice-pc <<'WRITE'\nfastctx view '{}'\nwrite '{}' <<'TEXT'\n# Plan\nALICE_FILE_CANARY\nTEXT\nWRITE]]", pa.display(), pa.display())).await?;
     anyhow::ensure!(idle_after(&host, &a, before).await, "the controlled plan write did not settle");
@@ -620,10 +672,11 @@ async fn main() -> Result<()> {
     std::fs::set_permissions(&pa, writable)?;
     std::fs::write(&pa, "UNCONTROLLED_TAMPERING")?;
     ask(&alice_pc, json!({"call":"prepare_copies","paths":[pa]})).await?;
+    // Any program may change the plan's file (`design-3`, 收改动): what it
+    // wrote becomes the plan's next version, and the file keeps it.
     record(
-        "uncontrolled edits are restored without a new hub version",
-        file_is(&pa, "# Plan\nALICE_FILE_CANARY\n").await
-            && plan_is(&wa, &sa.to.resident, "# Plan\nALICE_FILE_CANARY\n").await,
+        "a program's edit of the plan file becomes its next version, and stays in the file",
+        plan_is(&wa, &sa.to.resident, "UNCONTROLLED_TAMPERING").await && file_is(&pa, "UNCONTROLLED_TAMPERING").await,
         json!(null),
     );
     let page = wa.plan_read(None, None, sa.to.resident.clone(), Some(machine("host"))).await?;
@@ -931,6 +984,16 @@ async fn main() -> Result<()> {
         let _ = child.kill();
         let _ = child.wait();
     }
+    let passed = PASSED.load(std::sync::atomic::Ordering::Relaxed);
+    let failed = FAILED.load(std::sync::atomic::Ordering::Relaxed);
+    println!("RESULT {passed} passed, {failed} failed");
+    anyhow::ensure!(failed == 0, "placement assertions failed");
+    Ok(())
+}
+/// A scene run alone: it fails where any of its assertions failed, as the
+/// whole drill does.
+async fn scene(run: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+    run.await?;
     let passed = PASSED.load(std::sync::atomic::Ordering::Relaxed);
     let failed = FAILED.load(std::sync::atomic::Ordering::Relaxed);
     println!("RESULT {passed} passed, {failed} failed");

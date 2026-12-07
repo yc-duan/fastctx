@@ -159,6 +159,7 @@ fn measure(root: &Path, machines: usize, iterations: usize) -> anyhow::Result<()
         listen: "127.0.0.1:0".parse().expect("address"),
         self_registration: false,
         asset_seal_at_start: false,
+        background_rate: None,
         dissolved: None,
         updates: Default::default(),
         due: Vec::new(),

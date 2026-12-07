@@ -87,15 +87,30 @@ impl Records for AccountRecords {
         Box::pin(async move {
             let link = self.link(account)?;
             let watch = link.watch_account_records(account.account.clone(), kind.into()).map_err(Failure::new)?;
-            Ok(Box::new(RecordChanges { watch }) as Box<dyn Changes>)
+            let given =
+                (!self.node.upgrade().is_some_and(|node| node.earlier.goal_lists_whole())).then(Default::default);
+            Ok(Box::new(RecordChanges { watch, given, whole_at: None }) as Box<dyn Changes>)
         })
     }
 }
 
+/// How long a goal watch goes giving only the keys whose version moved, before
+/// it gives every key again whatever its version.
+const GIVEN_WHOLE: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
 /// The account-records watch, as the goal runtime's change stream: a reconnect
-/// or a lag begins again with the current keys.
+/// or a lag begins again with the current keys. The watch lists them all
+/// afresh at every reconnect and every change of the directory, on every
+/// machine at once; of each such list only the keys whose version moved since
+/// they were last given are given again, and every key now and then
+/// (`GIVEN_WHOLE`), as what reading one of them decides may hang on others.
 struct RecordChanges {
     watch: RecordWatch,
+    /// The version each key was last given at; none where every list is
+    /// given whole (`earlier-ways.json`, `goal_lists`).
+    given: Option<std::collections::HashMap<String, u64>>,
+    /// When every key was last given whatever its version.
+    whole_at: Option<std::time::Instant>,
 }
 
 impl Changes for RecordChanges {
@@ -103,9 +118,29 @@ impl Changes for RecordChanges {
         Box::pin(async move {
             match self.watch.next().await.map_err(Failure::new)? {
                 Watched::Current { entries } => {
-                    Ok(entries.into_iter().map(|m| Changed { key: m.key, version: m.version }).collect())
+                    let rows: Vec<Changed> =
+                        entries.into_iter().map(|m| Changed { key: m.key, version: m.version }).collect();
+                    let Some(given) = self.given.as_mut() else { return Ok(rows) };
+                    let whole = self.whole_at.is_none_or(|at| at.elapsed() >= GIVEN_WHOLE);
+                    if whole {
+                        self.whole_at = Some(std::time::Instant::now());
+                    }
+                    let was = std::mem::replace(given, rows.iter().map(|row| (row.key.clone(), row.version)).collect());
+                    Ok(rows.into_iter().filter(|row| whole || was.get(&row.key) != Some(&row.version)).collect())
                 }
-                Watched::Changed { metadata } => Ok(vec![Changed { key: metadata.key, version: metadata.version }]),
+                Watched::Changed { metadata } => {
+                    let Some(given) = self.given.as_mut() else {
+                        return Ok(vec![Changed { key: metadata.key, version: metadata.version }]);
+                    };
+                    given.insert(metadata.key.clone(), metadata.version);
+                    // Every key given again with the first change after its
+                    // time came, no list having come meanwhile to give them.
+                    if self.whole_at.is_some_and(|at| at.elapsed() >= GIVEN_WHOLE) {
+                        self.whole_at = Some(std::time::Instant::now());
+                        return Ok(given.iter().map(|(key, version)| Changed { key: key.clone(), version: *version }).collect());
+                    }
+                    Ok(vec![Changed { key: metadata.key, version: metadata.version }])
+                }
             }
         })
     }

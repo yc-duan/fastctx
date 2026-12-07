@@ -25,8 +25,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 /// that orders them and taken from it (`DIRECT`); the sixth, a
 /// conversation's scope described for the account of each opener's name it
 /// was begun for alone (`BORN`); the seventh, the objects a machine holds of
-/// the conversation streams it orders vouched for to the hub (`VOUCH`).
-pub const VERSION: u32 = 7;
+/// the conversation streams it orders vouched for to the hub (`VOUCH`); the
+/// eighth, where several owner libraries stand asked in one (`TOPS`).
+pub const VERSION: u32 = 8;
 
 /// The oldest version a side still speaks.
 pub const OLDEST: u32 = 1;
@@ -75,6 +76,14 @@ pub const VOUCH: u32 = 7;
 
 /// The most objects one `Vouch` names.
 pub const VOUCHED_A_TIME: usize = 512;
+
+/// The version from which a device asks where several owner libraries stand
+/// in one request (`Request::Tops`), rather than a page of changes of each:
+/// a device that follows many libraries asks each of them every pass.
+pub const TOPS: u32 = 8;
+
+/// The most owner libraries one `Tops` names.
+pub const TOPS_A_TIME: usize = 1024;
 
 /// The most frames one `TakeMany` carries.
 pub const FRAMES_A_TAKE: usize = 16;
@@ -628,6 +637,20 @@ pub enum Request {
         #[serde(default)]
         anew: bool,
     },
+    /// Where each of `owners`' libraries stands: its generation, its latest
+    /// change and when it was, as a page of `Changes` says them, and no
+    /// changes (§28.1). At most `TOPS_A_TIME` of them.
+    Tops { owners: Vec<String> },
+}
+
+/// Where an owner library stands (`Request::Tops`): none of it on the hub
+/// is an empty generation and change 0.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Top {
+    pub owner: String,
+    pub generation: String,
+    pub top: u64,
+    pub top_at: i64,
 }
 
 /// The epoch a stream is written in on the device that orders it, as
@@ -820,6 +843,7 @@ impl Request {
             Self::Stirred { .. } => "stirred",
             Self::Permits { .. } => "permits",
             Self::Vouch { .. } => "vouch",
+            Self::Tops { .. } => "tops",
         }
     }
 
@@ -854,7 +878,8 @@ impl Request {
             | Self::Begin { .. }
             | Self::Stirred { .. }
             | Self::Permits { .. }
-            | Self::Vouch { .. } => Purpose::AssetSync,
+            | Self::Vouch { .. }
+            | Self::Tops { .. } => Purpose::AssetSync,
         }
     }
 }
@@ -1165,6 +1190,10 @@ pub enum Reply {
     /// to, and are kept as vouched for.
     Vouched {
         kept: u32,
+    },
+    /// Where each library asked after stands, in the order asked.
+    Tops {
+        tops: Vec<Top>,
     },
 }
 

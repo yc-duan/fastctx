@@ -40,6 +40,7 @@ import { AssistSheet, assistChange, assistancesIn, endAssist, namesOn, type Assi
 import { HubMoving, type HubMovingOptions } from "./hub-moving";
 import { holdUntilNamed, typedName } from "./typed-name";
 import { GiveSheet } from "./machine-sheets";
+import { HubPaceSheet } from "./hub-pace-sheet";
 import { MachineLog, type ReadLog } from "./machine-log";
 import { boxParts, groupingOf, groupMoreKey, groupMoreOf, regroup, renameGroups, type GroupBox, type Grouping } from "./machine-groups";
 import { MachineMap, MAP_ORDER, personKey } from "./machine-map";
@@ -244,6 +245,8 @@ export class MachinesPage implements Page {
   /** What is done to the machines chosen, floating at the foot of the page. */
   private readonly bar: HTMLElement;
   private readonly removing: RemoveMachineSheet;
+  /** The server's background sync limit, made when first opened. */
+  private paceSheet: HubPaceSheet | null = null;
   /** Come to a spot named in the address, until the drawing knows it. */
   private focusing: boolean;
   /** The machine named for the update view is ticked once it is known. */
@@ -1168,6 +1171,20 @@ export class MachinesPage implements Page {
     });
   }
 
+  /** Opens the server's background sync limit for its super administrator;
+   *  each change is kept as it is made. */
+  private pace(login: Login, hub: HubAccounts): void {
+    this.paceSheet ??= new HubPaceSheet(this.options.words);
+    this.paceSheet.open({
+      rate: hub.background_rate ?? null,
+      set: async (rate) => {
+        await this.options.change(login, { change: "background_rate", rate });
+        void this.options.store.refresh();
+        return rate && rate > 0 ? rate : null;
+      },
+    });
+  }
+
   /** Opens the assets the hub sealed as it started, once asked. */
   private openAssets(login: Login, hub: HubAccounts): void {
     const { words } = this.options;
@@ -1567,6 +1584,7 @@ export class MachinesPage implements Page {
         ...(top ? [{ act: "signup", label: this.options.people.signUpState(open), icon: "signup" as const, on: open }] : []),
         ...(top && spot.hub.assets_sealed ? [{ act: "open-assets", label: words.openAssets, icon: "unlock" as const }] : []),
         ...(top && spot.hub.asset_seals ? [{ act: "asset-seal", label: words.assetSeal, icon: "lock" as const, on: !!spot.hub.asset_seal_at_start }] : []),
+        ...(top && spot.hub.paces ? [{ act: "pace", label: words.paceState(spot.hub.background_rate ?? null), icon: "tune" as const }] : []),
         ...(top && spot.hub.versions && this.options.updates ? [{ act: "updates", label: this.options.updates.words.policy, icon: "update" as const }] : []),
         details,
         ...(top && spot.hub.dissolves ? [{ act: "dissolve", label: words.dissolve, icon: "close" as const, danger: true }] : []),
@@ -1724,6 +1742,10 @@ export class MachinesPage implements Page {
         const top = this.superLogin(spot.hub, world);
         if (top && act === "asset-seal") this.assetSeal(top, spot.hub);
         else if (top) this.openAssets(top, spot.hub);
+      }
+      else if (act === "pace") {
+        const top = this.superLogin(spot.hub, world);
+        if (top) this.pace(top, spot.hub);
       }
       else if (act === "updates") this.show("updates");
       else if (act === "dissolve") {

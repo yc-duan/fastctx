@@ -60,7 +60,13 @@ fn entry(row: &fastctx_storage::rusqlite::Row<'_>) -> fastctx_storage::rusqlite:
 /// the page's start in the items' index only where the bound is a plain
 /// one, and otherwise walks to it from the first item, every page of a long
 /// stream again.
-fn seek(head: &str, from: Option<(Vec<u8>, Vec<u8>)>, beyond: &str, tail: &str, bound: [Value; 5]) -> (String, Vec<Value>) {
+fn seek(
+    head: &str,
+    from: Option<(Vec<u8>, Vec<u8>)>,
+    beyond: &str,
+    tail: &str,
+    bound: [Value; 5],
+) -> (String, Vec<Value>) {
     let mut values = bound.to_vec();
     match from {
         Some((place, item)) => {
@@ -76,7 +82,13 @@ impl Library {
     /// holding period: from the first, or after the entry `after` (its order
     /// key and identity, as the last page ended). Order keys may be empty
     /// and may repeat; the identity breaks ties.
-    pub fn page(&self, scope: &str, stream: &str, after: Option<(Vec<u8>, Vec<u8>)>, limit: usize) -> Result<Vec<Entry>> {
+    pub fn page(
+        &self,
+        scope: &str,
+        stream: &str,
+        after: Option<(Vec<u8>, Vec<u8>)>,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
         let (scope, stream) = (scope.to_string(), stream.to_string());
         let limit = limit.min(PAGE) as i64;
         Ok(self.database().read_now(move |db| {
@@ -90,7 +102,13 @@ impl Library {
                 after,
                 ">",
                 "ORDER BY i.place, i.item LIMIT ?5",
-                [Value::Integer(scope), Value::Text(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(limit)],
+                [
+                    Value::Integer(scope),
+                    Value::Text(stream),
+                    Value::Integer(holding),
+                    Value::Integer(IS),
+                    Value::Integer(limit),
+                ],
             );
             let mut statement = db.prepare_cached(&query)?;
             let rows = statement.query_map(params_from_iter(values), entry)?;
@@ -108,7 +126,13 @@ impl Library {
     /// order key, and the length of its body — for a reading too large to
     /// hold whole, which takes the bodies it compares a few at a time
     /// (`items`).
-    pub fn orders(&self, scope: &str, stream: &str, after: Option<(Vec<u8>, Vec<u8>)>, limit: usize) -> Result<Vec<Placed>> {
+    pub fn orders(
+        &self,
+        scope: &str,
+        stream: &str,
+        after: Option<(Vec<u8>, Vec<u8>)>,
+        limit: usize,
+    ) -> Result<Vec<Placed>> {
         let (scope, stream) = (scope.to_string(), stream.to_string());
         let limit = limit.min(PAGE) as i64;
         Ok(self.database().read_now(move |db| {
@@ -120,11 +144,21 @@ impl Library {
                 after,
                 ">",
                 "ORDER BY i.place, i.item LIMIT ?5",
-                [Value::Integer(scope), Value::Text(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(limit)],
+                [
+                    Value::Integer(scope),
+                    Value::Text(stream),
+                    Value::Integer(holding),
+                    Value::Integer(IS),
+                    Value::Integer(limit),
+                ],
             );
             let mut statement = db.prepare_cached(&query)?;
             let rows = statement.query_map(params_from_iter(values), |row| {
-                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64))
+                Ok((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64,
+                ))
             })?;
             Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
         })?)
@@ -162,7 +196,13 @@ impl Library {
     /// Up to `limit` live items of `stream` in reverse order, from the
     /// current holding period: from the last, or before the entry `before`
     /// (its order key and identity, as the last page ended).
-    pub fn page_before(&self, scope: &str, stream: &str, before: Option<(Vec<u8>, Vec<u8>)>, limit: usize) -> Result<Vec<Entry>> {
+    pub fn page_before(
+        &self,
+        scope: &str,
+        stream: &str,
+        before: Option<(Vec<u8>, Vec<u8>)>,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
         let (scope, stream) = (scope.to_string(), stream.to_string());
         let limit = limit.min(PAGE) as i64;
         Ok(self.database().read_now(move |db| {
@@ -174,7 +214,13 @@ impl Library {
                 before,
                 "<",
                 "ORDER BY i.place DESC, i.item DESC LIMIT ?5",
-                [Value::Integer(scope), Value::Text(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(limit)],
+                [
+                    Value::Integer(scope),
+                    Value::Text(stream),
+                    Value::Integer(holding),
+                    Value::Integer(IS),
+                    Value::Integer(limit),
+                ],
             );
             let mut statement = db.prepare_cached(&query)?;
             let rows = statement.query_map(params_from_iter(values), entry)?;
@@ -214,7 +260,12 @@ impl Library {
 
     /// The entries of `items` in `stream` of `scope` as they stand, each as
     /// `item` gives it, read at once in one snapshot: those it holds.
-    pub fn items(&self, scope: &str, stream: &str, items: &[Vec<u8>]) -> Result<std::collections::HashMap<Vec<u8>, Entry>> {
+    pub fn items(
+        &self,
+        scope: &str,
+        stream: &str,
+        items: &[Vec<u8>],
+    ) -> Result<std::collections::HashMap<Vec<u8>, Entry>> {
         let (scope, stream, items) = (scope.to_string(), stream.to_string(), items.to_vec());
         Ok(self.database().read_now(move |connection| {
             // The holding checked and every item read in one read transaction:
@@ -228,7 +279,9 @@ impl Library {
                  WHERE s.scope = ?1 AND s.name = ?2 AND i.item = ?3 AND i.holding = ?4 AND i.state = ?5",
             )?;
             for item in items {
-                if let Some((mut entry, objects)) = statement.query_row(params![scope, stream, item, holding, IS], entry).optional()? {
+                if let Some((mut entry, objects)) =
+                    statement.query_row(params![scope, stream, item, holding, IS], entry).optional()?
+                {
                     entry.objects = unpack(&objects).map_err(crate::error::invalid)?;
                     found.insert(item, entry);
                 }
@@ -241,7 +294,12 @@ impl Library {
     /// whatever its state or period — gone (a tombstone) too. Not the items
     /// it ever had: rows a holding period's end or a floor took out of the
     /// index are not among them.
-    pub fn had_items(&self, scope: &str, stream: &str, items: &[Vec<u8>]) -> Result<std::collections::HashSet<Vec<u8>>> {
+    pub fn had_items(
+        &self,
+        scope: &str,
+        stream: &str,
+        items: &[Vec<u8>],
+    ) -> Result<std::collections::HashSet<Vec<u8>>> {
         let (scope, stream, items) = (scope.to_string(), stream.to_string(), items.to_vec());
         Ok(self.database().read_now(move |db| {
             let mut had = std::collections::HashSet::new();
@@ -337,5 +395,43 @@ impl Library {
             return Err(Error::Invalid("the object is not readable in that scope".into()));
         }
         self.read(hash, offset, length)
+    }
+}
+
+impl Library {
+    /// The live items of `stream` in `scope` whose order keys begin with
+    /// `prefix`, in their order.
+    pub fn items_under(&self, scope: &str, stream: &str, prefix: &[u8]) -> Result<Vec<Entry>> {
+        let mut found = Vec::new();
+        let mut after = Some((prefix.to_vec(), Vec::new()));
+        loop {
+            let page = self.page(scope, stream, after.clone(), super::PAGE)?;
+            let full = page.len() == super::PAGE;
+            let mut last = None;
+            for entry in page {
+                if !entry.order.starts_with(prefix) {
+                    return Ok(found);
+                }
+                last = Some((entry.order.clone(), entry.item.clone()));
+                found.push(entry);
+            }
+            match last {
+                Some(last) if full => after = Some(last),
+                _ => return Ok(found),
+            }
+        }
+    }
+
+    /// The bytes of `object`, whole, as this library holds them.
+    pub fn read_whole(&self, object: &ObjectRef) -> Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(object.size as usize);
+        while (bytes.len() as u64) < object.size {
+            let piece = self.read(&object.hash, bytes.len() as u64, 1 << 20)?;
+            if piece.is_empty() {
+                return Err(Error::Invalid("an object is not whole in the library".into()));
+            }
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(bytes)
     }
 }

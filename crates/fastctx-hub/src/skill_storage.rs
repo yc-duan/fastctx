@@ -90,7 +90,9 @@ pub(crate) fn recover(slot: &Slot, account: &mut Account) -> Result<Vec<Metadata
         Err(error) => return Err(error.to_string()),
     };
     let records: Vec<Record> = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if !(2..=3).contains(&records.len())
+    // The index alone, as a skill kept as a tree changes what a release
+    // before trees is shown (`skill_tree::legacy`), or skills and the index.
+    if !(1..=3).contains(&records.len())
         || records[..records.len() - 1].iter().any(|record| record.metadata.kind != skills::KIND)
         || records.last().is_none_or(|record| record.metadata.kind != skills::INDEX_KIND)
     {
@@ -130,12 +132,16 @@ pub(crate) fn legacy_edit(slot: &Slot, account: &Account) -> Result<(), String> 
     Ok(())
 }
 
+/// Whether `body` is an index a client may write: each skill it names kept,
+/// as a record or as a tree a release before trees may list (`trees`), and
+/// said as it is now.
 pub(crate) fn check_index(
     slot: &Slot,
     account: &Account,
     key: &str,
     body: &serde_json::Value,
     deleted: bool,
+    trees: &[skills::Listed],
 ) -> Result<(), String> {
     if key != skills::INDEX_KEY {
         return Err("the skill index has one account-owned key".into());
@@ -154,6 +160,12 @@ pub(crate) fn check_index(
             || item.description.contains('\n')
         {
             return Err("invalid skill index entry".into());
+        }
+        if let Some(tree) = trees.iter().find(|tree| tree.name == item.name) {
+            if tree.description != item.description {
+                return Err("the skill changed before its index was saved; reopen the skill".into());
+            }
+            continue;
         }
         if account.entries.get(&(skills::KIND.into(), item.name.clone())).is_none_or(|entry| entry.metadata.deleted) {
             return Err("save a skill before adding it to the index".into());

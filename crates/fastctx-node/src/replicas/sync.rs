@@ -250,6 +250,11 @@ pub(crate) async fn apply(node: &Arc<Node>, link: &Arc<Link>, account: &HubAccou
         })
     });
     let mut kept = slot.lock().await;
+    // What another program wrote into the file since this computer last
+    // wrote it is taken in before anything is written there (`intake`).
+    if known {
+        super::intake::before_writing(node, &mut kept).await;
+    }
     let mut copy = kept.clone();
     let current = known && copy.path == path && copy.left.is_empty() && copy.pending.is_empty();
     // A catalog read before a newer revision arrived does not take it back.
@@ -266,6 +271,10 @@ pub(crate) async fn apply(node: &Arc<Node>, link: &Arc<Link>, account: &HubAccou
     if copy.path != path {
         let left = std::mem::replace(&mut copy.path, path);
         copy.left.push(left);
+        // What it noted is of the path it leaves (`shown`, which `leave`
+        // takes away): whatever stands at this one was never written here,
+        // and is no edit made on what it showed.
+        copy.projected = None;
     }
     let current_path = state::path_key(&copy.path);
     copy.left.retain(|path| state::path_key(path) != current_path);
@@ -392,33 +401,36 @@ pub(crate) async fn fetch(node: &Arc<Node>, link: &Link, copy: &mut Copy) -> Res
     Ok(())
 }
 
+/// Takes in what other programs wrote into the documents' files as a command
+/// ends or is answered, waited for a while (`super::intake::at_end`); a
+/// machine shared whole puts them back instead. What this computer may no
+/// longer keep is withdrawn as its views change (`directory_changes`), not
+/// here. Nothing of it keeps a command from being answered.
 pub(crate) async fn repair(node: &Arc<Node>) -> Result<(), String> {
-    node.replicas.repairs.run(|| repair_now(node.clone())).await
+    standalone(node).await;
+    super::intake::at_end(node).await;
+    Ok(())
 }
 
-async fn repair_now(node: Arc<Node>) -> Result<(), String> {
-    crate::history::local_copy::repair(&node).await.map_err(|error| error.message)?;
-    // What this computer may no longer keep is withdrawn as its views
-    // change (`directory_changes`), not here on every command.
-    fastctx_platform::task::spawn_blocking(move || {
-        let mut lost = Vec::new();
-        for slot in node.replicas.state.slots() {
-            // A writer repairs its own projection before returning; other documents never wait for it.
-            let Ok(mut copy) = slot.try_lock() else { continue };
-            match super::publication::repair_now(&node, &copy) {
-                Ok(Some(projected)) => copy.projected = projected,
-                Ok(None) => {}
-                Err(error) => lost.push((copy.account.clone(), copy.head.clone(), error)),
-            }
-        }
-        // A copy whose kept text cannot be read is fetched again.
-        for (account, head, error) in lost {
-            super::updates::retry_later(&node, &account, vec![(head, error)]);
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+/// As a command begins: what other programs wrote is found and kept, and
+/// sent after it began (`super::intake::at_start`). Nothing of it keeps a
+/// command from beginning.
+pub(crate) async fn repair_started(node: &Arc<Node>) {
+    standalone(node).await;
+    super::intake::at_start(node).await;
+}
+
+/// Puts back what other programs changed in the notes of a world with no hub,
+/// as before; an ask a run begun after it covered is not run again.
+async fn standalone(node: &Arc<Node>) {
+    let repaired = node
+        .replicas
+        .repairs
+        .run(|| async { crate::history::local_copy::repair(node).await.map_err(|failure| failure.message) })
+        .await;
+    if let Err(error) = repaired {
+        node.log.line(format_args!("putting back the notes kept on this computer alone: {error}"));
+    }
 }
 pub(crate) async fn project(
     node: &Arc<Node>,
@@ -521,25 +533,15 @@ pub(crate) async fn record(
     Ok(())
 }
 
+/// Takes in what other programs wrote into the files at `paths` before they
+/// are read (`super::intake`).
 pub(crate) async fn repair_paths(node: &Arc<Node>, paths: &[PathBuf]) -> Result<(), String> {
-    crate::history::local_copy::repair(node).await.map_err(|error| error.message)?;
-    super::state::loaded(node).await.map_err(failure)?;
-    for path in paths {
-        let native = fastctx_platform::local_path(path).map_err(failure)?;
-        let actual = fastctx_hands::files::canonical_path(&native).map_err(failure)?;
-        let Some(slot) = node.replicas.state.at(&native).or_else(|| node.replicas.state.at(&actual)) else { continue };
-        // A document being written may be waiting on the hub: its reader gets
-        // the copy as it stands rather than waiting with it (the writer
-        // repairs and publishes its own projection when it is done).
-        let Ok(mut copy) = tokio::time::timeout(READ_WAIT, slot.lock()).await else { continue };
-        super::publication::repair(node, &mut copy).await?;
+    standalone(node).await;
+    if let Err(error) = super::intake::take_in_paths(node, paths).await {
+        node.log.line(format_args!("taking in what other programs wrote before a read: {error}"));
     }
     Ok(())
 }
-
-/// How long a read waits for a document's writer before reading the copy
-/// as it stands.
-const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Preparing one newly opened conversation does not enumerate every other conversation.
 pub(crate) async fn conversation(

@@ -21,6 +21,40 @@ impl Drop for Process {
     }
 }
 
+/// What starts `run`: its command; for a server bridged, this program as
+/// its bridge, told what it bridges in the private file `spec`, and where
+/// its credentials are kept (`tokens`).
+pub(super) fn command_of(
+    run: &super::store::Run,
+    name: &str,
+    fastctx: &Path,
+    spec: &Path,
+    tokens: &Path,
+) -> Result<CommandMcp, String> {
+    let bridge = match run {
+        super::store::Run::Command(server) => return Ok(server.clone()),
+        super::store::Run::Bridge(bridge) => bridge,
+    };
+    let told = fastctx_net::mcp_remote::bridge::Spec {
+        name: name.to_string(),
+        bridge: bridge.clone(),
+        tokens: bridge.oauth.is_some().then(|| tokens.to_path_buf()),
+    };
+    fastctx_platform::ensure_private_dir(spec.parent().expect("a bridge's directory")).map_err(|e| e.to_string())?;
+    fastctx_platform::publish(
+        spec,
+        &serde_json::to_vec(&told).expect("a bridge serializes"),
+        fastctx_platform::Permissions::Private,
+    )
+    .map_err(|e| format!("telling the bridge what it bridges: {e}"))?;
+    Ok(CommandMcp {
+        command: fastctx.to_string_lossy().into_owned(),
+        args: vec!["mcp-bridge".into(), "--spec".into(), spec.to_string_lossy().into_owned()],
+        env: Default::default(),
+        cwd: None,
+    })
+}
+
 pub(super) fn validate(server: &CommandMcp) -> Result<(), String> {
     if server.command.trim().is_empty() || server.command.contains('\0') {
         return Err("an MCP command must name a program".into());

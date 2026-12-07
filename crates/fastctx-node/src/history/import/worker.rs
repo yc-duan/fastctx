@@ -231,7 +231,11 @@ async fn one(node: &Arc<Node>, resident: &ResidentId) -> Result<(), String> {
     state::finish(&records, &mut transfer).map_err(|error| error.to_string())?;
     super::pending(node, &scope);
     crate::context::invalidations::history(node, &scope);
-    crate::replicas::updates::schedule(node, &transfer.account.hub, crate::replicas::updates::Change::All);
+    crate::replicas::updates::schedule(
+        node,
+        &transfer.account.hub,
+        crate::replicas::updates::Change::All("history_import"),
+    );
     node.memory_changed();
     Ok(())
 }

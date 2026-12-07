@@ -65,14 +65,24 @@ pub(crate) async fn route(
     }
     crate::account_features::require_goals(node, &account).await?;
     let link = node.link_of(&account.hub).ok_or_else(|| Failure::not_run(words::ACCOUNT_MISSING))?;
+    // Setting itself a goal came after the other commands: an earlier hub or
+    // node offers those and cannot read it.
+    let set = matches!(request, AgentRequest::Open { .. });
     if !link.view().goal_commands {
         return Err(Failure::not_run(words::OLDER_COMMAND_HUB));
+    }
+    if set && !link.view().goal_set {
+        return Err(Failure::not_run(words::OLDER_SET_HUB));
     }
     let acting = Acting::one(account.hub.clone(), account.account.clone());
     let machine = node.written(&link, &target.machine);
     let facts = node.call(&acting, &machine, Purpose::Look, RemoteCall::Facts).await.map_err(failure)??;
-    if !matches!(facts, RemoteReply::Facts(facts) if facts.goal_runtime && facts.goal_commands) {
+    let RemoteReply::Facts(facts) = facts else { return Err(Failure::not_run(words::OLDER_COMMAND_NODE)) };
+    if !(facts.goal_runtime && facts.goal_commands) {
         return Err(Failure::not_run(words::OLDER_COMMAND_NODE));
+    }
+    if set && !facts.goal_set {
+        return Err(Failure::not_run(words::OLDER_SET_NODE));
     }
     let call = RemoteCall::GoalCommand { actor, turn, request };
     let answer = node.call(&acting, &machine, call.purpose(), call).await.map_err(failure)??;
@@ -105,7 +115,9 @@ pub(crate) async fn here(
     }
     super::colleagues::ready(node)?;
     let operation = match &request {
-        AgentRequest::Mark { operation, .. } | AgentRequest::ControlColleague { operation, .. } => operation,
+        AgentRequest::Mark { operation, .. }
+        | AgentRequest::ControlColleague { operation, .. }
+        | AgentRequest::Open { operation, .. } => operation,
         AgentRequest::Read => unreachable!(),
     };
     if operation.is_empty() {
@@ -162,6 +174,21 @@ pub(super) async fn work(
                 ColleagueControl::Resume => UserChange::Resume,
             };
             operations::call_held(node, address, account, author, None, Request::Change { operation, expected, change })
+                .await
+        }
+        AgentRequest::Open { operation, objective } => {
+            // Read and compared under the conversation's gate: a goal the user
+            // sets meanwhile turns this into a conflict, never overwritten.
+            let gate = crate::control_queue::gate(node, &resident);
+            let _action = gate.lock().await;
+            let _place = node.places.using(resident.as_str()).await;
+            let expected =
+                match intents::read(&node.world.conversation(&resident), &operation).await.map_err(failure)? {
+                    Some(intent) => intent.expected,
+                    None => operations::read(node, &address, &account).await?.version,
+                };
+            let change = UserChange::Open { objective, standing: false };
+            operations::call_held(node, address, account, author, turn, Request::Change { operation, expected, change })
                 .await
         }
         AgentRequest::Read => unreachable!(),

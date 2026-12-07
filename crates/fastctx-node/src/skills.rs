@@ -19,7 +19,10 @@ use fastctx_types::skills::{self, Index, Skill};
 
 pub(crate) mod cache;
 pub(crate) mod copies;
+pub(crate) mod folder;
 mod location;
+pub(crate) mod sources;
+pub(crate) mod trees;
 use crate::Node;
 use crate::town::caller::Caller;
 use location::locate;
@@ -32,8 +35,44 @@ fn account_of(node: &Node, acting: &Acting) -> Option<(Arc<Link>, AccountName)> 
     node.link_of(&account.hub).map(|link| (link, account.account.clone()))
 }
 
-/// The index of `account`'s skills, as its hub keeps it.
-async fn index(link: &Link, account: &AccountName) -> Result<(Index, String), String> {
+/// The index of `account`'s skills: its own, as its hub keeps them, and the
+/// skills of the sources it uses (`sources::listed`), which are left out
+/// where they cannot be read now.
+async fn index(node: &Node, link: &Link, account: &AccountName) -> Result<(Index, String), String> {
+    let (mut index, version) = own(link, account).await?;
+    let taken: std::collections::BTreeSet<String> = index.skills.iter().map(|listed| listed.name.clone()).collect();
+    match sources::listed(node, link, account, &taken).await {
+        Ok((listed, said)) if !said.is_empty() => {
+            index.skills.extend(listed);
+            Ok((index, format!("{version}+{said}")))
+        }
+        Ok(_) => Ok((index, version)),
+        Err(error) => {
+            node.log.line(format_args!("reading the skill sources of {account}: {error}"));
+            Ok((index, version))
+        }
+    }
+}
+
+/// The account's own skills, as its hub keeps them: every skill not taken
+/// down where the hub keeps skills as trees, else the index record.
+async fn own(link: &Link, account: &AccountName) -> Result<(Index, String), String> {
+    if link.view().skill_tree {
+        let request = fastctx_types::skill_files::Request::Trees;
+        let fastctx_types::skill_files::Reply::Trees { heads } = link.skill_files(account, request).await? else {
+            return Err("the hub did not list the skills".into());
+        };
+        let skills: Vec<skills::Listed> = heads
+            .into_iter()
+            .filter(|head| !head.retired)
+            .map(|head| skills::Listed { name: head.name, description: head.description })
+            .collect();
+        let version = fastctx_types::skill_tree::digest_of(
+            &serde_json::to_vec(&skills.iter().map(|listed| (&listed.name, &listed.description)).collect::<Vec<_>>())
+                .map_err(|error| error.to_string())?,
+        );
+        return Ok((Index { skills }, version));
+    }
     let read = Request::Read { kind: skills::INDEX_KIND.into(), key: skills::INDEX_KEY.into() };
     match link.account_records(account, read).await? {
         Response::Read { record: Some(record) } if !record.metadata.deleted => Ok((
@@ -51,8 +90,8 @@ async fn index(link: &Link, account: &AccountName) -> Result<(Index, String), St
 pub(crate) async fn context(
     node: &Node,
     acting: &Acting,
-) -> Option<(String, String, cache::Current, Option<HubAccount>)> {
-    let none = || Some((String::new(), String::new(), cache::Current::always(), None));
+) -> Option<(Index, String, cache::Current, Option<HubAccount>)> {
+    let none = || Some((Index::default(), String::new(), cache::Current::always(), None));
     let Some((link, account)) = account_of(node, acting) else { return none() };
     // An account its hub no longer has keeps no skills; its hub is not asked.
     if crate::authorization::current_view(&link).is_ok_and(|view| view.account(&account).is_none()) {
@@ -60,7 +99,7 @@ pub(crate) async fn context(
     }
     let whose = HubAccount { hub: link.membership().id, account: account.clone() };
     match cache::get_current(node, &link, &account).await {
-        Ok((held, current)) => Some((held.text, held.version, current, Some(whose))),
+        Ok((held, current)) => Some((held.index, held.version, current, Some(whose))),
         Err(failed) => {
             if failed.news {
                 node.log.line(format_args!("reading the skills of {account}: {}", failed.error));
@@ -87,10 +126,19 @@ pub(crate) async fn read(
     caller: &Caller,
     name: &str,
 ) -> Result<(Skill, Option<fastctx_types::placement::Location>), Failure> {
-    if !skills::valid_name(name) {
+    let (link, account) = crate::profile::scope(node, caller, None, None)?;
+    // A skill of a source in use, read where it is, as the index has it now:
+    // made again first where what it rests on changed since, a source let
+    // go of among it.
+    let _ = cache::get(node, &link, &account).await;
+    if let Some(usable) = sources::usable(node, &link, &account, name) {
+        return sources::read(node, &usable, name)
+            .map(|(skill, location)| (skill, Some(location)))
+            .map_err(Failure::not_run);
+    }
+    if !fastctx_types::skill_tree::valid_name(name) {
         return Err(Failure::not_run(skills::words::missing(name)));
     }
-    let (link, account) = crate::profile::scope(node, caller, None, None)?;
     if link.view().skill_files {
         return locate(node, caller, &link, &account, name).await;
     }

@@ -12,8 +12,11 @@ use fastctx_types::remote::{RemoteCall, RemoteReply};
 use fastctx_types::{AccountName, Address, HubName, JobId, ResidentId};
 use std::sync::Arc;
 
+/// `acting` is whom the asker works for: the goal is read and changed as
+/// that, never as another account logged in here.
 pub(crate) async fn user(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
     account: Option<HubAccount>,
@@ -22,13 +25,13 @@ pub(crate) async fn user(
     let machine = match machine {
         Some(machine) => machine,
         None if node.residents.knows(&resident) || node.residents.deleted(&resident).is_some() => node.machine().into(),
-        None => crate::colleagues::find_for(node, &Acting::Here, &resident).await?,
+        None => crate::colleagues::find_for(node, acting, &resident).await?,
     };
-    match asked(node, resident.clone(), machine.clone(), account.clone(), request.clone()).await {
+    match asked(node, acting, resident.clone(), machine.clone(), account.clone(), request.clone()).await {
         // A read the machine or the hub did not answer, not reached: as the
         // copy here holds it (plan 3-5); a refusal stands.
         Err(failure) if !failure.is_refused() && failure.denial.is_none() => {
-            super::copied::answer(node, &resident, &machine, account.as_ref(), &request).await.ok_or(failure)
+            super::copied::answer(node, acting, &resident, &machine, account.as_ref(), &request).await.ok_or(failure)
         }
         answered => answered,
     }
@@ -36,21 +39,22 @@ pub(crate) async fn user(
 
 async fn asked(
     node: &Arc<Node>,
+    asker: &Acting,
     resident: ResidentId,
     machine: Written,
     account: Option<HubAccount>,
     request: Request,
 ) -> Result<Updated, Failure> {
     if node.is_here(&machine) {
-        let account = scope::user(node, &resident, account.as_ref()).await?;
+        let account = scope::user(node, asker, &resident, account.as_ref()).await?;
         return user_here(node, resident, account, node.machine(), request).await;
     }
     let acting = account
         .as_ref()
         .map(|account| Acting::one(account.hub.clone(), account.account.clone()))
-        .unwrap_or(Acting::Here);
+        .unwrap_or_else(|| asker.clone());
     if let Some(account) = &account
-        && !node.serves(&Acting::Here, &account.hub, &account.account)
+        && !node.serves(asker, &account.hub, &account.account)
     {
         return Err(Failure::refused(words::ACCOUNT_MISSING));
     }

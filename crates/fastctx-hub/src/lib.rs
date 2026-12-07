@@ -77,6 +77,7 @@ mod sentinel_home;
 mod shares;
 mod skill_files;
 mod skill_storage;
+mod skill_tree;
 mod store;
 mod strain;
 #[cfg(feature = "submission-drill")]
@@ -191,6 +192,7 @@ pub fn init(dir: &Path, new: New) -> anyhow::Result<CertPin> {
         listen: new.listen,
         self_registration: false,
         asset_seal_at_start: false,
+        background_rate: None,
         dissolved: None,
         updates: Default::default(),
         due: Vec::new(),
@@ -280,6 +282,8 @@ pub(crate) struct Hub {
     trials: Mutex<direct::Trials>,
     calls: Mutex<control::InFlight>,
     data: Mutex<data::Pairing>,
+    /// How the background sync the hub passes on is paced (`data::pace`).
+    pace: Arc<data::pace::Pace>,
     /// Taken after `store` when both are held.
     ledgers: Mutex<ledger::Ledgers>,
     limits: Mutex<login::Limits>,
@@ -429,6 +433,11 @@ impl Hub {
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<MachineName, Session>> {
         self.sessions.lock()
+    }
+
+    /// How many calls and answers wait to be written to each member now.
+    pub(crate) fn urgent_waiting(&self) -> Vec<usize> {
+        self.sessions().values().map(|session| session.out.sizes().urgent).collect()
     }
 
     fn next(&self) -> u64 {
@@ -973,6 +982,7 @@ async fn serving(
         trials: Mutex::new("hub trials", Rank::HUB_TRIALS, direct::Trials::default()),
         calls: Mutex::new("hub calls", Rank::HUB_CALLS, control::InFlight::default()),
         data: Mutex::new("hub data", Rank::HUB_DATA, data::Pairing::default()),
+        pace: data::pace::Pace::new(None),
         ledgers: Mutex::new("hub ledgers", Rank::HUB_LEDGERS, ledgers),
         limits: Mutex::new("hub limits", Rank::HUB_LIMITS, login::Limits::default()),
         next: AtomicU64::new(0),
@@ -1021,6 +1031,8 @@ async fn serving(
         hub.log.line(format_args!("revoking shares of the hub machine: {error}"));
     }
     fastctx_platform::task::spawn(health::keep(Arc::downgrade(&hub)));
+    hub.pace.set_rate(hub.store().hub.background_rate);
+    fastctx_platform::task::spawn(data::pace::watch(Arc::downgrade(&hub)));
     // What serves the whole network for as long as the hub runs is made
     // again where it stops on a fault.
     let weak = Arc::downgrade(&hub);

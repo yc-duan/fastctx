@@ -14,8 +14,11 @@ use fastctx_types::{Address, ResidentId, TownName};
 use jiff::Timestamp;
 use std::sync::Arc;
 
+/// `acting` is whom the asker works for: a conversation elsewhere is found
+/// and asked as that, never as another account logged in here.
 pub async fn manage(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
     action: Management,
@@ -24,21 +27,27 @@ pub async fn manage(
     let machine = match machine {
         Some(machine) => machine,
         None if node.residents.about(&resident).is_some() => node.machine().into(),
-        None => crate::colleagues::find_for(node, &Acting::Here, &resident).await?,
+        None => crate::colleagues::find_for(node, acting, &resident).await?,
     };
     let managed = if local || node.is_here(&machine) {
+        // Moved into a project only one that asks may use, as the machine a
+        // conversation lives on judges one asked from elsewhere (`admission`).
+        if let Management::Move { town: Some(town) } = &action
+            && !matches!(acting, Acting::Here)
+            && !crate::town::access::permits(node, acting, town)?
+        {
+            return Err(Failure::refused(format!("the accounts asking may not use the project {town}")));
+        }
         here(node, &resident, action).await?
     } else {
         if matches!(action, Management::Mcp { .. }) {
-            let (link, account) = node
-                .speaking(&Acting::Here, &machine, Purpose::Agents)
-                .await
-                .map_err(|e| Failure::new(e.to_string()))?;
+            let (link, account) =
+                node.speaking(acting, &machine, Purpose::Agents).await.map_err(|e| Failure::new(e.to_string()))?;
             crate::mcp::supports(node, &link, &account, &machine.name).await?;
         }
         let call = RemoteCall::Manage { resident: resident.clone(), action };
         match node
-            .call(&Acting::Here, &machine, Purpose::Agents, call)
+            .call(acting, &machine, Purpose::Agents, call)
             .await
             .map_err(|error| Failure::new(error.to_string()))??
         {

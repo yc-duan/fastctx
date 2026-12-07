@@ -185,13 +185,18 @@ pub(crate) fn available(node: &Node, about: &fastctx_types::residents::About) ->
 }
 
 /// What an older interface or node asks of the homes `machine` knows.
-pub(crate) async fn call(node: &Arc<Node>, machine: Written, change: HomeChange) -> Result<(), Failure> {
+pub(crate) async fn call(
+    node: &Arc<Node>,
+    acting: &Acting,
+    machine: Written,
+    change: HomeChange,
+) -> Result<(), Failure> {
     if node.is_here(&machine) {
         return self::change(node, change).await;
     }
     let call = RemoteCall::Homes { change };
     match node
-        .call(&Acting::Here, &machine, Purpose::Agents, call)
+        .call(acting, &machine, Purpose::Agents, call)
         .await
         .map_err(|error| Failure::new(error.to_string()))??
     {

@@ -188,7 +188,7 @@ async fn one(node: &Arc<Node>, link: &Arc<Link>, home: &AccountName, town: &Town
         }
         if recovering {
             crate::context::invalidations::project(node, town);
-            crate::replicas::updates::schedule(node, link.hub(), crate::replicas::updates::Change::All);
+            crate::replicas::updates::schedule(node, link.hub(), crate::replicas::updates::Change::All("ledger_carry"));
             node.memory_changed();
         }
         let Some(source) = names::place(&node.world, town).map_err(|error| error.to_string())? else { return Ok(()) };
@@ -365,7 +365,11 @@ async fn one(node: &Arc<Node>, link: &Arc<Link>, home: &AccountName, town: &Town
         finish(&node.world, town, &mut journal).map_err(|error| error.to_string())?;
     }
     crate::context::invalidations::project(node, town);
-    crate::replicas::updates::schedule(node, &journal.target.hub, crate::replicas::updates::Change::All);
+    crate::replicas::updates::schedule(
+        node,
+        &journal.target.hub,
+        crate::replicas::updates::Change::All("ledger_carry"),
+    );
     node.memory_changed();
     node.log
         .line(format_args!("carried {town} into {home}: {} entries; originals archived for 30 days", entries.len()));

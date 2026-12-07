@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::MachineName;
 use crate::access::Written;
+use crate::mcp_bridge::{BridgeMcp, BridgeSaid};
 use crate::profile::{CommandMcp, RemoteMcp, Server};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +24,11 @@ pub enum McpCall {
         server: Server,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<Written>,
+        /// An edit of a server its machine bridges: at the same address, what
+        /// `server` leaves empty of the secrets kept for it stays as kept
+        /// (`BridgeMcp::over`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keeping: bool,
     },
     /// Imports a candidate on its machine without returning its command or environment.
     Import {
@@ -37,6 +43,15 @@ pub enum McpCall {
     /// Starts it once as a session would, and lists its tools.
     Test {
         name: String,
+    },
+    /// Begins authorizing a bridged server with OAuth on its machine, which
+    /// answers the address the user opens; or, `callback` given, finishes
+    /// it with the address the browser came back to, where it could not
+    /// reach the machine itself.
+    Authorize {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        callback: Option<String>,
     },
     /// What Claude Desktop, Claude Code and Cursor on `machine` have
     /// configured; on the machine of the device or session asking when
@@ -62,11 +77,26 @@ pub enum McpReply {
     Kept {
         name: String,
         version: u64,
+        /// The server is bridged and the user is to authorize it
+        /// (`McpCall::Authorize`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        authorize: bool,
     },
     Removed {
         version: u64,
     },
     Tested(Tested),
+    /// The user opens `url` in a browser; it comes back to `redirect` on
+    /// `machine`, or its address is given back (`McpCall::Authorize`).
+    Authorizing {
+        name: String,
+        machine: MachineName,
+        url: String,
+        redirect: String,
+    },
+    Authorized {
+        name: String,
+    },
     Found {
         machine: MachineName,
         servers: Vec<Found>,
@@ -91,6 +121,9 @@ pub enum ListedServer {
     Command {
         machine: MachineName,
         state: CommandState,
+        /// What its machine says of the server it bridges, where it is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bridge: Option<BridgeSaid>,
     },
     /// Of a kind this release does not know.
     Unknown,
@@ -141,6 +174,16 @@ pub enum Source {
         home: String,
     },
     Cursor,
+    /// A Codex login, by its directory there (`config.toml`).
+    Codex {
+        home: String,
+    },
+    /// A plugin a Claude Code login turned on, by the login's directory and
+    /// the plugin's name.
+    ClaudePlugin {
+        home: String,
+        plugin: String,
+    },
 }
 
 /// The account's profile as its device reads it to change it.
@@ -191,6 +234,21 @@ pub enum MachineCall {
         version: u64,
         server: CommandMcp,
     },
+    /// Keeps a server this machine bridges (`crate::mcp_bridge`); `keeping`,
+    /// over the secrets kept for it.
+    KeepBridge {
+        name: String,
+        version: u64,
+        bridge: BridgeMcp,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keeping: bool,
+    },
+    /// Begins, or with `callback` finishes, authorizing a bridged server.
+    Authorize {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        callback: Option<String>,
+    },
     Import {
         name: String,
         version: u64,
@@ -212,10 +270,28 @@ pub enum MachineCall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "reply")]
 pub enum MachineReply {
-    Status { kept: std::collections::BTreeSet<String> },
+    Status {
+        kept: std::collections::BTreeSet<String>,
+        /// Of those kept, the servers bridged, as the machine says of them.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        bridges: std::collections::BTreeMap<String, BridgeSaid>,
+    },
     Kept,
-    Found { servers: Vec<Found> },
-    Candidates { servers: Vec<ImportCandidate> },
-    ImportedRemote { server: RemoteMcp },
+    /// Kept; it needs the user to authorize it before it is used.
+    KeptUnauthorized,
+    Authorizing {
+        url: String,
+        redirect: String,
+    },
+    Authorized,
+    Found {
+        servers: Vec<Found>,
+    },
+    Candidates {
+        servers: Vec<ImportCandidate>,
+    },
+    ImportedRemote {
+        server: RemoteMcp,
+    },
     Tested(Tested),
 }

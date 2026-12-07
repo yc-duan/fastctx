@@ -22,20 +22,23 @@ pub(crate) mod submission;
 pub(crate) const MODEL_COMMAND: &str =
     "/model is not taken here: choose the model in the conversation's model panel, under the input";
 
+/// `acting` is whom the asker works for: a conversation elsewhere is found
+/// and asked as that, never as another account logged in here.
 pub async fn control(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
     control: Control,
 ) -> Result<(Address, Controlled), Failure> {
     let local = machine.is_none() && node.residents.about(&resident).is_some();
-    let machine = machine_of(node, &resident, machine).await?;
+    let machine = machine_of(node, acting, &resident, machine).await?;
     if local || node.is_here(&machine) {
         let controlled = control_here(node, &resident, control).await?;
         return Ok((Address { machine: machine.name, resident }, controlled));
     }
     if matches!(&control, Control::Command { name, .. } if name == "btw") {
-        let (_, offered) = offers(node, resident.clone(), Some(machine.clone())).await?;
+        let (_, offered) = offers(node, acting, resident.clone(), Some(machine.clone())).await?;
         if !offered.control_reply_envelope {
             return Err(Failure::not_run(
                 "The conversation's Fastctx is too old to return /btw; update it before running this command.",
@@ -44,7 +47,7 @@ pub async fn control(
     }
     let call = RemoteCall::Control { resident: resident.clone(), control, reply_envelope: true };
     match node
-        .call(&Acting::Here, &machine, Purpose::Agents, call)
+        .call(acting, &machine, Purpose::Agents, call)
         .await
         .map_err(|failure| Failure::new(failure.to_string()))?
     {
@@ -58,18 +61,19 @@ pub async fn control(
 
 pub async fn offers(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: ResidentId,
     machine: Option<Written>,
 ) -> Result<(Address, Offers), Failure> {
     let local = machine.is_none() && node.residents.about(&resident).is_some();
-    let machine = machine_of(node, &resident, machine).await?;
+    let machine = machine_of(node, acting, &resident, machine).await?;
     if local || node.is_here(&machine) {
         let offers = offers_here(node, &resident).await?;
         return Ok((Address { machine: machine.name, resident }, offers));
     }
     let call = RemoteCall::Offers { resident: resident.clone() };
     match node
-        .call(&Acting::Here, &machine, Purpose::Agents, call)
+        .call(acting, &machine, Purpose::Agents, call)
         .await
         .map_err(|failure| Failure::new(failure.to_string()))?
     {
@@ -315,12 +319,13 @@ fn host_of(node: &Node, resident: &ResidentId) -> Result<&'static str, Failure> 
 
 async fn machine_of(
     node: &Arc<Node>,
+    acting: &Acting,
     resident: &ResidentId,
     machine: Option<Written>,
 ) -> Result<fastctx_types::access::Written, Failure> {
     match machine {
         Some(machine) => Ok(machine),
         None if node.residents.about(resident).is_some() => Ok(node.machine().into()),
-        None => crate::colleagues::find_for(node, &Acting::Here, resident).await,
+        None => crate::colleagues::find_for(node, acting, resident).await,
     }
 }

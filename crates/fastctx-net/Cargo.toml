@@ -42,7 +42,7 @@ serde_json.workspace = true
 sha2 = "0.10"
 socket2 = { version = "0.6.5", features = ["all"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26.5", default-features = false, features = ["ring"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 # The public authorities the open web is checked against, carried in the program.

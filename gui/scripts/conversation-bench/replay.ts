@@ -10,6 +10,7 @@ import { rowsOf, type Row } from "../../src/conversation/rows";
 import { stretchSays } from "../../src/conversation/stretch-says";
 import { groupHeading } from "../../src/conversation/tool";
 import { zh } from "../../src/words";
+import { userWords } from "../../src/conversation/told";
 import type { ReplicaPart, ReplicaRecord } from "../../src/conversation/replica";
 import type { SessionEvent } from "../../src/world/events";
 
@@ -76,6 +77,9 @@ export interface Finding {
 
 export interface Report {
   pieces: number;
+  /** With `seed`: whether the first part read held words a user said, sent
+   *  first as the new-conversation page sends them. */
+  seeded: boolean;
   findings: Finding[];
   /** How the page stood at the end against the same timeline opened anew;
    *  `young` names the rows still under way, or ended too lately for their
@@ -141,9 +145,46 @@ function wallOf(tape: readonly Taped[]): (t: number) => number {
   return (when) => began + when;
 }
 
+export interface ReplayOptions {
+  settleMs?: number;
+  recordWithinMs?: number;
+  /** The last words a user said that the first part read holds are sent on
+   *  the page before that part comes, under the delivery their record
+   *  carries, as the new-conversation page hands its first words on to the
+   *  conversation's page (`main.ts`, the seed). */
+  seed?: boolean;
+}
+
+/** Sends on `conversation` the last words a user said in the tape's first
+ *  part, as `ReplayOptions.seed` says. Whether there were any. */
+function seedFirstWords(conversation: Conversation, tape: readonly Taped[]): boolean {
+  const first = tape.find((taped) => taped.piece.kind === "replica")?.piece;
+  if (first?.kind !== "replica") return false;
+  for (const { event } of [...first.part.events].reverse()) {
+    if (event.event !== "heard" || typeof event.delivery !== "string") continue;
+    if (event.from && event.from.kind !== "user") continue;
+    const words = event.from ? null : userWords(event.text);
+    if (!event.from && !words) continue;
+    const machine = event.from?.kind === "user" ? event.from.machine : words!.machine;
+    conversation.named(conversation.sending(words ? words.body : event.text, machine), event.delivery);
+    return true;
+  }
+  return false;
+}
+
+/** The deliveries of words sent from the page that it shows as still on
+ *  their way beside their own record: shown twice. Read off the model's
+ *  entries, which pages of every revision keep, since words on their way
+ *  are drawn apart from the rows compared. */
+function sentTwice(conversation: Conversation): string[] {
+  const entries = conversation.live.entries;
+  const recorded = new Set(entries.flatMap((entry) => entry.kind === "heard" && entry.sending === undefined && typeof entry.delivery === "string" ? [entry.delivery] : []));
+  return entries.flatMap((entry) => entry.kind === "heard" && entry.sending !== undefined && typeof entry.delivery === "string" && recorded.has(entry.delivery) ? [entry.delivery] : []);
+}
+
 /** Runs `tape` through a conversation model, checking as it goes. The model
  *  reads the clock, and reads the tape's: as the page did when it came. */
-export function replay(tape: readonly Taped[], options: { settleMs?: number; recordWithinMs?: number } = {}): Report {
+export function replay(tape: readonly Taped[], options: ReplayOptions = {}): Report {
   const wall = wallOf(tape);
   let current = 0;
   const realNow = Date.now;
@@ -155,7 +196,7 @@ export function replay(tape: readonly Taped[], options: { settleMs?: number; rec
   }
 }
 
-function replayed(tape: readonly Taped[], options: { settleMs?: number; recordWithinMs?: number }, at: (t: number) => void): Report {
+function replayed(tape: readonly Taped[], options: ReplayOptions, at: (t: number) => void): Report {
   const settle = options.settleMs ?? 10_000;
   const recordWithin = options.recordWithinMs ?? 90_000;
   const times = new Times();
@@ -164,6 +205,7 @@ function replayed(tape: readonly Taped[], options: { settleMs?: number; recordWi
   const counts: Record<string, number> = {};
   const count = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
   const conversation = new Conversation();
+  const seeded = options.seed ? seedFirstWords(conversation, tape) : false;
   let now: Extract<Piece, { kind: "now" }> | null = null;
   let records: ReplicaRecord[] = [];
   let base: ReplicaPart | null = null;
@@ -216,6 +258,11 @@ function replayed(tape: readonly Taped[], options: { settleMs?: number; recordWi
     if (piece.kind === "interrupted") broken = true;
     feed(conversation, piece);
     count(piece.kind);
+    for (const delivery of sentTwice(conversation)) {
+      if (told.has(`twice ${delivery}`)) continue;
+      told.add(`twice ${delivery}`);
+      findings.push({ law: "sent-twice", at: t, said: `words sent from the page (${delivery}) are shown on their way beside their own record` });
+    }
     if (!base) continue;
     if (idleSince !== null && !broken && t - idleSince >= 5_000) {
       if (conversation.live.busy() && !told.has(`busy ${idleSince}`)) {
@@ -350,7 +397,7 @@ function replayed(tape: readonly Taped[], options: { settleMs?: number; recordWi
       .map((row) => row.id);
     end = { live: live.slice(from), anew, young };
   }
-  return { pieces: tape.length, findings, end, counts };
+  return { pieces: tape.length, seeded, findings, end, counts };
 }
 
 /** Whether a row shows its item still happening. */

@@ -19,8 +19,10 @@ use jiff::Timestamp;
 
 use crate::link::{CallFailure, Link};
 
-/// How one machine answered.
+/// How one machine answered. One is held for each machine a round asks,
+/// for as long as the round: an answer is kept inline rather than boxed.
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum Heard {
     Answered(RemoteReply),
     Offline(Option<Timestamp>),
@@ -183,14 +185,19 @@ async fn ask<F: Future<Output = Result<(), String>>>(
                         let turn = match deadline {
                             Some(deadline) => match tokio::time::timeout_at(deadline, asking.acquire()).await {
                                 Ok(turn) => turn,
-                                Err(_) => return Heard::Late("it was not asked in time: too many were asked before it".to_string()),
+                                Err(_) => {
+                                    return Heard::Late(
+                                        "it was not asked in time: too many were asked before it".to_string(),
+                                    );
+                                }
                             },
                             None => asking.acquire().await,
                         };
                         let _turn = turn;
                         let name = &seen.name;
                         let purpose = call.purpose();
-                        let left = deadline.map(|deadline| deadline.saturating_duration_since(tokio::time::Instant::now()));
+                        let left =
+                            deadline.map(|deadline| deadline.saturating_duration_since(tokio::time::Instant::now()));
                         let within = match (call.contract().within, left) {
                             (Some(within), Some(left)) => Some(within.min(left)),
                             (within, left) => within.or(left),

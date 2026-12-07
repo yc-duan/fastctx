@@ -13,7 +13,7 @@ export type DataCall =
   | { do: "output_days"; days: number | null }
   | { do: "clear_cache" }
   | { do: "copies" }
-  | { do: "set_copies"; hub: string; account: string; on: boolean }
+  | { do: "set_copies"; hub: string; account: string; on: boolean; auto?: boolean }
   | { do: "app_opened"; hub: string; account: string; opened: number };
 
 export type DataReply =
@@ -33,7 +33,8 @@ export interface CopiesOf {
   /** When the account was opened, in milliseconds. */
   opened: number;
   on: boolean;
-  /** What set it so: `install`, `app` or `owner`. */
+  /** What set it so: `owner` (pinned), `app` (the application came to the
+   *  front there lately) or `used` (not: only what is read there is kept). */
   source?: string;
   at?: Timestamp;
   paused_scopes: number;
@@ -45,7 +46,7 @@ export interface CopiesOf {
  *  (`RemoteCall::Copies`). */
 export type CopiesAsk =
   | { do: "report" }
-  | { do: "set"; hub: string; account: string; on: boolean }
+  | { do: "set"; hub: string; account: string; on: boolean; auto?: boolean }
   | { do: "clear"; hub: string; account: string; apply?: boolean; only?: CopyHeld[] };
 
 /** A copy held on a machine: its scope, in the holding period it is held in. */

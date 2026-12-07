@@ -58,16 +58,8 @@ pub(super) async fn locate(
         (placement, machine)
     };
     node.authorize_machine(&Acting::one(scope.hub.clone(), scope.account.clone()), &machine.clone().into())?;
-    let snapshot = match link
-        .skill_files(account, Request::Read { name: name.into() })
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
-    {
-        Reply::Read { snapshot } => snapshot,
-        _ => return Err(Failure::new("the hub did not return the skill")),
-    };
-    let skill = snapshot.skill.ok_or_else(|| Failure::not_run(skills::words::missing(name)))?;
-    let version = snapshot.metadata.ok_or_else(|| Failure::new("the skill has no version"))?.version;
+    let (skill, version) =
+        if link.view().skill_tree { tree(link, account, name).await? } else { record(link, account, name).await? };
     let resource = Resource::Skill { name: name.into(), version };
     let location = if node.is_me(&machine) {
         crate::placement::prepare_copy(node, &asker, owner, placement, resource).await?
@@ -93,4 +85,39 @@ pub(super) async fn locate(
         }
     };
     Ok((skill, Some(location)))
+}
+
+/// The skill `name` as a hub that keeps skills as trees has it: its newest
+/// version, and its `SKILL.md` as it is written.
+async fn tree(link: &Arc<Link>, account: &AccountName, name: &str) -> Result<(Skill, u64), Failure> {
+    let failed = |error: String| Failure::new(error);
+    let head = match link.skill_files(account, Request::Tree { name: name.into() }).await.map_err(failed)? {
+        Reply::Tree { head: Some(head), .. } if !head.retired => head,
+        Reply::Tree { .. } => return Err(Failure::not_run(skills::words::missing(name))),
+        _ => return Err(Failure::new("the hub did not return the skill")),
+    };
+    let read = Request::ReadFile { name: name.into(), path: "SKILL.md".into() };
+    let text = match link.skill_files(account, read).await.map_err(failed)? {
+        Reply::File { file: Some(file), .. } => {
+            String::from_utf8_lossy(&file.bytes().map_err(failed)?.unwrap_or_default()).into_owned()
+        }
+        _ => String::new(),
+    };
+    let skill = Skill { name: name.into(), description: head.description.clone(), instructions: text, files: None };
+    Ok((skill, head.version))
+}
+
+/// The skill `name` as a hub that keeps each skill as one record has it.
+async fn record(link: &Arc<Link>, account: &AccountName, name: &str) -> Result<(Skill, u64), Failure> {
+    let snapshot = match link
+        .skill_files(account, Request::Read { name: name.into() })
+        .await
+        .map_err(|error| Failure::new(error.to_string()))?
+    {
+        Reply::Read { snapshot } => snapshot,
+        _ => return Err(Failure::new("the hub did not return the skill")),
+    };
+    let skill = snapshot.skill.ok_or_else(|| Failure::not_run(skills::words::missing(name)))?;
+    let version = snapshot.metadata.ok_or_else(|| Failure::new("the skill has no version"))?.version;
+    Ok((skill, version))
 }

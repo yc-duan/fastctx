@@ -214,11 +214,16 @@ pub(crate) fn may_see(
         })
 }
 
-/// Asks `machine`'s node, of the user's own, for `call`, or this node when
-/// it is this machine.
-async fn ask(node: &Arc<Node>, machine: &Written, purpose: Purpose, call: RemoteCall) -> Result<RemoteReply, Failure> {
-    let answer =
-        node.call(&Acting::Here, machine, purpose, call).await.map_err(|error| Failure::new(error.to_string()));
+/// Asks `machine`'s node for `call` as `acting`, whom the asker works for:
+/// never as another account logged in here.
+async fn ask(
+    node: &Arc<Node>,
+    acting: &Acting,
+    machine: &Written,
+    purpose: Purpose,
+    call: RemoteCall,
+) -> Result<RemoteReply, Failure> {
+    let answer = node.call(acting, machine, purpose, call).await.map_err(|error| Failure::new(error.to_string()));
     // What it says of its logins once changed is asked again before what
     // was kept of them here is told (`crate::elsewhere`).
     if purpose != Purpose::Look {
@@ -231,11 +236,16 @@ fn other(machine: &Written) -> Failure {
     Failure::new(format!("{machine} answered something other than its agents' logins; the World there may be older"))
 }
 
-pub(crate) async fn scan(node: &Arc<Node>, machine: Written, stop: bool) -> Result<MachineLogins, Failure> {
+pub(crate) async fn scan(
+    node: &Arc<Node>,
+    acting: &Acting,
+    machine: Written,
+    stop: bool,
+) -> Result<MachineLogins, Failure> {
     if node.is_here(&machine) {
         return super::submitted::scan(node, stop).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::ScanAgents { stop }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::ScanAgents { stop }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -243,6 +253,7 @@ pub(crate) async fn scan(node: &Arc<Node>, machine: Written, stop: bool) -> Resu
 
 pub(crate) async fn add(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -250,7 +261,7 @@ pub(crate) async fn add(
     if node.is_here(&machine) {
         return super::submitted::add(node, agent, dir).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::AddAgentLogin { agent, dir }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::AddAgentLogin { agent, dir }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -258,6 +269,7 @@ pub(crate) async fn add(
 
 pub(crate) async fn folder(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     dir: PathBuf,
     change: FolderChange,
@@ -265,14 +277,16 @@ pub(crate) async fn folder(
     if node.is_here(&machine) {
         return super::submitted::folder(node, dir, change).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::AgentFolder { dir, change }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::AgentFolder { dir, change }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn preview(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -284,7 +298,7 @@ pub(crate) async fn preview(
         return super::change::preview(node, agent, dir, into, take_back, workbench).await;
     }
     let call = RemoteCall::PreviewAgentChange { agent, dir, into, take_back, workbench };
-    match ask(node, &machine, Purpose::Hands, call).await? {
+    match ask(node, acting, &machine, Purpose::Hands, call).await? {
         RemoteReply::AgentChangePreview(preview) => Ok(*preview),
         _ => Err(other(&machine)),
     }
@@ -293,6 +307,7 @@ pub(crate) async fn preview(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn change(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -307,7 +322,7 @@ pub(crate) async fn change(
             .await;
     }
     let call = RemoteCall::ChangeAgentLogin { agent, dir, into, raise_output_limit, take_back, expected, workbench };
-    match ask(node, &machine, Purpose::Hands, call).await? {
+    match ask(node, acting, &machine, Purpose::Hands, call).await? {
         RemoteReply::AgentLoginChanged(change) => Ok(*change),
         _ => Err(other(&machine)),
     }
@@ -315,6 +330,7 @@ pub(crate) async fn change(
 
 pub(crate) async fn read_limits(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -322,7 +338,7 @@ pub(crate) async fn read_limits(
     if node.is_here(&machine) {
         return super::submitted::read_limits(node, agent, dir, false).await;
     }
-    match ask(node, &machine, Purpose::Look, RemoteCall::ReadAgentLimits { agent, dir }).await? {
+    match ask(node, acting, &machine, Purpose::Look, RemoteCall::ReadAgentLimits { agent, dir }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -333,6 +349,7 @@ pub(crate) async fn read_limits(
 /// assists are looked at again.
 pub(crate) async fn set_resets_in_place(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -341,7 +358,7 @@ pub(crate) async fn set_resets_in_place(
     if node.is_here(&machine) {
         return super::submitted::set_resets_in_place(node, agent, dir, on).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::SetAgentResetInPlace { agent, dir, on }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::SetAgentResetInPlace { agent, dir, on }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -352,6 +369,7 @@ pub(crate) async fn set_resets_in_place(
 /// machines; the holds of those it assists are looked at again.
 pub(crate) async fn set_week(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -363,7 +381,7 @@ pub(crate) async fn set_week(
         crate::usage::after_reading(node, agent.as_str(), &dir).await;
         return super::changed_here(node).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::SetAgentWeek { agent, dir, week, swing }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::SetAgentWeek { agent, dir, week, swing }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -378,8 +396,10 @@ pub(crate) struct Looked {
 /// Resets what everyone has used of this week of a login, or takes such a
 /// reset back, here or on another of the user's machines; the holds of
 /// those it assists are looked at again.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn reset_usage(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -395,7 +415,7 @@ pub(crate) async fn reset_usage(
         return super::changed_here(node).await;
     }
     let call = RemoteCall::ResetAgentUsage { agent, dir, id, to_tenths, week_end, holder };
-    match ask(node, &machine, Purpose::Hands, call).await? {
+    match ask(node, acting, &machine, Purpose::Hands, call).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -405,6 +425,7 @@ pub(crate) async fn reset_usage(
 /// here or on another of the user's machines.
 pub(crate) async fn set_title(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -414,7 +435,7 @@ pub(crate) async fn set_title(
         super::set_title(node, &agent, &dir, on)?;
         return super::changed_here(node).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::SetAgentTitle { agent, dir, on }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::SetAgentTitle { agent, dir, on }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -424,6 +445,7 @@ pub(crate) async fn set_title(
 /// user's machines.
 pub(crate) async fn change_models(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -433,7 +455,7 @@ pub(crate) async fn change_models(
         super::models::change(node, &agent, &dir, &change)?;
         return super::changed_here(node).await;
     }
-    match ask(node, &machine, Purpose::Hands, RemoteCall::ChangeAgentModels { agent, dir, change }).await? {
+    match ask(node, acting, &machine, Purpose::Hands, RemoteCall::ChangeAgentModels { agent, dir, change }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -444,16 +466,21 @@ pub(crate) async fn change_models(
 /// it knows this one's user by (Issue #57).
 pub(crate) async fn set_idle_compaction(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
     setting: IdleCompaction,
 ) -> Result<MachineLogins, Failure> {
     if node.is_here(&machine) {
-        super::idle::set(node, &super::idle::own(node), &agent, &dir, setting)?;
-        return super::changed_here(node).await;
+        // Kept for the accounts the asker works for, as it is shown them.
+        let accounts = super::idle::accounts_of(node, acting);
+        super::idle::set(node, &accounts, &agent, &dir, setting)?;
+        let mut logins = super::changed_here(node).await?;
+        super::idle::fill(node, &accounts, &mut logins);
+        return Ok(logins);
     }
-    match ask(node, &machine, Purpose::Agents, RemoteCall::SetIdleCompaction { agent, dir, setting }).await? {
+    match ask(node, acting, &machine, Purpose::Agents, RemoteCall::SetIdleCompaction { agent, dir, setting }).await? {
         RemoteReply::AgentLogins(logins) => Ok(*logins),
         _ => Err(other(&machine)),
     }
@@ -463,6 +490,7 @@ pub(crate) async fn set_idle_compaction(
 /// user may see it.
 pub(crate) async fn usage(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -482,9 +510,10 @@ pub(crate) async fn usage(
     // only the lines of the accounts logged in here, never another's the
     // asker may see on that machine (codex-357de52a #5).
     let copied = || {
-        let (asking, written, named, path) = (node.clone(), machine.clone(), agent.clone(), dir.clone());
+        let (asking, whose, written, named, path) =
+            (node.clone(), acting.clone(), machine.clone(), agent.clone(), dir.clone());
         fastctx_platform::task::spawn_blocking(move || {
-            crate::usage::copied::report(&asking, &written, named.as_str(), &path)
+            crate::usage::copied::report(&asking, &whose, &written, named.as_str(), &path)
         })
     };
     if crate::timeline::copy::away(node, &machine.name)
@@ -493,8 +522,14 @@ pub(crate) async fn usage(
         return Ok(told(report));
     }
     // A machine of a release before answers whole, and is made lean here.
-    match ask(node, &machine, Purpose::Look, RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean })
-        .await
+    match ask(
+        node,
+        acting,
+        &machine,
+        Purpose::Look,
+        RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean },
+    )
+    .await
     {
         Ok(RemoteReply::AgentUsage(report)) => Ok(told(*report)),
         Ok(_) => Err(other(&machine)),
@@ -508,6 +543,7 @@ pub(crate) async fn usage(
 /// Request records with the financial scope and conversation ownership checked independently.
 pub(crate) async fn calls(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     agent: AgentName,
     dir: PathBuf,
@@ -519,10 +555,10 @@ pub(crate) async fn calls(
     // The machine, or the copies here where it is away, as the report
     // (`usage`).
     let copied = || {
-        let (asking, written, named, path, asked) =
-            (node.clone(), machine.clone(), agent.clone(), dir.clone(), query.clone());
+        let (asking, whose, written, named, path, asked) =
+            (node.clone(), acting.clone(), machine.clone(), agent.clone(), dir.clone(), query.clone());
         fastctx_platform::task::spawn_blocking(move || {
-            crate::usage::copied::calls(&asking, &written, named.as_str(), &path, &asked)
+            crate::usage::copied::calls(&asking, &whose, &written, named.as_str(), &path, &asked)
         })
     };
     if crate::timeline::copy::away(node, &machine.name)
@@ -532,6 +568,7 @@ pub(crate) async fn calls(
     }
     match ask(
         node,
+        acting,
         &machine,
         Purpose::Look,
         RemoteCall::AgentCalls { agent: agent.clone(), dir: dir.clone(), query: query.clone() },

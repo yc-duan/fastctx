@@ -263,6 +263,7 @@ async fn node(mut listener: Listener, world: WorldDir, machine: MachineName, not
                     composer_documents: false,
                     sentinels: false,
                     goal_commands: false,
+                    goal_set: false,
                     profiles: false,
                     account_records: false,
                     conversation_plans: false,

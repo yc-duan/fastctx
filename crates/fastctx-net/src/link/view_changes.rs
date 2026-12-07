@@ -6,6 +6,11 @@
 //! that follow within `KEEPING` in one write at its end: a member of a
 //! network of thousands is told of changes often, and what it reads after
 //! starting again the hub corrects as soon as it answers.
+//!
+//! A change of how the account's machines stand in syncing alone (`synced`,
+//! sampled by the hub each minute) moves numbers, not the directory: what
+//! reads the view hears it as such (`Node::numbers_changed`), and nothing is
+//! listed again for it.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -40,10 +45,15 @@ impl Inner {
                     member.since = member.since.map(|at| self.local(at));
                     member.settled = member.settled.map(|at| self.local(at));
                 }
+                let numbers = synced_alone(&current, &view);
                 match self.adopt_held(view, &publishing) {
                     Ok(()) => {
                         drop(publishing);
-                        self.node.directory_changed();
+                        if numbers {
+                            self.node.numbers_changed();
+                        } else {
+                            self.node.directory_changed();
+                        }
                         return;
                     }
                     Err(error) => error,
@@ -150,4 +160,16 @@ impl Inner {
             }
         });
     }
+}
+
+/// Whether `after` differs from `before` in how the account's machines stand
+/// in syncing alone, its number aside.
+fn synced_alone(before: &View, after: &View) -> bool {
+    if before.synced == after.synced {
+        return false;
+    }
+    let mut probe = after.clone();
+    probe.synced.clone_from(&before.synced);
+    probe.revision = before.revision;
+    probe == *before
 }

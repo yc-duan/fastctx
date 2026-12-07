@@ -302,6 +302,24 @@ pub(super) fn authorize(
                 return Ok(());
             }
         }
+        // A conversation sets itself a goal only where none is in force:
+        // one the user set, paused or blocked stays the user's to change. A
+        // colleague works toward no goal (`offered`).
+        Author::Resident { address }
+            if super::same(node, address, resident) && matches!(change, UserChange::Open { standing: false, .. }) =>
+        {
+            let colleague = node
+                .residents
+                .about(&resident.resident)
+                .is_some_and(|(about, _)| matches!(about.origin, Origin::Colleague { .. }));
+            if colleague && !offered() {
+                return Err(Failure::refused(words::COLLEAGUE_NO_GOAL));
+            }
+            if goal.is_none_or(|goal| goal.status == Status::Complete) {
+                return Ok(());
+            }
+            return Err(Failure::refused(words::GOAL_IN_FORCE));
+        }
         Author::World
             if goal.is_none() && node.is_me(&resident.machine) && matches!(change, UserChange::Open { .. }) =>
         {

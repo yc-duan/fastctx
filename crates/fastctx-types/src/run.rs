@@ -116,6 +116,11 @@ pub struct RunReply {
     /// the script started.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingAttachment>,
+    /// What came of the documents of this conversation that other programs
+    /// wrote into, one line each: taken in as their next version, merged,
+    /// or kept aside and why (`fastctx-node`'s `replicas::intake`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,8 +196,17 @@ pub enum OutputPiece {
     /// Lines left out to stay within the budget. A line shown in part on
     /// either side counts as shown.
     Omitted { first_line: u64, last_line: u64 },
-    /// An image the output drew with a terminal graphics sequence.
-    Image { mime: String, width: u32, height: u32, base64: String },
+    /// An image the output drew with a terminal graphics sequence, as it is
+    /// given: `scaled_from` is its size as drawn, where it was made smaller
+    /// to be given (`fastctx_hands::image::fit`).
+    Image {
+        mime: String,
+        width: u32,
+        height: u32,
+        base64: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scaled_from: Option<[u32; 2]>,
+    },
     /// An unread range or graphics sequence, and why. Line zero means the
     /// unread prefix prevents assigning a line number.
     Unreadable { line: u64, reason: String },

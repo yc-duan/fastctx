@@ -380,13 +380,13 @@ export class Sidebar {
           const asking = mine.some((r) => r.now?.waiting_for_user);
           return `<section class="sidebar-account${shut ? " shut" : ""}">
             <h2 class="side-account-title"><button class="side-account-fold${shut && asking ? " asking" : ""}" type="button" data-fold="group:${escape(key)}" aria-expanded="${!shut}" aria-label="${escape(words.groupOf(loginLabel(group.login)))}">${glyph("chevron", 14)}<span class="side-account-name">${escape(group.login.hubName)}<span class="side-account-sep"></span>${escape(group.login.account)}</span></button></h2>
-            ${shut ? "" : `<div class="side-account-body">${this.projects(group.towns, mine, marked, now, facts, key)}${this.loose(mine, marked, now, facts)}</div>`}
+            ${shut ? "" : `<div class="side-account-body">${this.projects(group.towns, mine, marked, now, facts, key)}${this.loose(group.towns, mine, marked, now, facts)}</div>`}
           </section>`;
         })
         .join("");
     } else {
       const towns = groups[0]?.towns ?? (world?.towns ?? []).map((town) => town.town);
-      body = this.projects(towns, talks, marked, now, facts, null) + this.loose(talks, marked, now, facts);
+      body = this.projects(towns, talks, marked, now, facts, null) + this.loose(towns, talks, marked, now, facts);
     }
 
     this.drawFoot(world, place);
@@ -471,6 +471,24 @@ export class Sidebar {
     if (html !== this.foot.innerHTML) this.foot.innerHTML = html;
   }
 
+  /** The projects that have a folder: the account's own, those this computer
+   *  keeps a ledger of, and those a conversation listed now says it is in.
+   *  A conversation only kept from before names none: the project it was in
+   *  may be gone, and its folder would stand for nothing. */
+  private folders(towns: string[], talks: ResidentNow[]): { named: Set<string>; unknown: string[] } {
+    const world = this.options.store.world.peek();
+    const named = new Set([...towns, ...(world?.towns ?? []).map((town) => town.town)]);
+    const unknown = [
+      ...new Set(
+        talks
+          .filter((r) => !isUnreached(world, r))
+          .map((r) => r.town)
+          .filter((t): t is string => !!t && !named.has(t)),
+      ),
+    ];
+    return { named, unknown };
+  }
+
   /** The projects, each open to its conversations. A conversation may live
    *  in a project this machine keeps no ledger of; it is listed under the
    *  project's short name all the same. */
@@ -479,8 +497,7 @@ export class Sidebar {
     const known = store.world.peek()?.towns ?? [];
     // Only a project this computer keeps no ledger of is named after its
     // conversations; one it knows belongs to the account it is in.
-    const named = new Set([...towns, ...known.map((town) => town.town)]);
-    const unknown = [...new Set(talks.map((r) => r.town).filter((t): t is string => !!t && !named.has(t)))];
+    const { named, unknown } = this.folders(towns, talks);
     const rows = [...towns, ...unknown]
       .map((town) => {
         const name = known.find((t) => t.town === town)?.record.name ?? town;
@@ -492,7 +509,7 @@ export class Sidebar {
         // conversations where it is; its overview is in its "⋯" (user
         // 2026-10-29). Shut, it says how many are in it, in clay while one
         // of them waits on the user.
-        return `<li class="project-place${shut ? " shut" : ""}" data-drop="town" data-town="${escape(town)}" data-name="${escape(name)}">
+        return `<li class="project-place${shut ? " shut" : ""}" data-drop="town" data-town="${escape(town)}" data-name="${escape(name)}"${named.has(town) ? "" : " data-unknown"}>
           <div class="place-row project-row" data-own-press>
             <button class="project-fold" type="button" data-fold="${escape(town)}" aria-expanded="${!shut}" aria-label="${escape(words.agentsIn(name))}" title="${escape(words.agentsIn(name))}">${glyph(shut ? "folder" : "folder-open", 18)}</button>
             <button class="place project-link${current ? " current" : ""}" type="button" data-fold="${escape(town)}" aria-expanded="${!shut}">
@@ -541,10 +558,12 @@ export class Sidebar {
     const town = place.dataset.town!;
     const name = place.dataset.name ?? town;
     const more = projects.acts(town);
+    // A project the account's list does not hold cannot be edited from here.
+    const editable = !("unknown" in place.dataset);
     const entries: MenuEntry[] = [
       { act: "overview", icon: "page", label: words.projectOverview },
       { act: "new", icon: "plus", label: words.projectNewTalk },
-      { act: "edit", icon: "edit", label: words.projectEdit },
+      ...(editable ? [{ act: "edit", icon: "edit" as const, label: words.projectEdit }] : []),
       ...(more.length ? [{ rule: true as const }, ...more] : []),
     ];
     this.projectMenu.open(button, name, entries, (act) => {
@@ -555,9 +574,11 @@ export class Sidebar {
     });
   }
 
-  /** The conversations in no project. */
-  private loose(talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>): string {
-    const outside = talks.filter((r) => !r.town);
+  /** The conversations in no project, and those kept from before in a
+   *  project that has no folder. */
+  private loose(towns: string[], talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>): string {
+    const { named, unknown } = this.folders(towns, talks);
+    const outside = talks.filter((r) => !r.town || (!named.has(r.town) && !unknown.includes(r.town)));
     // With none outside a project, the group is still a place to drop one
     // into while a conversation is dragged (`sidebar-drag.ts`).
     return outside.length

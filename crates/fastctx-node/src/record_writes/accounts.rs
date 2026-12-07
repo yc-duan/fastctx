@@ -69,8 +69,15 @@ pub(super) fn register(node: &Arc<Node>) {
     }
 }
 
+/// Whether the caller may change what this call names: an account it works
+/// for, or this computer's own settings where it holds the computer.
 fn user(node: &Node, asked: &Asked) -> Result<(), Failure> {
-    crate::server::users_voice(node, &asked.peer)
+    use crate::town::voice::{Of, may};
+    let (hub, account) = selectors(&asked.call);
+    let own = matches!(&*asked.call, Call::CollabWrite { account: None, .. })
+        && !caller::of(node, &asked.peer).is_ok_and(|caller| in_network(node, &caller));
+    let of = if own { Of::Machine(None) } else { Of::Account { hub, account } };
+    may(node, &asked.peer, of).map(drop)
 }
 
 fn validate(node: &Node, asked: &Asked) -> Result<Caller, Failure> {
@@ -80,25 +87,26 @@ fn validate(node: &Node, asked: &Asked) -> Result<Caller, Failure> {
     }
     let caller = caller::of(node, &asked.peer)?;
     crate::admission::local::admit(node, &asked.peer, &asked.call)?;
+    // A conversation changes only the accounts it works for, on the machine
+    // it lives on, and no colleague changes them (`town::voice`).
+    user(node, asked)?;
     match &*asked.call {
         Call::AccountRecords { request, .. } => {
             crate::plan::records_allowed(node, &caller, request)?;
             request.validate().map_err(Failure::new)?;
         }
         Call::SkillFiles { request, .. } => {
-            user(node, asked)?;
             request.validate().map_err(Failure::new)?;
         }
         Call::CollabWrite { account, collab, hub } => {
-            user(node, asked)?;
-            if account.is_none() {
+            if account.is_none() && !in_network(node, &caller) {
                 crate::server::own_settings(hub.as_ref())?;
                 collab.validate().map_err(Failure::not_run)?;
             } else {
                 collab.validate().map_err(Failure::new)?;
             }
         }
-        Call::HistorySwitchWrite { .. } => user(node, asked)?,
+        Call::HistorySwitchWrite { .. } => {}
         Call::ProfileSubagents { operation, .. } => {
             use fastctx_types::profile::{SubagentOperation, Subagents};
             match operation {
@@ -136,21 +144,42 @@ fn selectors(call: &Call) -> (Option<&HubName>, Option<&AccountName>) {
     }
 }
 
-fn authority(call: &Call) -> Authority {
+/// What the target account must be to the caller: logged in here, for the
+/// user's collaboration and notes switch; one it works for otherwise, and
+/// always for a conversation.
+fn authority(call: &Call, caller: &Caller) -> Authority {
     match call {
-        Call::CollabWrite { .. } | Call::HistorySwitchWrite { .. } => Authority::LoggedIn,
+        Call::CollabWrite { .. } | Call::HistorySwitchWrite { .. } if matches!(caller, Caller::User) => {
+            Authority::LoggedIn
+        }
         _ => Authority::Acting,
     }
+}
+
+/// A conversation of a computer in a network: what it names no account for
+/// is its own account's, never the computer's own settings.
+fn in_network(node: &Node, caller: &Caller) -> bool {
+    matches!(caller, Caller::Resident(_)) && node.connected_anywhere()
 }
 
 async fn resolve(node: &Arc<Node>, asked: &Asked) -> Result<Resolved, Failure> {
     let caller = caller::of(node, &asked.peer)?;
     let (hub, account) = selectors(&asked.call);
-    let target = if matches!(&*asked.call, Call::CollabWrite { account: None, .. }) {
+    // The person naming none in a network asks as `voice::person`; outside
+    // one, the settings are this computer's own.
+    let chosen = match (&caller, account) {
+        (Caller::User, None) if matches!(&*asked.call, Call::CollabWrite { .. }) && node.connected_anywhere() => {
+            Some(crate::town::voice::person(node, hub)?.1)
+        }
+        _ => None,
+    };
+    let account = chosen.as_ref().or(account);
+    let target = if matches!(&*asked.call, Call::CollabWrite { .. }) && account.is_none() && !in_network(node, &caller)
+    {
         Resolved::Own
     } else {
         scope::selection(node, hub).await?;
-        let target = if matches!(authority(&asked.call), Authority::LoggedIn) {
+        let target = if matches!(authority(&asked.call, &caller), Authority::LoggedIn) {
             let account = account.cloned().ok_or_else(|| Failure::not_run("name the account"))?;
             let link = crate::world::hub_link(node, hub)?;
             scope::capture(&link, account, Authority::LoggedIn)?
@@ -179,10 +208,8 @@ fn authorize(node: &Node, asked: &Asked, target: &Resolved) -> Result<Option<Arc
             Ok(None)
         }
         Resolved::Account(target) => {
-            if matches!(authority(&asked.call), Authority::LoggedIn) {
-                user(node, asked)?;
-            }
-            let link = scope::current(node, &caller, target, authority(&asked.call))?;
+            user(node, asked)?;
+            let link = scope::current(node, &caller, target, authority(&asked.call, &caller))?;
             if matches!(&*asked.call, Call::ProfileSubagents { .. } | Call::ProfileWrite { .. } | Call::Mcp { .. }) {
                 link.profile_read(&target.scope.account).map_err(Failure::new)?;
             }
@@ -327,7 +354,7 @@ async fn work(node: &Arc<Node>, asked: Asked, target: Resolved) -> Result<Answer
                 Reply::AccountRecords { response }
             }
             (Call::SkillFiles { request, .. }, Some(link), Some(account)) => {
-                let result = link.skill_files(&account, request).await.map_err(Failure::new)?;
+                let result = crate::skills::trees::asked(node, &link, &account, request).await.map_err(Failure::new)?;
                 Reply::SkillFiles { result: Box::new(result) }
             }
             (Call::CollabWrite { collab, .. }, Some(link), Some(account)) => {

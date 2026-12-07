@@ -195,7 +195,8 @@ function sourceName(found: ImportCandidate, words: ProfileWords): string {
   const source = found.source;
   if (source.app === "claude_desktop") return words.import.claudeDesktop;
   if (source.app === "cursor") return words.import.cursor;
+  if (source.app === "claude_plugin") return words.import.claudePlugin(source.plugin);
   const home = source.home.replace(/[\\/]+$/, "");
   const last = home.split(/[\\/]/).pop() ?? home;
-  return `${words.import.claudeCode} ${last}`;
+  return `${source.app === "codex" ? words.import.codex : words.import.claudeCode} ${last}`;
 }

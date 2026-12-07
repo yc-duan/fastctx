@@ -26,6 +26,11 @@ struct State {
 fn error(id: Value, why: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":why}})
 }
+/// The request a cancellation names.
+fn cancelled(message: &Value) -> Option<Value> {
+    (message["method"] == "notifications/cancelled").then(|| message["params"].get("requestId").cloned()).flatten()
+}
+
 fn messages(value: Value) -> Vec<Value> {
     match value {
         Value::Array(values) => values,
@@ -118,6 +123,15 @@ pub(crate) fn run(name: String) -> anyhow::Result<()> {
                                     message["id"] = wire.into();
                                 } else {
                                     answer = Some(error(id, "the MCP is reconnecting; this request was not sent"));
+                                }
+                            } else if let Some(asked) = cancelled(&message) {
+                                // A cancellation names the request as the
+                                // server knows it; one answered or never
+                                // sent has nothing left to cancel.
+                                match state.requests.iter().find(|(_, id)| **id == asked).map(|(wire, _)| wire.clone())
+                                {
+                                    Some(wire) => message["params"]["requestId"] = wire.into(),
+                                    None => continue,
                                 }
                             }
                         } else if let Some(id) = message.get("id").and_then(Value::as_str) {
@@ -267,6 +281,11 @@ async fn connected(
                             let wire = format!("fastctx-server-{}-{}", state.epoch, state.serial);
                             state.reverse.insert(wire.clone(), id);
                             message["id"] = wire.into();
+                        } else if let Some(asked) = cancelled(&message) {
+                            match state.reverse.iter().find(|(_, id)| **id == asked).map(|(wire, _)| wire.clone()) {
+                                Some(wire) => message["params"]["requestId"] = wire.into(),
+                                None => continue,
+                            }
                         }
                     } else if let Some(wire) = message.get("id").and_then(Value::as_str) {
                         match state.requests.remove(wire) {

@@ -2,6 +2,7 @@ import type { HealthKind, WokeWhy } from "./world/events";
 import { dollars, underCent } from "./world/money";
 import { enProblems, known, zhProblems, type Reached } from "./app/problem";
 import type { FileLinkWords } from "./conversation/file-links";
+import type { GoalFact } from "./conversation/told";
 import type { PictureWords } from "./conversation/pictures";
 import type { QueueWords } from "./conversation/queue";
 // Every word the interface says on its own account, in the user's words
@@ -149,6 +150,13 @@ export interface Words {
   commandFailed(name: string): string;
   commandUnsure(name: string): string;
   commandRan(name: string): string;
+  /** A goal the user set, said once where it was set. */
+  goalSet: string;
+  /** How a goal stands, as its engine told the session; the category an
+   *  error stopped the turn with, where it did. */
+  goalTold(fact: GoalFact, category: string): string;
+  /** What more the engine told, folded under its line. */
+  goalMore: string;
   rewound(files: boolean): string;
   forkPartial: string;
   /** Turns not held, before everything held and between two parts. */
@@ -543,10 +551,32 @@ export const zh: Words = {
   compactedTimes: (count) => `上下文已压缩 ${count} 次`,
   compactionFailed: "上下文压缩失败",
   commandRunning: (name) =>
-    ({ compact: "正在压缩…", review: "正在审查…", fork: "正在分叉…", rewind: "正在回退…", rename: "正在改名…", model: "正在换模型…" })[name] ?? `正在运行 /${name}…`,
+    ({ compact: "正在压缩…", review: "正在审查…", fork: "正在分叉…", rewind: "正在回退…", rename: "正在改名…", model: "正在换模型…", goal: "正在设目标…" })[name] ?? `正在运行 /${name}…`,
   commandFailed: (name) => `/${name} 未成功`,
   commandUnsure: (name) => `/${name} 结果未知`,
   commandRan: (name) => `/${name} 已执行`,
+  goalSet: "已设为目标",
+  goalTold: (fact, category) =>
+    ({
+      opened: "目标已开始",
+      user_stopped: "你停下了这一轮，目标已暂停",
+      requester_paused: "请它来的对话暂停了目标",
+      use_paused: "这段对话所用的登录已暂停使用，目标随之暂停",
+      compacted: "上一轮放不下上下文，已压缩后继续",
+      context_again: "压缩后的第一轮仍放不下上下文",
+      standing_remind: "目标仍开着，这次停下没有留下能叫醒它的东西",
+      standing_unwoken: "一直挂着的目标连续两次停下、没有留下能叫醒它的东西，已暂停",
+      waiting_changed: "同事的目标变了，这段对话等待的事随之改变",
+      review_exhausted: "已连续送出两条哨兵的建议，这次停下照准",
+      review_failed: "目标的哨兵三次都未能判断这次停下",
+      unreviewed: "这个目标没有哨兵核查，这次停下留给你看",
+      retry_limit: "目标在这台机器在线时连续出错六小时，已设为阻碍",
+      quota_recovered: "额度暂停已结束，目标继续",
+      quota_unknown: "宿主尚未确认可以正常使用额度",
+      stopped: `上一轮出错停下（${category}），重新开始`,
+      advice: "目标的哨兵给了一条建议",
+    })[fact],
+  goalMore: "详情",
   rewound: (files) => (files ? "已回退到本轮之前" : "已回退到本轮之前，改动的文件未还原"),
   forkPartial: "已分叉，部分内容未带入",
   turnsEarlier: (turns) => (turns > 0 ? `更早的 ${turns} 轮` : "更早的记录"),
@@ -937,10 +967,32 @@ export const en: Words = {
   compactedTimes: (count) => `Context compacted ${count} times`,
   compactionFailed: "Context compaction failed",
   commandRunning: (name) =>
-    ({ compact: "Compacting…", review: "Reviewing…", fork: "Forking…", rewind: "Rewinding…", rename: "Renaming…", model: "Changing model…" })[name] ?? `Running /${name}…`,
+    ({ compact: "Compacting…", review: "Reviewing…", fork: "Forking…", rewind: "Rewinding…", rename: "Renaming…", model: "Changing model…", goal: "Setting the goal…" })[name] ?? `Running /${name}…`,
   commandFailed: (name) => `/${name} did not go through`,
   commandUnsure: (name) => `Not sure whether /${name} went through`,
   commandRan: (name) => `/${name} ran`,
+  goalSet: "Set as the goal",
+  goalTold: (fact, category) =>
+    ({
+      opened: "The goal is on",
+      user_stopped: "You stopped this turn; the goal is paused",
+      requester_paused: "The conversation that asked for it paused the goal",
+      use_paused: "The login this conversation uses is paused, and the goal with it",
+      compacted: "The last turn's context did not fit; compacted, and going on",
+      context_again: "The first turn after compaction still did not fit its context",
+      standing_remind: "The goal stands, and this stop left nothing to wake it",
+      standing_unwoken: "The standing goal stopped twice with nothing to wake it, and is paused",
+      waiting_changed: "The colleague's goal changed what this conversation waits for",
+      review_exhausted: "Two of the sentinel's suggestions in a row were given; this stop stands",
+      review_failed: "The goal's sentinel could not judge this stop in three tries",
+      unreviewed: "No sentinel checks this goal; this stop is left for you to look at",
+      retry_limit: "The goal failed for six hours while this machine was online, and is blocked",
+      quota_recovered: "The usage pause is over; the goal goes on",
+      quota_unknown: "The host has not confirmed that ordinary usage is allowed",
+      stopped: `The last turn stopped on an error (${category}); starting again`,
+      advice: "The goal's sentinel made a suggestion",
+    })[fact],
+  goalMore: "Details",
   rewound: (files) => (files ? "Back to before this turn" : "Back to before this turn; changed files were not restored"),
   forkPartial: "Forked; part of it did not come over",
   turnsEarlier: (turns) => (turns === 1 ? "1 earlier turn" : turns > 0 ? `${turns} earlier turns` : "Earlier turns"),

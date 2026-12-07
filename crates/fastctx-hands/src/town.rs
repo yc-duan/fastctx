@@ -46,8 +46,7 @@ pub fn record_with(town: &TownName, record: &Record, opened: &Stamp, description
              stands now, what it is, how it is built and where its parts are, what is under way and the environment \
              it runs in. It is {at}; change it with edit or write whenever what it says no longer holds or something \
              the next one needs is missing, and take out what is no longer true. Every conversation here is given it \
-             whole, so keep it to what matters, at most 32 KB, and say where secrets are kept rather than writing \
-             them in it.\n"
+             whole, so keep it to what matters, and say where secrets are kept rather than writing them in it.\n"
         ));
     }
     text.push_str(&format!("Machines: {}\n", names(&record.machines)));

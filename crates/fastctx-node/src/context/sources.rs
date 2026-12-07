@@ -184,14 +184,14 @@ pub(crate) async fn prepare(
 /// works for, as the "skills" block (`crate::skills`); kept as it was where
 /// the hub cannot be asked now.
 pub(crate) async fn skills(node: &Arc<Node>, id: &ResidentId, acting: &Acting) -> Result<(), Failure> {
-    let Some((text, version, current, account)) = crate::skills::context(node, acting).await else { return Ok(()) };
+    let Some((index, version, current, account)) = crate::skills::context(node, acting).await else { return Ok(()) };
     super::blocking::with(node, id, move |node, id| {
         // An index newer than this one, which the skills followed for the
         // account write as they read it, is not written over.
         if !current.holds() {
             return Ok(());
         }
-        write_skills(node, id, account.as_ref(), &text, &version)
+        write_skills(node, id, account.as_ref(), &index, &version)
     })
     .await
     .map_err(crate::record_migration::failure)
@@ -202,10 +202,10 @@ pub(crate) fn set_skills(
     node: &Node,
     id: &ResidentId,
     account: &fastctx_types::access::HubAccount,
-    text: &str,
+    index: &fastctx_types::skills::Index,
     version: &str,
 ) -> Result<(), Failure> {
-    write_skills(node, id, Some(account), text, version).map_err(|error| Failure::new(error.to_string()))
+    write_skills(node, id, Some(account), index, version).map_err(|error| Failure::new(error.to_string()))
 }
 
 /// The skills written last for each conversation: whose index, and which of
@@ -222,19 +222,21 @@ fn write_skills(
     node: &Node,
     id: &ResidentId,
     account: Option<&fastctx_types::access::HubAccount>,
-    text: &str,
+    index: &fastctx_types::skills::Index,
     version: &str,
 ) -> io::Result<()> {
     let gate = SOURCES.get(node.world.conversation(id).path());
     let _writing = gate.lock();
-    let number = version.parse::<u64>().ok();
+    // The index record's own version, before what the sources add to it.
+    let number = version.split('+').next().and_then(|number| number.parse::<u64>().ok());
     if let (Some(account), Some(number)) = (account, number)
         && SKILLS_WRITTEN.lock().get(id).is_some_and(|(kept, at)| kept == account && *at > number)
     {
         return Ok(());
     }
     let change = Change { by: None, version, fact: &words::changed("skills", words::USER), full: true };
-    super::set_account(node, id, "skills", text, change)?;
+    let text = told_skills(node, id, account, index);
+    super::set_account(node, id, "skills", &text, change)?;
     let mut written = SKILLS_WRITTEN.lock();
     match (account, number) {
         (Some(account), Some(number)) => {
@@ -245,6 +247,34 @@ fn write_skills(
         }
     }
     Ok(())
+}
+
+/// What the conversation `id` is told of its skills: `index`, less the
+/// skills of sources on this computer its host lists itself, with where the
+/// account's skills are folders here, a model making and changing them with
+/// any program.
+fn told_skills(
+    node: &Node,
+    id: &ResidentId,
+    account: Option<&fastctx_types::access::HubAccount>,
+    index: &fastctx_types::skills::Index,
+) -> String {
+    let mut index = index.clone();
+    if let Some(account) = account
+        && let Some(link) = node.link_of(&account.hub)
+    {
+        let native = crate::skills::sources::left_out(node, id);
+        if !native.is_empty() {
+            index.skills.retain(|listed| {
+                !crate::skills::sources::host_lists(node, &link, &account.account, &listed.name, &native)
+            });
+        }
+    }
+    let text = fastctx_types::skills::context(&index);
+    match account.and_then(|account| crate::skills::folder::kept_at(node, account)) {
+        Some(folder) => fastctx_types::skills::words::kept_at(&text, &folder),
+        None => text,
+    }
 }
 
 /// The single working-copy path for this turn. Every conversation the World

@@ -2050,6 +2050,9 @@ export class ConversationView {
       case "agent_messages":
         return "";
     }
+    // A goal set says so once, with the goal: the engine's word that it is
+    // on adds nothing (`goalTold`).
+    if (control.do === "goal") return this.goalSet(control.objective);
     // The compaction's line, the new name, the turn a review or a skill
     // starts: each shows itself.
     const shows = ["compact", "fork", "rename", "model", "review"].includes(name) || (control.do === "command" && Boolean(control.path));
@@ -2568,6 +2571,10 @@ export class ConversationView {
     // written for the model are said again in the interface's words.
     const world = from.kind === "world";
     const told = readTold(text);
+    if (world && (told.kind === "plain" || told.kind === "words")) {
+      const goal = worldSaid(told.body);
+      if (goal?.kind === "goal") return this.goalTold(goal);
+    }
     let label = world ? words.world : from.kind === "page" ? words.aPage(from.page.page) : `${from.address.resident} ${from.address.machine}`;
     let how = "";
     let body: string;
@@ -2590,6 +2597,24 @@ export class ConversationView {
     return `<div class="relayed${world ? " relayed-world" : ""}"><div class="relayed-from">${glyph(world ? "web" : "colleague", 16)}<span>${escape(label)}</span>${caption}</div><div class="relayed-text">${body}</div></div>`;
   }
 
+  /** How the goal stands, as its engine told the session, said in the
+   *  interface's words: one quiet line under the goal's flag, what more it
+   *  told folded under it. That it is on says nothing of its own: the line
+   *  where it was set says it (`goalSet`). */
+  private goalTold(said: Extract<WorldSaid, { kind: "goal" }>): string {
+    if (said.fact === "opened" && !said.detail) return "";
+    const { words } = this.context;
+    const line = `<div class="notice-line goal-line"><span class="notice-mark">${glyph("goal", 14)}</span><span class="notice-said">${escape(words.goalTold(said.fact, said.category))}</span></div>`;
+    return said.detail ? `<div class="goal-told">${line}<details class="told-more"><summary>${escape(words.goalMore)}</summary><div class="told-plain">${plain(said.detail)}</div></details></div>` : line;
+  }
+
+  /** A goal the user set: under the goal's flag, that it is set, and the
+   *  goal as written, its first lines, the whole of it in the hover. */
+  private goalSet(objective: string): string {
+    const { words } = this.context;
+    return `<div class="goal-set"><div class="notice-line goal-line"><span class="notice-mark">${glyph("goal", 14)}</span><span class="notice-said">${escape(words.goalSet)}</span></div><p class="goal-set-objective" title="${escape(objective)}">${escape(objective.trim())}</p></div>`;
+  }
+
   /** The World's own words, in the interface's: a move as one line with the
    *  brief it handed over folded under it, the desk as who holds it. */
   private worldSaid(said: WorldSaid): string {
@@ -2605,6 +2630,8 @@ export class ConversationView {
         return `<p class="told-line">${escape(words.deskTaken(said.who))}</p>`;
       case "desk_outside":
         return `<p class="told-line">${escape(words.deskOutside)}</p>`;
+      case "goal":
+        return this.goalTold(said);
     }
   }
 

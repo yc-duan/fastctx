@@ -821,6 +821,13 @@
     "mapping": "crates/fastctx-types/src/assets.rs"
   },
   {
+    "type": "crates/fastctx-types/src/assets.rs::Request",
+    "variant": "Tops",
+    "purpose": "AssetSync",
+    "capability": "asset_sync",
+    "mapping": "crates/fastctx-types/src/assets.rs"
+  },
+  {
     "type": "crates/fastctx-types/src/calls.rs::Call",
     "variant": "MachineCopies",
     "purpose": "AssetSync",
@@ -1029,5 +1036,103 @@
     "purpose": "ExecutionControl",
     "capability": "source_stops",
     "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Trees",
+    "purpose": "Observation",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Tree",
+    "purpose": "Observation",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Log",
+    "purpose": "Observation",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Commit",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Retire",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Restore",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Forget",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Rename",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "Sources",
+    "purpose": "Observation",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "UseSource",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "SourceFolder",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/skill_files.rs::Request",
+    "variant": "SourceSkill",
+    "purpose": "AssetSync",
+    "capability": "skill_tree",
+    "mapping": "crates/fastctx-types/src/skill_files.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Change",
+    "variant": "BackgroundRate",
+    "purpose": "AssetSync",
+    "capability": "asset_sync.transport",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/goals.rs::AgentRequest",
+    "variant": "Open",
+    "purpose": "ExecutionControl",
+    "capability": "goal_set",
+    "mapping": "crates/fastctx-types/src/goals.rs"
   }
 ]

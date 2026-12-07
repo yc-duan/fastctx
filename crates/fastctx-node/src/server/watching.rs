@@ -114,8 +114,8 @@ pub(super) async fn serve(node: Arc<Node>, peer: Peer, mut reader: FrameReader, 
             changed = views.changed() => {
                 if changed.is_err() { return Ok(()); }
                 let refused: Vec<_> = workers.0.iter().filter_map(|(id, worker)| {
-                    let result = super::users_voice(&context.node, &context.peer)
-                        .and_then(|()| crate::admission::local::admit(&context.node, &context.peer, &worker.request.call()));
+                    let result = watcher(&context.node, &context.peer, &worker.request)
+                        .and_then(|_| crate::admission::local::admit(&context.node, &context.peer, &worker.request.call()));
                     result.err().filter(crate::obligations::permanent).map(|error| (*id, error))
                 }).collect();
                 for (id, error) in refused {
@@ -199,17 +199,18 @@ async fn run(
     mut consumed: watch::Receiver<Option<u64>>,
     incoming: mpsc::Receiver<documents::Incoming>,
 ) -> Result<(), Failure> {
-    super::users_voice(node, peer)?;
+    let acting = crate::around::acting_of(node, &watcher(node, peer, &request)?);
     let held = request.held.take();
     crate::admission::local::admit(node, peer, &request.call())?;
     let opening = async {
         if request.documents.is_some() {
             documents::open(node, peer, request, incoming).await
         } else if request.collaboration {
-            crate::colleagues::live::watch(node, request.resident, request.machine).await
+            crate::colleagues::live::watch(node, &acting, request.resident, request.machine).await
         } else {
             crate::talk::watch(
                 node,
+                &acting,
                 request.resident,
                 request.machine,
                 request.composer,
@@ -239,4 +240,21 @@ async fn run(
         watch_ipc::send_sized(output, packet, bytes).await.map_err(|e| Failure::new(e.to_string()))?;
         flow.sent(number, bytes);
     }
+}
+
+/// Who may hold `request`: a conversation's history and what it does, or
+/// its colleagues, where that conversation may be acted on; its shared
+/// draft by the person at a screen alone.
+fn watcher(
+    node: &Node,
+    peer: &fastctx_types::ipc::Peer,
+    request: &Subscription,
+) -> Result<crate::town::caller::Caller, Failure> {
+    use crate::town::voice::{Of, may};
+    let of = if request.documents.is_some() || request.composer.is_some() {
+        Of::Person("a conversation's shared draft is typed by a person")
+    } else {
+        Of::Conversation { resident: &request.resident, machine: request.machine.as_ref() }
+    };
+    may(node, peer, of)
 }

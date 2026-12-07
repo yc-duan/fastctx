@@ -1,8 +1,8 @@
-// The specimen's account skills, each a folder, kept for the page's life
-// with the hub's own rules on names and versions; a folder to import, as
-// one picked on this device.
+// The specimen's account skills, each a folder called by its name, kept for
+// the page's life with the hub's own rules on names and versions, every
+// version kept; a folder to import, as one picked on this device.
 
-import { SKILL_FILE, readSkillText, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder } from "../world/skills";
+import { SKILL_FILE, readSkillText, skillKey, skillText, textFile, fileText, type PickedFolder, type SkillCalls, type SkillFile, type SkillFolder, type SkillFolders, type SkillSource } from "../world/skills";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -13,10 +13,10 @@ function skill(name: string, description: string, instructions: string, files: S
   return { name, description, version: 1, files: [textFile(SKILL_FILE, skillText(name, description, instructions)), ...files] };
 }
 
-/** A folder as kept: named and described by its SKILL.md. */
+/** A folder as kept: called by its name, described by its SKILL.md. */
 function folder(name: string, version: number, files: SkillFile[]): SkillFolder {
   const said = readSkillText(fileText(files.find((file) => file.path === SKILL_FILE) ?? { path: SKILL_FILE, data: null }) ?? "");
-  return { name: said.name ?? name, description: said.description ?? "", version, files };
+  return { name, description: said.description ?? "", version, files };
 }
 
 export function specimenSkills(): SkillCalls {
@@ -39,6 +39,31 @@ export function specimenSkills(): SkillCalls {
     ),
     skill("lab-safety", "动机房的机器之前：先看有没有人在用，晚上十点后不重启", "先 `w` 看谁在线、跑着什么作业；有人在用就别动。晚上十点之后不重启任何一台。"),
   ];
+  /** Every version of each skill, by its name, the oldest first. */
+  const history = new Map<string, { version: number; at: number; files: SkillFile[] }[]>();
+  const begun = Date.now() - 3 * 86_400_000;
+  for (const one of kept) history.set(one.name, [{ version: 1, at: begun, files: one.files }]);
+  const keep = (made: SkillFolder) => history.set(made.name, [...(history.get(made.name) ?? []), { version: made.version, at: Date.now(), files: made.files }]);
+  /** Skills found where Claude Code keeps its own, on the specimen's
+   *  computers. */
+  const found: SkillSource[] = [
+    {
+      id: "3f2a9c1e5b7d0a41",
+      machine: "书房的电脑",
+      kind: "claude",
+      location: "C:/Users/me/.claude",
+      label: "Claude Code C:/Users/me/.claude",
+      items: [
+        { name: "pdf", description: "读写 PDF：抽取文字与表格、合并拆分、填表", path: "skills/pdf/SKILL.md" },
+        { name: "slides", description: "做演示文稿：先列提纲，再逐页成稿", path: "skills/slides/SKILL.md" },
+      ],
+      enabled: false,
+    },
+  ];
+  /** The specimen account's skills as folders, this computer's here. */
+  const folders: SkillFolders = {
+    here: /Windows/i.test(navigator.userAgent) ? "C:\\Users\\me\\.fastctx\\skills" : "/home/me/.fastctx/skills",
+  };
   const picked: PickedFolder = {
     folder: "Deploy-Checks",
     files: [
@@ -61,8 +86,11 @@ export function specimenSkills(): SkillCalls {
       const at = kept.findIndex((one) => one.name === name);
       const standing = at < 0 ? null : kept[at]!.version;
       if (expected !== standing) return { current: standing === null ? null : { version: standing, deleted: false } };
-      if (at < 0) kept.push(folder(name, 1, files));
-      else kept[at] = folder(name, standing! + 1, files);
+      if (at < 0 && kept.some((one) => skillKey(one.name) === skillKey(name))) throw new Error(`a skill named ${name} already exists`);
+      const made = folder(name, (standing ?? history.get(name)?.at(-1)?.version ?? 0) + 1, files);
+      if (at < 0) kept.push(made);
+      else kept[at] = made;
+      keep(made);
       return true;
     },
     edit: async (_hub, _account, name, expected, changes) => {
@@ -76,8 +104,8 @@ export function specimenSkills(): SkillCalls {
         if (change.change === "put") files.push(change.file);
       }
       const made = folder(name, expected + 1, files);
-      if (made.name !== name && kept.some((one) => one.name === made.name)) throw new Error(`a skill named ${made.name} already exists`);
       kept[at] = made;
+      keep(made);
       return true;
     },
     remove: async (_hub, _account, name, expected) => {
@@ -87,6 +115,45 @@ export function specimenSkills(): SkillCalls {
       if (kept[at]!.version !== expected) return { current: { version: kept[at]!.version, deleted: false } };
       kept.splice(at, 1);
       return true;
+    },
+    rename: async (_hub, _account, name, to) => {
+      await pause(200);
+      const at = kept.findIndex((one) => one.name === name);
+      if (at < 0) return { current: null };
+      if (kept.some((one, index) => index !== at && skillKey(one.name) === skillKey(to))) throw new Error(`a skill named ${to} already exists`);
+      const made = { ...kept[at]!, name: to, version: kept[at]!.version + 1 };
+      kept[at] = made;
+      history.set(to, history.get(name) ?? []);
+      if (to !== name) history.delete(name);
+      keep(made);
+      return true;
+    },
+    versions: async (_hub, _account, name) => {
+      await pause(120);
+      return (history.get(name) ?? []).map(({ version, at }) => ({ version, at, by: null, retired: false })).reverse();
+    },
+    restore: async (_hub, _account, name, version) => {
+      await pause(200);
+      const at = kept.findIndex((one) => one.name === name);
+      const found = history.get(name)?.find((one) => one.version === version);
+      if (at < 0 || !found) return { current: null };
+      const made = folder(name, kept[at]!.version + 1, found.files);
+      kept[at] = made;
+      keep(made);
+      return true;
+    },
+    sources: async () => {
+      await pause(120);
+      return { sources: structuredClone(found), off: [], folders: structuredClone(folders) };
+    },
+    useSource: async (_hub, _account, source, enabled) => {
+      await pause(200);
+      for (const one of found) if (one.id === source) one.enabled = enabled;
+      return { sources: structuredClone(found), off: [], folders: structuredClone(folders) };
+    },
+    // A plain browser opens no folder: the button is there to be seen.
+    open: async () => {
+      await pause(80);
     },
     pick: async () => {
       await pause(200);

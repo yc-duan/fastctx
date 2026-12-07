@@ -49,6 +49,7 @@ pub(crate) fn takes(change: &AccountChange) -> bool {
         | AccountChange::OpenAssets
         | AccountChange::Updates { .. }
         | AccountChange::Intake { .. }
+        | AccountChange::BackgroundRate { .. }
         | AccountChange::UpdateDue { .. }
         | AccountChange::Dissolve { .. }
         | AccountChange::ShareProject { .. }
@@ -154,6 +155,7 @@ fn unit(view: &View, account: &AccountName, change: &AccountChange) -> Result<(S
             AccountChange::AssetSeal { .. } | AccountChange::OpenAssets => serde_json::json!(["assets"]),
             AccountChange::Updates { .. } => serde_json::json!(["updates"]),
             AccountChange::Intake { .. } => serde_json::json!(["intake"]),
+            AccountChange::BackgroundRate { .. } => serde_json::json!(["background-rate"]),
             AccountChange::Dissolve { .. } => serde_json::json!(["network"]),
             AccountChange::ShareProject { town, .. }
             | AccountChange::MoveProject { town, .. }

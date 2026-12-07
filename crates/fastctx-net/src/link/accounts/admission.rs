@@ -57,6 +57,12 @@ impl Link {
                     self.hub_name()
                 ));
             }
+            AccountChange::BackgroundRate { .. } if !self.view().paces => {
+                return Err(format!(
+                    "the hub {} runs an older fastctx that does not pace background sync",
+                    self.hub_name()
+                ));
+            }
             AccountChange::UpdateDue { .. } if !self.view().due => {
                 return Err(format!(
                     "the hub {} runs an older fastctx that keeps no updates for machines away",

@@ -113,13 +113,14 @@ fn keep_at_now(directory: &fastctx_types::layout::ConversationDir, account: &Hub
 
 pub(crate) async fn user(
     node: &Node,
+    acting: &fastctx_types::access::Acting,
     resident: &ResidentId,
     selected: Option<&HubAccount>,
 ) -> Result<HubAccount, Failure> {
     let (about, _) = node.residents.about(resident).ok_or_else(|| crate::forget::gone(node, resident))?;
     let mut choices = Vec::new();
     for link in node.links() {
-        for name in node.accounts_on(&link, &fastctx_types::access::Acting::Here) {
+        for name in node.accounts_on(&link, acting) {
             let account = HubAccount { hub: link.membership().id, account: name };
             if selected.is_none_or(|selected| selected == &account)
                 && crate::record_ownership::allows(node, &about, &account.hub, &account.account)

@@ -160,7 +160,7 @@ pub(crate) async fn serve(
     prepare(node, peer, &name).await.map_err(io)?;
     writer.send(&serde_json::to_vec(&NodeFrame::McpOpened { id }).unwrap()).await?;
     if let Some(server) = &server {
-        let mut process = super::process::start(server, &node.fastctx, &node.root).map_err(io)?;
+        let mut process = super::started(node, &link.membership().id, &account, &name, server).map_err(io)?;
         let incoming = async {
             loop {
                 let line = read(&mut reader).await?;

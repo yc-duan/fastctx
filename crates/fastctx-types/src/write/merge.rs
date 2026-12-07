@@ -88,7 +88,9 @@ fn appended<'a>(base: &str, changed: &'a str) -> Option<&'a str> {
 }
 
 /// Merges independent line changes. An overlap is a conflict, not permission
-/// to overwrite the hub. Concurrent appends retain the hub's arrival first.
+/// to overwrite the hub. Concurrent appends retain the hub's arrival first;
+/// the lines both appended alike, as when the hub's new lines were written
+/// on with more after them, are kept once.
 pub fn try_merge(base: &str, hub: &str, file: &str) -> Option<String> {
     if hub == base || hub == file {
         return Some(file.into());
@@ -97,10 +99,13 @@ pub fn try_merge(base: &str, hub: &str, file: &str) -> Option<String> {
         return Some(hub.into());
     }
     if let (Some(hub_tail), Some(file_tail)) = (appended(base, hub), appended(base, file)) {
+        let hub_lines: Vec<&str> = hub_tail.split_inclusive('\n').collect();
+        let file_lines: Vec<&str> = file_tail.split_inclusive('\n').collect();
+        let same = hub_lines.iter().zip(&file_lines).take_while(|(hub, file)| content(hub) == content(file)).count();
         let mut result = Output::default();
         result.push(hub[..hub.len() - hub_tail.len()].split_inclusive('\n'));
-        result.push(hub_tail.split_inclusive('\n'));
-        result.push(file_tail.split_inclusive('\n'));
+        result.push(hub_lines.iter().copied());
+        result.push(file_lines[same..].iter().copied());
         return Some(result.text);
     }
     let original: Vec<_> = base.split_inclusive('\n').collect();

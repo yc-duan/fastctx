@@ -1,4 +1,5 @@
-//! The main agent reads or marks its goal; the owning user opens and resumes it through the interface.
+//! The main agent reads or marks its goal, or sets itself one while none is in force; the owning user
+//! opens and resumes goals through the interface.
 
 use clap::{Args, Subcommand};
 use fastctx_types::goals::{AgentRequest, ColleagueControl, Mark, Updated};
@@ -13,6 +14,12 @@ pub struct GoalArgs {
     hub: Option<HubName>,
     #[arg(long = "as")]
     account: Option<AccountName>,
+    /// Read another conversation's goal, ID or ID@MACHINE.
+    #[arg(long, value_name = "CONVERSATION")]
+    of: Option<String>,
+    /// With --of: its goals before this one.
+    #[arg(long, requires = "of")]
+    past: bool,
     #[command(subcommand)]
     command: Option<GoalCommand>,
 }
@@ -33,9 +40,30 @@ enum GoalCommand {
     Resume {
         colleague: ResidentId,
     },
+    /// Set this conversation a goal while none is in force.
+    Set {
+        /// The goal, in words.
+        #[arg(conflicts_with = "file", required_unless_present = "file")]
+        words: Vec<String>,
+        /// The goal, read from this file.
+        #[arg(long, value_parser = crate::paths::parser())]
+        file: Option<PathBuf>,
+    },
 }
 
 pub fn run(args: GoalArgs) -> anyhow::Result<()> {
+    if let Some(of) = &args.of {
+        if args.command.is_some() {
+            anyhow::bail!("--of reads another conversation's goal; it marks nothing");
+        }
+        let (resident, machine) = crate::targets::conversation(of)?;
+        let request = if args.past { fastctx_types::goals::Request::Past } else { fastctx_types::goals::Request::Read };
+        let account = match (&args.account, &args.hub) {
+            (None, None) => None,
+            (account, hub) => Some(crate::targets::account(hub.as_ref(), account.clone(), None)?),
+        };
+        return crate::targets::ask_and_print(Call::Goal { resident, machine, account, request });
+    }
     // What this conversation marks of its own goal is a step of its run.
     let marked = match &args.command {
         Some(GoalCommand::Complete { .. }) => Some(GoalMark::Complete),
@@ -65,6 +93,16 @@ pub fn run(args: GoalArgs) -> anyhow::Result<()> {
         },
         Some(GoalCommand::Pause { colleague: None }) => {
             AgentRequest::Mark { operation: fastctx_client::composer::watch_id()?, mark: Mark::Pause }
+        }
+        Some(GoalCommand::Set { words, file }) => {
+            let objective = match file {
+                Some(file) => draft(file)?,
+                None => words.join(" "),
+            };
+            if objective.trim().is_empty() {
+                anyhow::bail!("a goal needs words");
+            }
+            AgentRequest::Open { operation: fastctx_client::composer::watch_id()?, objective }
         }
     };
     let job = std::env::var("FASTCTX_JOB").ok().filter(|job| !job.is_empty()).map(|job| job.parse()).transpose()?;

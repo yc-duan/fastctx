@@ -149,6 +149,7 @@ pub fn migrate(from: &Path, to: &Path, new: Migrated) -> anyhow::Result<Report> 
         listen: third.listen,
         self_registration: false,
         asset_seal_at_start: false,
+        background_rate: None,
         dissolved: None,
         updates: Default::default(),
         due: Vec::new(),

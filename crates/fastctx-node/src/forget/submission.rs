@@ -25,6 +25,10 @@ const FAMILY: Family = Family {
 struct Asked {
     resident: ResidentId,
     machine: Written,
+    /// The conversation that asked, judged again by it when the deletion
+    /// runs here; none for the user, as callers before it kept none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acting: Option<Acting>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,7 +85,8 @@ pub(super) fn register(node: &Arc<Node>) {
                             }
                         }
                     }
-                    super::ask_here(&node, asked.resident).await
+                    let acting = asked.acting.unwrap_or(Acting::Here);
+                    super::ask_here(&node, &acting, asked.resident).await
                 }
                 Destination::Elsewhere { hub, account, opened, conversation } => {
                     let link = node.link_of(&hub).ok_or_else(|| Failure::not_run("the selected hub is unavailable"))?;
@@ -122,9 +127,18 @@ pub(super) fn register(node: &Arc<Node>) {
     node.submission_kinds.registered(&FAMILY);
 }
 
-async fn direct(node: &Arc<Node>, asked: Asked) -> Result<super::How, Failure> {
+/// The accounts of `link` a deletion may be asked as: every one logged in
+/// here for the user, those `acting` works for for a conversation.
+fn among(node: &Node, link: &Link, acting: &Acting) -> Option<Vec<AccountName>> {
+    match acting {
+        Acting::Here => None,
+        Acting::Accounts { .. } => Some(node.accounts_on(link, acting)),
+    }
+}
+
+async fn direct(node: &Arc<Node>, acting: &Acting, asked: Asked) -> Result<super::How, Failure> {
     if node.is_here(&asked.machine) {
-        return super::ask_here(node, asked.resident).await;
+        return super::ask_here(node, acting, asked.resident).await;
     }
     let link = node
         .locate(&asked.machine)?
@@ -132,22 +146,30 @@ async fn direct(node: &Arc<Node>, asked: Asked) -> Result<super::How, Failure> {
         .next()
         .ok_or_else(|| Failure::new(format!("no hub this computer is on has a machine named {}", asked.machine)))?;
     let (account, conversation) = link
-        .record_actor(&Address { machine: asked.machine.name, resident: asked.resident })
+        .record_actor_among(
+            &Address { machine: asked.machine.name, resident: asked.resident },
+            among(node, &link, acting).as_deref(),
+        )
         .await
         .map_err(Failure::new)?;
     super::ask_elsewhere(node, &link, account, conversation).await
 }
 
-pub(super) async fn ask(node: &Arc<Node>, resident: ResidentId, machine: Written) -> Result<super::How, Failure> {
-    let asked = Asked { resident, machine };
+pub(super) async fn ask(
+    node: &Arc<Node>,
+    acting: &Acting,
+    resident: ResidentId,
+    machine: Written,
+) -> Result<super::How, Failure> {
+    let asked = Asked { resident, machine, acting: (!matches!(acting, Acting::Here)).then(|| acting.clone()) };
     if !node.submission_kinds.has(&FAMILY) {
-        return direct(node, asked).await;
+        return direct(node, acting, asked).await;
     }
-    // Only users enter this function. The receipt contains deletion status alone;
-    // losing access because the deletion succeeded does not conceal its outcome.
+    // The receipt contains deletion status alone; losing access because the
+    // deletion succeeded does not conceal its outcome.
     let result = crate::submitted::submit_resolving(node, &FAMILY, &asked, || async {
         let target = if node.is_here(&asked.machine) {
-            super::allowed_here(node, &asked.resident)?;
+            super::allowed_here(node, acting, &asked.resident)?;
             Destination::Here
         } else {
             let link = node.locate(&asked.machine)?.into_iter().next().ok_or_else(|| {
@@ -156,7 +178,10 @@ pub(super) async fn ask(node: &Arc<Node>, resident: ResidentId, machine: Written
             // Old hubs can resolve from the cached activity and queue while offline.
             crate::reach::settled_each(std::slice::from_ref(&link)).await;
             let (account, conversation) = link
-                .record_actor(&Address { machine: asked.machine.name.clone(), resident: asked.resident.clone() })
+                .record_actor_among(
+                    &Address { machine: asked.machine.name.clone(), resident: asked.resident.clone() },
+                    among(node, &link, acting).as_deref(),
+                )
                 .await
                 .map_err(Failure::new)?;
             let view = link.view();
@@ -173,7 +198,7 @@ pub(super) async fn ask(node: &Arc<Node>, resident: ResidentId, machine: Written
     })
     .await;
     match result {
-        Err(failure) if crate::submission_fallback::unrecorded(&FAMILY, &failure) => direct(node, asked).await,
+        Err(failure) if crate::submission_fallback::unrecorded(&FAMILY, &failure) => direct(node, acting, asked).await,
         result => result,
     }
 }

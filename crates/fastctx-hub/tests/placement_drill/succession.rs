@@ -5,8 +5,10 @@
 //! streams; every follower's asset library is then read until it holds each
 //! stream as far as the origin's did, and once every machine is stopped,
 //! each library is held against the origin's, stream by stream. What the hub
-//! says it answered unchanged is what the machines of this build say they
-//! were so answered.
+//! says it answered unchanged is what the machines say they were so
+//! answered: those of the release before count theirs too from beta.31,
+//! which asks conditionally as this build does; an earlier one asks with no
+//! mark and counts nothing.
 //!
 //! `FASTCTX_DRILL_SUCCESSION` shapes it (`conversations=4,rounds=30,new=3,earlier=2`,
 //! and `epochs=N`, `churn=M`). With `epochs`, the origin first renews each
@@ -294,7 +296,8 @@ fn written(health: &Value, kind: Option<&str>) -> u64 {
         .sum()
 }
 
-/// What a node of this build counted of its askings: answered unchanged,
+/// What a node counted of its askings (one of a release before beta.31
+/// counts none): answered unchanged,
 /// taken whole for a mark of other facts, taken whole asked with no mark,
 /// and failed, however.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -558,10 +561,10 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         shape.epochs
     );
     let made = facts::spread_of(&made_signed);
-    // Every node of this build counts its askings, the origin's among them;
-    // both sides are read once nothing more is asked.
+    // Every node counts its askings, the origin's among them, and those of
+    // the release before; both sides are read once nothing more is asked.
     let mut ours: Vec<&Path> = vec![origin.as_path()];
-    ours.extend(followers.iter().filter(|follower| follower.new).map(|follower| follower.root.as_path()));
+    ours.extend(followers.iter().map(|follower| follower.root.as_path()));
     let (hub_before, ours_before, quiet_before) = quiet(base, &ours).await?;
 
     let started = std::time::Instant::now();
@@ -714,7 +717,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             "expired": since("expired", "hub.expired"),
             "handovers": since("handovers", "content.handover."),
         },
-        "nodes_of_this_build": {"unchanged": unchanged, "changed": changed, "whole": whole, "failed": failures},
+        "nodes": {"unchanged": unchanged, "changed": changed, "whole": whole, "failed": failures},
         "counts_held_alike": alike,
         "written": {
             "all": delta(None),
@@ -802,7 +805,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     anyhow::ensure!(parted.is_empty(), "facts the followers took part from the hub's: {parted:?}");
     match mode {
         Mode::Change => {
-            anyhow::ensure!(unchanged > 0, "no machine of this build was answered that a succession stands unchanged");
+            anyhow::ensure!(unchanged > 0, "no machine was answered that a succession stands unchanged");
             anyhow::ensure!(
                 quiet,
                 "the machines kept asking after successions: the two sides' counts are not read at one standing"
@@ -810,36 +813,32 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             if alike {
                 anyhow::ensure!(
                     told("unchanged") == unchanged,
-                    "the hub answered unchanged {} times, the machines of this build took {unchanged} such answers",
+                    "the hub answered unchanged {} times, the machines took {unchanged} such answers",
                     told("unchanged")
                 );
                 anyhow::ensure!(
                     told("changed") == changed,
-                    "the hub gave {} successions whole for marks of other facts, the machines of this build took {changed}",
+                    "the hub gave {} successions whole for marks of other facts, the machines took {changed}",
                     told("changed")
                 );
                 // A mark let go where a whole answer gave none, a holding that
                 // ended, or one kept past its bound would each ask with none.
                 // A blackout ends every holding, its marks with it: each
-                // machine of this build may ask after each stream once with
-                // none after each.
-                let let_go = (flapped.len() * origin_streams.len() * (shape.new + 1)) as u64;
+                // machine may ask after each stream once with none after each.
+                let let_go = (flapped.len() * origin_streams.len() * (followers.len() + 1)) as u64;
                 anyhow::ensure!(
                     whole <= let_go,
-                    "machines of this build asked {whole} times with no mark of what they held, more than the {let_go} \
+                    "the machines asked {whole} times with no mark of what they held, more than the {let_go} \
                      its blackouts let go"
                 );
             }
             if shape.churn == 0 {
-                anyhow::ensure!(
-                    changed == 0,
-                    "machines of this build took {changed} successions whole though none changed"
-                );
+                anyhow::ensure!(changed == 0, "the machines took {changed} successions whole though none changed");
             } else {
                 anyhow::ensure!(renewed > 0, "no epoch was added in {churned} rounds of churn");
                 anyhow::ensure!(
                     changed > 0,
-                    "machines of this build took no succession whole though {renewed} epochs were added"
+                    "the machines took no succession whole though {renewed} epochs were added"
                 );
             }
         }

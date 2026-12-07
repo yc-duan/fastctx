@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from model_mock import Mock
 from placement_model import GoalMock
@@ -34,6 +35,23 @@ def arguments():
                         help="a conversation sealed stops its work on other machines, and a holder reads its archive")
     parser.add_argument("--rename", action="store_true",
                         help="machines renamed while they hold direct links keep calling each other over them")
+    parser.add_argument("--traffic", action="store_true",
+                        help="what a few fixed steps cost on the wire, counted by the hub and by each node")
+    parser.add_argument("--mcp", action="store_true",
+                        help="MCP servers a machine reaches for its sessions, against the zoo of fake servers")
+    parser.add_argument("--mcp-zoo", default="/root/colleague-mcp-zoo", help="with --mcp, where the zoo's scripts are")
+    parser.add_argument("--claude", type=Path,
+                        help="with --mcp, Claude Code's program: a session of its own calls the servers too")
+    parser.add_argument("--pace", action="store_true",
+                        help="copies follow the application's use, and the hub keeps background sync to its limit")
+    parser.add_argument("--voice", action="store_true",
+                        help="a conversation asks what the user may, for its own account and machines alone")
+    parser.add_argument("--matrix", action="store_true",
+                        help="the command line's rights as a table: each caller on each kind of target, held against the rules")
+    parser.add_argument("--intake", action="store_true",
+                        help="what programs write into documents' files is taken in, and nothing written is lost")
+    parser.add_argument("--skill-folders", action="store_true",
+                        help="an account's skills are folders any program may change, kept alike on its computers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
 
@@ -148,6 +166,24 @@ def inside(args):
     path = f"{base}/bin:/usr/bin:/bin"
     if shutil.which("claude", path=path):
         raise RuntimeError("the drill PATH must not contain Claude")
+    # Claude Code only where the drill asks for it, at a stand-in of its own: the nodes' default login
+    # (`claude`) asks it, and its sessions run as root here as a sandbox's do.
+    messages = None
+    if args.claude and args.mcp:
+        from messages_mock import serve
+        messages = serve()
+        settings = {"env": {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{messages.server_address[1]}",
+                            "ANTHROPIC_API_KEY": "sk-lab-not-a-key", "ANTHROPIC_AUTH_TOKEN": "sk-lab-not-a-token",
+                            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1",
+                            "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1", "IS_SANDBOX": "1"},
+                    "skipDangerousModePermissionPrompt": True, "permissions": {"defaultMode": "bypassPermissions"}}
+        (base / "claude/settings.json").write_text(json.dumps(settings))
+        (base / "claude/.claude.json").write_text(json.dumps({
+            "hasCompletedOnboarding": True, "numStartups": 3,
+            "oauthAccount": {"accountUuid": "lab", "emailAddress": "lab@example.invalid",
+                             "organizationUuid": "lab", "organizationName": "Lab"},
+            "customApiKeyResponses": {"approved": ["sk-lab-not-a-key"], "rejected": []}}))
+        (base / "bin" / "claude").symlink_to(args.claude)
     passwd = Path("/etc/passwd").read_text().splitlines()
     for index, line in enumerate(passwd):
         fields = line.split(":")
@@ -156,7 +192,10 @@ def inside(args):
             passwd[index] = ":".join(fields)
     mount_file(base, "passwd", "/etc/passwd", "\n".join(passwd) + "\n")
     mount_file(base, "environment", "/etc/environment", f"PATH={path}\nLANG=C.UTF-8\n")
-    mount_file(base, "profile", "/etc/profile", f"export PATH={path}\n")
+    # What the zoo's variable fixture takes from the machine's environment.
+    zoo_env = ("export ZOO_ORIGIN=http://127.0.0.1:39100 ZOO_QUERY=sentinel=zoo-url ZOO_API_KEY=zoo-env-key\n"
+               if args.mcp else "")
+    mount_file(base, "profile", "/etc/profile", f"export PATH={path}\n{zoo_env}")
     if args.hub_move:
         hub_move(args, base, path)
         return
@@ -175,17 +214,35 @@ def inside(args):
         # A development kernel run strictly stops at the first rule of its threads broken; one
         # tracing them tells the first at each place and runs on.
         for name in ("FASTCTX_STRICT_ROLES", "FASTCTX_TRACE_ROLES", "FASTCTX_DRILL_SUCCESSION", "FASTCTX_DRILL_BASELINE",
-                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT", "FASTCTX_DRILL_MIXED"):
+                     "FASTCTX_DRILL_EARLIER_HUB", "FASTCTX_LAB_OFTEN_AT", "FASTCTX_DRILL_MIXED", "FASTCTX_DRILL_TRAFFIC"):
             if os.environ.get(name):
                 environment[name] = os.environ[name]
         if args.succession and args.rate:
             environment["FASTCTX_DRILL_LO_QUEUE"] = str(shape(args.rate))
         if args.risk_seal:
             environment["FASTCTX_LAB_SEAL_FROM"] = str(base / "lab-seal")
+        if args.mcp:
+            # The zoo of fake MCP servers, on this network's loopback; its
+            # authorization servers consent at once, as the drill's browser.
+            manifest = base / "zoo-manifest.json"
+            zoo = subprocess.Popen(["/usr/bin/python3", "-u", str(Path(args.mcp_zoo) / "zoo.py"), "serve", "--auto-consent",
+                                    "--manifest", str(manifest), "--log", str(base / "zoo-wire.jsonl")],
+                                   cwd=args.mcp_zoo, stdout=open(base / "zoo.log", "w"), stderr=subprocess.STDOUT)
+            for _ in range(200):
+                if manifest.exists():
+                    break
+                time.sleep(0.1)
+            environment["FASTCTX_DRILL_MCP_MANIFEST"] = str(manifest)
+            if messages is not None:
+                environment["FASTCTX_DRILL_CLAUDE_HOME"] = str(base / "claude")
+                environment["IS_SANDBOX"] = "1"
         alone = (["--scale"] if args.scale else ["--succession"] if args.succession else ["--risk"] if args.risk
-                 else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename else [])
+                 else ["--risk-seal"] if args.risk_seal else ["--rename"] if args.rename
+                 else ["--traffic"] if args.traffic else ["--pace"] if args.pace else ["--mcp"] if args.mcp
+                 else ["--intake"] if args.intake else ["--voice"] if args.voice else ["--matrix"] if args.matrix
+                 else ["--skill-folders"] if args.skill_folders else [])
         subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
-                       timeout=3300 if args.succession else 1800 if alone else 900, env=environment)
+                       timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
         if args.risk:
             verify_risk(mock.requests, json.loads((base / "risk-expectations.json").read_text()))
         if alone:
@@ -216,6 +273,8 @@ def inside(args):
             print("GOAL MODEL ERRORS", json.dumps(goal.errors, ensure_ascii=False), flush=True)
         goal.close()
         mock.close()
+        if messages is not None:
+            messages.shutdown()
         print("ARTIFACTS", base, flush=True)
 
 
@@ -253,7 +312,7 @@ def hub_move(args, base, path):
 
 def main():
     args = arguments()
-    for name in ("kernel", "drill", "codex", "earlier"):
+    for name in ("kernel", "drill", "codex", "earlier", "claude"):
         if getattr(args, name) is None:
             continue
         path = getattr(args, name).resolve(strict=True)
@@ -269,7 +328,7 @@ def main():
     args.root.mkdir(parents=True, exist_ok=True)
     command = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable,
                str(Path(__file__).resolve()), "--inside", "--root", str(args.root)]
-    for name in ("kernel", "drill", "codex", "earlier"):
+    for name in ("kernel", "drill", "codex", "earlier", "claude"):
         if getattr(args, name) is not None:
             command.extend(["--" + name, str(getattr(args, name))])
     if args.scale:
@@ -280,6 +339,20 @@ def main():
         command.append("--risk-seal")
     if args.rename:
         command.append("--rename")
+    if args.traffic:
+        command.append("--traffic")
+    if args.pace:
+        command.append("--pace")
+    if args.mcp:
+        command.extend(["--mcp", "--mcp-zoo", args.mcp_zoo])
+    if args.intake:
+        command.append("--intake")
+    if args.voice:
+        command.append("--voice")
+    if args.matrix:
+        command.append("--matrix")
+    if args.skill_folders:
+        command.append("--skill-folders")
     if args.succession:
         command.append("--succession")
         if args.rate:

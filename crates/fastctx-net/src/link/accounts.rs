@@ -131,6 +131,7 @@ impl Link {
             AccountChange::Settings { self_registration } => Change::Settings { self_registration },
             AccountChange::Updates { policy } => Change::Updates { policy },
             AccountChange::Intake { rate } => Change::Intake { rate },
+            AccountChange::BackgroundRate { rate } => Change::BackgroundRate { rate },
             AccountChange::UpdateDue { machine, version, batch } => Change::UpdateDue { machine, version, batch },
             AccountChange::Dissolve { name } => Change::Dissolve { name },
             AccountChange::AssetSeal { at_start } => Change::AssetSeal { at_start },
@@ -450,6 +451,8 @@ impl Link {
             asset_seals: view.asset_sync > 0,
             asset_seal_at_start: view.asset_seal_at_start,
             assets_sealed: view.assets_sealed.clone(),
+            paces: view.paces,
+            background_rate: view.background_rate,
             synced: view.synced.clone(),
             accounts: view
                 .accounts

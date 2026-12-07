@@ -105,13 +105,19 @@ pub(crate) fn start(node: &Arc<Node>, account: &HubAccount) {
     }
 }
 
-async fn follow(node: &Arc<Node>, account: &HubAccount, kind: &str) -> Result<(), Failure> {
+/// Follows the account's archive of `kind`: everything in it looked at once
+/// as the watch begins (`goals.archive.listed.<kind>`), then each change; a
+/// watch ended by its connection begins again from the whole list.
+async fn follow(node: &Arc<Node>, account: &HubAccount, kind: &'static str) -> Result<(), Failure> {
     let mut changes = super::operations::bounded(node.goals.records.watch(account, kind)).await?;
+    fastctx_platform::readings::counter_of("goals.archive.listed", kind).add(1);
     for row in super::operations::bounded(node.goals.records.list(account, kind)).await? {
+        fastctx_platform::readings::counter_of("goals.archive.looked", kind).add(1);
         collect(node, account, kind, &row.key, None).await?;
     }
     loop {
         for row in changes.next().await? {
+            fastctx_platform::readings::counter_of("goals.archive.changed", kind).add(1);
             collect(node, account, kind, &row.key, None).await?;
         }
     }

@@ -79,7 +79,7 @@ pub(crate) async fn prepare(
     name: &str,
     expected: Option<u64>,
 ) -> Result<(Skill, Location), Failure> {
-    if !fastctx_types::skills::valid_name(name) {
+    if !fastctx_types::skill_tree::valid_name(name) {
         return Err(failure("invalid skill name"));
     }
     let scope = HubAccount { hub: asker.hub.clone(), account: asker.account.clone() };
@@ -89,6 +89,18 @@ pub(crate) async fn prepare(
     let view = crate::authorization::current_view(&link)?;
     if !crate::placement::owned(view.member(&node.machine()), &scope.account) {
         return Err(Failure::refused("skill folders belong on the account's own working computers"));
+    }
+    // A hub that keeps skills as trees: the account's own folder here, any
+    // program's to change (`super::folder`), not a read-only generation.
+    if view.skill_tree {
+        drop(view);
+        return match super::folder::located(node, &link, &scope.account, name).await.map_err(Failure::not_run)? {
+            Some(found) => Ok(found),
+            None => Err(Failure::not_run(fastctx_types::skills::words::missing(name))),
+        };
+    }
+    if !fastctx_types::skills::valid_name(name) {
+        return Err(failure("invalid skill name"));
     }
     let opened = view.account(&scope.account).ok_or_else(|| failure("the skill account is unavailable"))?.opened;
     drop(view);

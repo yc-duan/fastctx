@@ -29,6 +29,7 @@ crates/fastctx-node/src/server/watching/documents.rs::open One local or remote c
 crates/fastctx-node/src/server/watching.rs::serve One local IPC watch connection. Reader loss closes the command queue and tears it down.
 crates/fastctx-node/src/talk/multiplex.rs::serve One remote multiplexed watch stream. Reader loss closes the command queue and tears it down.
 crates/fastctx-node/src/talk.rs::watch One local or remote conversation watch. Forwarder loss closes that subscription's queue.
+crates/fastctx-node/src/replicas/intake.rs::send One pass over the documents a scan found. What a fault leaves unsent stays waiting in its copy, and the next scan finds it again.
 crates/fastctx-platform/src/bounded.rs::read One child output pipe. Receiver closure ends collection within its existing deadline.
 crates/fastctx-platform/src/worker/process.rs::start One worker child's stderr tail. Reader loss disconnects the drain signal and request deadlines still apply.
 crates/fastctx-serve/src/session.rs::watch_tools One MCP tool watch. The owner checks for a finished handle and reopens on a later tools list or call.
@@ -49,6 +50,7 @@ crates/fastctx-platform/src/log_writer.rs::open The log writer catches each line
 crates/fastctx-platform/src/task.rs::watch Each tick's measuring and each telling of a runtime fallen behind are caught on their own.
 
 # Nothing in the loop can fault, or what it serves is bounded.
+crates/fastctx-node/src/skills/folder.rs::start The skills' folder watch settling its writes into one wake. It ends with the watch that feeds it, made anew as the folders change; a fault leaves the passes on the clock.
 crates/fastctx-node/src/codex/hosts.rs::forward Forwards each report as it is to an unbounded channel: nothing in the loop can fault.
 crates/fastctx-node/src/codex.rs::adopt Startup retries for failed adoptions are bounded to 60 attempts a minute apart.
 crates/fastctx-node/src/lib.rs::run_prepared The start's one-shot settling of the logins: the loop runs in an awaited blocking task, and the logins are watched however it went.
@@ -79,3 +81,7 @@ crates/fastctx-node/src/signals.rs::retire_when_idle A fault in one signal entry
 crates/fastctx-node/src/timeline/tail.rs::wanted_history A fault in the retry after five failed writes leaves its mark taken, so later triggers retry only their own five.
 crates/fastctx-platform/src/worker/lifecycle.rs::follow_parent A fault in the macOS worker's parent-death watch leaves the worker to end on stdin's end rather than its parent's death.
 crates/fastctx-serve/src/stdio.rs::start A fault in the MCP stdout writer leaves the session dropping replies until its host reconnects.
+crates/fastctx-node/src/assets/copies.rs::note_read One read noted. A fault leaves that read unnoted, and the next read of the conversation here notes it.
+crates/fastctx/src/mcp_auth.rs::read_pasted Reads the terminal while one command waits. A fault leaves the browser's own return to finish the authorization.
+crates/fastctx-net/src/mcp_remote/bridge/mod.rs::read_input The input of one bridge process. A fault ends its input and the bridge with it; the session's host starts another.
+crates/fastctx-net/src/mcp_remote/bridge/streamable.rs::listen The server's own stream within one bridge process. A fault ends it; what the server says on its own waits for the session's next bridge.

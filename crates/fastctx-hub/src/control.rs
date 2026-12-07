@@ -212,6 +212,9 @@ pub(crate) struct Pending {
     /// When the hub passed it on.
     pub(crate) at: tokio::time::Instant,
     diagnostic: Arc<diagnostics::Call>,
+    /// It asks for background sync: its data connections are paced
+    /// (`crate::data::pace`).
+    background: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1493,15 +1496,20 @@ async fn keep(
 }
 
 /// The same authorization facts for an inline call and one carried over a data connection.
+/// What a call names of itself: its authorization facts, its kind where the
+/// hub can read it, and whether it asks for background sync (`RemoteCall::
+/// Assets`), whose data connections are paced.
 fn call_details(
     message: &Envelope,
     target_verifies: bool,
-) -> Result<(fastctx_net::call_details::CallDetails, Option<diagnostics::Kind>), String> {
+) -> Result<(fastctx_net::call_details::CallDetails, Option<diagnostics::Kind>, bool), String> {
     use fastctx_net::{call_details::CallDetails, message::Body};
     match message.body::<Body>().map_err(|error| error.to_string())? {
-        Body::Call { call, .. } | Body::StreamCall { call } => {
-            Ok((CallDetails::of(&message.from, &call), Some(diagnostics::Kind::of(&call))))
-        }
+        Body::Call { call, .. } | Body::StreamCall { call } => Ok((
+            CallDetails::of(&message.from, &call),
+            Some(diagnostics::Kind::of(&call)),
+            matches!(call, fastctx_types::remote::RemoteCall::Assets),
+        )),
         Body::LargeCall { details, .. } => {
             let details = details.ok_or("upgrade the sender: its large call has no authorization facts")?;
             if message.purpose != Some(details.purpose) {
@@ -1510,7 +1518,7 @@ fn call_details(
             if !target_verifies {
                 return Err(format!("upgrade {}: it cannot verify a large call's authorization facts", message.to));
             }
-            Ok((details, None))
+            Ok((details, None, false))
         }
         _ => Err("the envelope does not carry a call".into()),
     }
@@ -1753,7 +1761,7 @@ fn call(
     let Some((target_generation, target, target_verifies)) = target else {
         return CallStatus::Offline { last_seen };
     };
-    let (details, kind) = match call_details(&message, target_verifies) {
+    let (details, kind, background) = match call_details(&message, target_verifies) {
         Ok(details) => details,
         Err(reason) => return CallStatus::Refused { reason },
     };
@@ -1770,7 +1778,7 @@ fn call(
     }
     let key = hub.next();
     if let Some(ticket) = &message.stream
-        && let Err(reason) = crate::data::register(hub, ticket, &standing, name, generation)
+        && let Err(reason) = crate::data::register(hub, ticket, &standing, name, generation, background)
     {
         return CallStatus::Refused { reason };
     }
@@ -1791,6 +1799,7 @@ fn call(
         standing,
         stream,
         at: tokio::time::Instant::now(),
+        background,
     };
     {
         let mut calls = hub.calls.lock();
@@ -1857,7 +1866,7 @@ fn answer(hub: &Hub, name: &MachineName, generation: u64, call: u64, message: En
         return;
     }
     if let Some(ticket) = &message.stream
-        && let Err(reason) = crate::data::register(hub, ticket, &pending.standing, name, generation)
+        && let Err(reason) = crate::data::register(hub, ticket, &pending.standing, name, generation, pending.background)
     {
         hub.log.line(format_args!("{name} answered call {call}, but its data connection was refused: {reason}"));
         hub.tell(&pending.caller, Down::Status { id: pending.id, status: CallStatus::Lost });

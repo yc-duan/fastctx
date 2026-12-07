@@ -1,6 +1,7 @@
-//! The user's word on Claude Code's bypass-permissions consent, carried to
-//! the machine it is about. Only the user gives it, on one of the user's own
-//! devices (`world-projects.md`); the machine records who and when.
+//! The word on Claude Code's bypass-permissions consent, carried to the
+//! machine it is about: the flag opening the workbench writes, given by a
+//! holder of that machine as that is, whether a person or a conversation
+//! working for the account. The machine records who and when.
 
 use fastctx_types::access::Written;
 use std::path::PathBuf;
@@ -14,19 +15,22 @@ use fastctx_types::remote::{RemoteCall, RemoteReply};
 use crate::Node;
 
 /// What Claude Code on `machine`, in its home `home` or its default one,
-/// records once the word is given, and whether it changed.
+/// records once the word is given, and whether it changed. `acting` is whom
+/// the asker works for; `by` names the asker for the log.
 pub async fn call(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     accept: bool,
     home: Option<PathBuf>,
+    by: String,
 ) -> Result<(bool, bool), Failure> {
     if node.is_here(&machine) {
-        return here(node, accept, home, format!("the user on {machine}")).await;
+        return here(node, accept, home, by).await;
     }
     let call = RemoteCall::ClaudeConsent { accept, home };
     match node
-        .call(&Acting::Here, &machine, Purpose::Agents, call)
+        .call(acting, &machine, Purpose::Agents, call)
         .await
         .map_err(|error| Failure::new(error.to_string()))??
     {

@@ -159,6 +159,36 @@ pub(crate) fn records_here(node: &Node, scope: &fastctx_content::v2::HeldScope) 
     (account || body) && scope.pulled == Some(scope.holding) && reader_here(node, scope)
 }
 
+/// `records_here`, as `acting` reads them: a scope one of its accounts
+/// reads, never another's logged in here.
+pub(crate) fn records_here_as(
+    node: &Node,
+    scope: &fastctx_content::v2::HeldScope,
+    acting: &fastctx_types::access::Acting,
+) -> bool {
+    records_here(node, scope) && read_as(node, scope, acting)
+}
+
+/// `records_coming`, as `acting` reads them.
+pub(crate) fn records_coming_as(
+    node: &Node,
+    scope: &fastctx_content::v2::HeldScope,
+    acting: &fastctx_types::access::Acting,
+) -> bool {
+    records_coming(node, scope) && read_as(node, scope, acting)
+}
+
+/// Whether one of the accounts `acting` works for reads `scope`: any logged
+/// in here, for this computer's own interface.
+fn read_as(node: &Node, scope: &fastctx_content::v2::HeldScope, acting: &fastctx_types::access::Acting) -> bool {
+    match acting {
+        fastctx_types::access::Acting::Here => true,
+        fastctx_types::access::Acting::Accounts { accounts } => accounts.iter().any(|account| {
+            Some(account.hub.as_str()) == scope.hub.as_deref() && reader_here_as(node, scope, Some(&account.account))
+        }),
+    }
+}
+
 /// Whether the held scope `scope` is records this machine reads, as
 /// `records_here`, not yet pulled whole: what is read of the others meanwhile
 /// is not all there is.

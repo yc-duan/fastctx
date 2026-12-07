@@ -79,6 +79,7 @@ pub fn prepare(dir: &Path, id: &str, to: &MachineName, identity: &Identity) -> a
         listen,
         self_registration: identity.self_registration,
         asset_seal_at_start: false,
+        background_rate: None,
         dissolved: None,
         updates: Default::default(),
         due: Vec::new(),

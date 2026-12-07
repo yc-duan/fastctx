@@ -86,6 +86,7 @@ pub(super) fn hold(tier: Tier, stream: &str) -> Hold {
         ("artifacts", Hold::Metadata),     // conversation.artifact
         ("output", Hold::Metadata),        // job.output
         ("skills", Hold::Metadata),        // account.skill
+        ("skills/tree", Hold::Metadata),   // account.skill-head, account.skill-file
         ("ledger", Hold::Metadata),        // project.ledger
     ];
     // The longest name the stream's begins with: `ledger/<project>`,

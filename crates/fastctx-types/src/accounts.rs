@@ -326,6 +326,12 @@ pub enum AccountChange {
     Intake {
         rate: Option<u64>,
     },
+    /// How many bytes a second of background sync between machines the hub
+    /// passes on, at most; none for no limit, its default. The super
+    /// administrator's (`fastctx_hub::data::pace`).
+    BackgroundRate {
+        rate: Option<u64>,
+    },
     /// `machine`, away from the network, updates to `version` once it is
     /// back; none takes back what was kept (`world-upgrade.md`, 别的机器的更新).
     UpdateDue {
@@ -493,6 +499,14 @@ pub struct HubAccounts {
     /// Why every asset is sealed now, if it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets_sealed: Option<String>,
+    /// Whether the hub paces background sync between machines as its super
+    /// administrator sets it; an earlier one refuses being asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paces: bool,
+    /// The most bytes a second of background sync the hub passes on, as
+    /// its super administrator set it; none for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_rate: Option<u64>,
     /// How the machines of the accounts logged in here stand in syncing
     /// with the hub, as it last sampled them (design §28.9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

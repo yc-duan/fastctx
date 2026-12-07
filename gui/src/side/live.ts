@@ -129,6 +129,10 @@ export interface LiveSide {
   machineLink(machine: string): string | null;
   /** Shows a folder of this computer in the system's own window. */
   reveal?: ((path: string) => void) | undefined;
+  /** The account's MCP servers, by name, for the account at `hub`. */
+  servers?: (hub: string, account: string) => Promise<string[]>;
+  /** Turns the account's MCP servers in `off` off for this conversation. */
+  mcpOff?: (off: string[]) => Promise<void>;
 }
 
 /** The colleagues the conversation at `address` asked, as the World pushes
@@ -259,6 +263,17 @@ export function liveSide(options: LiveSide): SideSeams {
     ...(options.history ? { history: options.history } : {}),
     where: (show) => effect(() => show(whereOf(options.store.world.get(), options.address, options.machineLink))),
     ...(options.reveal ? { reveal: options.reveal } : {}),
+    ...(options.servers && options.mcpOff
+      ? {
+          mcp: {
+            servers: async () => {
+              const account = at();
+              return account ? (options.servers?.(account.hub, account.account) ?? []) : [];
+            },
+            set: (off: string[]) => options.mcpOff!(off),
+          },
+        }
+      : {}),
     plan: {
       words: options.planWords,
       seams: plan,

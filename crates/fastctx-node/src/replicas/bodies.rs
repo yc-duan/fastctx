@@ -28,6 +28,25 @@ impl Text {
     pub(crate) fn of_bytes(bytes: &[u8]) -> Self {
         Self { hash: format!("{:x}", Sha256::digest(bytes)), len: bytes.len() as u64 }
     }
+
+    /// Whether a file holding `bytes` holds this text as a document is kept:
+    /// byte for byte, or once a byte order mark and CRLF line ends are taken
+    /// off, as a program on Windows saves the text it was given.
+    pub(crate) fn held_in(&self, bytes: &[u8]) -> bool {
+        if *self == Self::of_bytes(bytes) {
+            return true;
+        }
+        std::str::from_utf8(bytes).is_ok_and(|text| {
+            let kept = normalized(text);
+            kept.len() != text.len() && *self == Self::of(&kept)
+        })
+    }
+}
+
+/// `text` as a document is compared and kept: lines ended by LF alone, and
+/// no byte order mark.
+pub(crate) fn normalized(text: &str) -> String {
+    text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n")
 }
 
 fn folder(world: &WorldDir, id: &str) -> PathBuf {
@@ -81,6 +100,10 @@ pub(crate) fn read_hash(world: &WorldDir, id: &str, hash: &str) -> io::Result<St
 pub(crate) fn tidy(world: &WorldDir, copy: &Copy) -> io::Result<()> {
     let mut named: BTreeSet<&str> = BTreeSet::new();
     named.insert(&copy.body.hash);
+    // What the file was last known to hold is the next edit's baseline.
+    if let Some(projected) = &copy.projected {
+        named.insert(&projected.text.hash);
+    }
     named.extend(copy.observed.values().filter_map(|observed| observed.hash.as_deref()));
     for pending in &copy.pending {
         named.insert(&pending.before.hash);

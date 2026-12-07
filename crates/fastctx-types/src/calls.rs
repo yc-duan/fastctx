@@ -594,9 +594,9 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         at_once: bool,
     },
-    /// The user's word, from one of the user's devices, on whether Claude
-    /// Code on `machine` may run the World's sessions without approvals: its
-    /// record that the user accepted the bypass-permissions dialog.
+    /// Whether Claude Code on `machine` may run the World's sessions without
+    /// approvals: its record that the bypass-permissions dialog was accepted,
+    /// the flag opening the workbench writes, asked by a holder of `machine`.
     ClaudeConsent {
         machine: Written,
         accept: bool,

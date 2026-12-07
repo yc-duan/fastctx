@@ -1047,6 +1047,8 @@ function peopleChanged(world: WorldNow, hub: string, made: AccountChange): World
       return world;
     case "settings":
       return change((one) => ({ ...one, self_registration: made.self_registration }));
+    case "background_rate":
+      return change(({ background_rate: _, ...one }) => ({ ...one, paces: true, ...(made.rate && made.rate > 0 ? { background_rate: made.rate } : {}) }));
     case "share":
       return change((one) => ({
         ...one,

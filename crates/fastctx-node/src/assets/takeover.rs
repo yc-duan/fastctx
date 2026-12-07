@@ -58,7 +58,7 @@ pub(crate) fn want(node: &Arc<Node>, hub: &HubId, scope: &str, stream: &str) {
     if assets.takeovers.lock().insert(wish) {
         node.log.line(format_args!("{scope}/{stream} came released to this machine: asking {hub} to hand it over"));
     }
-    super::wake(node, hub);
+    super::wake(node, hub, "takeover");
 }
 
 /// Takes over what was asked of `scope`, this machine holding what the hub

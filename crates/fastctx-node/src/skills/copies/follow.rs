@@ -23,7 +23,9 @@ pub(super) fn register(node: &Arc<Node>, account: &HubAccount, name: &str) -> Ar
         })
         .clone()
 }
-fn request(node: &Arc<Node>, held: Arc<Held>) {
+/// Reads the held skill folder again, for `why` (`skills.copy.asked.<why>`).
+fn request(node: &Arc<Node>, held: Arc<Held>, why: &'static str) {
+    fastctx_platform::readings::counter_of("skills.copy.asked", why).add(1);
     held.dirty.store(true, Ordering::Release);
     if held.running.swap(true, Ordering::AcqRel) {
         return;
@@ -88,14 +90,14 @@ pub(crate) fn changed(
         .get(&(HubAccount { hub: hub.clone(), account: change.account.clone() }, change.metadata.key.clone()))
         .cloned();
     if let Some(held) = held {
-        request(node, held);
+        request(node, held, "changed");
     }
 }
 pub(crate) fn refresh(node: &Arc<Node>, hub: &fastctx_types::access::HubId) {
     let held: Vec<_> =
         node.skill_copies.held.lock().values().filter(|held| held.account.hub == *hub).cloned().collect();
     for held in held {
-        request(node, held);
+        request(node, held, "connected");
     }
 }
 pub(crate) fn start(node: &Arc<Node>) {
@@ -124,7 +126,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             match restored {
                 Ok((identity, kept)) => {
                     for generation in kept.generations.values() {
-                        request(node, register(node, &identity.account, &generation.name));
+                        request(node, register(node, &identity.account, &generation.name), "restored");
                     }
                 }
                 Err(error) => {

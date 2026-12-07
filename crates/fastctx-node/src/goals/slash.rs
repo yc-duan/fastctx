@@ -25,7 +25,7 @@ pub(crate) async fn set(node: &Arc<Node>, resident: &ResidentId, objective: &str
     if objective.is_empty() {
         return Err(Failure::refused("/goal needs the goal's words"));
     }
-    let account = super::scope::user(node, resident, None).await?;
+    let account = super::scope::user(node, &fastctx_types::access::Acting::Here, resident, None).await?;
     let address = Address { machine: node.machine(), resident: resident.clone() };
     let _place = node.places.using(resident.as_str()).await;
     let view = super::operations::read(node, &address, &account).await?;

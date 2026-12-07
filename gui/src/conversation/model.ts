@@ -601,20 +601,24 @@ export class Fold {
     for (const ask of waiting) {
       if (ask.kind === "ask" && !this.entries.some((entry) => entry.kind === "ask" && askKey(entry.id) === askKey(ask.id))) this.add(ask);
     }
-    // Words sent from here are the reading's own once it holds them: words
-    // the conversation had not shown before, the same as these.
+    // Words sent from here are the reading's own once it holds them: the
+    // record under the delivery the World answered for them with, which may
+    // have been given these words' own key (`add`); without one on either
+    // side, words the conversation had not shown before, the same as these.
     const claimed = new Set<string>();
+    const same = (text: string) => text.replace(/\r\n/g, "\n").trim();
     for (const sent of pending) {
-      const said = sent.text.trim();
-      const heard = this.entries.find(
-        (entry): entry is Heard =>
-          entry.kind === "heard" &&
-          !known.has(entry.key) &&
-          !claimed.has(entry.key) &&
-          entry.sending === undefined &&
-          (!entry.from || entry.from.kind === "user") &&
-          entry.text.trim() === said,
-      );
+      const said = same(sent.text);
+      const free = (entry: Entry): entry is Heard => entry.kind === "heard" && !claimed.has(entry.key) && entry.sending === undefined;
+      const heard = (sent.delivery ? this.entries.find((entry): entry is Heard => free(entry) && entry.delivery === sent.delivery) : undefined)
+        ?? this.entries.find(
+          (entry): entry is Heard =>
+            free(entry) &&
+            !known.has(entry.key) &&
+            !(sent.delivery && entry.delivery) &&
+            (!entry.from || entry.from.kind === "user") &&
+            same(entry.text) === said,
+        );
       if (heard) claimed.add(heard.key);
       else this.add(sent);
     }

@@ -459,7 +459,7 @@ pub(crate) async fn write_as(
                 .iter()
                 .find(|file| file.path == fastctx_net::topic_history::path(&revision.name, revision.version, "md"))
                 .expect("decoded history text");
-            fastctx_types::history::markdown::parse_written(
+            fastctx_types::history::markdown::parse(
                 &revision.name,
                 std::str::from_utf8(&text.bytes.0).map_err(|error| error.to_string())?,
             )?;

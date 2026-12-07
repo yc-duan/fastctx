@@ -60,6 +60,11 @@ export interface WhereWords {
   from: (who: string) => string;
   /** A folder on this computer, shown in the system's own window. */
   reveal: string;
+  /** The account's MCP servers it starts with, each a switch. */
+  mcp: string;
+  /** Under them: when a change takes. */
+  mcpNext: string;
+  mcpFailed: string;
 }
 
 export interface FileWords {
@@ -173,7 +178,16 @@ export const zhSide: SideWords = {
   dropHint: "拖入对话以分屏查看",
   planCount: (reached, stops) => `${reached}/${stops}`,
   sideTalk: "侧边对话",
-  where: { title: "所在的电脑与文件夹", more: (n) => `+${n}`, away: "离线", from: (who) => `来自 ${who}`, reveal: "在文件夹中显示" },
+  where: {
+    title: "所在的电脑与文件夹",
+    more: (n) => `+${n}`,
+    away: "离线",
+    from: (who) => `来自 ${who}`,
+    reveal: "在文件夹中显示",
+    mcp: "MCP",
+    mcpNext: "开关在对话下次启动时生效",
+    mcpFailed: "未能更改",
+  },
   goal: {
     bar: { active: "进行中的目标", paused: "已暂停", blocked: "阻碍", complete: "已完成" },
     states: { active: "进行中", paused: "已暂停", blocked: "阻碍", complete: "已完成" },
@@ -259,7 +273,16 @@ export const enSide: SideWords = {
   dropHint: "Drag a conversation here to split the view",
   planCount: (reached, stops) => `${reached}/${stops}`,
   sideTalk: "Side conversation",
-  where: { title: "Computer and folders it works in", more: (n) => `+${n}`, away: "Offline", from: (who) => `From ${who}`, reveal: "Show in folder" },
+  where: {
+    title: "Computer and folders it works in",
+    more: (n) => `+${n}`,
+    away: "Offline",
+    from: (who) => `From ${who}`,
+    reveal: "Show in folder",
+    mcp: "MCP",
+    mcpNext: "Takes effect from the conversation's next start",
+    mcpFailed: "Not changed",
+  },
   goal: {
     bar: { active: "Goal", paused: "Paused", blocked: "Blocked", complete: "Done" },
     states: { active: "Under way", paused: "Paused", blocked: "Blocked", complete: "Done" },

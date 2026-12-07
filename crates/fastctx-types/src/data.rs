@@ -33,10 +33,18 @@ pub enum DataCall {
     /// the conversations living on other machines, and how many of those it
     /// holds here taken in no more (`fastctx data copies`).
     Copies,
-    /// Sets whether `account` of the hub `hub` takes in its copies here, as
-    /// the machine's owner would: taken in again, what passed it by comes
-    /// down; paused, what is here stays, read here no more.
-    SetCopies { hub: String, account: String, on: bool },
+    /// Pins whether `account` of the hub `hub` takes in all its copies here
+    /// or only those used, as the machine's owner would: taken in again,
+    /// what passed it by comes down; paused, what is here stays, read here
+    /// no more. With `auto`, the pin is let go, and whether the application
+    /// came to the front here lately decides again.
+    SetCopies {
+        hub: String,
+        account: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
+    },
     /// Lets go, as the machine's owner would, the copies here `account` of
     /// the hub `hub` reads that may be let go — every reader of each here
     /// paused, none living here, nothing of it written here — or, without
@@ -51,9 +59,9 @@ pub enum DataCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<Vec<CopyHeld>>,
     },
-    /// The application was opened here as `account` of the hub `hub`,
-    /// opened at `opened` (milliseconds): it takes in its copies here from
-    /// now on, unless the machine's owner paused them. Sent by the
+    /// The application came to the front here, shown as `account` of the
+    /// hub `hub`, opened at `opened` (milliseconds): for thirty days, every
+    /// account not pinned takes in all its copies here. Sent by the
     /// application alone, never by a command.
     AppOpened { hub: String, account: String, opened: i64 },
     /// The conversations' scopes this machine began that their hub will
@@ -102,6 +110,9 @@ pub enum CopiesAsk {
         hub: String,
         account: String,
         on: bool,
+        /// The pin let go: the one fact decides again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
     },
     Clear {
         hub: String,
@@ -173,10 +184,12 @@ pub struct CopiesOf {
     pub account: String,
     /// When the account was opened, in milliseconds.
     pub opened: i64,
+    /// All its copies taken in here; else only those used.
     pub on: bool,
-    /// What set it so: `install` (as this machine was found installed),
-    /// `app` (the application was opened here), `owner`; none while it is
-    /// not known yet whether the application is installed here.
+    /// What set it so: `owner` (pinned by the machine's owner), `app` (the
+    /// application came to the front here within thirty days), `used`
+    /// (not: only those read here lately are taken in). Earlier releases
+    /// wrote `install` too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

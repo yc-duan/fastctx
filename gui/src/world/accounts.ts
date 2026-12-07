@@ -365,6 +365,12 @@ export interface HubAccounts {
   asset_seal_at_start?: boolean;
   /** Why every asset is sealed now, if it is. */
   assets_sealed?: string;
+  /** The hub paces background sync between machines as its super
+   *  administrator sets it; an earlier one refuses being asked. */
+  paces?: boolean;
+  /** The most bytes a second of background sync the hub passes on; none
+   *  for no limit. */
+  background_rate?: number;
   /** How the machines of the accounts logged in here stand in syncing with
    *  the hub, as it last sampled them (`world/sync.ts`). */
   synced?: AccountSync[];
@@ -461,6 +467,7 @@ export type AccountChange =
   /** Whether the hub seals every asset each time it starts, until the
    *  super administrator opens them. */
   | { change: "asset_seal"; at_start: boolean }
+  | { change: "background_rate"; rate: number | null }
   /** The super administrator opens the assets the hub sealed as it
    *  started. */
   | { change: "open_assets" }

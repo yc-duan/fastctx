@@ -119,6 +119,13 @@ pub(crate) fn save_now(
     let mut kept = copy.clone();
     // An edit already accepted or queued stays durable when history is paused.
     if publish && super::sync::enabled(node, &copy.account, &copy.head.document) {
+        // What the file is about to show is kept first (design-3, 3.2.12): a
+        // stop between the write and the save after it finds the file holding
+        // what the copy shows, which is no change (`intake::one`), rather than
+        // this computer's own projection taken for an edit made offline.
+        if let Some(warning) = state::save(&node.world, copy).map_err(|error| error.to_string())? {
+            node.log.line(warning);
+        }
         kept.projected = project(node, copy, previous)?;
     }
     if let Some(warning) = state::save(&node.world, &kept).map_err(|error| error.to_string())? {
@@ -144,9 +151,42 @@ fn project(node: &Node, copy: &Copy, previous: Option<&Text>) -> Result<Option<P
         return Ok(None);
     }
     let text = super::bodies::read(&node.world, &copy.id(), copy.effective()).map_err(|error| error.to_string())?;
-    super::files::publish(&copy.path, &text, copy.projected.as_ref(), previous)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    // Other programs write the file, and what they write is taken in; on a
+    // machine shared whole it is read-only (`super::intake`).
+    let readonly = super::intake::shared_whole(node, &copy.account.hub);
+    let published = super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly)
+        .map_err(|error| error.to_string())?;
+    // What another program wrote there and was not taken in before the
+    // latest version went over it is kept, never lost.
+    if let Some(raced) = published.raced {
+        let said = match super::intake::keep_aside(&node.world, &copy.id(), &copy.path, &raced) {
+            Ok(kept) => format!(
+                "{}: written by another program as the latest version was written over it; what was written is kept at {}",
+                copy.path.display(),
+                kept.display()
+            ),
+            Err(error) => format!(
+                "{}: written by another program as the latest version was written over it, and could not be kept: {error}",
+                copy.path.display()
+            ),
+        };
+        node.log.line(format_args!("{said}"));
+        node.replicas.told.push(&copy.head.document, said);
+    }
+    Ok(Some(published.projected))
+}
+
+/// Whether the document is of a conversation of this machine that no longer
+/// lives here: moved to another machine with its folder, its copy is moved
+/// by the next synchronization to where the document is now, and nothing is
+/// written again where it was.
+pub(crate) fn moved_away(node: &Node, document: &Document) -> bool {
+    let address = match document {
+        Document::Plan { owner } => owner,
+        Document::History { scope: Scope::Conversation { conversation }, .. } => &conversation.address,
+        Document::History { .. } => return false,
+    };
+    node.is_me(&address.machine) && node.residents.about(&address.resident).is_none()
 }
 
 /// `repair_now`, where reading and writing the disk may block.
@@ -165,8 +205,9 @@ pub(crate) fn repair_now(node: &Node, copy: &Copy) -> Result<Option<Option<Proje
     if !super::sync::enabled(node, &copy.account, &copy.head.document) {
         return Ok(None);
     }
-    // A copy of a conversation deleted here is not restored (issue #58).
-    if super::deleted::document(node, &copy.head.document) {
+    // A copy of a conversation deleted here is not restored (issue #58), nor
+    // one of a conversation gone from here with its folder.
+    if super::deleted::document(node, &copy.head.document) || moved_away(node, &copy.head.document) {
         return Ok(None);
     }
     if node.link_of(&copy.account.hub).is_some_and(|link| !link.view().shared_records) {

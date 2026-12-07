@@ -37,9 +37,16 @@ pub(crate) struct Reads(fastctx_platform::sync::Mutex<std::collections::HashMap<
 
 /// The collaboration of `id` as the user here sees it, shared as `shared`
 /// shares it.
-pub(crate) async fn query(node: &Arc<Node>, id: ResidentId, machine: Option<Written>) -> Result<Tree, Failure> {
-    let key = serde_json::to_string(&(&id, &machine)).map_err(|error| Failure::new(error.to_string()))?;
-    shared(node, key, read_now(node, id, machine)).await
+/// The collaboration of `id` as `acting`, whom the asker works for, may see
+/// it: shared only with askers of the same.
+pub(crate) async fn query(
+    node: &Arc<Node>,
+    acting: &Acting,
+    id: ResidentId,
+    machine: Option<Written>,
+) -> Result<Tree, Failure> {
+    let key = serde_json::to_string(&(&id, &machine, acting)).map_err(|error| Failure::new(error.to_string()))?;
+    shared(node, key, read_now(node, acting.clone(), id, machine)).await
 }
 
 /// The collaboration of `id` here as `acting` on another machine sees it,
@@ -99,8 +106,7 @@ async fn shared(
     result
 }
 
-async fn read_now(node: &Arc<Node>, id: ResidentId, machine: Option<Written>) -> Result<Tree, Failure> {
-    let acting = Acting::Here;
+async fn read_now(node: &Arc<Node>, acting: Acting, id: ResidentId, machine: Option<Written>) -> Result<Tree, Failure> {
     let machine = match machine {
         Some(machine) => machine,
         None if node.residents.knows(&id) => node.machine().into(),

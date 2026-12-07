@@ -388,6 +388,19 @@ fn word_refused(assets: &Assets, hub: &HubId, scope: &str, why: &str) {
 /// (`RemoteCall::Assets`), one exchange on it at a time.
 struct Line {
     jobs: mpsc::Sender<Job>,
+    /// Why the line ended, once it did: the hub's or the far machine's word.
+    ended: tokio::sync::watch::Receiver<Option<String>>,
+}
+
+/// What the hub says of a background transfer it has no room for now
+/// (`fastctx_hub::data::pace::BUSY`): asked again in a later pass.
+const HUB_BUSY: &str = "busy with background sync";
+
+/// Whether `line` ended for the hub having no room for it now, as it says
+/// within a moment of the exchange failing.
+async fn hub_busy(line: &mut Line) -> bool {
+    let said = tokio::time::timeout(Duration::from_secs(2), line.ended.wait_for(Option::is_some)).await;
+    matches!(said, Ok(Ok(why)) if why.as_deref().is_some_and(|why| why.contains(HUB_BUSY)))
 }
 
 /// When an exchange under way last brought something.
@@ -563,10 +576,16 @@ fn line(assets: &Assets, hub: &HubId, link: &Arc<Link>, to: &MachineName) -> Res
     let (jobs, taken) = mpsc::channel::<Job>(1);
     let feed: Feed = Box::new(move |stream| Box::pin(carry(stream, taken)));
     let (link, to) = (link.clone(), to.clone());
+    let (said, ended) = tokio::sync::watch::channel(None);
     fastctx_platform::task::spawn(async move {
-        let _ = link.call_with_stream(&to, &account, Purpose::Agents, RemoteCall::Assets, feed).await;
+        let why = match link.call_with_stream(&to, &account, Purpose::Agents, RemoteCall::Assets, feed).await {
+            Ok(Ok(_)) => String::new(),
+            Ok(Err(failure)) => failure.message,
+            Err(failure) => failure.to_string(),
+        };
+        let _ = said.send(Some(why));
     });
-    Ok((Line { jobs }, false))
+    Ok((Line { jobs, ended }, false))
 }
 
 /// Asks one exchange on `line` and waits for its answer for as long as the
@@ -612,7 +631,7 @@ async fn exchange<T>(
     }
     let mut once_more = true;
     loop {
-        let (line, kept) = line(assets, hub, link, to).map_err(|why| format!("{UNREACHED}{why}"))?;
+        let (mut line, kept) = line(assets, hub, link, to).map_err(|why| format!("{UNREACHED}{why}"))?;
         let began = Instant::now();
         let done = asked_on(&line, to, quiet, &job).await;
         match &done {
@@ -620,6 +639,10 @@ async fn exchange<T>(
             // One that refused this ask answers others: only one that did
             // not answer, or is busy, is left alone a while.
             Err(why) if why.starts_with(REFUSED) => {}
+            // The hub with no room for it now, saying so as it ends a line
+            // kept from before, is asked again in the next pass: neither at
+            // once on a new line nor left alone for it.
+            Err(why) if why.contains(HUB_BUSY) => {}
             // A line kept from before may have ended at its other end since.
             Err(_) if kept && once_more && began.elapsed() < ENDED_WITHIN => {
                 once_more = false;
@@ -628,6 +651,9 @@ async fn exchange<T>(
                 assets.direct.lines.lock().remove(&(hub.clone(), to.clone()));
                 continue;
             }
+            // The hub with no room for it now is asked again in the next
+            // pass; the machine is not left alone for it.
+            Err(_) if hub_busy(&mut line).await => {}
             Err(_) => assets.direct.leave_alone(hub, to),
         }
         return done.map_err(|why| format!("{UNREACHED}{to}: {why}"));

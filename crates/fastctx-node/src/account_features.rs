@@ -85,6 +85,9 @@ pub(crate) fn changed(node: &Arc<Node>, account: HubAccount) {
     node.goals.changed.send_modify(|revision| *revision = revision.wrapping_add(1));
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
+        // Read again before any conversation's gates are taken: what reads it
+        // under them finds it kept here rather than waiting for the hub.
+        let _ = read(&node, &account).await;
         let views: Vec<_> = node
             .goals
             .views

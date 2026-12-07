@@ -66,11 +66,11 @@ pub(crate) fn answer(node: &Node, acting: &Acting, written: &Written, query: &Bo
     for scope in library.held_scopes().ok()? {
         // An asking account's own records not pulled whole yet: what the
         // others hold is not all of it.
-        if crate::timeline::copy::records_coming(node, &scope) {
+        if crate::timeline::copy::records_coming_as(node, &scope, acting) {
             waiting |= own.contains(&scope.key);
             continue;
         }
-        if !crate::timeline::copy::records_here(node, &scope) {
+        if !crate::timeline::copy::records_here_as(node, &scope, acting) {
             continue;
         }
         // A body's records hold its members' deeds alike, every account's

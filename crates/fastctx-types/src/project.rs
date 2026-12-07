@@ -324,9 +324,11 @@ pub struct JournalView {
     pub writers: usize,
 }
 
-/// The most a project's description holds: every agent working in the
-/// project is given it whole.
-pub const MAX_DESCRIPTION_BYTES: usize = 32 * 1024;
+/// The most a project's description holds: a bound well within what one
+/// entry of the ledger carries (`fastctx_net::wire::PARTS_AT_MOST`), and far
+/// past what anyone writes. Every agent working in the project is given it
+/// whole, as one block of its context holds about as much.
+pub const MAX_DESCRIPTION_BYTES: usize = 4 * 1024 * 1024;
 
 /// The file each computer keeping a project keeps its description in,
 /// beside its ledger.

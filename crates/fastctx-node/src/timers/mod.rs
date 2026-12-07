@@ -33,10 +33,16 @@ pub(crate) fn table(node: &Node) -> Result<&Arc<Store>, Failure> {
     })
 }
 
-pub(crate) async fn call(node: &Arc<Node>, call: TimerCall) -> Result<Reply, Failure> {
+pub(crate) async fn call(node: &Arc<Node>, peer: &fastctx_types::ipc::Peer, call: TimerCall) -> Result<Reply, Failure> {
+    use crate::town::voice::{Of, may};
     call.validate().map_err(Failure::not_run)?;
     let store = table(node)?;
     if let TimerCall::List { owner, after, paged } = call {
+        let of = match owner.as_ref().and_then(|owner| owner.conversation()) {
+            Some(resident) => Of::Conversation { resident, machine: None },
+            None => Of::Person("the timers of every conversation are listed for the user; name the conversation"),
+        };
+        may(node, peer, of)?;
         let page = store.page(owner.as_ref(), after.as_deref()).await.map_err(failure)?;
         return page_reply(page, paged);
     }
@@ -72,6 +78,7 @@ pub(crate) async fn call(node: &Arc<Node>, call: TimerCall) -> Result<Reply, Fai
         }
         TimerCall::List { .. } => unreachable!(),
     };
+    may(node, peer, Of::Conversation { resident: &resident, machine: None })?;
     let gate = crate::control_queue::gate(node, &resident);
     let _action = gate.lock().await;
     let _place = node.places.using(resident.as_str()).await;

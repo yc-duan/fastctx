@@ -18,6 +18,22 @@ pub struct DataArgs {
 
 #[derive(clap::Subcommand)]
 enum DataCommand {
+    /// How the account's conversations and files keep in step across its
+    /// machines over the last hours: what each machine has, lacks, and
+    /// where it stands.
+    Sync {
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+        /// The account, logged in on this computer.
+        #[arg(long = "as")]
+        account: Option<fastctx_types::AccountName>,
+        /// The network, where this computer is on several.
+        #[arg(long)]
+        hub: Option<fastctx_types::HubName>,
+        /// The machine whose line is drawn in full.
+        #[arg(long)]
+        machine: Option<fastctx_types::MachineName>,
+    },
     /// List the conversations this machine keeps, the largest first, and
     /// what everything here takes. The same as `fastctx data`.
     List {
@@ -45,24 +61,28 @@ enum DataCommand {
     Output { days: Option<u32> },
     /// Empty what this machine keeps as viewing cache.
     ClearCache,
-    /// Whether each account logged in here goes on taking in its copies of
-    /// the conversations living on other machines, and how many of those are
-    /// held here taken in no more. A machine without the application, such
-    /// as a server, stops taking them in; opening the application here takes
-    /// them in again. `--on` and `--pause` set it for an account, as the
-    /// machine's owner: paused so, opening the application does not undo it.
+    /// Whether each account logged in here takes in all its copies of the
+    /// conversations living on other machines, or only those read here in
+    /// the last thirty days, and how many are held here taken in no more.
+    /// Unless pinned, one fact decides: the application came to the front on
+    /// this machine within thirty days, all; else only those used. `--on`
+    /// and `--used` pin it for an account, as the machine's owner; `--auto`
+    /// lets the fact decide again.
     Copies {
-        /// Take in this account's copies here again.
-        #[arg(long, value_name = "ACCOUNT", conflicts_with = "pause")]
+        /// Take in all of this account's copies here.
+        #[arg(long, value_name = "ACCOUNT", conflicts_with_all = ["pause", "auto"])]
         on: Option<String>,
-        /// Take in nothing more of this account's copies here.
-        #[arg(long, value_name = "ACCOUNT")]
+        /// Take in only those of this account's copies read here lately.
+        #[arg(long = "used", visible_alias = "pause", value_name = "ACCOUNT", conflicts_with = "auto")]
         pause: Option<String>,
+        /// Let the fact decide for this account again.
+        #[arg(long, value_name = "ACCOUNT")]
+        auto: Option<String>,
         /// Let go the copies held here of this account's conversations that
-        /// live elsewhere, every reader of each here paused: counted, and
-        /// let go with --yes. The room comes back once the library is
-        /// compacted.
-        #[arg(long, value_name = "ACCOUNT", conflicts_with_all = ["on", "pause"])]
+        /// live elsewhere, every reader of each here taking in only those
+        /// used: counted, and let go with --yes. The room comes back once
+        /// the library is compacted.
+        #[arg(long, value_name = "ACCOUNT", conflicts_with_all = ["on", "pause", "auto"])]
         clear: Option<String>,
         /// With --clear: let them go.
         #[arg(long, requires = "clear")]
@@ -96,6 +116,10 @@ enum Order {
 
 pub fn run(args: DataArgs) -> anyhow::Result<()> {
     match args.command.unwrap_or(DataCommand::List { sort: Order::Size, json: false }) {
+        DataCommand::Sync { hours, account, hub, machine } => {
+            let whose = crate::targets::account(hub.as_ref(), account, None)?;
+            crate::targets::ask_and_print(Call::SyncStatus { hub: whose.hub, account: whose.account, hours, machine })
+        }
         DataCommand::ClearCache => {
             let Reply::Data(DataReply::CacheCleared { bytes }) = call(DataCall::ClearCache)? else {
                 anyhow::bail!("the node answered something other than what it cleared");
@@ -116,9 +140,9 @@ pub fn run(args: DataArgs) -> anyhow::Result<()> {
             Ok(())
         }
         DataCommand::Delete { names, yes } => delete(names, yes),
-        DataCommand::Copies { on, pause, clear, yes, hub, json } => match clear {
+        DataCommand::Copies { on, pause, auto, clear, yes, hub, json } => match clear {
             Some(account) => clear_copies(account, hub, yes, json),
-            None => copies(on, pause, hub, json),
+            None => copies(on, pause, auto, hub, json),
         },
         DataCommand::Compact(args) => crate::compact::run(args),
         DataCommand::Undescribed { json } => {
@@ -188,7 +212,9 @@ fn hub_of(accounts: &[CopiesOf], account: &str, hub: Option<String>) -> anyhow::
         .collect();
     match hubs.as_slice() {
         [one] => Ok(one.clone()),
-        [] => anyhow::bail!("{account} is not logged in here{}", hub.map(|hub| format!(" on {hub}")).unwrap_or_default()),
+        [] => {
+            anyhow::bail!("{account} is not logged in here{}", hub.map(|hub| format!(" on {hub}")).unwrap_or_default())
+        }
         _ => anyhow::bail!("{account} is logged in here on several hubs; say which with --hub"),
     }
 }
@@ -224,11 +250,26 @@ fn clear_copies(account: String, hub: Option<String>, apply: bool, json: bool) -
     Ok(())
 }
 
-fn copies(on: Option<String>, pause: Option<String>, hub: Option<String>, json: bool) -> anyhow::Result<()> {
+fn copies(
+    on: Option<String>,
+    pause: Option<String>,
+    auto: Option<String>,
+    hub: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
     let mut accounts = copied(call(DataCall::Copies)?)?;
-    if let Some((account, on)) = on.map(|account| (account, true)).or(pause.map(|account| (account, false))) {
+    let asked = on
+        .map(|account| (account, Some(true), false))
+        .or(pause.map(|account| (account, Some(false), false)))
+        .or(auto.map(|account| (account, None, true)));
+    if let Some((account, on, auto)) = asked {
         let hub = hub_of(&accounts, &account, hub)?;
-        accounts = copied(call(DataCall::SetCopies { hub, account, on })?)?;
+        // Back to automatic, sent with the tier its network shows now: a
+        // release that does not know `auto` keeps the tier as it is.
+        let on = on.unwrap_or_else(|| {
+            accounts.iter().find(|one| one.account == account && one.hub == hub).is_none_or(|one| one.on)
+        });
+        accounts = copied(call(DataCall::SetCopies { hub, account, on, auto })?)?;
     }
     if json {
         println!("{}", serde_json::to_string_pretty(&accounts)?);
@@ -238,12 +279,16 @@ fn copies(on: Option<String>, pause: Option<String>, hub: Option<String>, json: 
         println!("no account is logged in here");
     }
     for one in &accounts {
-        let source = one.source.as_deref().map(|source| format!(" ({source})")).unwrap_or_default();
+        let source = match one.source.as_deref() {
+            Some("owner") => " (pinned)",
+            Some("app" | "used") => " (by whether the application came to the front here lately)",
+            _ => "",
+        };
         println!(
             "{} on {}: {}{source}; conversations held here and taken in no more: {} (about {})",
             one.account,
             one.hub,
-            if one.on { "taken in" } else { "paused" },
+            if one.on { "all taken in" } else { "only those read here lately taken in" },
             one.paused_scopes,
             size(one.paused_bytes)
         );

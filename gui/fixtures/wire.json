@@ -1340,6 +1340,38 @@
           },
           "machine": "laptop"
         }
+      },
+      {
+        "call": "mcp",
+        "mcp": {
+          "do": "keep",
+          "name": "tracker",
+          "server": {
+            "kind": "bridge",
+            "url": "https://mcp.example.org/oauth",
+            "transport": "sse",
+            "headers": {
+              "X-Api-Key": "${TRACKER_KEY}"
+            },
+            "headers_helper": "print-headers",
+            "oauth": {
+              "client_id": "fastctx-fixture",
+              "client_secret": "fixture-secret",
+              "scope": "read",
+              "callback_port": 39190
+            }
+          },
+          "machine": "laptop",
+          "keeping": true
+        }
+      },
+      {
+        "call": "mcp",
+        "mcp": {
+          "do": "authorize",
+          "name": "tracker",
+          "callback": "http://127.0.0.1:39190/callback?code=fixture&state=fixture"
+        }
       }
     ],
     "replies": [
@@ -1406,6 +1438,31 @@
                   "state": "kept"
                 }
               }
+            },
+            {
+              "name": "tracker",
+              "server": {
+                "kind": "command",
+                "machine": "laptop",
+                "state": {
+                  "state": "kept"
+                },
+                "bridge": {
+                  "url": "https://mcp.example.org/oauth",
+                  "transport": "websocket",
+                  "headers": [
+                    "X-Api-Key"
+                  ],
+                  "helper": true,
+                  "auth": "needed",
+                  "oauth": {
+                    "client_id": "fastctx-fixture",
+                    "scope": "read",
+                    "callback_port": 39190,
+                    "secret": true
+                  }
+                }
+              }
             }
           ]
         }
@@ -1422,6 +1479,32 @@
       {
         "reply": "mcp",
         "result": {
+          "reply": "kept",
+          "name": "tracker",
+          "version": 6,
+          "authorize": true
+        }
+      },
+      {
+        "reply": "mcp",
+        "result": {
+          "reply": "authorizing",
+          "name": "tracker",
+          "machine": "laptop",
+          "url": "https://auth.example.org/authorize?client_id=fastctx-fixture",
+          "redirect": "http://127.0.0.1:39190/callback"
+        }
+      },
+      {
+        "reply": "mcp",
+        "result": {
+          "reply": "authorized",
+          "name": "tracker"
+        }
+      },
+      {
+        "reply": "mcp",
+        "result": {
           "reply": "found",
           "machine": "laptop",
           "servers": [
@@ -1430,6 +1513,27 @@
                 "app": "cursor"
               },
               "name": "editor",
+              "server": {
+                "kind": "command"
+              }
+            },
+            {
+              "source": {
+                "app": "codex",
+                "home": "C:/Users/ada/.codex"
+              },
+              "name": "notes",
+              "server": {
+                "kind": "command"
+              }
+            },
+            {
+              "source": {
+                "app": "claude_plugin",
+                "home": "C:/Users/ada/.claude",
+                "plugin": "design"
+              },
+              "name": "figma",
               "server": {
                 "kind": "command"
               }
@@ -1443,7 +1547,7 @@
     {
       "records": [
         {
-          "id": 46,
+          "id": 47,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1460,7 +1564,7 @@
           }
         },
         {
-          "id": 45,
+          "id": 46,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1480,7 +1584,7 @@
           }
         },
         {
-          "id": 44,
+          "id": 45,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1502,7 +1606,7 @@
           }
         },
         {
-          "id": 43,
+          "id": 44,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1528,7 +1632,7 @@
           }
         },
         {
-          "id": 42,
+          "id": 43,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1548,7 +1652,7 @@
           }
         },
         {
-          "id": 41,
+          "id": 42,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1568,7 +1672,7 @@
           }
         },
         {
-          "id": 40,
+          "id": 41,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1585,7 +1689,7 @@
           }
         },
         {
-          "id": 39,
+          "id": 40,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1610,7 +1714,7 @@
           }
         },
         {
-          "id": 38,
+          "id": 39,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1628,7 +1732,7 @@
           }
         },
         {
-          "id": 37,
+          "id": 38,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1648,7 +1752,7 @@
           }
         },
         {
-          "id": 36,
+          "id": 37,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1666,7 +1770,7 @@
           }
         },
         {
-          "id": 35,
+          "id": 36,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": null,
@@ -1684,7 +1788,7 @@
           }
         },
         {
-          "id": 34,
+          "id": 35,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1703,7 +1807,7 @@
           }
         },
         {
-          "id": 33,
+          "id": 34,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1723,7 +1827,7 @@
           }
         },
         {
-          "id": 32,
+          "id": 33,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1741,7 +1845,7 @@
           }
         },
         {
-          "id": 31,
+          "id": 32,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1758,7 +1862,7 @@
           }
         },
         {
-          "id": 30,
+          "id": 31,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1778,7 +1882,7 @@
           }
         },
         {
-          "id": 29,
+          "id": 30,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1796,7 +1900,7 @@
           }
         },
         {
-          "id": 28,
+          "id": 29,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1814,7 +1918,7 @@
           }
         },
         {
-          "id": 27,
+          "id": 28,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1832,7 +1936,7 @@
           }
         },
         {
-          "id": 26,
+          "id": 27,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1848,7 +1952,7 @@
           }
         },
         {
-          "id": 25,
+          "id": 26,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1868,7 +1972,7 @@
           }
         },
         {
-          "id": 24,
+          "id": 25,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1892,7 +1996,7 @@
           }
         },
         {
-          "id": 23,
+          "id": 24,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1911,7 +2015,7 @@
           }
         },
         {
-          "id": 22,
+          "id": 23,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1927,7 +2031,7 @@
           }
         },
         {
-          "id": 21,
+          "id": 22,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1945,7 +2049,7 @@
           }
         },
         {
-          "id": 20,
+          "id": 21,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1962,7 +2066,7 @@
           }
         },
         {
-          "id": 19,
+          "id": 20,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1979,7 +2083,7 @@
           }
         },
         {
-          "id": 18,
+          "id": 19,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -1996,7 +2100,7 @@
           }
         },
         {
-          "id": 17,
+          "id": 18,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -2013,7 +2117,7 @@
           }
         },
         {
-          "id": 16,
+          "id": 17,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -2031,7 +2135,7 @@
           }
         },
         {
-          "id": 15,
+          "id": 16,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -2048,7 +2152,7 @@
           }
         },
         {
-          "id": 14,
+          "id": 15,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -2065,7 +2169,7 @@
           }
         },
         {
-          "id": 13,
+          "id": 14,
           "at": "2026-10-10T12:00:00Z",
           "actor": {
             "account": "ada",
@@ -2076,6 +2180,24 @@
           "action": {
             "change": "settings",
             "self_registration": true
+          },
+          "outcome": {
+            "kind": "done"
+          }
+        },
+        {
+          "id": 13,
+          "at": "2026-10-10T12:00:00Z",
+          "actor": {
+            "account": "ada",
+            "authenticated": true,
+            "member": "laptop",
+            "peer": null
+          },
+          "action": {
+            "change": "settings",
+            "self_registration": true,
+            "background_rate": 4000000
           },
           "outcome": {
             "kind": "done"
@@ -4679,6 +4801,8 @@
             "asset_seals": true,
             "asset_seal_at_start": true,
             "assets_sealed": "the hub seals them each time it starts, until the super administrator opens them",
+            "paces": true,
+            "background_rate": 4000000,
             "synced": [
               {
                 "account": "ada",
@@ -5101,6 +5225,14 @@
       },
       {
         "change": "open_assets"
+      },
+      {
+        "change": "background_rate",
+        "rate": 4000000
+      },
+      {
+        "change": "background_rate",
+        "rate": null
       },
       {
         "change": "share_project",
@@ -14985,6 +15117,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15000,6 +15133,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -15079,6 +15213,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15138,6 +15273,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15174,6 +15310,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15189,6 +15326,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -15270,6 +15408,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15329,6 +15468,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15365,6 +15505,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15380,6 +15521,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -15461,6 +15603,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15520,6 +15663,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15556,6 +15700,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15571,6 +15716,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -15651,6 +15797,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15710,6 +15857,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15746,6 +15894,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15761,6 +15910,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -15842,6 +15992,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15901,6 +16052,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -15937,6 +16089,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -15952,6 +16105,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -16036,6 +16190,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16095,6 +16250,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16131,6 +16287,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -16146,6 +16303,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -16231,6 +16389,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16290,6 +16449,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16326,6 +16486,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -16341,6 +16502,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -16426,6 +16588,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16485,6 +16648,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16521,6 +16685,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -16536,6 +16701,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -16620,6 +16786,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16679,6 +16846,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16715,6 +16883,7 @@
           "goal_questions": true,
           "goal_question_words": true,
           "goal_commands": true,
+          "goal_set": true,
           "goal_reports": true,
           "name": "desktop",
           "os": "windows",
@@ -16730,6 +16899,7 @@
           "stats": true,
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": "",
@@ -16816,6 +16986,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16875,6 +17046,7 @@
                     "version": "fixture-version",
                     "mcp": true,
                     "mcp_import": true,
+                    "mcp_bridge": true,
                     "attachment_places": true,
                     "attachment_runs": true,
                     "shell": ""
@@ -16915,6 +17087,7 @@
           "version": "fixture-version",
           "mcp": true,
           "mcp_import": true,
+          "mcp_bridge": true,
           "attachment_places": true,
           "attachment_runs": true,
           "shell": ""

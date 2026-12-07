@@ -16,6 +16,10 @@ pub(crate) const REPORT_MISSING: &str = "The settled goal has no conclusion text
 pub(crate) const STANDING_NEVER_COMPLETE: &str = "This goal stands and is never complete. Leave what will wake you and \
      stop, or mark it blocked if something you cannot get past stops you.";
 pub(crate) const CHANGED: &str = "The goal changed; this replaces the previous goal in your context.";
+pub(crate) const GOAL_IN_FORCE: &str = "This conversation already has a goal in force. A conversation sets itself a goal \
+     only while none is, or the last one is complete; one the user set, paused or blocked is the user's to change.";
+pub(crate) const COLLEAGUE_NO_GOAL: &str =
+    "A colleague works toward no goal of its own; its turns end with its answer.";
 const EDITED_BY_USER: &str =
     "The user changed the goal's words. The goal below replaces the earlier one; work to it from now on.";
 const EDITED_BY_REQUESTER: &str = "The conversation that asked you changed the goal's words. The goal below replaces \
@@ -141,8 +145,27 @@ pub(crate) fn context(goal: &Goal) -> String {
         return String::new();
     }
     let block = if goal.standing { STANDING_BLOCK } else { BLOCK };
+    // A goal the conversation set itself is told as its own words: told as
+    // the user's, they would read as the user's instructions. The words are
+    // whoever last set them: the user may reword it since.
+    let worded_by = goal
+        .decisions
+        .iter()
+        .rev()
+        .find(|decision| decision.kind == "opened" || decision.kind == "edited")
+        .map_or(&goal.created_by, |decision| &decision.by);
+    let own = matches!(worded_by, Author::Resident { address } if address.resident == goal.resident.resident);
+    let block = if own {
+        block.replacen("The user set a", "You set yourself a", 1).replacen(
+            "These are the user's words",
+            "These are your own words",
+            1,
+        )
+    } else {
+        block.to_string()
+    };
     let text = match &goal.owner {
-        Owner::User => block.to_string(),
+        Owner::User => block,
         Owner::Conversation { address } => {
             let block = block
                 .replace("The user", &format!("The conversation that asked you ({address})"))

@@ -331,36 +331,63 @@
   background: var(--fill-strong);
 }
 
-/* Under a server tried: its tools as small solid chips, or why it did not
-   start, and the end of what it wrote, opened. */
+/* A server tried: what it found, in its own card under its name. The
+   tools stand in the columns the name and its line take, as small solid
+   chips in a program's type; or why it did not start, and the end of what
+   it wrote, opened. The line with the name keeps the height an untried
+   server's has. */
+.mcp-row.tried {
+  grid-template-rows: minmax(38px, auto) auto;
+  row-gap: var(--space-1);
+  padding-bottom: var(--space-3);
+}
+
 .mcp-trial {
+  grid-column: 2 / -1;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2) var(--space-3);
-  margin: -2px 0 var(--space-1);
-  padding: 0 var(--space-4) 0 calc(var(--space-4) + 18px + var(--space-3));
+  min-width: 0;
+  padding-right: var(--space-2);
 }
 
 .mcp-tools {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .mcp-tool {
-  padding: 1px 8px;
+  display: inline-block;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
   border-radius: var(--radius-s);
-  background: var(--fill);
+  background: var(--fill-strong);
   color: var(--text-2);
+  font-family: var(--font-code);
+  font-variation-settings: var(--code-axes);
   font-size: var(--size-fine);
+  line-height: 24px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .mcp-tool.more {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--hairline);
   color: var(--text-3);
 }
 
 .mcp-trial-problem {
+  margin: 0;
+  min-width: 0;
   font-size: var(--size-text);
   color: var(--wrong);
   overflow-wrap: anywhere;
@@ -506,6 +533,100 @@
   color: var(--text-2);
 }
 
+.mcp-sse + .mcp-sse {
+  margin-left: var(--space-5);
+}
+
+/* What only a machine that reaches the server uses, under its switch. */
+.mcp-bridge-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.mcp-bridge-fields .field:first-child {
+  grid-column: 1 / -1;
+}
+
+/* A tag that begins an authorization. */
+button.mcp-auth-tag {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--size-fine);
+}
+
+button.mcp-auth-tag:hover {
+  color: var(--text-1);
+}
+
+.mcp-auth {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.mcp-auth-said {
+  margin: 0;
+  font-size: var(--size-text);
+  color: var(--text-2);
+}
+
+.mcp-auth-address {
+  max-height: 96px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--fill);
+}
+
+.mcp-auth-url {
+  font-family: var(--font-code);
+  font-size: var(--size-fine);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.mcp-auth-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.mcp-auth-acts .sheet-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-auth-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--size-text);
+  color: var(--text-3);
+}
+
+.mcp-auth-line.done {
+  color: var(--text-1);
+}
+
+.mcp-auth-line.wrong {
+  color: var(--wrong);
+}
+
+@media (max-width: 560px) {
+  .mcp-bridge-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcp-sse + .mcp-sse {
+    margin-left: 0;
+  }
+}
+
 .mcp-on[hidden] {
   display: none;
 }
@@ -594,6 +715,27 @@
 
   .mcp-row > .mcp-detail:empty {
     display: none;
+  }
+
+  /* A server with nothing to say of what it is: one line, the "⋯" level
+     with its name. */
+  .mcp-row.bare {
+    grid-template-areas: "kind name tag more";
+  }
+
+  /* What trying it found, under both, across to the card's edge. */
+  .mcp-row.tried {
+    grid-template-rows: auto;
+    grid-template-areas: "kind name tag more" ". detail detail more" ". trial trial trial";
+  }
+
+  .mcp-row.tried.bare {
+    grid-template-areas: "kind name tag more" ". trial trial trial";
+  }
+
+  .mcp-row > .mcp-trial {
+    grid-area: trial;
+    padding-right: var(--space-3);
   }
 
   .mcp-row > .mcp-tag {

@@ -46,7 +46,7 @@ impl Changes {
             crate::history::import::schedule(node);
             crate::ledger::joined(node, link.hub());
         }
-        crate::replicas::updates::schedule(node, link.hub(), crate::replicas::updates::Change::All);
+        crate::replicas::updates::schedule(node, link.hub(), crate::replicas::updates::Change::All("directory"));
         {
             let mut state = self.state.lock();
             state.pending = true;

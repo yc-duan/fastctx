@@ -72,16 +72,22 @@ async fn look_one(node: &Arc<Node>, acting: &Acting, works_here: bool, id: Strin
     let mut found = Vec::new();
     let mut unasked = Vec::new();
     let mut jobs = Vec::new();
-    // This machine answers for itself only to whoever works on it
-    // (`around::works_here`), and to no one at all when it is a managed
+    // This machine answers for itself to whoever works on it
+    // (`around::works_here`); to an account only assisted here, of its own
+    // conversations alone; and to no one at all when it is a managed
     // machine (`world-network.md`, 一个居民替谁干活).
-    if works_here && !crate::managed::is_managed(node) {
+    if !crate::managed::is_managed(node) {
         match look_here(node, &id).await {
-            Ok((here, work)) => {
+            Ok((here, work)) if works_here => {
                 found.extend(crate::admission::seen::looked_here(node, acting, here));
                 jobs.extend(work);
             }
-            Err(error) => unasked.push(format!("{} ({error})", node.machine())),
+            Ok((here @ Some(Looked::Resident(_)), _)) => {
+                found.extend(crate::admission::seen::looked_here(node, acting, here));
+            }
+            Ok(_) => {}
+            Err(error) if works_here => unasked.push(format!("{} ({error})", node.machine())),
+            Err(_) => {}
         }
     }
     // A command is on one machine alone: found here, no other is asked.

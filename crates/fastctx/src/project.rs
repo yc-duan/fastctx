@@ -54,6 +54,57 @@ pub enum ProjectCommand {
         #[command(flatten)]
         fields: Fields,
     },
+    /// Share a project with another account, or take it back with --off.
+    /// The owner's.
+    Share {
+        #[arg(value_name = "NAME")]
+        town: String,
+        with: fastctx_types::AccountName,
+        #[arg(long)]
+        off: bool,
+        #[command(flatten)]
+        owner: Owner,
+    },
+    /// Hand a project to another account. The owner's.
+    Move {
+        #[arg(value_name = "NAME")]
+        town: String,
+        #[arg(long)]
+        to: fastctx_types::AccountName,
+        #[command(flatten)]
+        owner: Owner,
+    },
+    /// Delete a project and its ledger, for good. The owner's.
+    Delete {
+        #[arg(value_name = "NAME")]
+        town: String,
+        #[command(flatten)]
+        owner: Owner,
+    },
+}
+
+/// The project's owner, as a change to it is asked.
+#[derive(Args)]
+pub struct Owner {
+    /// The owner, logged in on this computer.
+    #[arg(long = "as")]
+    account: Option<fastctx_types::AccountName>,
+    /// The network, where this computer is on several.
+    #[arg(long)]
+    hub: Option<fastctx_types::HubName>,
+}
+
+/// A change to a project as its owner's account asks it.
+fn owned(owner: Owner, change: fastctx_types::accounts::AccountChange, said: String) -> anyhow::Result<()> {
+    let seen = crate::targets::network(owner.hub.as_ref())?;
+    let account = crate::world::account_or_owner(Some(&seen.name), owner.account, None)?;
+    match ask::call(Call::Account { hub: Some(seen.name), account, change })?.0 {
+        Reply::Changed { .. } | Reply::Done => {
+            println!("{said}");
+            Ok(())
+        }
+        other => anyhow::bail!("the node answered something else: {other:?}"),
+    }
 }
 
 #[derive(Args)]
@@ -85,7 +136,27 @@ pub fn run(command: ProjectCommand) -> anyhow::Result<()> {
             None => ask::town_from_run(),
         })
     };
+    use fastctx_types::accounts::AccountChange;
     let call = match command {
+        ProjectCommand::Share { town, with, off, owner } => {
+            let town = TownName::try_from(town)?;
+            let said = if off {
+                format!("{town} is no longer shared with {with}")
+            } else {
+                format!("{town} is shared with {with}")
+            };
+            return owned(owner, AccountChange::ShareProject { town, with, shared: !off }, said);
+        }
+        ProjectCommand::Move { town, to, owner } => {
+            let town = TownName::try_from(town)?;
+            let said = format!("{town} is {to}'s");
+            return owned(owner, AccountChange::MoveProject { town, to }, said);
+        }
+        ProjectCommand::Delete { town, owner } => {
+            let town = TownName::try_from(town)?;
+            let said = format!("{town} is deleted");
+            return owned(owner, AccountChange::DeleteProject { town }, said);
+        }
         ProjectCommand::List => ProjectCall::List,
         ProjectCommand::Show { town: given } => ProjectCall::Map { town: town(given)? },
         ProjectCommand::Enter { town } => ProjectCall::Enter { town: TownName::try_from(town)? },

@@ -214,6 +214,7 @@ pub(crate) fn remote(
 /// `account` where it is given.
 pub(crate) async fn machine(
     node: &Arc<Node>,
+    acting: &Acting,
     machine: Written,
     account: Option<HubAccount>,
     ask: RetentionAsk,
@@ -232,9 +233,11 @@ pub(crate) async fn machine(
             .map_err(|error| Failure::new(error.to_string()))?
             .map_err(Failure::not_run);
     }
+    // Asked as the account named, or as the caller: never as every account
+    // logged in here.
     let acting = match account {
         Some(account) => Acting::Accounts { accounts: vec![account] },
-        None => Acting::Here,
+        None => acting.clone(),
     };
     let call = fastctx_types::remote::RemoteCall::ConversationRetention { ask };
     match node

@@ -82,6 +82,18 @@
 //! - `settings_read: "earlier"` reads what an account opted into from its
 //!   hub at each asking, as before, rather than keep it a while
 //!   (`crate::account_features`).
+//! - `moved_round: "earlier"` brings the asset driver round at once after
+//!   frames told moved were taken by themselves, as before, rather than a
+//!   while later where nothing was left to it (`crate::assets::session`).
+//! - `tops: "earlier"` asks a page of changes of each owner library every
+//!   pass, as before, rather than where they all stand in one asking
+//!   (`crate::assets::session`).
+//! - `replicas_at_once: true` lists every document of the accounts here the
+//!   moment it is asked, as before, rather than a moment later, once for the
+//!   tellings that come together (`crate::replicas::updates`).
+//! - `goal_lists: "whole"` gives the goal runtime every key of each list an
+//!   account-records watch takes again, as before, rather than only those
+//!   whose version moved since (`crate::goals::wiring`).
 //! - `context_refresh` "earlier" has a refresh of a conversation's context in
 //!   the background hold its management gate shared to its end, rather than
 //!   give way between its parts to what waits to hold the gate alone
@@ -128,6 +140,10 @@ struct Asked {
     job_facts_queued: Option<bool>,
     settings_read: Option<String>,
     context_refresh: Option<String>,
+    moved_round: Option<String>,
+    tops: Option<String>,
+    replicas_at_once: Option<bool>,
+    goal_lists: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -193,6 +209,10 @@ impl Ways {
             (ways.payloads_in_parts(), "records' projections are staged in three writes, small ones too"),
             (ways.job_facts_queued(), "the facts of jobs owned here go through the queue for other machines"),
             (ways.settings_read_earlier(), "what accounts opted into is read from their hubs at each asking"),
+            (ways.moved_round_earlier(), "the asset driver comes round at once after frames told moved are taken"),
+            (ways.tops_earlier(), "each owner library is asked a page of its changes every pass"),
+            (ways.replicas_at_once(), "every document is listed the moment it is asked"),
+            (ways.goal_lists_whole(), "goal watches give every key of each list again"),
         ] {
             if earlier {
                 log.line(format_args!("{said}, as {FILE} asks"));
@@ -238,6 +258,30 @@ impl Ways {
     /// after a fault.
     pub(crate) fn remakes_tasks(&self) -> bool {
         self.asked.remake_tasks != Some(false)
+    }
+
+    /// Whether the asset driver comes round at once after frames told moved
+    /// were taken by themselves, as before.
+    pub(crate) fn moved_round_earlier(&self) -> bool {
+        self.asked.moved_round.as_deref() == Some("earlier")
+    }
+
+    /// Whether each owner library is asked a page of its changes every
+    /// pass, as before, rather than where they all stand in one asking.
+    pub(crate) fn tops_earlier(&self) -> bool {
+        self.asked.tops.as_deref() == Some("earlier")
+    }
+
+    /// Whether the goal runtime is given every key of each list a watch takes
+    /// again, as before.
+    pub(crate) fn goal_lists_whole(&self) -> bool {
+        self.asked.goal_lists.as_deref() == Some("whole")
+    }
+
+    /// Whether every document of the accounts here is listed the moment it is
+    /// asked, as before.
+    pub(crate) fn replicas_at_once(&self) -> bool {
+        self.asked.replicas_at_once == Some(true)
     }
 
     /// Whether the process stays up where the task that starts its work

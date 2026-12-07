@@ -31,6 +31,14 @@ pub struct UpdateArgs {
     /// The hub `--hub-intake` sets, when this computer administers more than one.
     #[arg(long, requires = "hub_intake")]
     hub: Option<fastctx_types::HubName>,
+    /// Another of your machines: how its updates stand, or, with --auto or
+    /// --relay, its own settings.
+    #[arg(long, value_name = "MACHINE", conflicts_with_all = ["version", "check", "hub_intake"])]
+    on: Option<fastctx_types::access::Written>,
+    /// Ask for this machine's update to be repaired: its version installed
+    /// again, or the version given.
+    #[arg(long, conflicts_with_all = ["check", "auto", "relay", "hub_intake", "on"])]
+    repair: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -42,6 +50,26 @@ enum Switch {
 pub fn run(args: UpdateArgs) -> anyhow::Result<()> {
     if let Some(crate::hub_intake::Ceiling(rate)) = args.hub_intake {
         return crate::hub_intake::set(args.hub, rate);
+    }
+    if let Some(machine) = args.on {
+        let update = if args.auto.is_some() || args.relay.is_some() {
+            UpdateCall::Preferences {
+                auto: args.auto.map(|state| matches!(state, Switch::On)),
+                relays: args.relay.map(|state| matches!(state, Switch::On)),
+            }
+        } else {
+            UpdateCall::State
+        };
+        let Reply::Update(state) = crate::ask::call(Call::MachineUpdates { machine, update })?.0 else {
+            anyhow::bail!("the node answered something other than the machine's updates");
+        };
+        println!("{}", serde_json::to_string_pretty(&state)?);
+        return Ok(());
+    }
+    if args.repair {
+        crate::ask::call(Call::Update(UpdateCall::Repair { version: args.version.clone(), id: None }))?;
+        println!("the repair of this machine's update is asked for");
+        return Ok(());
     }
     let mut state = call(UpdateCall::State)?;
     if args.auto.is_some() || args.relay.is_some() {

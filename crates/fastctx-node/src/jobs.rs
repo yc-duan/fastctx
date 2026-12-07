@@ -47,6 +47,62 @@ pub(crate) async fn changed_or(changes: &mut broadcast::Receiver<JobId>, job: &J
 
 pub struct Jobs {
     changes: broadcast::Sender<JobId>,
+    /// When a command last began here, as Unix seconds.
+    began: std::sync::atomic::AtomicU64,
+}
+
+/// Whether a command began here within `window`.
+pub(crate) fn lately(node: &Node, window: std::time::Duration) -> bool {
+    let began = node.jobs.began.load(std::sync::atomic::Ordering::Relaxed);
+    jiff::Timestamp::now().as_second().max(0) as u64 <= began.saturating_add(window.as_secs())
+}
+
+/// Whether commands run here, or one began in the last ten minutes.
+pub(crate) async fn busy(node: &Node) -> bool {
+    if lately(node, Duration::from_secs(10 * 60)) {
+        return true;
+    }
+    let world = node.world.clone();
+    fastctx_platform::task::blocking(move || crate::job_index::running(&world))
+        .await
+        .is_ok_and(|running| !running.is_empty())
+}
+
+/// Waits for the next look at the files other programs write: a minute while
+/// the node is `busy`, ten otherwise, ended within a minute by a command that
+/// begins meanwhile and at once by `wake`. A drill may have it wait `lab`
+/// seconds instead.
+pub(crate) async fn until_look(node: &std::sync::Weak<Node>, lab: Option<u64>, wake: Option<&tokio::sync::Notify>) {
+    let wait = move |seconds: u64| async move {
+        let span = Duration::from_secs(seconds);
+        match wake {
+            Some(wake) => tokio::time::timeout(span, wake.notified()).await.is_ok(),
+            None => {
+                tokio::time::sleep(span).await;
+                false
+            }
+        }
+    };
+    if let Some(seconds) = lab {
+        wait(seconds).await;
+        return;
+    }
+    let Some(alive) = node.upgrade() else { return };
+    let busy = busy(&alive).await;
+    drop(alive);
+    if busy {
+        wait(60).await;
+        return;
+    }
+    for _ in 0..10 {
+        if wait(60).await {
+            return;
+        }
+        let Some(alive) = node.upgrade() else { return };
+        if lately(&alive, Duration::from_secs(10 * 60)) {
+            return;
+        }
+    }
 }
 
 impl Jobs {
@@ -54,7 +110,7 @@ impl Jobs {
         // A waiter that falls this far behind reads its job's record again,
         // so the capacity only bounds how often that happens.
         let (changes, _) = broadcast::channel(1024);
-        Self { changes }
+        Self { changes, began: std::sync::atomic::AtomicU64::new(0) }
     }
 
     /// A supervisor said its job's record changed: wake whoever waits for
@@ -124,7 +180,8 @@ impl Jobs {
         answer_receipts: bool,
         dispatch: Option<fastctx_types::NoticeId>,
     ) -> Result<run::Launched, Failure> {
-        crate::replicas::sync::repair(node).await.map_err(Failure::new)?;
+        self.began.store(jiff::Timestamp::now().as_second().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
+        crate::replicas::sync::repair_started(node).await;
         let _place = match owner.resident().and_then(|address| crate::data::places::of_owner(node, address)) {
             Some(place) => Some(node.places.using(&place).await),
             None => None,
@@ -358,6 +415,7 @@ impl Jobs {
         let answers_for = (listening == crate::signals::Listening::Remembered)
             .then(|| owner.resident().filter(|address| node.is_me(&address.machine)).cloned())
             .flatten();
+        let town_of_job = town.clone();
         let launched = self.launch(node, owner, town, request, None, None, account, answer_receipts, dispatch).await?;
         let mut answered = None;
         // When it answered for words that came, if it did.
@@ -469,6 +527,23 @@ impl Jobs {
         } else {
             Vec::new()
         };
+        // What came of documents other programs wrote, for this conversation
+        // (`replicas::intake`).
+        let taken = record
+            .owner
+            .resident()
+            .filter(|owner| node.is_me(&owner.machine))
+            .map(|owner| {
+                // The one account a conversation works for hears of its skills.
+                let account = node.residents.about(&owner.resident).and_then(|(about, _)| match &about.acting {
+                    fastctx_types::access::Acting::Accounts { accounts } if accounts.len() == 1 => {
+                        accounts.first().cloned()
+                    }
+                    _ => None,
+                });
+                node.replicas.told.take(&owner.resident, town_of_job.as_ref(), account.as_ref())
+            })
+            .unwrap_or_default();
         let reply = RunReply {
             scratch: Default::default(),
             run: None,
@@ -481,6 +556,7 @@ impl Jobs {
             consumed,
             privacy,
             missing,
+            taken,
         };
         let finished = reply::finish(node, launched.record, record, reply).await;
         // Its host may ask its model of the words now, those that went into

@@ -194,7 +194,7 @@ async fn once(uri: &Uri, accept: &str, from: u64, etag: Option<&str>) -> Result<
 
 /// A TCP connection to `host`, through the system's proxy when it names one
 /// that `NO_PROXY` does not exempt the host from.
-async fn reach(host: &str, port: u16, loopback: bool) -> Result<TcpStream, Failure> {
+pub(crate) async fn reach(host: &str, port: u16, loopback: bool) -> Result<TcpStream, Failure> {
     if !loopback && let Some(proxy) = crate::proxy::system_for(host) {
         return crate::proxy::connect_to(&proxy, &format!("{host}:{port}"))
             .await

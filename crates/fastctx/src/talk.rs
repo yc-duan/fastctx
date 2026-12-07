@@ -37,16 +37,28 @@ pub struct TalkArgs {
     /// high); the model's default without it.
     #[arg(long, requires = "open")]
     effort: Option<String>,
+    /// With --open: the account it works for, where more than one may open it.
+    #[arg(long = "as", requires = "open")]
+    account: Option<fastctx_types::AccountName>,
+    /// With --open: the network of that account, where this computer is on several.
+    #[arg(long, requires = "open")]
+    hub: Option<fastctx_types::HubName>,
+    /// With --open: the agent's login it runs in, by its directory on that
+    /// machine; the default login without it.
+    #[arg(long, requires = "open")]
+    home: Option<std::path::PathBuf>,
+    /// With --open: one of the account's MCP servers it runs without.
+    #[arg(long = "without-mcp", value_name = "NAME", requires = "open")]
+    without_mcp: Vec<String>,
     /// The resident, such as codex-7f3a or codex-7f3a@laptop, then the words
     /// to say; with --open, only the words.
     args: Vec<String>,
 }
 
 pub fn run(args: TalkArgs) -> anyhow::Result<()> {
-    if let Ok(resident) = std::env::var("FASTCTX_RESIDENT") {
-        bail!(
-            "fastctx talk is for the user to speak with, not for {resident}; to message a colleague, use message_colleague"
-        );
+    let choices = choices(&args)?;
+    if std::env::var_os("FASTCTX_RESIDENT").is_some() {
+        return crate::talk_between::run(args.open, args.town, args.node, args.model, args.effort, choices, args.args);
     }
     let world = World::here()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -71,7 +83,7 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
                     args.node.as_deref().map(fastctx_types::access::Written::parse).transpose()?,
                     text.clone(),
                     options,
-                    Default::default(),
+                    choices,
                 )
                 .await?;
             println!("=== opened {} on {} ===", said.to.resident, said.to.machine);
@@ -146,6 +158,22 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
                 },
             }
         }
+    })
+}
+
+/// What a conversation opened here is given besides its first words.
+fn choices(args: &TalkArgs) -> anyhow::Result<fastctx_types::agents::Choices> {
+    // Named by its network alone, it is that network's one account here.
+    let account = match (&args.account, &args.hub) {
+        (Some(account), hub) => Some(crate::targets::account(hub.as_ref(), Some(account.clone()), None)?),
+        (None, Some(hub)) => Some(crate::targets::account(Some(hub), None, None)?),
+        (None, None) => None,
+    };
+    Ok(fastctx_types::agents::Choices {
+        account,
+        home: args.home.clone(),
+        mcp_off: args.without_mcp.iter().cloned().collect(),
+        ..Default::default()
     })
 }
 

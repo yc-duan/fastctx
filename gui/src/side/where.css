@@ -202,3 +202,46 @@ button.sw-folder:hover {
     margin-top: 0;
   }
 }
+
+/* The account's MCP servers, each a switch for this conversation. */
+.sw-servers {
+  display: grid;
+  gap: 2px;
+}
+
+.sw-mcp-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--size-fine);
+  color: var(--text-3);
+}
+
+.sw-mcp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-text);
+  cursor: pointer;
+}
+
+.sw-mcp:hover {
+  background: var(--fill);
+}
+
+.sw-mcp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sw-failed {
+  color: var(--wrong);
+}

@@ -49,6 +49,9 @@ pub struct MachineFacts {
     /// Routes resident goal commands to their home and supports requester controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_commands: bool,
+    /// Lets a conversation set itself a goal (`AgentRequest::Open`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_set: bool,
     /// Receives immutable colleague goal reports and wakes closed requesters.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_reports: bool,
@@ -110,6 +113,10 @@ pub struct MachineFacts {
     /// Lists private import metadata and rereads selected URL definitions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp_import: bool,
+    /// Bridges MCP servers for the sessions, and authorizes them with OAuth
+    /// (`crate::mcp_bridge`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_bridge: bool,
     /// Answers attachment destination queries before receiving any file bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attachment_places: bool,

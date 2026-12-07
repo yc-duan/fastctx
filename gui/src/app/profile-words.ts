@@ -4,6 +4,8 @@
 // MCP servers and an agent's preferences, and the servers' switches in a
 // conversation's 「机器与文件夹」.
 
+import type { SkillsFilmWords } from "../film/skills";
+
 export type AgentSection = "claude" | "codex" | "prompt" | "skills" | "mcp";
 
 /** What an agent's page shows: its logins, or the account's preferences
@@ -81,6 +83,29 @@ export interface ProfileWords {
     removeGo: string;
     removing: string;
     removeFailed: string;
+    /** Said on hover over a server a machine reaches for the sessions. */
+    bridged: string;
+    authorize: string;
+    reauthorize: string;
+    needsAuth: string;
+    authorizing: string;
+    authorized: string;
+  };
+  /** Authorizing a bridged server with OAuth (`mcp-auth-sheet.ts`). */
+  auth: {
+    title(name: string): string;
+    opening: string;
+    said(machine: string): string;
+    open: string;
+    copy: string;
+    copied: string;
+    elsewhere: string;
+    pastedPlaceholder: string;
+    finish: string;
+    waiting: string;
+    done: string;
+    failed: string;
+    again: string;
   };
   add: {
     title: string;
@@ -108,6 +133,24 @@ export interface ProfileWords {
     headers: string;
     headersPlaceholder: string;
     sse: string;
+    /** Reaching a server by address through one of the user's machines. */
+    bridge: string;
+    bridgeTip: string;
+    helper: string;
+    helperPlaceholder: string;
+    clientId: string;
+    clientSecret: string;
+    scope: string;
+    callbackPort: string;
+    /** In a field of a secret kept on the machine, editing: left empty, it
+     *  stays. */
+    kept: string;
+    /** Under the headers of a server a machine reaches, editing. */
+    headersKept: string;
+    /** Where a server a machine reaches can be kept on none of the user's
+     *  own computers online. */
+    noOwnMachine: string;
+    urlRuleBridge: string;
     on: string;
     /** Said on hover beside where a server a command starts runs. */
     onTip: string;
@@ -126,6 +169,8 @@ export interface ProfileWords {
     claudeDesktop: string;
     claudeCode: string;
     cursor: string;
+    codex: string;
+    claudePlugin(plugin: string): string;
     go(count: number): string;
     importing: string;
     failed: string;
@@ -252,10 +297,36 @@ export interface ProfileWords {
     remove: string;
     removeTitle(name: string): string;
     removeWhat: string;
+    /** A skill's versions, as their menu and its button are named. */
+    versions: string;
+    /** One version in that menu: its number, when and where it was
+     *  written. */
+    versionLine(version: number, at: Date, by: string | null): string;
+    versionsUnread: string;
+    restore: string;
+    restoreTitle(version: number): string;
+    restoreWhat: string;
+    /** The sources of skills found on the account's computers. */
+    sourcesTitle: string;
+    sourcesSaid: string;
+    /** A source: where it is and how many skills it holds. */
+    sourceSaid(machine: string, count: number): string;
+    sourceUse: string;
+    sourceDrop: string;
+    /** Opens the skills' folder on this computer, or one skill's; on the
+     *  folder's mark, with where the folder is. */
+    openFolder: string;
+    openFolderAt(path: string): string;
+    openFailed: string;
+    /** The question mark beside it, and the film it shows. */
+    help: string;
+    film: SkillsFilmWords;
     /** When a change reaches the conversations, said on hover. */
     takesEffect: string;
   };
 }
+
+const two = (value: number) => String(value).padStart(2, "0");
 
 /** The file a family's prompt stands for, in the words of each language. */
 const zhPromptNamed = { claude: "全局 CLAUDE.md", codex: "全局 AGENTS.md" };
@@ -313,6 +384,27 @@ export const zhProfile: ProfileWords = {
     removeGo: "移除",
     removing: "正在移除",
     removeFailed: "移除失败",
+    bridged: "由这台机器连接该服务；请求头与凭据只存在这台机器上",
+    authorize: "授权",
+    reauthorize: "重新授权",
+    needsAuth: "待授权",
+    authorizing: "授权中",
+    authorized: "已授权",
+  },
+  auth: {
+    title: (name) => `授权 ${name}`,
+    opening: "正在准备授权地址",
+    said: (machine) => `在浏览器中完成授权后，浏览器会回到 ${machine}，授权随即完成。`,
+    open: "在浏览器中打开",
+    copy: "复制地址",
+    copied: "已复制",
+    elsewhere: "浏览器不在该机器上时，授权后的页面无法打开：请将浏览器地址栏中的完整地址粘贴到这里。",
+    pastedPlaceholder: "http://127.0.0.1:…/callback?code=…",
+    finish: "完成授权",
+    waiting: "等待浏览器返回",
+    done: "已授权",
+    failed: "授权未完成",
+    again: "重新开始",
   },
   add: {
     title: "添加 MCP",
@@ -340,6 +432,18 @@ export const zhProfile: ProfileWords = {
     headers: "请求头（可选）",
     headersPlaceholder: "Name: value，一行一个",
     sse: "旧式 SSE",
+    bridge: "经我的机器连接",
+    bridgeTip: "由所选机器连接该服务，支持 OAuth 授权、请求头助手、${环境变量}、WebSocket 与旧式 SSE；请求头与凭据只存在那台机器上。",
+    helper: "请求头助手（可选）",
+    helperPlaceholder: "输出请求头 JSON 的命令",
+    clientId: "OAuth 客户端 ID（可选）",
+    clientSecret: "客户端密钥（可选）",
+    scope: "权限范围（可选）",
+    callbackPort: "回调端口（可选）",
+    kept: "已设置；地址不变时留空即保持不变",
+    headersKept: "地址不变时，值留空的请求头保持原值。",
+    noOwnMachine: "无在线的本人电脑；经机器连接的服务只保存在本人的电脑上",
+    urlRuleBridge: "以 https://、http://、wss:// 或 ws:// 开头",
     on: "运行在",
     onTip: "命令在所选电脑上启动。连接本机软件（如 Unity、Blender）的，请选择运行该软件的电脑；其他机器上的对话经 Fastctx 调用。",
     noMachine: "无可运行命令的在线机器",
@@ -357,6 +461,8 @@ export const zhProfile: ProfileWords = {
     claudeDesktop: "Claude Desktop",
     claudeCode: "Claude Code",
     cursor: "Cursor",
+    codex: "Codex",
+    claudePlugin: (plugin) => `Claude Code 插件 ${plugin}`,
     go: (count) => (count ? `导入 ${count} 个` : "导入"),
     importing: "正在导入",
     failed: "导入失败",
@@ -448,16 +554,36 @@ export const zhProfile: ProfileWords = {
     discardTitle: "放弃未保存的修改？",
     discard: "放弃",
     name: "名称",
-    nameRule: "小写字母开头，可含数字和连字符，至多 64 个字符",
+    nameRule: "可用各种文字的字母与数字，以及 - _ .；不以 . 开头或结尾，至多 128 个字符",
     taken: "已有同名的技能",
     when: "什么时候用",
-    whenNeeded: "请用一行说明适用时机",
+    whenNeeded: "请说明适用时机",
     instructions: "内容",
     instructionsNeeded: "请填写内容",
     save: "保存",
     remove: "删除",
     removeTitle: (name) => `删除「${name}」？`,
     removeWhat: "此账号的对话将不再看到该技能。",
+    versions: "版本",
+    versionLine: (version, at, by) => `第 ${version} 版　${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}${by ? `　${by}` : ""}`,
+    versionsUnread: "未能读取版本记录",
+    restore: "恢复",
+    restoreTitle: (version) => `恢复到第 ${version} 版？`,
+    restoreWhat: "该版本将成为最新的一版，其后各版仍予保留；未保存的修改将被放弃。",
+    sourcesTitle: "其他地方的技能",
+    sourcesSaid: "在此账号的电脑上找到的技能，留在原处使用；启用后，替此账号工作的对话即可看到。",
+    sourceSaid: (machine, count) => `${machine} · ${count} 个技能`,
+    sourceUse: "启用",
+    sourceDrop: "停用",
+    openFolder: "打开文件夹",
+    openFolderAt: (path) => `打开技能文件夹：${path}`,
+    openFailed: "未能打开文件夹",
+    help: "技能如何在电脑之间同步",
+    film: {
+      captions: ["每个技能是 .fastctx/skills 中的一个文件夹", "在任一台电脑上新建、修改或删除", "数秒内同步到此账号的其他电脑", "离线的电脑上线后自动补齐"],
+      hub: "中枢",
+      machines: ["这台电脑", "笔记本", "服务器"],
+    },
     takesEffect: "此账号的对话立即生效",
   },
 };
@@ -514,6 +640,27 @@ export const enProfile: ProfileWords = {
     removeGo: "Remove",
     removing: "Removing",
     removeFailed: "Could not remove",
+    bridged: "This machine reaches the server; its headers and credentials stay on it",
+    authorize: "Authorize",
+    reauthorize: "Authorize again",
+    needsAuth: "To authorize",
+    authorizing: "Authorizing",
+    authorized: "Authorized",
+  },
+  auth: {
+    title: (name) => `Authorize ${name}`,
+    opening: "Preparing the address",
+    said: (machine) => `Once you authorize in the browser, it comes back to ${machine}, and the authorization is done.`,
+    open: "Open in the browser",
+    copy: "Copy the address",
+    copied: "Copied",
+    elsewhere: "Where the browser is not on that machine, the page it ends on does not open: paste its whole address here.",
+    pastedPlaceholder: "http://127.0.0.1:…/callback?code=…",
+    finish: "Finish",
+    waiting: "Waiting for the browser",
+    done: "Authorized",
+    failed: "Not authorized",
+    again: "Begin again",
   },
   add: {
     title: "Add an MCP server",
@@ -541,6 +688,18 @@ export const enProfile: ProfileWords = {
     headers: "Headers (optional)",
     headersPlaceholder: "Name: value, one per line",
     sse: "Older SSE",
+    bridge: "Through one of my machines",
+    bridgeTip: "The machine chosen reaches the server: OAuth, a headers helper, ${environment variables}, WebSocket and the older SSE work so; its headers and credentials stay on that machine.",
+    helper: "Headers helper (optional)",
+    helperPlaceholder: "A command printing a JSON object of headers",
+    clientId: "OAuth client ID (optional)",
+    clientSecret: "Client secret (optional)",
+    scope: "Scopes (optional)",
+    callbackPort: "Callback port (optional)",
+    kept: "Set; left empty at the same address, it stays",
+    headersKept: "At the same address, a header left without a value keeps the one stored.",
+    noOwnMachine: "None of your own computers is online; a server reached through a machine is kept only on your own",
+    urlRuleBridge: "Starts with https://, http://, wss:// or ws://",
     on: "Runs on",
     onTip: "The computer this command starts on. One that drives local software, such as Unity or Blender, runs where that software is open; conversations on other machines reach it through the World.",
     noMachine: "No machine to run it on is online",
@@ -558,6 +717,8 @@ export const enProfile: ProfileWords = {
     claudeDesktop: "Claude Desktop",
     claudeCode: "Claude Code",
     cursor: "Cursor",
+    codex: "Codex",
+    claudePlugin: (plugin) => `Claude Code plugin ${plugin}`,
     go: (count) => (count ? `Import ${count}` : "Import"),
     importing: "Importing",
     failed: "Could not import",
@@ -649,16 +810,36 @@ export const enProfile: ProfileWords = {
     discardTitle: "Discard unsaved changes?",
     discard: "Discard",
     name: "Name",
-    nameRule: "Starts with a lowercase letter; digits and hyphens allowed; at most 64 characters",
+    nameRule: "Letters and digits of any script, and - _ . — not starting or ending with a dot, at most 128 characters",
     taken: "There's a skill with this name already",
     when: "When to use",
-    whenNeeded: "Say in one line when to use it",
+    whenNeeded: "Say when to use it",
     instructions: "Instructions",
     instructionsNeeded: "Write its instructions",
     save: "Save",
     remove: "Delete",
     removeTitle: (name) => `Delete “${name}”?`,
     removeWhat: "Conversations working for this account no longer see it.",
+    versions: "Versions",
+    versionLine: (version, at, by) => `Version ${version} · ${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${two(at.getHours())}:${two(at.getMinutes())}${by ? ` · ${by}` : ""}`,
+    versionsUnread: "Couldn't read its versions",
+    restore: "Restore",
+    restoreTitle: (version) => `Restore version ${version}?`,
+    restoreWhat: "It becomes the newest version; the later ones are kept. Unsaved changes are discarded.",
+    sourcesTitle: "Skills found elsewhere",
+    sourcesSaid: "Skills found on this account's computers, used where they are; once in use, the conversations working for the account see them.",
+    sourceSaid: (machine, count) => `${machine} · ${count} ${count === 1 ? "skill" : "skills"}`,
+    sourceUse: "Use",
+    sourceDrop: "Stop using",
+    openFolder: "Open folder",
+    openFolderAt: (path) => `Open the skills folder: ${path}`,
+    openFailed: "The folder could not be opened",
+    help: "How skills are kept alike across computers",
+    film: {
+      captions: ["Each skill is a folder in .fastctx/skills", "Add, change or delete one on any computer", "Within seconds it reaches the account's other computers", "A computer offline catches up once it is back"],
+      hub: "hub",
+      machines: ["this computer", "laptop", "server"],
+    },
     takesEffect: "Conversations working for this account see the change at once",
   },
 };

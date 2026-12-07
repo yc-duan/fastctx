@@ -26,6 +26,7 @@ async fn a_node_slow_to_say_the_machines_lists_the_tools_without_them_in_time() 
                     composer_documents: false,
                     sentinels: false,
                     goal_commands: false,
+                    goal_set: false,
                     profiles: false,
                     account_records: false,
                     conversation_plans: false,

@@ -1,11 +1,12 @@
 // The copies a machine holds of the conversations living on other machines,
-// in its page's 「管理」, for its owner (storage relief; the user, 2026-11-19:
-// servers keep copies nobody reads there): each account's, taken in or
-// paused, how many paused and about how much room they take; pausing,
-// taking in again, counting what may be let go and letting it go. What is
-// let go lives on where its conversation lives, and is taken whole again if
-// it is taken in again; its room comes back once the machine's library is
-// compacted there.
+// in its page's 「管理」, for its owner (`design-3`, 4.3): each account's,
+// all of them kept or only those read there, by itself — the application
+// having come to the front there within thirty days — or as the owner
+// pinned it; how many are kept and not followed, and about how much room
+// they take; pinning, letting the pin go, counting what may be let go and
+// letting it go. What is let go lives on where its conversation lives, and
+// is taken whole again once it is read there; its room comes back once the
+// machine's library is compacted there.
 
 import { bytesSaid } from "../bytes";
 import { escape } from "../conversation/prose";
@@ -26,6 +27,12 @@ export interface CopiesWords {
   paused: string;
   pause: string;
   resume: string;
+  /** Decided by the application having come to the front lately. */
+  auto: string;
+  /** Pinned by the owner. */
+  pinned: string;
+  /** Lets the pin go. */
+  unpin: string;
   /** Those kept while paused, and how much room they take. */
   held: string;
   heldSize(count: number, size: string): string;
@@ -131,13 +138,15 @@ export class CopiesBlock {
     const hubs = new Set(this.accounts.map((one) => one.hub)).size > 1;
     const disabled = this.busy ? " disabled" : "";
     const rows = this.accounts.map((one, index) => {
-      const data = `data-hub="${escape(one.hub)}" data-account="${escape(one.account)}"`;
+      const data = `data-hub="${escape(one.hub)}" data-account="${escape(one.account)}" data-on="${one.on ? "true" : "false"}"`;
       const button = (act: string, label: string) => `<button class="text-button quiet-button" type="button" data-act="${act}" ${data}${disabled}>${escape(label)}</button>`;
       const name = several ? words.takeInOf(hubs ? `${one.account} · ${one.hub}` : one.account) : words.takeIn;
-      const state = `<span>${escape(one.on ? words.takenIn : words.paused)}</span>`;
+      const pinned = one.source === "owner";
+      const state = `<span>${escape(one.on ? words.takenIn : words.paused)}</span><span class="fx-quiet">${escape(pinned ? words.pinned : words.auto)}</span>`;
       // What the copies are, said once, under the first.
       const what = index === 0 ? escape(words.what) : "";
-      const parts = [setRow(escape(name), what, `${state}${one.on ? button("cp-pause", words.pause) : button("cp-on", words.resume)}`)];
+      const acts = `${one.on ? button("cp-pause", words.pause) : button("cp-on", words.resume)}${pinned ? button("cp-auto", words.unpin) : ""}`;
+      const parts = [setRow(escape(name), what, `${state}${acts}`)];
       const outcome = this.outcome.get(CopiesBlock.key(one.hub, one.account));
       if (!one.on && one.paused_scopes && !outcome?.applied) {
         const counted = outcome && !outcome.scopes;
@@ -188,6 +197,14 @@ export class CopiesBlock {
         this.outcome.delete(CopiesBlock.key(hub, account));
         void this.run({ do: "set", hub, account, on: true });
         return true;
+      case "cp-auto": {
+        this.outcome.delete(CopiesBlock.key(hub, account));
+        // A node of an earlier release reads no `auto`: it keeps the state
+        // the account is in now, rather than being pinned to all.
+        const on = target.dataset.on === "true";
+        void this.run({ do: "set", hub, account, on, auto: true });
+        return true;
+      }
       case "cp-clear": {
         // Counted first, then confirmed with what the count found.
         const machine = this.machine;

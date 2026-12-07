@@ -1010,7 +1010,7 @@ async fn produce_step(
         .await
         .map_err(failure)?;
         if !live && waited_for_scope(resident) {
-            crate::assets::wake(node, &placed.hub);
+            crate::assets::wake(node, &placed.hub, "timeline_waits");
             return Ok(Done(Produced { handing: true, read: true, ..Produced::default() }));
         }
     }

@@ -11,6 +11,7 @@
 
 mod account_features;
 mod account_records;
+mod accounts_narrowed;
 pub mod activity;
 mod activity_book;
 mod admission;
@@ -212,6 +213,7 @@ mod unpublished;
 mod unstarted;
 mod updates;
 pub(crate) mod usage;
+mod user_files;
 mod user_images;
 mod voice;
 mod waiting;
@@ -278,6 +280,8 @@ pub(crate) struct Node {
     sentinel_waits: Arc<dyn turn_evidence::waiting::SentinelWaits>,
     sentinels: sentinels::Services,
     mcp_keeping: fastctx_platform::sync::Mutex<()>,
+    /// The authorizations of bridged MCP servers begun here and not finished.
+    mcp_authorizing: crate::mcp::authorize::Pending,
     job_watches: job_watch::Watches,
     plan_files: plan_file::PlanFiles,
     copies: placement::copies::Copies,
@@ -302,6 +306,12 @@ pub(crate) struct Node {
     data_space: data::Measured,
     plan_reads: plan_reads::Reads,
     skill_copies: skills::copies::Copies,
+    /// The account's skills as folders any program may change.
+    skill_folders: skills::folder::Folders,
+    /// The account's prompts and subagents as files any program may change.
+    profile_files: profile::files::Files,
+    /// The skills found where hosts keep their own (`skills::sources`).
+    skill_sources: skills::sources::Sources,
     skill_index: skills::cache::Cache,
     locations: placement::location::Locations,
     /// What failing background work has told already.
@@ -1006,6 +1016,7 @@ pub async fn run_prepared(
                 sentinel_waits: Arc::new(sentinels::goal_seams::Waits(weak.clone())),
                 sentinels: sentinels::connected(weak.clone()),
                 mcp_keeping: fastctx_platform::sync::Mutex::new(()),
+                mcp_authorizing: Default::default(),
                 job_watches: Default::default(),
                 plan_files: Default::default(),
                 copies: Default::default(),
@@ -1021,6 +1032,9 @@ pub async fn run_prepared(
                 data_space: Default::default(),
                 plan_reads: Default::default(),
                 skill_copies: Default::default(),
+                skill_folders: Default::default(),
+                profile_files: Default::default(),
+                skill_sources: Default::default(),
                 skill_index: Default::default(),
                 locations: Default::default(),
                 said: Default::default(),
@@ -1251,6 +1265,10 @@ pub async fn run_prepared(
                 obligations::start(&node);
                 placement::copies::start(&node);
                 skills::copies::start(&node);
+                replicas::intake::start(&node);
+                skills::folder::start(&node);
+                profile::files::start(&node);
+                skills::sources::start(&node);
                 plan_file::start(&node);
                 profile::session::start(&node);
                 context::start(&node);

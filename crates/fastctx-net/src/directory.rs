@@ -847,6 +847,15 @@ pub struct View {
     /// syncing with the hub, as it last sampled them (design §28.9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub synced: Vec<fastctx_types::sync_status::AccountSync>,
+    /// How many bytes a second of background sync the hub passes on between
+    /// machines, at most, as its super administrator set it; none for no
+    /// limit, and from earlier hubs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_rate: Option<u64>,
+    /// Whether this hub paces background sync as its super administrator
+    /// sets it. Older hubs omit it, and refuse being asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paces: bool,
     /// Whether this hub takes direct connections between machines: their
     /// allowing, the outside check, and what members say of their lines.
     /// Older hubs omit it.
@@ -971,6 +980,11 @@ pub struct View {
     /// Atomic, versioned multi-file skill folders.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skill_files: bool,
+    /// Skills kept as trees of files in the account's records, each file an
+    /// object (`skill_tree`): a computer keeps them as folders any program
+    /// may change. An earlier hub keeps each skill as one record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skill_tree: bool,
     /// Computers may release individual record subscriptions after withdrawing copies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_keys: bool,
@@ -992,6 +1006,10 @@ pub struct View {
     /// The hub relays resident goal commands and requester controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_commands: bool,
+    /// The hub relays the goal a conversation sets itself
+    /// (`AgentRequest::Open`); an earlier one cannot read it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_set: bool,
     /// The hub accepts account-level Claude subagent changes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagents: bool,
@@ -1087,6 +1105,8 @@ impl View {
             me,
             self_registration: false,
             asset_seal_at_start: false,
+            background_rate: None,
+            paces: false,
             assets_sealed: None,
             synced: Vec::new(),
             direct_links: false,
@@ -1116,12 +1136,14 @@ impl View {
             history_deletion: false,
             plan_copies: false,
             skill_files: false,
+            skill_tree: false,
             record_keys: false,
             goal_control: false,
             timeline_pages: false,
             file_changes: false,
             scratch_locations: false,
             goal_commands: false,
+            goal_set: false,
             subagents: false,
             family_prompts: false,
             collab_presets: false,

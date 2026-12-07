@@ -1,0 +1,68 @@
+# Each line: Enum::Variant, then why no command in crates/fastctx/src writes it.
+# Asked through fastctx-client by a command.
+Call::Watch asked through fastctx-client's Conversation::watch by `fastctx talk` and `fastctx conversation export`
+Call::AccountRecords asked through fastctx-client by `fastctx records`, and by `fastctx skill` and `fastctx plan` for their own records
+Call::Attach asked through fastctx-client by `fastctx attach`
+Call::WatchAccountRecords asked through fastctx-client by `fastctx records` as it watches
+Call::UninstallPrepare asked by the uninstaller itself, `fastctx uninstall run`
+# The World's tools to an agent session, through `fastctx serve` and its shell.
+Call::Run the run tool, which every conversation's shell is
+Call::StoreRunFacts what a run did, kept by the run tool as it ends
+Call::RecordRunFailure a run that failed to start, kept by the run tool
+Call::Ask the ask_colleague tool
+Call::Message the message_colleague tool; a conversation's `fastctx talk` says words to another as its own
+Call::Say the message_user tool
+Call::Machines the machine list a session's tool descriptions are written from
+Call::McpRelay carried on its own connection by `fastctx mcp-relay`, which hosts start
+Call::Arrive a host session made known to the node by the World's plugin
+Call::HoldHost keeps a local host interface attached while an interface holds it open
+Call::Collect the plugin's collection of a session's waiting words and facts
+Call::Taken the plugin saying what it took of what was waiting
+Call::Journal the plugin's record of a session's steps
+Call::JobChanged a job's supervisor telling the node how the job stands
+# What an interface on a screen subscribes to or reads as it draws.
+Call::WatchMany an interface's subscriptions over one connection
+Call::WatchHistory an interface's subscription to history documents
+Call::WatchMemory an older interface's subscription to project memory, which history replaced
+Call::WatchFeatures an interface's subscription to its switches
+Call::WatchWorld an interface's subscription to the World
+Call::WatchTools an interface's subscription to a session's tools
+Call::WorldNow an interface's reading of the World as it opens
+Call::Topics an interface's reading of what changed, by topic
+Call::RemoteTopics an interface's reading of another machine's topics
+Call::Reopened an interface waiting for a way to a machine to open again
+Call::Since an interface's records since a moment; `fastctx w` shows what happened since a conversation's last turn
+Call::Timeline the conversation page reading a conversation a page at a time; `fastctx conversation export` and `fastctx talk` read it whole
+Call::TimelinePreview the conversation page's first view of a conversation's last page
+Call::ItemDetail the conversation page opening one step
+Call::AgentActivity the conversation page drawing what a background agent is doing; `fastctx conversation agent` reads its messages
+Call::Offers the conversation page's list of what its input box offers
+Call::Composer the input box's shared draft, typed by a person
+Call::PlanRead the plan panel's read of a plan with its version; `fastctx plan` reads plans
+Call::PlanWrite the plan panel's write; a plan is a file any program changes
+Call::Layer the attach page's view of a login's layer; `fastctx apply` and `fastctx unapply` change it
+Call::PreviewAgentChange the attach page's preview; `fastctx apply` says what it changes as it changes it
+Call::ReadFile the file viewer; `fastctx view` reads files
+Call::ReadLines the file viewer's lines; `fastctx view --lines` reads them
+Call::ReadLineNotes the file viewer's notes beside lines
+Call::Lines the file viewer's lines of another machine
+Call::FindFiles the file viewer's search; `rg` in a run searches
+Call::Folders the folder picker; a command names its paths
+Call::Thumbnail the file viewer's small images
+Call::AttachmentThumbnail the conversation page's small images of attachments
+Call::ReadAttachment the conversation page opening an attachment
+Call::AttachmentPlaces where the app's uploads of attachments go
+Call::Upload the app's uploads of attachments; a conversation names files on its machines
+Call::SeenDissolved an interface saying its user saw a network dissolved
+Call::UpdateMachine what interfaces before 1.0.1 beta 3 ask; `fastctx update --on` asks MachineUpdates
+Call::Memory project memory, which history replaced; answered only to tell an older app to update
+Call::MemorySettings project memory's switch, which history replaced; answered only to tell an older app to update
+AccountChange::Seen an interface saying its user saw a machine come into the account; nothing goes to the hub
+AccountChange::Updates the network's update policy as older nodes ask it; `fastctx hub updates` asks NetworkUpdates
+AccountChange::UpdateDue an update kept for a machine as older nodes ask it; `fastctx hub schedule` asks NetworkUpdates
+DataCall::AppOpened the app saying it came to the front, the fact the two kinds of copying are decided by
+ViewCall::RepairResult a machine telling the hub how its repair went
+McpCall::Found the import page's survey of other programs' MCP settings; `fastctx mcp import` lists what may be imported
+# What a person alone does.
+Call::RiskArchive a sealed conversation's archive is read by a person, never into a model
+Control::Goal the user's own goal control; a conversation sets itself one or marks its own with `fastctx goal`
