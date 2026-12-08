@@ -165,7 +165,7 @@ Fastctx 1.0 目前是测试版，发布在 [GitHub Releases](https://github.com/
 | 命令 | 作用 |
 |---|---|
 | `fastctx` | 在终端里打开文字界面 |
-| `fastctx apply` / `fastctx unapply` | 为这台电脑上的 Codex、Claude Code 接入或移除 Fastctx |
+| `fastctx apply` / `fastctx unapply` | 为这台电脑上的 Codex、Claude Code 接入或移除 Fastctx；`--target` 可以指定别的智能体，如 `antigravity` |
 | `fastctx login` | 把这台电脑登录到中枢服务器上的一个账号 |
 | `fastctx hub init --service` | 在这台机器上建中枢服务器，并作为系统服务运行 |
 | `fastctx token new` | 生成入网码，让别的设备加入 |

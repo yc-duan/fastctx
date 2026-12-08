@@ -33,8 +33,8 @@ pub(crate) struct ProfileArgs {
     prompt: Option<String>,
     #[arg(long)]
     prompt_file: Option<std::path::PathBuf>,
-    /// The instructions given to this agent alone; without it, those every
-    /// agent without its own is given.
+    /// The instructions given to this agent alone (Antigravity reads
+    /// Codex's); without it, those every agent without its own is given.
     #[arg(long, value_parser = ["claude", "codex"])]
     agent: Option<String>,
     /// Replace the allowed Claude Code settings with this JSON object.

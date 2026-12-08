@@ -239,8 +239,9 @@ pub struct Offer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     pub use_when: String,
-    /// The agent that runs it, Codex or Claude Code; none from a node before
-    /// a callee could be Claude Code's, whose callees are all Codex's.
+    /// The agent that runs it, as the node names it (codex, claude or
+    /// antigravity); none from a node before a callee could be Claude Code's,
+    /// whose callees are all Codex's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     pub lives_on: Option<String>,

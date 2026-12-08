@@ -70,19 +70,44 @@ not ask it to report as it goes: what it did comes back with the result. Tell it
 not do is an honest answer, so a gap never comes back dressed as a finding."#;
 
 /// What asking is, whatever the callee is asked for: what each one does is
-/// said under its name (`crate::collab_presets`). `any_host` where a callee
-/// below is Claude Code's, and each says which agent runs it.
-pub fn ask_description(any_host: bool) -> String {
-    let opening = if any_host { ASK_OPENING_ANY_HOST } else { ASK_OPENING };
-    format!("{opening}{ASK_DESCRIPTION}")
+/// said under its name (`crate::collab_presets`). `agents` run the callees
+/// below, as the node names each; where one is not Codex, the opening names
+/// those among them and each callee says which runs it (`runs_it`).
+pub fn ask_description(agents: &[Option<&str>]) -> String {
+    if !any_host(agents) {
+        return format!("{ASK_OPENING}{ASK_DESCRIPTION}");
+    }
+    let named: Vec<&str> = RUNNERS
+        .iter()
+        .filter(|(agent, _)| agents.iter().any(|one| one.unwrap_or("codex") == *agent))
+        .map(|(_, named)| *named)
+        .collect();
+    let named = match named.split_last() {
+        Some((last, [])) => format!(", {last}"),
+        Some((last, rest)) => format!(", {} or {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    format!(
+        "Ask a colleague to take a piece of work: an agent that does it on its own while you carry on{named}, as each callee below says.{ASK_DESCRIPTION}"
+    )
 }
+
+/// Whether a callee is run by an agent other than Codex: a callee from a
+/// node that names none is Codex's.
+pub fn any_host(agents: &[Option<&str>]) -> bool {
+    agents.iter().any(|agent| agent.is_some_and(|agent| agent != "codex"))
+}
+
+/// The agents that run callees, in the order the opening names them.
+const RUNNERS: [(&str, &str); 3] = [
+    ("codex", "GPT run by Codex"),
+    ("claude", "Claude run by Claude Code"),
+    ("antigravity", "Gemini run by Antigravity"),
+];
 
 /// How the description begins where every callee is Codex's.
 pub const ASK_OPENING: &str =
     "Ask a colleague to take a piece of work: a GPT agent, run by Codex, that does it on its own while you carry on.";
-
-/// How it begins where some callee is Claude Code's.
-pub const ASK_OPENING_ANY_HOST: &str = "Ask a colleague to take a piece of work: an agent that does it on its own while you carry on, GPT run by Codex or Claude run by Claude Code, as each callee below says.";
 
 /// The rest of the description, after its opening.
 pub const ASK_DESCRIPTION: &str = r#" The call returns its id at once. What each callee below is for is said under its name.
@@ -213,13 +238,14 @@ pub fn preset_host_old(machine: impl std::fmt::Display, name: &str) -> String {
     format!("update {machine} to ask {name} there: the Fastctx on it starts every colleague as a reviewer, in Codex")
 }
 
-/// Which agent runs a callee, under its name where callees of both are
-/// offered.
+/// Which agent runs a callee, under its name where a callee is not Codex's;
+/// nothing for an agent this release does not know.
 pub fn runs_it(agent: Option<&str>) -> &'static str {
     match agent {
+        None | Some("codex") => "It is GPT, run by Codex. ",
         Some("claude") => "It is Claude, run by Claude Code. ",
         Some("antigravity") => "It is Gemini, run by Antigravity. ",
-        _ => "It is GPT, run by Codex. ",
+        Some(_) => "",
     }
 }
 

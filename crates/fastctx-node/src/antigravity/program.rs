@@ -45,6 +45,9 @@ pub(crate) fn find(root: &Path, environment: &[(OsString, OsString)], home: &Pat
     let mut too_old: Vec<String> = Vec::new();
     for path in candidates(environment, home) {
         match version(&path, &[], environment, home) {
+            // An editor's launcher of the same name prints its commit and
+            // architecture on lines of their own: it is not Antigravity's CLI.
+            Ok(version) if version.lines().count() > 1 => {}
             Ok(version) if recent_enough(&version) => return Ok(Program { path, before: Vec::new(), version }),
             Ok(version) => too_old.push(format!("{} is {version}", path.display())),
             Err(_) => {}
@@ -76,9 +79,13 @@ pub(crate) fn locate(
         |path: &Path| READ.lock().iter().find(|(known, _, _)| known == path).map(|(_, _, version)| version.clone());
     let path = match lab {
         Some(lab) => PathBuf::from(serde_json::from_str::<Vec<String>>(&lab).ok()?.first()?),
-        // The one a conversation would start, as far as versions were read.
+        // The one a conversation would start, as far as versions were read:
+        // one whose version is several lines is not Antigravity's (`find`).
         None => {
-            let found = candidates(environment, home);
+            let found: Vec<PathBuf> = candidates(environment, home)
+                .into_iter()
+                .filter(|path| read(path).is_none_or(|version| version.lines().count() <= 1))
+                .collect();
             let recent = found.iter().find(|path| read(path).is_some_and(|version| recent_enough(&version))).cloned();
             recent.or_else(|| found.into_iter().next())?
         }

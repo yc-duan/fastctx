@@ -836,9 +836,15 @@ impl Session {
     }
 
     fn login(&self, host: &Host) -> Option<fastctx_types::collab::Caller> {
-        let key = if host.agent.as_str() == "codex" { "CODEX_HOME" } else { "CLAUDE_CONFIG_DIR" };
+        // The variable the host's own program names its login by; Antigravity
+        // has none, and its login is named by FASTCTX_AGENT_HOME alone.
+        let key = match host.agent.as_str() {
+            "codex" => Some("CODEX_HOME"),
+            "claude" => Some("CLAUDE_CONFIG_DIR"),
+            _ => None,
+        };
         let explicit = std::env::var_os("FASTCTX_AGENT_HOME");
-        let inherited = std::env::var_os(key);
+        let inherited = key.and_then(std::env::var_os);
         if explicit.is_none() && inherited.is_none() && std::env::var_os("FASTCTX_LOGIN_IDENTITY").is_none() {
             return None;
         }

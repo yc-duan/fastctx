@@ -30,6 +30,7 @@ fn markdown(resident: &ResidentId, events: &[SessionEvent]) -> String {
     let agent = match resident.as_str().split('-').next() {
         Some("claude") => "Claude",
         Some("codex") => "Codex",
+        Some("antigravity") => "Antigravity",
         _ => "Agent",
     };
     let mut writing = Writing { out: vec![format!("# {resident}")], speaker: String::new(), tools: Vec::new() };

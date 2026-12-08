@@ -10,7 +10,7 @@
 
 import type { VersionMismatch } from "../world/renewal";
 import { fileLink } from "../app/places";
-import { glyph } from "../conversation/glyphs";
+import { agentGlyph, glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { redrawKeepingFocus } from "../app/focus";
 import type { Address } from "../world/events";
@@ -255,11 +255,11 @@ export class HomePage {
     return [name, who === name ? "" : who, project, called].filter(Boolean).join("\n");
   }
 
-  /** The agent's mark: Claude's or Codex's, another's in general. */
+  /** The agent's mark: its own where it has one, another's in general. */
   private agent(r: ResidentNow | undefined): string {
     const agent = r?.about.host.agent;
     const title = agent ? agentName(agent) : "";
-    return `<span class="front-agent" title="${escape(title)}">${glyph(agent === "claude" || agent === "codex" ? agent : "agents", 16)}</span>`;
+    return `<span class="front-agent" title="${escape(title)}">${agentGlyph(agent ?? "", 16)}</span>`;
   }
 
   /** Who it is: the agent on its machine, or for one assisting the user,

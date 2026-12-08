@@ -420,8 +420,8 @@ enum Command {
     /// Bring this machine's World program up to the newest release on its
     /// channel, from GitHub or through the network; set how it updates.
     Update(self_update::UpdateArgs),
-    /// Give the sessions you open on this machine, in Codex and Claude Code,
-    /// the World's tools.
+    /// Give the sessions you open on this machine, in Codex, Claude Code or
+    /// another agent `--target` names, the World's tools.
     Apply(apply::ApplyArgs),
     /// Take the World's tools out of the sessions you open on this machine.
     Unapply(apply::UnapplyArgs),

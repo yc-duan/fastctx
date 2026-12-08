@@ -21,7 +21,7 @@ use fastctx_types::{AgentName, ResidentId, TownName};
 /// Talk to a resident on any machine, or open a session to talk to.
 #[derive(Args)]
 pub struct TalkArgs {
-    /// Open a session for you first: `codex`.
+    /// Open a session for you first: `codex`, `claude` or `antigravity`.
     #[arg(long, value_name = "AGENT")]
     open: Option<String>,
     /// With --open: the town it works in.

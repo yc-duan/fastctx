@@ -30,7 +30,7 @@ struct Login {
     /// The machine the login is on, `name.network` where a name is on more
     /// than one network.
     machine: Written,
-    /// The agent: codex or claude.
+    /// The agent: codex, claude or antigravity.
     #[arg(long)]
     agent: AgentName,
     /// The login's directory on that machine, as `fastctx logins` lists it.

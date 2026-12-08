@@ -165,7 +165,7 @@ Fastctx 1.0 is currently in beta and available under pre-releases on [GitHub Rel
 | Command | Description |
 |---|---|
 | `fastctx` | Open the terminal UI |
-| `fastctx apply` / `fastctx unapply` | Connect or remove Fastctx for Codex and Claude Code on this machine |
+| `fastctx apply` / `fastctx unapply` | Connect or remove Fastctx for Codex and Claude Code on this machine; `--target` names another agent, such as `antigravity` |
 | `fastctx login` | Sign this machine in to an account on a Hub |
 | `fastctx hub init --service` | Set up a Hub on this machine and run it as a system service |
 | `fastctx token new` | Make a code that lets another device join |

@@ -295,9 +295,10 @@ const RUN_COMMANDS_SENSE: &str = "
 - `fastctx sense` leaves a sentinel to wait for something and wake you when it happens.";
 
 fn ask_colleague_definition(collab: &fastctx_types::collab::Offered) -> Value {
-    // Which agent runs each callee is said only where both run one: the
-    // description of Codex's alone stays as it was.
-    let any_host = collab.callees.iter().any(|callee| callee.agent.as_deref() == Some("claude"));
+    // Which agent runs each callee is said only where one is not Codex's:
+    // the description of Codex's alone stays as it was.
+    let agents: Vec<Option<&str>> = collab.callees.iter().map(|callee| callee.agent.as_deref()).collect();
+    let any_host = fastctx_types::collab_prompt::any_host(&agents);
     let lives = collab.callees.iter().map(|callee| {
         let lives = match &callee.lives_on {
             Some(lives_on) => format!("It lives on {lives_on}, the machine configured for this callee; it runs its scripts on the machines it may use, each one `on MACHINE`, as you do."),
@@ -316,7 +317,7 @@ fn ask_colleague_definition(collab: &fastctx_types::collab::Offered) -> Value {
     };
     let mut tool = json!({
         "name": "ask_colleague",
-        "description": format!("{}{limits}\n\n{lives}\n\n{}", fastctx_types::collab_prompt::ask_description(any_host), collab.prompt).trim_end(),
+        "description": format!("{}{limits}\n\n{lives}\n\n{}", fastctx_types::collab_prompt::ask_description(&agents), collab.prompt).trim_end(),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -510,14 +511,15 @@ mod tests {
             println!("{said}");
         }
 
-        // Where one is Claude Code's, each says which agent runs it.
+        // Where one is not Codex's, the opening names the agents among them
+        // and each callee says which runs it.
         let mut mixed = vec![offer("gpt", REVIEW_DOES), offer("claude", REVIEW_DOES)];
         mixed[1].agent = Some("claude".into());
         let said = ask_colleague_definition(&offered(mixed, DEFAULT_PROMPT.into()))["description"]
             .as_str()
             .unwrap()
             .to_string();
-        assert!(said.starts_with(fastctx_types::collab_prompt::ASK_OPENING_ANY_HOST));
+        assert!(said.starts_with("Ask a colleague to take a piece of work: an agent that does it on its own while you carry on, GPT run by Codex or Claude run by Claude Code, as each callee below says."));
         assert!(said.contains(&format!("gpt: {REVIEW_DOES}\nIt is GPT, run by Codex. It works for account me.")));
         assert!(
             said.contains(&format!(
@@ -525,6 +527,20 @@ mod tests {
             ))
         );
         assert!(!ask_colleague_definition(&alone)["description"].as_str().unwrap().contains("run by Claude Code"));
+        let mut mixed = vec![offer("gpt", REVIEW_DOES), offer("gem", REVIEW_DOES)];
+        mixed[1].agent = Some("antigravity".into());
+        let said = ask_colleague_definition(&offered(mixed, DEFAULT_PROMPT.into()))["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            said.contains(
+                "while you carry on, GPT run by Codex or Gemini run by Antigravity, as each callee below says."
+            )
+        );
+        assert!(
+            said.contains(&format!("gem: {REVIEW_DOES}\nIt is Gemini, run by Antigravity. It works for account me."))
+        );
 
         // A preset of the account's own with no text of its own leaves nothing trailing.
         let own = offered(vec![offer("mine", "when I say")], String::new());

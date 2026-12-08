@@ -433,7 +433,7 @@ impl Inner {
                     }
                     CallEvent::Status(CallStatus::Refused { reason }) => {
                         waiting.answered = true;
-                        return Err(CallFailure::Refused { name: to.clone(), reason });
+                        return Err(CallFailure::Refused { name: to.clone(), reason: unknown_to_hub(reason) });
                     }
                     CallEvent::Status(CallStatus::Lost) => {
                         waiting.answered = true;
@@ -646,4 +646,14 @@ fn waited_on(call: &RemoteCall) -> bool {
         call,
         RemoteCall::Stop { .. } | RemoteCall::Talk { .. } | RemoteCall::Control { .. } | RemoteCall::Composer { .. }
     )
+}
+
+/// A hub's refusal of a call it cannot read (`Envelope::body`): a hub of an
+/// earlier release says so naming every call it knows. Told in a line,
+/// naming what it does not know; any other refusal stays as it is.
+fn unknown_to_hub(reason: String) -> String {
+    match reason.strip_prefix("it cannot be read: unknown variant `").and_then(|rest| rest.split_once('`')) {
+        Some((call, _)) => format!("it runs an earlier Fastctx, which does not know `{call}`; update the hub first"),
+        None => reason,
+    }
 }

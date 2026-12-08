@@ -245,7 +245,8 @@ pub struct Login {
     pub drift: Option<Drift>,
     /// The workbench is open in it (`world-layers.md`, 工作台：在一个登录上
     /// 打开): the World starts and drives conversations with it, reads its
-    /// limits and asks its models. Only a listed Codex or Claude Code login.
+    /// limits and asks its models. Only a listed Codex, Claude Code or
+    /// Antigravity login.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workbench: bool,
     /// For Claude Code: the login's week as its ledger reckons it, for those
