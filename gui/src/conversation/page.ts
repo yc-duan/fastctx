@@ -2,6 +2,7 @@
 // conversation itself in a region that scrolls on its own, and the words
 // the user is about to send, always at the foot.
 
+import { AnswerReader } from "./read-answer";
 import { keepChoice } from "../app/model-memory";
 import { layerOpened } from "../app/back";
 import type { ComposerWords } from "../app/words";
@@ -1321,6 +1322,7 @@ export class ConversationPage {
   /** The page goes out of view and stays alive, its conversation still
    *  followed. */
   suspend(): void {
+    AnswerReader.stopIn(this.element);
     this.letGo();
     this.suspended = true;
     if (this.element.isConnected) this.place = this.following ? null : this.view.anchor();
@@ -1530,6 +1532,7 @@ export class ConversationPage {
 
   /** Stops what the page keeps asking for. */
   leave(): void {
+    AnswerReader.stopIn(this.element);
     phoneWide.removeEventListener("change", this.placeDial);
     clearTimeout(this.offersAgain);
     clearTimeout(this.stopWatch);

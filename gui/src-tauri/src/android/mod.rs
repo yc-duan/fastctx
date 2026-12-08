@@ -173,6 +173,7 @@ async fn status(state: tauri::State<'_, Native>) -> Result<Value, String> {
         serde_json::to_value(world()?.device().expect("Android device").state()).map_err(|error| error.to_string())?;
     Ok(status)
 }
+command!(read_answer, "readAnswer", request);
 command!(scan, "scan");
 command!(request_notifications, "requestNotifications");
 command!(pending_activations, "pending");
@@ -201,6 +202,7 @@ pub fn plugin() -> TauriPlugin<tauri::Wry> {
         .invoke_handler(tauri::generate_handler![
             status,
             scan,
+            read_answer,
             request_notifications,
             pending_activations,
             configure,

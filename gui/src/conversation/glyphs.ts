@@ -4,7 +4,7 @@
 import type { Glyph } from "./tool";
 
 export type GlyphName = Named;
-type Named = Glyph | "thinking" | "chevron" | "copy" | "check" | "expand" | "stop" | "send" | "guide" | "attach" | "camera" | "file" | Frame;
+type Named = Glyph | "speaker" | "thinking" | "chevron" | "copy" | "check" | "expand" | "stop" | "send" | "guide" | "attach" | "camera" | "file" | Frame;
 
 /** The frame's own glyphs: the sidebar, new conversations, settings, and
  *  what can be done to a conversation (sleep, wake, move to a project,
@@ -108,6 +108,7 @@ const paths: Record<Named, string> = {
   copy: '<rect x="7" y="7" width="8.5" height="8.5" rx="1.5"/><path d="M5 12.5h-.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1V5"/>',
   check: '<path d="M5 10.5l3.2 3 6.8-7"/>',
   expand: '<path d="M11.5 4.5h4v4M8.5 15.5h-4v-4M15.5 4.5L11 9M4.5 15.5L9 11"/>',
+  speaker: '<path d="M2 8h3.5l4-3.5v11l-4-3.5H2zM12.5 7a4 4 0 0 1 0 6m2-8.5a7 7 0 0 1 0 11"/>',
   stop: '<rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/>',
   send: '<path d="M10 15.5v-11M5.5 9L10 4.5 14.5 9"/>',
   guide: '<path d="M15.5 10h-11M9 5.5L4.5 10 9 14.5"/>',

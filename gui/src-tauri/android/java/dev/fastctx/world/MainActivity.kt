@@ -10,6 +10,7 @@ import java.lang.ref.WeakReference
 class MainActivity : TauriActivity() {
     // Back is World's own (below), not the WebView's history alone.
     override val handleBackNavigation: Boolean = false
+    internal val answerReader by lazy { AnswerReader(this) }
     private lateinit var frame: WorldFrame
     private var webView = WeakReference<WebView>(null)
     private val back = object : OnBackPressedCallback(true) {
@@ -75,6 +76,7 @@ class MainActivity : TauriActivity() {
         WorldRuntime.notices.activate(intent)
     }
     override fun onDestroy() {
+        answerReader.finish()
         if (WorldRuntime.currentActivity.get() === this) {
             WorldRuntime.activityNative(false)
             WorldRuntime.focused = false

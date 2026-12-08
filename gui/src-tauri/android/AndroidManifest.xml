@@ -18,6 +18,7 @@
          here; without it a photo taken from the composer falls back to the
          file picker. -->
     <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
