@@ -918,3 +918,13 @@
 .tc-rest.whole > .glyph {
   rotate: 180deg;
 }
+
+.speech-error {
+  align-self: center;
+  font-size: var(--font-s);
+}
+.speech-error:empty { display: none; }
+@media (hover: none) {
+  .answer-acts:not(.latest):has([data-read-turn]) { display: flex; }
+  .answer-acts:not(.latest):has([data-read-turn]) > :not([data-read-turn], .speech-error) { display: none; }
+}

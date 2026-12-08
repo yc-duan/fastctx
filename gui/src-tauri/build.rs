@@ -14,6 +14,7 @@ fn main() {
                     "settings",
                     "scan",
                     "viewing",
+                    "read_answer",
                 ])
                 .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
         )

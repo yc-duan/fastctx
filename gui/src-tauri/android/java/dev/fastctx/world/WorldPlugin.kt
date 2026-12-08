@@ -32,6 +32,11 @@ class WorldPlugin(activity: Activity) : Plugin(activity) {
         try { work() } catch (error: Exception) { invoke.reject(error.toString()) }
     }
 
+    @Command fun readAnswer(invoke: Invoke) = answer(invoke) {
+        val activity = current() as MainActivity
+        activity.runOnUiThread { answer(invoke) { activity.answerReader.change(invoke) } }
+    }
+
     @Command fun status(invoke: Invoke) = answer(invoke) { invoke.resolve(JSObject(WorldRuntime.status().toString())) }
     @Command fun openFile(invoke: Invoke) = answer(invoke) {
         val context = current()

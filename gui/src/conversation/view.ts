@@ -34,6 +34,8 @@ import { diffCard, unifiedDiff, type DiffCard, type DiffKind } from "./diff-card
 import { handOnAtEdge } from "../scroll-handoff";
 import { noticeAnswer } from "./notice-answer";
 import { reducedMotion } from "../motion";
+import { AnswerReader } from "./read-answer";
+import { onPhone } from "../app/phone";
 import { ActsMenu } from "../app/acts-menu";
 import { onHeld } from "../app/press";
 import type { AgentActivity, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
@@ -292,11 +294,25 @@ const heldMenu = new ActsMenu();
  *  them. */
 function heldIcon(button: HTMLElement): GlyphName {
   if (button.dataset.copy !== undefined || button.dataset.copyTurn !== undefined) return "copy";
+  if (button.dataset.readTurn !== undefined) return button.getAttribute("aria-pressed") === "true" ? "stop" : "speaker";
   const act = button.dataset.turnAct;
   return act === "regenerate" || act === "fork" ? act : "edit";
 }
 
 export class ConversationView {
+  private readonly reader = new AnswerReader(() => this.root, () => {
+    for (const button of this.root.querySelectorAll<HTMLElement>("[data-read-turn]")) {
+      if (button.closest(".transcript") !== this.root) continue;
+      const turn = button.dataset.readTurn!;
+      const active = this.reader.turn === turn;
+      button.setAttribute("aria-pressed", String(active));
+      button.title = active ? this.context.words.stopReading : this.context.words.readAnswer;
+      button.setAttribute("aria-label", button.title);
+      button.innerHTML = glyph(active ? "stop" : "speaker", 16);
+      const message = button.parentElement?.querySelector<HTMLElement>(".speech-error");
+      if (message) message.textContent = this.reader.error === turn ? this.context.words.speechFailed : "";
+    }
+  });
   private retainedWindow: readonly unknown[] | null = null;
   private openRows = new Set<string>();
   /** The user's long messages opened whole. */
@@ -1651,6 +1667,7 @@ export class ConversationView {
 
   /** Lets go of everything drawn, as the page is left for good. */
   destroy(): void {
+    this.reader.stop();
     this.prefetching?.abort();
     for (const slot of this.slots.values()) this.forget(slot);
     this.slots.clear();
@@ -2113,7 +2130,10 @@ export class ConversationView {
     const info = ended?.kind === "ended" ? turnInfo(ended.end, words, this.context.english) : [];
     const icon = (act: string, name: Parameters<typeof glyph>[0], label: string, extra = "") =>
       `<button class="turn-icon" type="button" ${act} aria-label="${escape(label)}" title="${escape(label)}"${extra}>${glyph(name, 16)}</button>`;
-    return `<div class="turn-acts answer-acts${this.latest(entry.turn) ? " latest" : ""}">${icon(`data-copy-turn="${escape(entry.turn)}"`, "copy", words.copyAnswer)}${icon(
+    const reading = this.reader.turn === turn;
+    const speech = onPhone() ? icon(`data-read-turn="${escape(turn)}"`, reading ? "stop" : "speaker",
+      reading ? words.stopReading : words.readAnswer, ` aria-pressed="${reading}"`) : "";
+    return `<div class="turn-acts answer-acts${this.latest(entry.turn) ? " latest" : ""}">${icon(`data-copy-turn="${escape(entry.turn)}"`, "copy", words.copyAnswer)}${speech}${speech ? `<span role="status" class="speech-error">${this.reader.error === turn ? escape(words.speechFailed) : ""}</span>` : ""}${icon(
       `data-turn-act="regenerate" data-turn="${escape(entry.turn)}"`,
       "regenerate",
       words.regenerate,
@@ -4111,7 +4131,7 @@ export class ConversationView {
       return;
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-open], [data-fold], [data-gap], [data-earlier], [data-asked], .code-copy, .ask-option, [data-ask], [data-copy], [data-copy-turn], [data-turn-act], [data-turn-calls]",
+      "[data-open], [data-fold], [data-gap], [data-earlier], [data-asked], .code-copy, .ask-option, [data-ask], [data-copy], [data-copy-turn], [data-read-turn], [data-turn-act], [data-turn-calls]",
     );
     if (!target) return;
     if (target.dataset.asked !== undefined) {
@@ -4156,6 +4176,11 @@ export class ConversationView {
       // Asking again sends the words of the turn's own question.
       const entry = target.dataset.turnAct === "rewind" ? this.conversation.get(target.dataset.key ?? "") : this.conversation.turnWords(turn);
       this.context.turnAct?.(target.dataset.turnAct as "rewind" | "regenerate" | "fork", turn, entry?.kind === "heard" ? entry.text : null, entry?.kind === "heard" ? (entry.kept ?? []) : []);
+      return;
+    }
+    if (target.dataset.readTurn) {
+      const turn = target.dataset.readTurn;
+      void this.reader.toggle(turn, async () => this.findContent.prose(await this.conversation.fullTurnAnswer(turn), false), this.context.english);
       return;
     }
     if (target.dataset.copy || target.dataset.copyTurn) {

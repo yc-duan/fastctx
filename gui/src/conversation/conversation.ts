@@ -1652,6 +1652,28 @@ export class Conversation {
     return null;
   }
 
+  /** Resolve the stored full text of each answer part before handing it to speech. */
+  async fullTurnAnswer(turn: string): Promise<string> {
+    const fold = this.foldOf(turn);
+    const entries = fold?.turnEntries(turn) ?? [];
+    const spoke = fold?.spokeIn(turn);
+    const final = this.answersAfterSaying(turn) ? this.lastMessageOf(turn) : null;
+    const parts: string[] = [];
+    for (const entry of entries) {
+      const answer = entry.kind === "prose" && entry.prose === "message" && (!spoke || entry.key === final);
+      if (!answer && !(entry.kind === "tool" && sayOf(entry))) continue;
+      if (this.deferred(entry.key)) {
+        await this.readFull(entry.key);
+        if (this.deferred(entry.key)) throw new Error("Full answer unavailable");
+      }
+      const full = this.get(entry.key);
+      if (!full) throw new Error("Answer unavailable");
+      if (full.kind === "prose") parts.push(full.text);
+      if (full.kind === "tool") parts.push(sayOf(full)?.text ?? "");
+    }
+    return parts.join("\n\n");
+  }
+
   /** All a turn said, as it was written. */
   turnAnswer(turn: string): string {
     const fold = this.foldOf(turn);

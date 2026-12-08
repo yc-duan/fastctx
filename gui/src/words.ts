@@ -288,6 +288,9 @@ export interface Words {
   steps(n: number): string;
   /** Under a turn's last message: copy all it said, ask the same again. */
   copyAnswer: string;
+  readAnswer: string;
+  stopReading: string;
+  speechFailed: string;
   regenerate: string;
   /** A colleague handed back its answer: "GPT 交回　14 分钟". */
   answered(label: string, took: string | null): string;
@@ -740,6 +743,9 @@ export const zh: Words = {
   },
   steps: (n) => `${n} 步`,
   copyAnswer: "复制回答",
+  readAnswer: "朗读全文",
+  stopReading: "停止朗读",
+  speechFailed: "朗读失败。请检查系统的文字转语音引擎和离线语音包。",
   regenerate: "重新回答",
   answered: (label, took) => (took ? `${label} 交回　${took}` : `${label} 交回`),
   answerFailed: (label) => `${label} 本轮失败`,
@@ -1158,6 +1164,9 @@ export const en: Words = {
   },
   steps: (n) => `${n} step${n === 1 ? "" : "s"}`,
   copyAnswer: "Copy answer",
+  readAnswer: "Read aloud",
+  stopReading: "Stop reading",
+  speechFailed: "Could not read this answer. Check the system speech engine and installed offline voices.",
   regenerate: "Answer again",
   answered: (label, took) => (took ? `${label} handed back after ${took}` : `${label} handed back`),
   answerFailed: (label) => `${label}: turn failed`,
