@@ -3,11 +3,13 @@
 //! in the user's environment with the conversation's identity, and with its
 //! login's folder as the `.gemini` of the home Antigravity reads.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fastctx_hosts::acp::{Conversation, Event, Launch};
+use fastctx_types::access::Acting;
 use fastctx_types::ipc::Failure;
 use fastctx_types::{Address, ResidentId};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -33,17 +35,24 @@ pub(crate) fn not_login_folder(dir: &Path) -> Failure {
     ))
 }
 
-/// Starts the process of conversation `id`, whose login is `home` (the
-/// default one where none), working from `cwd`, and greets it.
+/// Starts the process of conversation `id`, working for `acting` without the
+/// account's MCP servers `mcp_off`, whose login is `home` (the default one
+/// where none), working from `cwd`, and greets it. The account's profile is
+/// read as this node knows it now; waiting for it from its hubs is the
+/// caller's (`profile::session::ready`), before it holds anything of the
+/// conversation.
 pub(super) async fn start(
     node: &Arc<Node>,
     id: &ResidentId,
+    acting: &Acting,
+    mcp_off: &BTreeSet<String>,
     home: Option<&Path>,
     cwd: &Path,
 ) -> Result<(Arc<Conversation>, UnboundedReceiver<Event>), Failure> {
     let launch = {
-        let (node, id, home, cwd) = (node.clone(), id.clone(), home.map(Path::to_path_buf), cwd.to_path_buf());
-        fastctx_platform::task::blocking(move || launch(&node, &id, home.as_deref(), &cwd)).await?
+        let (node, id, acting, mcp_off) = (node.clone(), id.clone(), acting.clone(), mcp_off.clone());
+        let (home, cwd) = (home.map(Path::to_path_buf), cwd.to_path_buf());
+        fastctx_platform::task::blocking(move || launch(&node, &id, (&acting, &mcp_off), home.as_deref(), &cwd)).await?
     };
     let log = {
         let node = node.clone();
@@ -53,19 +62,59 @@ pub(super) async fn start(
     Ok((conversation, events))
 }
 
-fn launch(node: &Node, id: &ResidentId, home: Option<&Path>, cwd: &Path) -> Result<Launch, Failure> {
+fn launch(
+    node: &Node,
+    id: &ResidentId,
+    servers: (&Acting, &BTreeSet<String>),
+    home: Option<&Path>,
+    cwd: &Path,
+) -> Result<Launch, Failure> {
     let (mut env, login, user_home) = environment(node, home)?;
     let address = Address { machine: node.machine(), resident: id.clone() };
     env.extend([
         ("FASTCTX_HOME".into(), node.root.clone().into_os_string()),
         ("FASTCTX_RESIDENT".into(), address.tag().into()),
-        ("FASTCTX_AGENT_HOME".into(), login.into_os_string()),
+        ("FASTCTX_AGENT_HOME".into(), login.clone().into_os_string()),
     ]);
     let program = super::program::find(&node.root, &env, &user_home)?;
+    // Only for a program that starts: nothing changes in its login before.
+    relayed(node, id, servers, &login)?;
     node.log.line(format_args!("starting Antigravity {} ({}) for {id}", program.version, program.path.display()));
     let mut args = program.before.clone();
     args.extend(fastctx_hosts::acp::antigravity::args(fastctx_install::agents::antigravity::WORKBENCH_AGENT));
     Ok(Launch { program: program.path, args, cwd: PathBuf::from(cwd), env, name: "Antigravity".into() })
+}
+
+/// Readies the account's MCP servers conversation `id` relays through the
+/// World's server, as its login `login` declares that server's tools
+/// (`super::schemas`). Without them it starts all the same, with the World's
+/// tools alone; never with servers it was given before, so it does not start
+/// where that list can be neither written nor taken away.
+fn relayed(
+    node: &Node,
+    id: &ResidentId,
+    (acting, mcp_off): (&Acting, &BTreeSet<String>),
+    login: &Path,
+) -> Result<(), Failure> {
+    if let Err(failure) = crate::profile::session::relayed(node, id, acting, mcp_off) {
+        node.log.line(format_args!("{id} starts without the account's MCP servers: {}", failure.message));
+        let list = node.world.conversation(id).path().join(fastctx_types::profile::RELAYED_SERVERS);
+        if let Err(error) = fastctx_platform::disk::remove_file(&list)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(Failure::new(format!(
+                "the conversation's MCP servers could not be written ({}), nor its earlier list removed: {error}",
+                failure.message
+            )));
+        }
+    }
+    if let Err(error) = super::schemas::hold(login) {
+        node.log.line(format_args!(
+            "the {} login declares its MCP tools by name only, as Antigravity does by default: {error}",
+            login.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The login Antigravity reads when it is given none: `.gemini` in the

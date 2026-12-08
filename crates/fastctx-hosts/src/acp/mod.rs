@@ -8,16 +8,12 @@
 //! (`antigravity`).
 
 pub mod antigravity;
-mod connection;
 mod conversation;
 mod translate;
 
-pub use connection::Unanswered;
+pub use crate::stdio_rpc::{Log, Unanswered};
 pub use conversation::{Conversation, Event, Launch, Opened, selected};
 
 /// The error an ACP agent answers a session's opening with while it is not
 /// signed in (`AUTH_REQUIRED` in the protocol's schema).
 pub const AUTH_REQUIRED: i64 = -32000;
-
-/// Where what the conversation has to say for the node's log goes.
-pub type Log = std::sync::Arc<dyn Fn(String) + Send + Sync>;

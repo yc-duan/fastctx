@@ -61,7 +61,7 @@ pub(crate) async fn open_here(
     // Held until its process is held for it: nothing wakes it meanwhile.
     let starting = node.antigravity.starting(&id);
     let held = starting.lock().await;
-    let begun = begin(node, &id, opened.home.as_deref(), cwd, instructions, &options).await?;
+    let begun = begin(node, &id, &opened.acting, opened.home.as_deref(), cwd, instructions, &options).await?;
     let model = begun.model.clone();
     let born_at = Timestamp::now();
     let about = About {
@@ -127,18 +127,20 @@ pub(crate) struct Instructions {
     pub context: String,
 }
 
-/// Starts the process of conversation `id` in the login `home` and opens a
-/// session working in `cwd` that reads `instructions` after Antigravity's
-/// own system prompt, on the model and thinking level `options` choose.
+/// Starts the process of conversation `id`, working for `acting`, in the
+/// login `home` and opens a session working in `cwd` that reads
+/// `instructions` after Antigravity's own system prompt, on the model and
+/// thinking level `options` choose and with the MCP servers they leave on.
 pub(crate) async fn begin(
     node: &Arc<Node>,
     id: &ResidentId,
+    acting: &fastctx_types::access::Acting,
     home: Option<&std::path::Path>,
     cwd: std::path::PathBuf,
     instructions: Instructions,
     options: &SessionOptions,
 ) -> Result<Begun, Failure> {
-    let (conversation, events) = super::launch::start(node, id, home, &cwd).await?;
+    let (conversation, events) = super::launch::start(node, id, acting, &options.mcp_off, home, &cwd).await?;
     let told = crate::colleagues::joined(&instructions.words, &instructions.context);
     let Some(meta) = session_meta(conversation.greeting(), &told) else {
         conversation.kill();

@@ -362,10 +362,14 @@ pub async fn ask_here(
             fastctx_platform::task::blocking(move || standing(&node, town.as_ref())).await?
         };
         let instructions = crate::antigravity::open::Instructions { words, context };
-        let begun = crate::antigravity::open::begin(node, &id, home.as_deref(), cwd, instructions, &options)
+        let begun = crate::antigravity::open::begin(node, &id, &acting, home.as_deref(), cwd, instructions, &options)
             .await
             .map_err(|failure| {
-                Failure::new(format!("starting Antigravity on {}, where colleagues live: {}", node.machine(), failure.message))
+                Failure::new(format!(
+                    "starting Antigravity on {}, where colleagues live: {}",
+                    node.machine(),
+                    failure.message
+                ))
             })?;
         (heard, Begun::Antigravity(Box::new(begun)))
     } else {

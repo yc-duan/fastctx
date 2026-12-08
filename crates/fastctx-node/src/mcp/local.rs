@@ -42,32 +42,56 @@ async fn write(writer: &mut FrameWriter, id: u64, bytes: &[u8]) -> Result<(), St
     writer.send(bytes).await.map_err(|e| e.to_string())
 }
 
+/// Who opens a relay: as for any command, or a conversation of this machine
+/// being born, which starts its host, and the relays its host starts, before
+/// its record is written (`crate::here::born`).
+fn caller_of(node: &Node, peer: &Peer) -> Result<Caller, Failure> {
+    caller::of(node, peer).or_else(|failure| match peer {
+        Peer::Command { resident: Some(address), .. }
+            if node.is_me(&address.machine)
+                && !node.residents.knows(&address.resident)
+                && crate::here::being_born(node, &address.resident) =>
+        {
+            Ok(Caller::Resident(address.clone()))
+        }
+        _ => Err(failure),
+    })
+}
+
 fn prepare_now(
     node: &Node,
     peer: &Peer,
     name: &str,
 ) -> Result<(Arc<fastctx_net::link::Link>, fastctx_types::AccountName, fastctx_types::MachineName), Failure> {
-    let caller = caller::of(node, peer)?;
+    let caller = caller_of(node, peer)?;
     let Caller::Resident(address) = &caller else {
         return Err(Failure::refused("an MCP relay belongs to an account conversation"));
     };
     if !node.is_me(&address.machine) {
         return Err(Failure::refused("start the relay where its conversation runs"));
     }
-    let (about, _) = node
-        .residents
-        .about(&address.resident)
-        .ok_or_else(|| Failure::refused("the relay's conversation is unknown"))?;
+    // A conversation being born starts its host, and the relays its host
+    // starts, before its record is written (`crate::here::born`).
+    let (acting, agent, home) = match node.residents.about(&address.resident) {
+        Some((about, _)) => (about.acting, about.host.agent, about.home),
+        None => {
+            let (acting, agent, home) = crate::here::born_in(node, &address.resident)
+                .ok_or_else(|| Failure::refused("the relay's conversation is unknown"))?;
+            let agent = fastctx_types::AgentName::try_from(agent.as_str())
+                .map_err(|error| Failure::refused(format!("the relay's conversation runs no known agent: {error}")))?;
+            (acting, agent, home)
+        }
+    };
     if let Some(refusal) = closed(node, Some(&address.resident)) {
         return Err(refusal);
     }
-    let Acting::Accounts { accounts } = &about.acting else {
+    let Acting::Accounts { accounts } = &acting else {
         return Err(Failure::refused("the conversation works for no account"));
     };
     if accounts.len() != 1 {
         return Err(Failure::refused("the conversation works for more than one account"));
     }
-    crate::assists::permitted(node, &about, &accounts[0])?;
+    crate::assists::permitted_login(node, &agent, home.as_deref(), &accounts[0])?;
     let (link, account) = crate::profile::scope(node, &caller, None, None)?;
     let view = link.profile_read(&account).map_err(Failure::new)?;
     if crate::session_options::read(node, &address.resident)?.mcp_off.contains(name) {
@@ -134,7 +158,7 @@ pub(crate) async fn serve(
     // Each message the relay is to carry is looked at as it comes: one
     // that comes once its conversation is sealed, or its work stopped,
     // closes the relay and goes no further.
-    let resident = match caller::of(node, peer) {
+    let resident = match caller_of(node, peer) {
         Ok(Caller::Resident(address)) => Some(address.resident),
         _ => None,
     };

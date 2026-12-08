@@ -14,6 +14,7 @@ pub(crate) mod limits;
 pub(crate) mod models;
 pub(crate) mod open;
 pub(crate) mod program;
+pub(crate) mod schemas;
 pub(crate) mod sign_in;
 mod spec;
 
@@ -89,7 +90,8 @@ pub(crate) async fn wake(node: &Arc<Node>, about: &About) -> Result<Arc<Conversa
     }
     let mut spec = spec::read(node, &about.id)?;
     gone_before(node, &about.id).await;
-    let (conversation, events) = launch::start(node, &about.id, about.home.as_deref(), &spec.cwd).await?;
+    let (conversation, events) =
+        launch::start(node, &about.id, &about.acting, &about.mcp_off, about.home.as_deref(), &spec.cwd).await?;
     conversation.knows_title(node.residents.now(&about.id).and_then(|now| now.title));
     // Antigravity takes the session up with the instructions given now: its
     // context as it stands goes with them, and is what it holds from then on.

@@ -36,9 +36,16 @@ pub(super) struct Limits {
 }
 
 impl Limits {
-    /// One file explored alone.
-    pub fn alone() -> Self {
-        Self { head: HEAD, tail: TAIL, brief: BRIEF, room: WHOLE, sampled: false }
+    /// One file explored alone in an answer of `answer` bytes: what a host
+    /// with a small answer shows of it is that much smaller.
+    pub fn alone(answer: usize) -> Self {
+        Self {
+            head: HEAD.min(answer / 2),
+            tail: TAIL.min(answer / 4),
+            brief: BRIEF.min(answer / 2),
+            room: WHOLE.min(answer),
+            sampled: false,
+        }
     }
 
     /// One of several files, each with `share` bytes of the window.
@@ -371,7 +378,8 @@ impl Exploring {
             0
         };
         let measure = if total == 0 { "empty".into() } else { super::plural(total, "line", "lines") };
-        self.total_cost + pending + head(path, options, &format!("{facts}{measure}")).len() < WHOLE
+        // Whole within the window its answer leaves a file (`Limits::alone`).
+        self.total_cost + pending + head(path, options, &format!("{facts}{measure}")).len() < self.limits.room
     }
 
     pub fn finish(mut self, path: &Path, options: &Options, budget: usize, full: &Read, facts: &str) -> Section {
@@ -514,8 +522,15 @@ impl Exploring {
         if let Some(rows) = csv_rows {
             text.push_str(&format!("=== CSV ({rows} rows including the header) ===\n"));
         }
-        let mut section =
-            Section { cost: text.len(), text, shown: true, partial: false, failed: false, whole: false, pictures: Vec::new() };
+        let mut section = Section {
+            cost: text.len(),
+            text,
+            shown: true,
+            partial: false,
+            failed: false,
+            whole: false,
+            pictures: Vec::new(),
+        };
         if section.cost > budget {
             // The shared answer budget is distinct from the exploration window.
             let mut limited = options.clone();

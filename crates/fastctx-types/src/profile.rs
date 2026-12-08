@@ -128,6 +128,17 @@ pub const NAME_MOST: usize = 32;
 /// The name the World's own tools go under in every session.
 pub const RESERVED: &str = "fastctx";
 
+/// The file of a conversation's directory naming the account's MCP servers
+/// its session relays through the World's own server, for a host that takes
+/// no servers per session (Antigravity): `{"mcpServers": {name: {"command",
+/// "args", "env"}}}`, each a stdio server, written by the node as it starts
+/// the host and read by `fastctx serve`.
+pub const RELAYED_SERVERS: &str = "relayed-mcp.json";
+
+/// The folder of a conversation's directory where an addressed server it
+/// relays is told what it bridges (`fastctx mcp-bridge --spec`).
+pub const RELAYED_BRIDGES: &str = "relayed-bridges";
+
 /// The Claude Code settings an account may set for its own sessions: what
 /// changes the model, how it works and what it writes, and when its
 /// context is compacted; never what runs a program, loosens permissions,

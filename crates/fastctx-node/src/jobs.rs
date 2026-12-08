@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use fastctx_hands::run::allowance::Allowance;
 use fastctx_hands::run::{self, LONGEST_WAIT, Launch, WAIT, record, window};
 use fastctx_platform::{FileLock, is_alive, user_home, world_process_environment};
 use fastctx_types::ipc::Failure;
@@ -461,9 +462,14 @@ impl Jobs {
         let output = {
             let log = PathBuf::from(&record.output);
             let through = record.output_drained.filter(|_| record.end.is_none()).map(|drained| drained.stdout);
+            // Shown as the host of the conversation the job is for shows it.
+            let allowance = record
+                .owner
+                .resident()
+                .map_or(Allowance::STANDARD, |address| Allowance::of_resident(&address.resident));
             fastctx_platform::task::spawn_blocking(move || match through {
-                Some(bytes) => window::window_through(&log, bytes),
-                None => window::window(&log),
+                Some(bytes) => window::window_through(&log, bytes, allowance),
+                None => window::window(&log, allowance),
             })
             .await
             .map_err(|error| Failure::new(format!("reading the output: {error}")))?

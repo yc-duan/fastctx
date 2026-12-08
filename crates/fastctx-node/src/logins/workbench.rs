@@ -179,6 +179,14 @@ pub(crate) fn works(node: &Node, about: &About) -> Result<(), Failure> {
 /// Opens or closes the workbench in `agent`'s login `dir`, once a change
 /// of its files made it so (`super::change`).
 pub(crate) fn set(node: &Node, agent: &str, dir: &Path, open: bool) -> std::io::Result<()> {
+    // What the workbench's conversations needed in the login goes with it,
+    // however it is closed.
+    if !open
+        && agent == crate::antigravity::HOST
+        && let Err(error) = crate::antigravity::schemas::release(dir)
+    {
+        node.log.line(format_args!("taking Fastctx's file out of the {agent} login {}: {error}", dir.display()));
+    }
     kept::change(node, |record| {
         let dirs = &mut record.of_mut(agent).workbench;
         dirs.retain(|known| !crate::homes::same_dir(known, dir));

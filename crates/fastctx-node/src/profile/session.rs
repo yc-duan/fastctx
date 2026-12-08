@@ -1,6 +1,7 @@
 //! The account layer of one conversation, generated without touching a login.
 
 use crate::Node;
+use fastctx_types::MachineName;
 use fastctx_types::{
     ResidentId,
     access::Acting,
@@ -111,23 +112,93 @@ fn servers_of(
             Entry::Remote(remote) if !codex => {
                 json!({"type":if remote.sse {"sse"}else{"http"},"url":remote.url,"headers":remote.headers})
             }
-            Entry::Command { machine } => {
-                let Acting::Accounts { accounts } = acting else { continue };
-                let [account] = accounts.as_slice() else { continue };
-                let Some(link) = node.link_of(&account.hub) else { continue };
-                let view = link.view();
-                if view.admits(&view.me, &account.account, &machine, fastctx_types::access::Purpose::Hands).is_err()
-                    || (!view.is_me(&machine) && !view.member(&machine).is_some_and(|m| m.online))
-                {
-                    continue;
-                }
-                json!({"command":node.fastctx,"args":["mcp-relay",name],"env":{"FASTCTX_HOME":node.root,"FASTCTX_RESIDENT":fastctx_types::Address {machine:node.machine(),resident:id.clone()}.tag()}})
-            }
+            Entry::Command { machine } => match relay(node, id, acting, &name, &machine) {
+                Some(value) => value,
+                None => continue,
+            },
             _ => continue,
         };
         servers.insert(name, value);
     }
     servers
+}
+
+/// The World's relay to the command server `name` on `machine`, as a session
+/// of `id` starts it; none where the account may not reach that machine or
+/// it is not online.
+fn relay(node: &Node, id: &ResidentId, acting: &Acting, name: &str, machine: &MachineName) -> Option<Value> {
+    let Acting::Accounts { accounts } = acting else { return None };
+    let [account] = accounts.as_slice() else { return None };
+    let link = node.link_of(&account.hub)?;
+    let view = link.view();
+    if view.admits(&view.me, &account.account, machine, fastctx_types::access::Purpose::Hands).is_err()
+        || (!view.is_me(machine) && !view.member(machine).is_some_and(|m| m.online))
+    {
+        return None;
+    }
+    let resident = fastctx_types::Address { machine: node.machine(), resident: id.clone() }.tag();
+    Some(
+        json!({"command":node.fastctx,"args":["mcp-relay",name],"env":{"FASTCTX_HOME":node.root,"FASTCTX_RESIDENT":resident}}),
+    )
+}
+
+/// Writes the account's MCP servers a session of `id` working for `acting`
+/// relays through the World's own server
+/// (`fastctx_types::profile::RELAYED_SERVERS`): those of its account but
+/// `off`, a command server through the World's relay and an addressed one
+/// through a bridge on this machine, each a stdio server `fastctx serve`
+/// starts. Written each time the host starts, as the other hosts read their
+/// servers as their sessions start; before its record when it opens.
+pub(crate) fn relayed(node: &Node, id: &ResidentId, acting: &Acting, off: &BTreeSet<String>) -> Result<(), Failure> {
+    let directory = node.world.conversation(id);
+    let profile = get(node, acting);
+    let failed = |error: std::io::Error| Failure::new(format!("writing the conversation's MCP servers: {error}"));
+    let bridges = directory.path().join(fastctx_types::profile::RELAYED_BRIDGES);
+    let mut servers = serde_json::Map::new();
+    let mut told = BTreeSet::new();
+    for (name, entry) in &profile.servers {
+        if off.contains(name) {
+            continue;
+        }
+        let value = match entry {
+            Entry::Command { machine } => match relay(node, id, acting, name, machine) {
+                Some(value) => value,
+                None => continue,
+            },
+            Entry::Remote(remote) => {
+                use fastctx_types::mcp_bridge::{BridgeMcp, Transport};
+                // Named by a digest: two names that differ in case alone are
+                // one file on a disk that does not tell case apart.
+                let file = format!("{}.json", &hash(name)[..16]);
+                let spec = bridges.join(&file);
+                let bridge = BridgeMcp {
+                    url: remote.url.clone(),
+                    transport: if remote.sse { Transport::Sse } else { Transport::Http },
+                    headers: remote.headers.clone(),
+                    headers_helper: None,
+                    oauth: None,
+                };
+                let spec_of = fastctx_net::mcp_remote::bridge::Spec { name: name.clone(), bridge, tokens: None };
+                fastctx_platform::ensure_private_dir(&bridges).map_err(failed)?;
+                write_session_file(&spec, &serde_json::to_vec(&spec_of).expect("a bridge serializes"))
+                    .map_err(failed)?;
+                told.insert(file);
+                json!({"command": node.fastctx, "args": ["mcp-bridge", "--spec", spec]})
+            }
+            Entry::Unknown => continue,
+        };
+        servers.insert(name.clone(), value);
+    }
+    // What a server no longer relayed was told, its headers among it, goes.
+    if let Ok(entries) = fastctx_platform::disk::read_dir(&bridges) {
+        for entry in entries.flatten() {
+            if !told.contains(entry.file_name().to_string_lossy().as_ref()) {
+                let _ = fastctx_platform::disk::remove_file(entry.path());
+            }
+        }
+    }
+    let list = serde_json::to_vec_pretty(&json!({ "mcpServers": servers })).expect("servers serialize");
+    write_session_file(&directory.path().join(fastctx_types::profile::RELAYED_SERVERS), &list).map_err(failed)
 }
 
 pub(crate) fn codex(
@@ -347,6 +418,15 @@ async fn refresh(
         let _through = fastctx_platform::doing::held_through("profile");
         let result = if resident.about.host.agent.as_str() == "claude" {
             load_claude(node, &resident.id, false).await.map(|_| ())
+        } else if resident.about.host.agent.as_str() == crate::antigravity::HOST {
+            // Its servers are read as its process starts; what is written
+            // now leaves nothing of a server taken out, its headers among it.
+            let (writing, id, acting, off) =
+                (node.clone(), resident.id.clone(), resident.about.acting.clone(), resident.about.mcp_off.clone());
+            fastctx_platform::task::spawn_blocking(move || relayed(&writing, &id, &acting, &off))
+                .await
+                .map_err(|error| Failure::new(error.to_string()))
+                .and_then(|written| written)
         } else if codex && !held {
             crate::codex::refresh_spec_settled(node, &resident.id).await
         } else if codex {

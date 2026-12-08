@@ -6,10 +6,11 @@ use std::path::Path;
 
 use fastctx_types::run::{OutputPiece, OutputSample, OutputWindow};
 
+use super::super::allowance::Allowance;
+use super::bytes;
+
 /// Full terminal replay is reserved for captures within this fixed input budget.
 pub(super) const REPLAY_BYTES: u64 = 8 * 1024 * 1024;
-const HEAD_BYTES: u64 = 8_000;
-const TAIL_BYTES: u64 = 4_000;
 const GRAPHICS_PREFIX: u64 = 64 * 1024;
 // Base64 and framing around the existing raw-image allowance are bounded too.
 const GRAPHICS_BYTES: u64 = (super::IMAGE_BYTES as u64).div_ceil(3) * 4 + REPLAY_BYTES;
@@ -27,24 +28,29 @@ pub(super) fn replay(file: &mut File, size: u64) -> io::Result<bool> {
         || memchr::memmem::find(&prefix, b"\x1b_G").is_some())
 }
 
-pub(super) fn read(file: &mut File, log: &Path, size: u64) -> io::Result<OutputWindow> {
-    let mut head = range(file, 0, HEAD_BYTES)?;
-    let mut tail_from = size - TAIL_BYTES;
-    let tail = range(file, tail_from, TAIL_BYTES)?;
+/// The start and the end of a capture too large to replay, as much of each
+/// as `allowance` shows of a program's output.
+pub(super) fn read(file: &mut File, log: &Path, size: u64, allowance: Allowance) -> io::Result<OutputWindow> {
+    let (head_bytes, tail_bytes) = (bytes(allowance.head) as u64, bytes(allowance.tail) as u64);
+    let mut head = range(file, 0, head_bytes)?;
+    let mut tail_from = size - tail_bytes;
+    let tail = range(file, tail_from, tail_bytes)?;
     // Prefer complete raw rows at the cuts, so a partial multibyte character
     // does not change the code-page choice for an otherwise complete row.
     if let Some(end) = memchr::memrchr(b'\n', &head) {
         head.truncate(end + 1);
     }
-    let tail = if let Some(end) = memchr::memchr(b'\n', &tail) {
-        tail_from += (end + 1) as u64;
-        &tail[end + 1..]
-    } else {
-        &tail[..]
+    // A last line longer than the tail is kept as its end.
+    let tail = match memchr::memchr(b'\n', &tail) {
+        Some(end) if end + 1 < tail.len() => {
+            tail_from += (end + 1) as u64;
+            &tail[end + 1..]
+        }
+        _ => &tail[..],
     };
     let head_bytes = head.len() as u64;
-    let mut window = decoded(&head, log)?;
-    let end = decoded(tail, log)?;
+    let mut window = decoded(&head, log, allowance.image_bytes)?;
+    let end = decoded(tail, log, allowance.image_bytes)?;
     window.bytes = size;
     window.lines = 0;
     window.sampled = Some(OutputSample { head_bytes, tail_from });
@@ -68,9 +74,9 @@ pub(super) fn read(file: &mut File, log: &Path, size: u64) -> io::Result<OutputW
     Ok(window)
 }
 
-fn decoded(bytes: &[u8], log: &Path) -> io::Result<OutputWindow> {
+fn decoded(bytes: &[u8], log: &Path, image_most: usize) -> io::Result<OutputWindow> {
     let mut lines = super::Lines::new(bytes);
-    let mut assembly = super::Assembly::default();
+    let mut assembly = super::Assembly::new(image_most);
     while let Some(line) = lines.next_line()? {
         assembly.whole(&line)?;
     }

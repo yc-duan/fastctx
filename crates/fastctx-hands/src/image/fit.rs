@@ -1,10 +1,10 @@
-//! Images made fit for a model before they are given to it, the same
-//! whatever the host: the long side at most `LONG_SIDE` pixels, as Claude
-//! Code scales an image before it sends it to its API, and the encoded image
-//! at most `GIVEN_MOST` bytes. A host reads a tool's whole answer as one
-//! line, and Claude Code drops an MCP server whose line passes 16 MiB, so
-//! the images of one answer also stay within `ANSWER_MOST` bytes together
-//! (`world-view.md`, 图片怎样回到模型眼前).
+//! Images made fit for a model before they are given to it: the long side at
+//! most `LONG_SIDE` pixels, as Claude Code scales an image before it sends
+//! it to its API, and the encoded image within the bytes its host shows its
+//! model (`crate::run::allowance`), at most `GIVEN_MOST`. A host reads a
+//! tool's whole answer as one line, and Claude Code drops an MCP server whose
+//! line passes 16 MiB, so the images of one answer also stay within
+//! `ANSWER_MOST` bytes together (`world-view.md`, 图片怎样回到模型眼前).
 
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
@@ -38,6 +38,10 @@ const READ_MEMORY: u64 = 512 * 1024 * 1024;
 /// JPEG qualities tried in turn, best first, for an image given as a JPEG.
 const QUALITIES: [u8; 6] = [85, 75, 65, 55, 45, 35];
 
+/// The shortest long side an image is scaled down to so that it fits the
+/// bytes it may be given in.
+const LEAST_SIDE: u32 = 32;
+
 /// An image as it is given.
 #[derive(Debug)]
 pub struct Fitted {
@@ -52,24 +56,28 @@ pub struct Fitted {
 pub const LEAST: usize = 16 * 1024;
 
 /// Whether an image this large, in so many bytes, is given as it is where it
-/// is made (`fastctx view`).
-pub fn fits(width: u32, height: u32, length: usize) -> bool {
-    width.max(height) <= LONG_SIDE && length <= PREFERRED
+/// is made (`fastctx view`), for a host that shows an image of up to `most`
+/// bytes.
+pub fn fits(width: u32, height: u32, length: usize, most: usize) -> bool {
+    width.max(height) <= LONG_SIDE && length <= PREFERRED.min(most)
 }
 
 /// Whether an image this large, in so many bytes, is passed on as it is by
-/// what assembles an answer: one fitted where it was made is not encoded
-/// again.
-pub fn given(width: u32, height: u32, length: usize) -> bool {
-    width.max(height) <= LONG_SIDE && length <= GIVEN_MOST
+/// what assembles an answer for a host that shows an image of up to `most`
+/// bytes: one fitted where it was made is not encoded again.
+pub fn given(width: u32, height: u32, length: usize, most: usize) -> bool {
+    width.max(height) <= LONG_SIDE && length <= GIVEN_MOST.min(most)
 }
 
-/// `bytes`, an image of `mime`, made fit: scaled down to `LONG_SIDE` where
-/// it is larger, and encoded again: as a PNG where it was not a JPEG and the
-/// PNG is no more than `PREFERRED`, else as the smaller of the PNG and a
-/// JPEG, and as a JPEG of lower quality until it is within `GIVEN_MOST`. An
-/// animated image is given as its first frame. Why not, where it cannot be.
-pub fn fit(bytes: &[u8], mime: &str) -> Result<Fitted, String> {
+/// `bytes`, an image of `mime`, made fit for a host that shows an image of
+/// up to `most` bytes: scaled down to `LONG_SIDE` where it is larger, and
+/// encoded again: as a PNG where it was not a JPEG and the PNG is no more
+/// than `PREFERRED`, else as the smaller of the PNG and a JPEG, and as a JPEG
+/// of lower quality until it is within `most`, scaled down further where no
+/// quality brings it within. An animated image is given as its first frame.
+/// Why not, where it cannot be.
+pub fn fit(bytes: &[u8], mime: &str, most: usize) -> Result<Fitted, String> {
+    let most = most.min(GIVEN_MOST);
     let format = match mime {
         "image/png" => ImageFormat::Png,
         "image/jpeg" => ImageFormat::Jpeg,
@@ -90,26 +98,49 @@ pub fn fit(bytes: &[u8], mime: &str) -> Result<Fitted, String> {
     image.apply_orientation(orientation);
     // Averaged down by areas: sharp for screenshots of text, and no buffer
     // beyond the image it makes.
-    let image = if image.width().max(image.height()) > LONG_SIDE { image.thumbnail(LONG_SIDE, LONG_SIDE) } else { image };
-    let (width, height) = (image.width(), image.height());
-    let png = if format == ImageFormat::Jpeg { None } else { Some(png(&image)?) };
-    if let Some(png) = png.as_ref().filter(|png| png.len() <= PREFERRED) {
-        return Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height });
+    let mut image =
+        if image.width().max(image.height()) > LONG_SIDE { image.thumbnail(LONG_SIDE, LONG_SIDE) } else { image };
+    loop {
+        let (width, height) = (image.width(), image.height());
+        let smallest = match encoded(&image, format, most)? {
+            Ok(fitted) => return Ok(fitted),
+            Err(smallest) => smallest,
+        };
+        // Smaller by the area its smallest encoding should shrink by, with a
+        // tenth to spare, as an image's bytes go about with its pixels.
+        let shrink = ((most as f64 / smallest as f64).sqrt() * 0.9).min(0.9);
+        let side = (f64::from(width.max(height)) * shrink) as u32;
+        if side < LEAST_SIDE {
+            return Err(format!("at {width}x{height} no encoding of it comes within {most} bytes"));
+        }
+        image = image.thumbnail(side, side);
     }
-    let flat = flattened(&image);
+}
+
+/// `image`, first read as `format`, encoded within `most` bytes at its size
+/// (as `fit` says), or the fewest bytes any encoding of it took.
+fn encoded(image: &DynamicImage, format: ImageFormat, most: usize) -> Result<Result<Fitted, usize>, String> {
+    let (width, height) = (image.width(), image.height());
+    let png = if format == ImageFormat::Jpeg { None } else { Some(png(image)?) };
+    if let Some(png) = png.as_ref().filter(|png| png.len() <= PREFERRED.min(most)) {
+        return Ok(Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height }));
+    }
+    let flat = flattened(image);
+    let mut smallest = png.as_ref().map_or(usize::MAX, Vec::len);
     for quality in QUALITIES {
         let jpeg = jpeg(&flat, quality)?;
         // A PNG smaller than the best JPEG is given as it is.
         if quality == QUALITIES[0]
-            && let Some(png) = png.as_ref().filter(|png| png.len() <= jpeg.len() && png.len() <= GIVEN_MOST)
+            && let Some(png) = png.as_ref().filter(|png| png.len() <= jpeg.len() && png.len() <= most)
         {
-            return Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height });
+            return Ok(Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height }));
         }
-        if jpeg.len() <= GIVEN_MOST {
-            return Ok(Fitted { bytes: jpeg, mime: "image/jpeg", width, height });
+        if jpeg.len() <= most {
+            return Ok(Ok(Fitted { bytes: jpeg, mime: "image/jpeg", width, height }));
         }
+        smallest = smallest.min(jpeg.len());
     }
-    Err(format!("at {width}x{height} no encoding of it comes within {GIVEN_MOST} bytes"))
+    Ok(Err(smallest))
 }
 
 /// The image as an 8-bit PNG, with an alpha channel only where it has one.

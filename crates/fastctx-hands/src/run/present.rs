@@ -8,6 +8,7 @@
 use fastctx_types::run::{Answered, ExitStatus, OutputPiece, OutputWindow, RunReply, RunState};
 
 use super::WAIT;
+use super::allowance::Allowance;
 
 /// A piece of an answer as the host receives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub enum Content {
 }
 
 pub fn present(reply: &RunReply) -> Vec<Content> {
-    render(reply, false).0
+    render(reply, false, Allowance::STANDARD).0
 }
 
 #[derive(Clone, Debug)]
@@ -27,11 +28,13 @@ pub struct ModelSpan {
     pub span: fastctx_types::run_facts::OutputSpan,
 }
 
-pub fn projected(reply: &RunReply) -> (Vec<Content>, Vec<ModelSpan>) {
-    render(reply, true)
+/// The answer for a host of `allowance`, with where each part of it came
+/// from.
+pub fn projected(reply: &RunReply, allowance: Allowance) -> (Vec<Content>, Vec<ModelSpan>) {
+    render(reply, true, allowance)
 }
 
-fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
+fn render(reply: &RunReply, project: bool, allowance: Allowance) -> (Vec<Content>, Vec<ModelSpan>) {
     let mut answer = Answer::default();
     if project && let Some(facts) = &reply.run {
         answer.sources.extend(facts.spans.clone());
@@ -67,21 +70,23 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
                 );
             }
             OutputPiece::Image { mime, width, height, base64, scaled_from } => {
-                // Assembled by a release before images were fitted — a machine
-                // not updated yet — an image is fitted here, the last step
-                // before the host.
+                // Assembled by a release before images were fitted, or for
+                // a host that shows larger ones — a machine not updated yet —
+                // an image is fitted here, the last step before the host.
                 let fitted;
                 let (mime, width, height, base64, scaled_from) =
-                    if crate::image::fit::given(*width, *height, base64.len() / 4 * 3) {
+                    if crate::image::fit::given(*width, *height, base64.len() / 4 * 3, allowance.image_bytes) {
                         (mime, width, height, base64, *scaled_from)
                     } else {
-                        match refit(mime, base64) {
+                        match refit(mime, base64, allowance.image_bytes) {
                             Ok(done) => {
                                 fitted = done;
                                 (&fitted.0, &fitted.1, &fitted.2, &fitted.3, Some([*width, *height]))
                             }
                             Err(reason) => {
-                                answer.output_line(&format!("=== image ({mime}, {width}x{height}) not given: {reason} ==="));
+                                answer.output_line(&format!(
+                                    "=== image ({mime}, {width}x{height}) not given: {reason} ==="
+                                ));
                                 continue;
                             }
                         }
@@ -150,12 +155,12 @@ fn render(reply: &RunReply, project: bool) -> (Vec<Content>, Vec<ModelSpan>) {
     (answer.blocks, answer.regions)
 }
 
-/// An image given as `base64`, fitted (`image::fit::fit`): its type, size and
-/// bytes as base64.
-fn refit(mime: &str, base64: &str) -> Result<(String, u32, u32, String), String> {
+/// An image given as `base64`, fitted within `most` bytes
+/// (`image::fit::fit`): its type, size and bytes as base64.
+fn refit(mime: &str, base64: &str, most: usize) -> Result<(String, u32, u32, String), String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|error| error.to_string())?;
-    let fitted = crate::image::fit::fit(&bytes, mime)?;
+    let fitted = crate::image::fit::fit(&bytes, mime, most)?;
     Ok((
         fitted.mime.to_string(),
         fitted.width,

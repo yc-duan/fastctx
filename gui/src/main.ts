@@ -2399,8 +2399,6 @@ function liveTalk(address: Address): DeskTalk {
       machineLink: (name) => link({ kind: "machine", name }),
       reveal: onComputer() ? reveal : undefined,
       servers: async (hub, account) => {
-        // Antigravity's conversations take only the World's tools.
-        if (listedAt(store.world.peek(), address)?.about.host.agent === "antigravity") return [];
         const reply = await profileCalls.mcp(hub, account, { do: "list" });
         return reply.reply === "listed" ? reply.servers.filter((one) => one.server.kind !== "unknown").map((one) => one.name) : [];
       },

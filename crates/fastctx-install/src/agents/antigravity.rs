@@ -68,10 +68,22 @@ pub(super) const AGENT: Agent = Agent {
     identity: |_| None,
 };
 
+/// How long Antigravity waits for the World's server to start and list its
+/// tools, and for each call (`timeoutSeconds`, 3 minutes a call when unset):
+/// as long as Codex waits for one, a minute above the longest wait a `run`
+/// may ask for.
+const TIMEOUT_SECONDS: u64 = fastctx_hosts::codex::TOOL_TIMEOUT.as_secs();
+
 fn entry(server: &Server<'_>) -> Value {
     let env: serde_json::Map<String, Value> =
         server.env.iter().map(|(name, value)| (name.clone(), json!(value))).collect();
     let tools: serde_json::Map<String, Value> =
         WORLD_TOOLS.iter().map(|tool| ((*tool).to_string(), json!({ "eager": true }))).collect();
-    json!({ "command": server.command, "args": server.args, "env": env, "tools": tools })
+    json!({
+        "command": server.command,
+        "args": server.args,
+        "env": env,
+        "timeoutSeconds": TIMEOUT_SECONDS,
+        "tools": tools,
+    })
 }

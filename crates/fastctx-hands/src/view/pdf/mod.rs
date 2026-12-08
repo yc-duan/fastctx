@@ -1,7 +1,7 @@
 //! Adapt PDF pages to view's output, budget, image transport and seen contract.
 
 use super::{Options, STANDARD, Section};
-use crate::run::window::{IMAGE_COST, bytes};
+use crate::run::window::bytes;
 use base64::Engine as _;
 use fastctx_pdf::{Document, ImagePage, TextPage};
 use fastctx_types::residents::Seen;
@@ -140,13 +140,13 @@ fn read_selected(path: &Path, options: &Options, budget: usize, document: &Docum
     }
     let mut left = budget - section.cost - tail.len();
     for number in first..=last {
-        if options.image && left < bytes(IMAGE_COST) || left == 0 {
+        if options.image && left < bytes(options.image_cost) || left == 0 {
             section.append_note(&format!("=== pages {number}-{last} (not shown) ===\n"));
             section.partial = true;
             break;
         }
         let part = if options.image {
-            document.render((number - 1) as usize, 2000).map(|page| image(page, number))
+            document.render((number - 1) as usize, 2000).map(|page| image(page, number, options.image_cost))
         } else {
             document.text((number - 1) as usize).map(|page| text(page, number, left))
         }
@@ -204,7 +204,7 @@ impl PageOutput {
     }
 }
 
-fn image(page: ImagePage, number: u64) -> PageOutput {
+fn image(page: ImagePage, number: u64, image_cost: usize) -> PageOutput {
     let facts = if page.notes.is_empty() {
         String::new()
     } else {
@@ -213,9 +213,16 @@ fn image(page: ImagePage, number: u64) -> PageOutput {
     let note = format!("=== page {number} (image {}x{}{facts}) ===\n", page.width, page.height);
     // At most 15 white-composited 2000x2000 RGB pages fit the answer's budget;
     // their raw pixels remain below the image transport's 400 MiB allowance.
-    let cost = note.len() + bytes(IMAGE_COST) + 1;
+    let cost = note.len() + bytes(image_cost) + 1;
     let text = format!("{note}\x1b]1337;File=inline=1;size={}:{}\x07\n", page.png.len(), STANDARD.encode(page.png));
-    PageOutput { text, cost, shown: true, partial: false, failed: false, drawn: Some((u32::from(page.width), u32::from(page.height))) }
+    PageOutput {
+        text,
+        cost,
+        shown: true,
+        partial: false,
+        failed: false,
+        drawn: Some((u32::from(page.width), u32::from(page.height))),
+    }
 }
 
 fn text(page: TextPage, number: u64, budget: usize) -> PageOutput {

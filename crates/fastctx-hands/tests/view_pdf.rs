@@ -2,6 +2,7 @@
 
 use std::io::Write as _;
 
+use fastctx_hands::run::allowance::Allowance;
 use fastctx_hands::run::window::{BUDGET, units, window};
 use fastctx_hands::view::{Options, view};
 use fastctx_types::run::OutputPiece;
@@ -46,7 +47,8 @@ fn pdf_view_contract() {
     let path = temp.path().join("pages.pdf");
     // Deliberately paint the lower line first; extraction must use position.
     std::fs::write(&path, pdf(3, b"BT /F1 12 Tf 72 680 Td (Second line) Tj 0 20 Td (First line) Tj ET")).unwrap();
-    let options = Options { pages: Some((2, 2)), in_run: true, ..Default::default() };
+    let options =
+        Options { pages: Some((2, 2)), in_run: true, budget: Allowance::STANDARD.view_in_run(), ..Default::default() };
     let mut output = Vec::new();
     let seen = view(std::slice::from_ref(&path), &options, &mut output).unwrap().seen;
     let text = String::from_utf8(output).unwrap();
@@ -62,7 +64,7 @@ fn pdf_view_contract() {
     view(std::slice::from_ref(&path), &Options { image: true, ..options }, &mut output).unwrap();
     let log = temp.path().join("render.log");
     std::fs::write(&log, output).unwrap();
-    let result = window(&log).unwrap();
+    let result = window(&log, Allowance::STANDARD).unwrap();
     let images: Vec<_> = result.pieces.iter().filter(|piece| matches!(piece, OutputPiece::Image { .. })).collect();
     assert_eq!(images.len(), 1);
     assert!(matches!(images[0], OutputPiece::Image { mime, width: 1545, height: 2000, .. } if mime == "image/png"));

@@ -1,5 +1,6 @@
-//! One ACP agent process and its JSON-RPC client over the stdio transport:
-//! one message a line each way on its standard input and output.
+//! One process spoken to in JSON-RPC over the stdio transport, one message a
+//! line each way on its standard input and output: an ACP agent, or an MCP
+//! server.
 //!
 //! The process is the authority for its lifetime. Everything it wrote before
 //! it exited reaches the receiver first, then `Inbound::Exited`, which hands
@@ -18,7 +19,8 @@ use fastctx_platform::sync::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use super::Log;
+/// Where what a connection has to say for a log goes.
+pub type Log = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The longest line taken from an agent. A history replayed with images can
 /// be large; a line past this ends the connection rather than memory.
@@ -219,16 +221,50 @@ impl Connection {
 
     /// Sends a request and waits for its answer, at most `within` when given.
     pub async fn ask(&self, method: &str, params: Value, within: Option<Duration>) -> Result<Value, Unanswered> {
+        self.asking(method, params, within, false).await
+    }
+
+    /// As `ask`, for a request the other side is told to give up
+    /// (`notifications/cancelled`, as MCP has it) where its answer stops
+    /// being awaited before it comes: its caller went away, or `within`
+    /// passed.
+    pub async fn ask_cancelling(
+        &self,
+        method: &str,
+        params: Value,
+        within: Option<Duration>,
+    ) -> Result<Value, Unanswered> {
+        self.asking(method, params, within, true).await
+    }
+
+    async fn asking(
+        &self,
+        method: &str,
+        params: Value,
+        within: Option<Duration>,
+        cancelling: bool,
+    ) -> Result<Value, Unanswered> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = oneshot::channel();
         self.wait_for(id, Waiting::Awaited(answer))?;
-        struct Forget<'a>(&'a Connection, u64);
+        struct Forget<'a> {
+            connection: &'a Connection,
+            id: u64,
+            cancelling: bool,
+        }
         impl Drop for Forget<'_> {
             fn drop(&mut self) {
-                self.0.pending.lock().waiting.remove(&self.1);
+                // Still waiting: its answer has not come.
+                let waiting = self.connection.pending.lock().waiting.remove(&self.id).is_some();
+                if waiting && self.cancelling {
+                    let _ = self.connection.notify(
+                        "notifications/cancelled",
+                        json!({ "requestId": self.id, "reason": "its answer is no longer awaited" }),
+                    );
+                }
             }
         }
-        let _forget = Forget(self, id);
+        let _forget = Forget { connection: self, id, cancelling };
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }), id)?;
         let stopped = || Unanswered::Stopped(format!("{} stopped", self.name));
         match within {

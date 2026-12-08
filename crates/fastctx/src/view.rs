@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context as _, bail};
 use clap::Args;
 use fastctx_client::Client;
+use fastctx_hands::run::allowance::Allowance;
 use fastctx_hands::view::{Options, view};
 use fastctx_types::ipc::Peer;
 use fastctx_types::layout::WorldDir;
@@ -73,8 +74,14 @@ pub fn run(args: ViewArgs) -> anyhow::Result<std::process::ExitCode> {
     let chars = args.chars.as_deref().map(|text| parse_range(text, "chars")).transpose()?;
     let pages = args.pages.as_deref().map(|text| parse_range(text, "pages")).transpose()?;
     let world = WorldDir::under(&fastctx_platform::fastctx_root()?);
-    // Inside a World `run` the answer's first line already names the machine.
+    // Inside a World `run` the answer's first line already names the machine,
+    // and the answer is for the host of the conversation the run is for.
     let in_run = std::env::var_os("FASTCTX_MACHINE").is_some();
+    let allowance = std::env::var("FASTCTX_RESIDENT")
+        .ok()
+        .filter(|_| in_run)
+        .and_then(|address| address.parse::<Address>().ok())
+        .map_or(Allowance::STANDARD, |address| Allowance::of_resident(&address.resident));
     let options = Options {
         lines,
         chars,
@@ -87,6 +94,9 @@ pub fn run(args: ViewArgs) -> anyhow::Result<std::process::ExitCode> {
         encoding: args.encoding,
         machine: if in_run { None } else { machine(&world) },
         in_run,
+        budget: if in_run { allowance.view_in_run() } else { allowance.budget },
+        image_cost: allowance.image,
+        image_bytes: allowance.image_bytes,
     };
     if world.path().join("replicas").is_dir() {
         let resident = std::env::var("FASTCTX_RESIDENT").ok().map(|resident| resident.parse()).transpose()?;

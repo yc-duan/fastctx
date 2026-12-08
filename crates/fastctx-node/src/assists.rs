@@ -294,6 +294,17 @@ pub(crate) fn permitted(
     about: &About,
     account: &fastctx_types::access::HubAccount,
 ) -> Result<(), Failure> {
+    permitted_login(node, &about.host.agent, about.home.as_deref(), account)
+}
+
+/// Whether this account may still use the login `home` of `agent` (its
+/// default one where none) on this machine, without applying usage limits.
+pub(crate) fn permitted_login(
+    node: &Node,
+    agent: &fastctx_types::AgentName,
+    home: Option<&std::path::Path>,
+    account: &fastctx_types::access::HubAccount,
+) -> Result<(), Failure> {
     let link = node.link_of(&account.hub).ok_or_else(|| {
         Failure::from(fastctx_types::authorization::Denial::new(
             fastctx_types::authorization::DenialReason::ViewUnavailable,
@@ -303,16 +314,11 @@ pub(crate) fn permitted(
     let view = crate::authorization::current_view(&link)?;
     // The login as the directory writes it: a default directory written out
     // and one left unwritten are the same login (`crate::homes::assistance`).
-    let home =
-        crate::homes::assistance(node, &view, &account.account, &view.me, &about.host.agent, about.home.as_deref())?
-            .map_or_else(|| about.home.clone(), |assist| assist.home.clone());
+    let home = crate::homes::assistance(node, &view, &account.account, &view.me, agent, home)?
+        .map_or_else(|| home.map(std::path::Path::to_path_buf), |assist| assist.home.clone());
     view.authorize(
         &account.account,
-        fastctx_net::authorization::Action::Login {
-            machine: &view.me,
-            agent: Some(&about.host.agent),
-            home: home.as_deref(),
-        },
+        fastctx_net::authorization::Action::Login { machine: &view.me, agent: Some(agent), home: home.as_deref() },
     )
     .map_err(Failure::from)
 }

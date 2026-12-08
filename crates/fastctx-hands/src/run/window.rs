@@ -4,12 +4,14 @@
 //! to the answer's budget (`world-view.md`, 一次给多少). Any other output is
 //! shown whole when it fits the window a host's own shell gives; when it
 //! does not, the answer shows a short start and end and names the lines in
-//! between. Captures beyond the replay budget expose raw byte ranges instead
+//! between. Budget and window are those of the host the answer is for
+//! (`super::allowance`). Captures beyond the replay budget expose raw byte ranges instead
 //! of counting all lines; graphics announced in the header retain their own
 //! fixed image allowance. The log retains every original byte.
 
 mod sampled;
 
+use super::allowance::Allowance;
 use super::queue::Queue;
 
 use std::io;
@@ -64,18 +66,19 @@ pub const OUTPUT_TAIL: usize = 1_000;
 pub const RUN_NOTES: usize = 1_024;
 
 /// The part of the output at `log` one answer shows: what `fastctx view`
-/// wrote up to the whole budget, any other output in `OUTPUT_WINDOW`.
-pub fn window(log: &Path) -> io::Result<OutputWindow> {
-    snapshot(log, None)
+/// wrote up to the whole budget, any other output in the window, both of
+/// `allowance`.
+pub fn window(log: &Path, allowance: Allowance) -> io::Result<OutputWindow> {
+    snapshot(log, None, allowance)
 }
 
 /// Shows a retained prefix acknowledged by the output reader. Descendants
 /// may keep appending while this answer is assembled.
-pub fn window_through(log: &Path, bytes: u64) -> io::Result<OutputWindow> {
-    snapshot(log, Some(bytes))
+pub fn window_through(log: &Path, bytes: u64, allowance: Allowance) -> io::Result<OutputWindow> {
+    snapshot(log, Some(bytes), allowance)
 }
 
-fn snapshot(log: &Path, through: Option<u64>) -> io::Result<OutputWindow> {
+fn snapshot(log: &Path, through: Option<u64>, allowance: Allowance) -> io::Result<OutputWindow> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fastctx_platform::disk::open_regular(log)?;
     let available = file.metadata()?.len();
@@ -84,7 +87,7 @@ fn snapshot(log: &Path, through: Option<u64>) -> io::Result<OutputWindow> {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the log is shorter than its retained output prefix"));
     }
     if !sampled::replay(&mut file, size)? {
-        return sampled::read(&mut file, log, size);
+        return sampled::read(&mut file, log, size, allowance);
     }
     // Which regions `fastctx view` wrote and closed, read in a pass of its
     // own; output that never ran it, nearly all, skips that pass.
@@ -97,25 +100,25 @@ fn snapshot(log: &Path, through: Option<u64>) -> io::Result<OutputWindow> {
         Default::default()
     };
     file.seek(SeekFrom::Start(0))?;
-    let mut regular = Selection::default();
+    let mut regular = Selection::new(allowance);
     let mut lines = Lines::new((&mut file).take(size));
     let mut id = 0;
     while let Some(line) = lines.next_line()? {
         if !closed_views.contains(&line.view)? {
-            regular.push(Entry::of(id, &line)?)?;
+            regular.push(Entry::of(id, &line, allowance.image)?)?;
         }
         id += 1;
     }
     let (mut chosen, used) = regular.finish()?;
     // A view's lines are shown whole while their bytes fit what is left.
-    let mut view_left = bytes(BUDGET - RUN_NOTES).saturating_sub(used);
+    let mut view_left = bytes(allowance.view_in_run()).saturating_sub(used);
     file.seek(SeekFrom::Start(0))?;
     let mut lines = Lines::new(file.take(size));
-    let mut assembly = Assembly::default();
+    let mut assembly = Assembly::new(allowance.image_bytes);
     let mut omitted: Option<(u64, u64)> = None;
     id = 0;
     while let Some(line) = lines.next_line()? {
-        let entry = Entry::of(id, &line)?;
+        let entry = Entry::of(id, &line, allowance.image)?;
         let portions = if closed_views.contains(&line.view)? {
             let portions = if entry.bytes <= view_left {
                 vec![Portion::Whole]
@@ -213,12 +216,12 @@ struct Entry {
     /// alone, so an image a program drew there is still shown.
     text: usize,
     /// Against the window and the answer: bytes of text, each image at
-    /// `bytes(IMAGE_COST)`.
+    /// `bytes` of its cost (`image`).
     bytes: usize,
 }
 
 impl Entry {
-    fn of(id: u64, line: &Line) -> io::Result<Self> {
+    fn of(id: u64, line: &Line, image: usize) -> io::Result<Self> {
         let newline = usize::from(line.newline);
         if let Some(text) = line.parts.text() {
             let size = text.len() + newline;
@@ -230,7 +233,7 @@ impl Entry {
             let (text, size) = match &part {
                 Part::Text(text) => (text.len(), text.len()),
                 Part::Spaces(count) => (*count, *count),
-                Part::Image(_) => (0, bytes(IMAGE_COST)),
+                Part::Image(_) => (0, bytes(image)),
                 Part::Unreadable(reason) => (reason.len(), reason.len()),
             };
             entry.text = entry.text.saturating_add(text);
@@ -249,8 +252,8 @@ impl Entry {
     }
 }
 
-#[derive(Default)]
 struct Selection {
+    allowance: Allowance,
     lines: Queue<3>,
     bytes: usize,
     overflowed: bool,
@@ -260,12 +263,24 @@ struct Selection {
     tail_text: usize,
 }
 impl Selection {
+    fn new(allowance: Allowance) -> Self {
+        Self {
+            allowance,
+            lines: Queue::default(),
+            bytes: 0,
+            overflowed: false,
+            head: Queue::default(),
+            first_cut: None,
+            tail: Queue::default(),
+            tail_text: 0,
+        }
+    }
     fn push(&mut self, entry: Entry) -> io::Result<()> {
         if entry.bytes == 0 {
             return Ok(());
         }
         if !self.overflowed {
-            if entry.bytes <= bytes(OUTPUT_WINDOW) - self.bytes {
+            if entry.bytes <= bytes(self.allowance.window) - self.bytes {
                 self.bytes += entry.bytes;
                 return self.lines.push(entry.record());
             }
@@ -274,7 +289,7 @@ impl Selection {
             earlier.push(entry.record())?;
             let mut head_text = 0;
             while let Some(next) = earlier.front()?.map(Entry::read) {
-                if next.text > bytes(OUTPUT_HEAD) - head_text {
+                if next.text > bytes(self.allowance.head) - head_text {
                     break;
                 }
                 head_text += next.text;
@@ -293,12 +308,13 @@ impl Selection {
     fn push_tail(&mut self, entry: Entry) -> io::Result<()> {
         self.tail_text = self.tail_text.saturating_add(entry.text);
         self.tail.push(entry.record())?;
-        while self.tail.len() > 1 && self.tail_text > bytes(OUTPUT_TAIL) {
+        while self.tail.len() > 1 && self.tail_text > bytes(self.allowance.tail) {
             self.tail_text -= Entry::read(self.tail.pop()?.expect("nonempty")).text;
         }
         Ok(())
     }
     fn finish(mut self) -> io::Result<(Chosen, usize)> {
+        let Allowance { head, tail, .. } = self.allowance;
         let mut chosen = Chosen::default();
         let mut used = 0usize;
         let mut show = |id: u64, portion: Portion, size: usize| -> io::Result<()> {
@@ -315,21 +331,21 @@ impl Selection {
         while let Some(entry) = self.head.pop()?.map(Entry::read) {
             show(entry.id, Portion::Whole, entry.bytes)?;
         }
-        let lone = if self.tail.len() == 1 && self.tail_text > bytes(OUTPUT_TAIL) {
+        let lone = if self.tail.len() == 1 && self.tail_text > bytes(tail) {
             self.tail.front()?.map(Entry::read)
         } else {
             None
         };
         match (self.first_cut, lone) {
-            (Some(first), Some(last)) if first.id == last.id && first.text <= bytes(OUTPUT_HEAD + OUTPUT_TAIL) => {
+            (Some(first), Some(last)) if first.id == last.id && first.text <= bytes(head + tail) => {
                 show(first.id, Portion::Whole, first.bytes)?;
                 return Ok((chosen, used));
             }
-            (Some(first), _) => show(first.id, Portion::Start(bytes(OUTPUT_HEAD)), bytes(OUTPUT_HEAD))?,
+            (Some(first), _) => show(first.id, Portion::Start(bytes(head)), bytes(head))?,
             (None, _) => {}
         }
         match lone {
-            Some(last) => show(last.id, Portion::End(bytes(OUTPUT_TAIL)), bytes(OUTPUT_TAIL))?,
+            Some(last) => show(last.id, Portion::End(bytes(tail)), bytes(tail))?,
             None => {
                 while let Some(entry) = self.tail.pop()?.map(Entry::read) {
                     if self.first_cut.is_none_or(|first| first.id != entry.id) {
@@ -444,12 +460,18 @@ struct Assembly {
     // final-answer edge retention stay counted: refunding them would change
     // which later images exceed the answer's allowance.
     image_bytes: usize,
+    // The most bytes one image is given in (`Allowance::image_bytes`).
+    image_most: usize,
     legacy: std::collections::BTreeMap<String, LineCount>,
     escaped: LineCount,
     graphics_noted: Option<u64>,
 }
 
 impl Assembly {
+    fn new(image_most: usize) -> Self {
+        Self { image_most, ..Self::default() }
+    }
+
     fn whole(&mut self, line: &Line) -> io::Result<()> {
         self.count(line);
         if let Some(text) = line.parts.text() {
@@ -495,10 +517,10 @@ impl Assembly {
             });
             return Ok(());
         }
-        let (bytes, mime, size, scaled_from) = if fit::given(width, height, length) {
+        let (bytes, mime, size, scaled_from) = if fit::given(width, height, length, self.image_most) {
             (image.bytes.to_vec()?, image.mime, (width, height), None)
         } else {
-            match fit::fit(&image.bytes.to_vec()?, image.mime) {
+            match fit::fit(&image.bytes.to_vec()?, image.mime, self.image_most) {
                 Ok(fitted) => (fitted.bytes, fitted.mime, (fitted.width, fitted.height), Some([width, height])),
                 Err(why) => {
                     self.pieces.push(OutputPiece::Unreadable {

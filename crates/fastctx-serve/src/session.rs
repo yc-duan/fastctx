@@ -33,6 +33,12 @@ const LIST_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// seconds), even for a listing asked while another waits.
 pub(crate) const MACHINES_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// As long, for Antigravity: it opens its session about two seconds after it
+/// asks for the tools, with those listed by then (measured with agy 1.5.25,
+/// 2026-12-08); listed without the machines, `run` is still in its first
+/// listing, and the machines follow when it is told to list again.
+const ANTIGRAVITY_MACHINES_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+
 pub struct Session {
     world: WorldDir,
     host: OnceLock<Host>,
@@ -294,7 +300,7 @@ impl Session {
         };
         let mut answer = match reply {
             Ok(Reply::Run(reply)) => {
-                let (content, regions) = fastctx_hands::run::present::projected(&reply);
+                let (content, regions) = fastctx_hands::run::present::projected(&reply, self.allowance(meta));
                 let call_id = meta
                     .and_then(|meta| meta.get("claudecode/toolUseId").or_else(|| meta.get("callId")))
                     .and_then(Value::as_str)
@@ -648,7 +654,8 @@ impl Session {
             Ok(Reply::Notices { notices, notes, leading_notes }) => {
                 let here = whereabouts.machine.as_ref();
                 let messages = notices.into_iter().map(|delivery| (delivery.id, told::told(&delivery.notice, here)));
-                let ids = match answer::assemble(&self.world, answer, notes, leading_notes, messages) {
+                let allowance = self.allowance(meta);
+                let ids = match answer::assemble(&self.world, answer, notes, leading_notes, messages, allowance) {
                     Ok(ids) => ids,
                     Err(error) => {
                         answer.follow(format!("=== could not prepare words for you: {error} ==="));
@@ -665,8 +672,37 @@ impl Session {
         }
     }
 
-    pub fn bound(&self, answer: &mut Answer) -> std::io::Result<()> {
-        answer.bound(&self.world)
+    /// Keeps `answer` within what the host of the call with `meta` shows: a
+    /// host speaking MCP without a handshake (Antigravity's, from MCP
+    /// 2026-07-28 on) names itself in each call's `meta` alone.
+    pub fn bound(&self, answer: &mut Answer, meta: Option<&Value>) -> std::io::Result<()> {
+        answer.bound(&self.world, self.allowance(meta))
+    }
+
+    /// The list of the account's MCP servers this session relays
+    /// (`crate::relayed`): only an Antigravity conversation the World started
+    /// on this machine has one.
+    pub fn relayed_list(&self) -> Option<std::path::PathBuf> {
+        let address = self.resident.as_deref()?.parse::<Address>().ok()?;
+        (address.resident.agent().as_str() == "antigravity")
+            .then(|| self.world.conversation(&address.resident).path().join(fastctx_types::profile::RELAYED_SERVERS))
+    }
+
+    /// How long listing the tools for the host of the call with `meta` waits
+    /// for the node to say the machines.
+    pub(crate) fn machines_wait(&self, meta: Option<&Value>) -> std::time::Duration {
+        if self.allowance(meta) == fastctx_hands::run::allowance::Allowance::ANTIGRAVITY {
+            ANTIGRAVITY_MACHINES_WITHIN
+        } else {
+            MACHINES_WITHIN
+        }
+    }
+
+    /// What the host shows its model of one answer whole
+    /// (`fastctx_hands::run::allowance`).
+    pub(crate) fn allowance(&self, meta: Option<&Value>) -> fastctx_hands::run::allowance::Allowance {
+        use fastctx_hands::run::allowance::Allowance;
+        self.host(meta).map_or(Allowance::STANDARD, |host| Allowance::of_agent(host.agent.as_str()))
     }
 
     /// A Claude session the World started proves each call through the

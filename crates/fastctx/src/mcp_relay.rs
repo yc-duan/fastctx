@@ -127,10 +127,14 @@ pub(crate) fn run(name: String) -> anyhow::Result<()> {
                             } else if let Some(asked) = cancelled(&message) {
                                 // A cancellation names the request as the
                                 // server knows it; one answered or never
-                                // sent has nothing left to cancel.
+                                // sent has nothing left to cancel. An answer
+                                // that still comes is no one's.
                                 match state.requests.iter().find(|(_, id)| **id == asked).map(|(wire, _)| wire.clone())
                                 {
-                                    Some(wire) => message["params"]["requestId"] = wire.into(),
+                                    Some(wire) => {
+                                        state.requests.remove(&wire);
+                                        message["params"]["requestId"] = wire.into();
+                                    }
                                     None => continue,
                                 }
                             }

@@ -32,10 +32,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::image::Header;
 use crate::run::terminal::{VIEW_END, VIEW_MARK};
-use crate::run::window::{BUDGET, IMAGE_COST, RUN_NOTES, bytes};
+use crate::run::window::bytes;
 
 /// How to look.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// Lines `first..=last`, counting from 1, of every text file.
     pub lines: Option<(u64, u64)>,
@@ -61,6 +61,40 @@ pub struct Options {
     /// Inside a World `run`, whose first line already names the machine and
     /// whose answer holds the view beside its own notes.
     pub in_run: bool,
+    /// The units the whole view may take: the budget of the host the answer
+    /// is for, less `run`'s own notes inside a `run`
+    /// (`crate::run::allowance`).
+    pub budget: usize,
+    /// What an image costs against it.
+    pub image_cost: usize,
+    /// The most bytes one image is given in.
+    pub image_bytes: usize,
+}
+
+/// The bytes kept for an image's head note beside its own cost.
+const IMAGE_NOTE: usize = 256;
+
+/// Outside a `run`, a view of the whole standard budget.
+impl Default for Options {
+    fn default() -> Self {
+        let standard = crate::run::allowance::Allowance::STANDARD;
+        Self {
+            lines: None,
+            chars: None,
+            pages: None,
+            master: false,
+            sheet: None,
+            sheet_index: None,
+            range: None,
+            image: false,
+            encoding: None,
+            machine: None,
+            in_run: false,
+            budget: standard.budget,
+            image_cost: standard.image,
+            image_bytes: standard.image_bytes,
+        }
+    }
 }
 
 impl Options {
@@ -95,7 +129,7 @@ pub fn view(paths: &[PathBuf], options: &Options, out: &mut impl Write) -> io::R
     let summary_at_longest = format!("=== view ({files}: {n} shown, {n} not shown) ===\n", n = paths.len());
     let notes: Vec<Section> = paths.iter().map(|path| not_shown(path, options)).collect();
     // Costs here are UTF-8 bytes, four to each unit of the answer's budget.
-    let budget = bytes(if options.in_run { BUDGET - RUN_NOTES } else { BUDGET });
+    let budget = bytes(options.budget);
     let mut left = budget.saturating_sub(summary_at_longest.len() + notes.iter().map(|note| note.cost).sum::<usize>());
     let mut sections = Vec::new();
     let mut seen = Vec::new();
@@ -105,7 +139,7 @@ pub fn view(paths: &[PathBuf], options: &Options, out: &mut impl Write) -> io::R
             note
         } else {
             // This file's own note is no longer needed if it is shown.
-            let (section, observed) = match look(path, options, left + note.cost, explore::Limits::alone()) {
+            let (section, observed) = match look(path, options, left + note.cost, explore::Limits::alone(budget)) {
                 Ok(result) => result,
                 Err(error) => (Section::error(path, options, &describe_error(path, &error)), None),
             };
@@ -133,11 +167,12 @@ fn explore_several(paths: &[PathBuf], options: &Options, out: &mut impl Write) -
     let files = plural(paths.len() as u64, "file", "files");
     let summary_at_longest =
         format!("=== view ({files}: {n} shown whole, {n} in part, {n} not shown) ===\n", n = paths.len());
-    let answer =
-        bytes(if options.in_run { BUDGET - RUN_NOTES } else { BUDGET }).saturating_sub(summary_at_longest.len());
+    let answer = bytes(options.budget).saturating_sub(summary_at_longest.len());
     let images: Vec<bool> = paths.iter().map(|path| shows_image(path)).collect();
     let sampled = images.iter().filter(|image| !**image).count();
-    let window = if sampled > 0 { explore::WHOLE.min(answer) } else { 0 };
+    // Room for one image is kept beside the text, however small the answer.
+    let image_room = if images.contains(&true) { bytes(options.image_cost) + IMAGE_NOTE } else { 0 };
+    let window = if sampled > 0 { explore::WHOLE.min(answer.saturating_sub(image_room)) } else { 0 };
     let share = window / sampled.max(1);
     let mut pictures = answer - window;
     struct Planned {
@@ -152,7 +187,7 @@ fn explore_several(paths: &[PathBuf], options: &Options, out: &mut impl Write) -
                 .unwrap_or_else(|error| (Section::error(path, options, &describe_error(path, &error)), None))
         };
         if image {
-            let part = looked(pictures.max(note.cost), explore::Limits::alone());
+            let part = looked(pictures.max(note.cost), explore::Limits::alone(answer));
             pictures = pictures.saturating_sub(part.0.cost);
             plans.push(Planned { part, whole: None });
             continue;
@@ -163,7 +198,7 @@ fn explore_several(paths: &[PathBuf], options: &Options, out: &mut impl Write) -
         // A file that may fit whole is looked at whole first; a larger one
         // only as a sample, read once.
         let whole = if small {
-            let seen = looked(window, explore::Limits::alone());
+            let seen = looked(window, explore::Limits::alone(answer));
             seen.0.whole.then_some(seen)
         } else {
             None
@@ -400,7 +435,7 @@ fn image(
         );
         return Ok((Section::note(path, options, &facts), None));
     }
-    let least = head(path, options, &format!("image {width}x{height}, {mime}")).len() + 1 + bytes(IMAGE_COST);
+    let least = head(path, options, &format!("image {width}x{height}, {mime}")).len() + 1 + bytes(options.image_cost);
     if least > budget {
         let mut section = Section::note(path, options, &format!("not shown: image {width}x{height}, {}", size(length)));
         section.partial = true;
@@ -411,10 +446,10 @@ fn image(
     std::io::Read::take(&mut file, length).read_to_end(&mut content)?;
     // Given as a model may be given it, made smaller here at its source
     // where it is too large, so that only what is given travels.
-    let (given, facts) = if crate::image::fit::fits(width, height, content.len()) {
+    let (given, facts) = if crate::image::fit::fits(width, height, content.len(), options.image_bytes) {
         (None, format!("image {width}x{height}, {mime}"))
     } else {
-        match crate::image::fit::fit(&content, mime) {
+        match crate::image::fit::fit(&content, mime, options.image_bytes) {
             Ok(fitted) => {
                 let facts = format!(
                     "image {}x{}, {}, scaled from {width}x{height} {mime}",
@@ -433,7 +468,7 @@ fn image(
         }
     };
     let note = format!("{}\n", head(path, options, &facts));
-    let cost = note.len() + bytes(IMAGE_COST);
+    let cost = note.len() + bytes(options.image_cost);
     let seen = Seen {
         path: path.to_string_lossy().into_owned(),
         at: Timestamp::now(),

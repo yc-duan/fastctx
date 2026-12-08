@@ -489,16 +489,12 @@ export class NewTalk {
    *  opened or closed in it. */
   private kind: PickerKind = kindOf(remembered("agent"));
 
-  /** The account's MCP servers for the panel: none for Antigravity, whose
-   *  conversations take only the World's tools, its own server being the
-   *  login's and shared by them all. */
+  /** The account's MCP servers for the panel, for the login the conversation
+   *  begins in: the one chosen, not the tab being looked at. */
   private serversOf(servers: NonNullable<NewTalkOptions["servers"]>): FocusServers {
     const shown = servers(() => this.loginFor(this.options.store.world.peek(), this.chosenOption()));
     return {
       ...shown,
-      // The agent the conversation begins with is the one chosen, not the
-      // tab being looked at.
-      list: () => (this.chosenOption()?.agent === "antigravity" ? [] : shown.list()),
       off: () => this.mcpOff,
       changed: (off) => {
         this.mcpOff = off;

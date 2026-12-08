@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 
 use super::Log;
-use super::connection::{Connection, Inbound, Unanswered, Written};
 use super::translate::Items;
 use crate::codex::{SendError, Sent};
+use crate::stdio_rpc::{Connection, Inbound, Unanswered, Written};
 
 /// How long greeting the agent and opening or changing a session may take.
 const SETTING_UP: Duration = Duration::from_secs(120);

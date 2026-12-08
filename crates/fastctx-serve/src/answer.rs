@@ -4,10 +4,11 @@ use std::io;
 use std::path::PathBuf;
 
 use fastctx_client::Client;
-use fastctx_hands::answer::{cost, first_line_cost, fit};
+use fastctx_hands::answer::{cost_in, first_line_cost, fit, fit_in};
 use fastctx_hands::run::Content;
+use fastctx_hands::run::allowance::Allowance;
 use fastctx_hands::run::present::display_path;
-use fastctx_hands::run::window::{BUDGET, units};
+use fastctx_hands::run::window::units;
 use fastctx_platform::{Permissions, ensure_private_dir, publish_new};
 use fastctx_types::layout::WorldDir;
 use fastctx_types::{Call, JobId, NoticeId, ResidentId};
@@ -49,8 +50,8 @@ impl Answer {
         Ok(())
     }
 
-    fn fit(&mut self, budget: usize, note: &str) {
-        let (content, kept) = fastctx_hands::answer::fit_mapped(&self.content, budget, note);
+    fn fit(&mut self, budget: usize, note: &str, image: usize) {
+        let (content, kept) = fastctx_hands::answer::fit_mapped_in(&self.content, budget, note, image);
         self.content = content;
         if let Some(view) = &mut self.facts {
             view.regions = fastctx_hands::run::projection::remap(&view.regions, &kept);
@@ -95,14 +96,15 @@ impl Answer {
     }
 
     /// Also covers errors returned before the resident could be identified.
-    pub fn bound(&mut self, world: &WorldDir) -> io::Result<()> {
-        if cost(&self.content) > BUDGET {
+    /// The answer keeps within what its host shows (`allowance`).
+    pub fn bound(&mut self, world: &WorldDir, allowance: Allowance) -> io::Result<()> {
+        if cost_in(&self.content, allowance.image) > allowance.budget {
             let source = Source::for_answer(world, self);
-            if units(&source.note) > BUDGET {
+            if units(&source.note) > allowance.budget {
                 return Err(io::Error::other("full-output location exceeds the answer budget"));
             }
             source.keep()?;
-            self.fit(BUDGET, &source.note);
+            self.fit(allowance.budget, &source.note, allowance.image);
         }
         Ok(())
     }
@@ -122,14 +124,16 @@ impl Source {
                 note: format!("\n=== the answer stops here, at its limit; all of the output: {source} ===\n"),
                 file: None,
             },
+            // An image is kept with the answer as shown: a run's images have
+            // its log as their source, and a relayed server's are its own.
             None => Self::text(
                 world,
                 &answer
                     .content
                     .iter()
                     .map(|block| match block {
-                        Content::Text(text) => text.as_str(),
-                        Content::Image { .. } => unreachable!("images have their run log as source"),
+                        Content::Text(text) => text.clone(),
+                        Content::Image { mime, .. } => format!("({mime} image, shown with the answer)"),
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
@@ -167,13 +171,17 @@ impl Source {
 /// Delivers notes first and then whole waiting messages in order. Only the
 /// first message can be shortened; later messages wait for another answer.
 /// Reserving the body's source notice prevents full outputs starving mail.
+/// All of it keeps within what the host shows (`allowance`).
 pub fn assemble(
     world: &WorldDir,
     answer: &mut Answer,
     mut notes: Vec<String>,
     leading_notes: usize,
     messages: impl IntoIterator<Item = (NoticeId, String)>,
+    allowance: Allowance,
 ) -> io::Result<Vec<NoticeId>> {
+    let Allowance { budget: whole, image, .. } = allowance;
+    let cost = |content: &[Content]| cost_in(content, image);
     if leading_notes > notes.len() {
         return Err(io::Error::other("the node's leading note count exceeds its notes"));
     }
@@ -181,11 +189,11 @@ pub fn assemble(
     let source = Source::for_answer(world, answer);
     let note_cost = units(&source.note);
     let header = first_line_cost(&answer.content);
-    let minimum = cost(&answer.content).min(if header + note_cost <= BUDGET { header + note_cost } else { note_cost });
+    let minimum = cost(&answer.content).min(if header + note_cost <= whole { header + note_cost } else { note_cost });
     // The body may need one newline before whatever is delivered with it;
     // delivered texts end their own.
     let mut left =
-        BUDGET.checked_sub(minimum + SEPARATOR).ok_or_else(|| io::Error::other("answer source exceeds its budget"))?;
+        whole.checked_sub(minimum + SEPARATOR).ok_or_else(|| io::Error::other("answer source exceeds its budget"))?;
     let mut additions = Vec::new();
     // Town notes share their acknowledgement, so they are shown together.
     if !notes.is_empty() {
@@ -212,7 +220,7 @@ pub fn assemble(
                 break;
             }
             saved.keep()?;
-            let shown = fit(vec![Content::Text(text)], left, &saved.note);
+            let shown = fit_in(vec![Content::Text(text)], left, &saved.note, image);
             left -= cost(&shown);
             additions.extend(shown);
         } else {
@@ -220,10 +228,10 @@ pub fn assemble(
         }
         ids.push(id);
     }
-    let budget = BUDGET - SEPARATOR - cost(&additions);
+    let budget = whole - SEPARATOR - cost(&additions);
     if cost(&answer.content) > budget {
         source.keep()?;
-        answer.fit(budget, &source.note);
+        answer.fit(budget, &source.note, image);
     }
     let messages = additions.split_off(note_blocks);
     insert_notes(answer, additions);
@@ -312,7 +320,8 @@ fn shorten_text(world: &WorldDir, text: String, budget: usize) -> io::Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastctx_hands::run::window::IMAGE_COST;
+    use fastctx_hands::answer::cost;
+    use fastctx_hands::run::window::{BUDGET, IMAGE_COST};
 
     #[test]
     fn complete_answer_budget_and_delivery_health() {
@@ -335,6 +344,7 @@ mod tests {
             vec!["=== you are codex-1234 on desk ===".into()],
             1,
             [(first.clone(), words.clone()), (second.clone(), next.clone())],
+            Allowance::STANDARD,
         )
         .unwrap();
         assert_eq!(ids, [first]);
@@ -351,13 +361,19 @@ mod tests {
         assert_eq!(IMAGE_COST, 5_200);
 
         let mut reply = Answer::text("written".into(), false);
-        assert_eq!(assemble(&world, &mut reply, Vec::new(), 0, [(second.clone(), next.clone())]).unwrap(), [second]);
+        assert_eq!(
+            assemble(&world, &mut reply, Vec::new(), 0, [(second.clone(), next.clone())], Allowance::STANDARD).unwrap(),
+            [second]
+        );
         assert!(reply.content.contains(&Content::Text(format!("{next}\n"))));
 
         let huge = "=== colleague codex-5678 on desk ===\n".to_string() + &"😀中文".repeat(100_000);
         let id = NoticeId::try_from("huge").unwrap();
         let mut reply = Answer::text("written".into(), false);
-        assert_eq!(assemble(&world, &mut reply, Vec::new(), 0, [(id.clone(), huge.clone())]).unwrap(), [id]);
+        assert_eq!(
+            assemble(&world, &mut reply, Vec::new(), 0, [(id.clone(), huge.clone())], Allowance::STANDARD).unwrap(),
+            [id]
+        );
         assert!(cost(&reply.content) <= BUDGET);
         let huge = format!("{huge}\n");
         let Source { file: Some((path, _)), .. } = Source::text(&world, &huge) else { unreachable!() };
@@ -367,9 +383,16 @@ mod tests {
         let mut reply = Answer::text(format!("{header}done"), false);
         let waiting = NoticeId::try_from("waiting").unwrap();
         assert!(
-            assemble(&world, &mut reply, vec![news.clone()], 1, [(waiting, "still waiting".into())])
-                .unwrap()
-                .is_empty()
+            assemble(
+                &world,
+                &mut reply,
+                vec![news.clone()],
+                1,
+                [(waiting, "still waiting".into())],
+                Allowance::STANDARD
+            )
+            .unwrap()
+            .is_empty()
         );
         assert!(cost(&reply.content) <= BUDGET);
         let news = format!("{news}\n");
@@ -377,7 +400,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), news);
 
         let mut error = Answer::error("😃".repeat(BUDGET + 1));
-        error.bound(&world).unwrap();
+        error.bound(&world, Allowance::STANDARD).unwrap();
         assert!(error.is_error);
         assert!((BUDGET - 2..=BUDGET).contains(&cost(&error.content)));
     }

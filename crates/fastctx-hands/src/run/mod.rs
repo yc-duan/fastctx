@@ -6,6 +6,7 @@
 //! told when it ends. Every byte of output is kept in a log on the machine
 //! where it ran.
 
+pub mod allowance;
 mod cells;
 pub mod control;
 mod display;
