@@ -6,8 +6,9 @@
 // last events of the file can be held back, to come one after another as
 // the records a timeline gains.
 
-import type { Cut, Edge, Found, PartRead, PartSource } from "../conversation/conversation";
+import type { Cut, Edge, ExpandedEvent, Found, PartRead, PartSource } from "../conversation/conversation";
 import { before, begins, member, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Shown } from "../conversation/replica";
+import type { SessionEvent } from "../world/events";
 
 /** The most events one page holds (`fastctx_types::timeline_pages`). */
 const PAGE_EVENTS = 400;
@@ -16,6 +17,9 @@ export class LocalTimeline implements PartSource {
   readonly generation = 1;
   /** How many of its events the timeline holds so far. */
   private held: number;
+  /** The events it holds cut short, whole, by the object each is; how long
+   *  reading one takes, and whether reading one fails. */
+  private wholes: { events: Map<string, SessionEvent>; delay: number; fail: boolean } | null = null;
 
   /** `fresh`: an event held back comes as one that happened as it came,
    *  not when the file says. */
@@ -26,6 +30,26 @@ export class LocalTimeline implements PartSource {
   /** The part the page opens on. */
   latest(): ReplicaPart {
     return this.read({ from: "latest" });
+  }
+
+  /** Gives the timeline the wholes of its events cut short, one a line as
+   *  `{ object, event }`: each is then read after `delay` ms, or with `fail`
+   *  cannot be read. */
+  withWholes(text: string, delay: number, fail: boolean): void {
+    const events = new Map<string, SessionEvent>();
+    for (const line of text.split("\n").filter(Boolean)) {
+      const { object, event } = JSON.parse(line) as ExpandedEvent;
+      events.set(object, event);
+    }
+    this.wholes = { events, delay, fail };
+  }
+
+  async object(object: string): Promise<ExpandedEvent> {
+    const wholes = this.wholes;
+    if (wholes && wholes.delay > 0) await new Promise((resolve) => setTimeout(resolve, wholes.delay));
+    const event = wholes?.fail ? undefined : wholes?.events.get(object);
+    if (!event) throw new Error("the event's content is not available now");
+    return { object, event };
   }
 
   /** The next event held back, as a record the timeline gained; none once

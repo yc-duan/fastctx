@@ -8,6 +8,7 @@
 // held is laid out by that, as tall as so many events usually are.
 
 import type { SessionEvent } from "../world/events";
+import { withoutCutRows } from "./cut-short";
 
 export interface Place { order: string; item: string }
 
@@ -40,7 +41,8 @@ export type ReadFrom = { from: "latest" } | { from: "before"; place: Place } | {
 
 /** What a part read from the timeline holds besides its fold. */
 export interface Span {
-  /** Its events as given, in order: cut short where one is deferred. */
+  /** Its events as given, in order: cut short where one is deferred, and
+   *  then without the rows of its changes (`cut-short.ts`). */
   events: SessionEvent[];
   keys: string[];
   places: Place[];
@@ -92,11 +94,14 @@ export function member(event: SessionEvent | undefined): boolean {
     && (event.item.kind === "tool" || event.item.kind === "thinking" || event.item.kind === "agent_activity");
 }
 
+/** The event of `shown` as a span holds it, and as it is folded. */
+export const held = (shown: Shown): SessionEvent => (shown.deferred ? withoutCutRows(shown.event) : shown.event);
+
 export function spanOf(part: ReplicaPart): Span {
   const deferred = new Map<string, { bytes: number; object: string }>();
   for (const shown of part.events) if (shown.deferred) deferred.set(shown.key, shown.deferred);
   return {
-    events: part.events.map((shown) => shown.event),
+    events: part.events.map(held),
     keys: part.events.map((shown) => shown.key),
     places: part.events.map((shown) => shown.place),
     deferred,
@@ -114,15 +119,17 @@ export function removeAt(span: Span, at: number): void {
   span.places.splice(at, 1);
 }
 
-/** Puts `shown` into `span` where its place stands. */
-export function insert(span: Span, shown: Shown): void {
+/** Puts `shown` into `span` where its place stands: its event as held. */
+export function insert(span: Span, shown: Shown): SessionEvent {
   let at = span.places.length;
   while (at > 0 && before(shown.place, span.places[at - 1]!)) at -= 1;
-  span.events.splice(at, 0, shown.event);
+  const event = held(shown);
+  span.events.splice(at, 0, event);
   span.keys.splice(at, 0, shown.key);
   span.places.splice(at, 0, shown.place);
   if (shown.deferred) span.deferred.set(shown.key, shown.deferred);
   else span.deferred.delete(shown.key);
+  return event;
 }
 
 /** Heights the page measured of stretches of the timeline it no longer

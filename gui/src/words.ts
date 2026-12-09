@@ -179,7 +179,12 @@ export interface Words {
   cut: string;
   unknown: string;
   declined: string;
-  showMore: string;
+  /** The way to read whole something shown cut short, with how large it is;
+   *  the same after a reading that did not bring it; and what stands for it
+   *  where the whole is too large to be read here. */
+  showWhole: (size: string) => string;
+  showWholeAgain: (size: string) => string;
+  wholeTooLarge: (size: string) => string;
   showLess: string;
   copy: string;
   copied: string;
@@ -597,7 +602,9 @@ export const zh: Words = {
   cut: "本轮结束时仍在运行",
   unknown: "结果未知",
   declined: "已拒绝",
-  showMore: "展开全部",
+  showWhole: (size) => `展开全部（${size}）`,
+  showWholeAgain: (size) => `未能读取，重试（${size}）`,
+  wholeTooLarge: (size) => `整条有 ${size}，无法在此展开`,
   showLess: "− 收起",
   copy: "复制",
   copied: "已复制",
@@ -1013,7 +1020,9 @@ export const en: Words = {
   cut: "still running when the turn ended",
   unknown: "outcome unknown",
   declined: "denied",
-  showMore: "Show more",
+  showWhole: (size) => `Show all (${size})`,
+  showWholeAgain: (size) => `Could not read it. Try again (${size})`,
+  wholeTooLarge: (size) => `The whole is ${size}, too large to show here`,
   showLess: "− show less",
   copy: "Copy",
   copied: "Copied",

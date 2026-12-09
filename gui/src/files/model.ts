@@ -39,6 +39,8 @@ export interface FileChange {
   turn: string | null;
   /** Its lines, where they are kept; none where they never were. */
   rows?: (() => Promise<DiffRow[] | null>) | undefined;
+  /** Its lines are held here whole, not read from where they are kept. */
+  held?: boolean;
 }
 
 /** A file changed, on its machine. */

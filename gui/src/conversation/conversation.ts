@@ -27,7 +27,7 @@ import { Fold, sayOf, type Block, type Entry, type Gap, type KeptWords, type Sen
 import type { AgentRun } from "./agents";
 import { machineNamed } from "./acted-on";
 import type { PendingControl } from "../world/control";
-import { Measured, before, begins, insert, member, ordinal, placeAt, removeAt, spanOf, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Span } from "./replica";
+import { Measured, before, begins, held, insert, member, ordinal, placeAt, removeAt, spanOf, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Span } from "./replica";
 import { firstDifference, rowsOf, type Row } from "./rows";
 import { RecordedCompactions, compactionAt, itemOf, orphansOf } from "./claims";
 
@@ -209,6 +209,9 @@ export class Conversation {
   private nowBroken = false;
   /** Events opened whole, by the object each is kept as. */
   private expanded = new Map<string, SessionEvent>();
+  /** The events being read whole, by the object each is and the timeline's
+   *  generation it was asked in. */
+  private readonly opening = new Map<string, Promise<void>>();
   private source: PartSource | null = null;
   /** What the turn did as it happened that the timeline holds no record of
    *  yet (`ahead`): shown until it does, and again over the latest part
@@ -547,13 +550,12 @@ export class Conversation {
       const span = part && this.spans.get(part);
       if (!part || !span) continue;
       // What a job or an agent told of a run an earlier part holds.
-      this.route(record.shown.event);
+      this.route(held(record.shown));
       const last = span.places[span.places.length - 1];
       // Added at the end of the latest part, nothing else of it changed: it
       // is read as it comes, the part's other entries left as they are.
       if (part === this.tail && !touched.has(part) && (!last || before(last, record.shown.place))) {
-        insert(span, record.shown);
-        part.fold.event(record.shown.event, record.shown.key);
+        part.fold.event(insert(span, record.shown), record.shown.key);
         this.placed(part, span);
         readOn = true;
         continue;
@@ -825,8 +827,23 @@ export class Conversation {
     return null;
   }
 
-  /** Opens whole an event the page holds cut short, when its reader asks. */
-  async readFull(key: string): Promise<void> {
+  /** Opens whole an event the page holds cut short, when its reader asks:
+   *  read once for an object, however many ask meanwhile. */
+  readFull(key: string): Promise<void> {
+    const found = this.placeOfKey(key);
+    const deferred = found && found.span.deferred.get(found.span.keys[found.at]!);
+    if (!found || !deferred || !this.source?.object) return Promise.resolve();
+    const name = `${this.generation}:${deferred.object}`;
+    const opening = this.opening.get(name);
+    if (opening) return opening;
+    const read = this.openWhole(key).finally(() => {
+      if (this.opening.get(name) === read) this.opening.delete(name);
+    });
+    this.opening.set(name, read);
+    return read;
+  }
+
+  private async openWhole(key: string): Promise<void> {
     const found = this.placeOfKey(key);
     const source = this.source;
     const deferred = found && found.span.deferred.get(found.span.keys[found.at]!);
@@ -839,9 +856,21 @@ export class Conversation {
     if (source !== this.source || generation !== this.generation) return;
     const span = this.spans.get(found.part);
     if (!span || !this.parts.includes(found.part)) return;
-    const previous = { events: this.shown(span), keys: [...span.keys] };
+    // Keeping it may let earlier ones go: every part showing one opened
+    // whole is folded again from what it then holds.
+    const drawn = new Map<Held, { events: SessionEvent[]; keys: string[] }>();
+    for (const part of this.parts) {
+      const its = this.spans.get(part);
+      if (!its) continue;
+      if (part === found.part || [...its.deferred.values()].some((one) => this.expanded.has(one.object))) drawn.set(part, { events: this.shown(its), keys: [...its.keys] });
+    }
+    const kept = new Set(this.expanded.keys());
     this.remember(deferred.object, expanded.event);
-    this.refold(found.part, previous);
+    const gone = new Set([...kept].filter((object) => !this.expanded.has(object)));
+    for (const [part, previous] of drawn) {
+      const its = this.spans.get(part)!;
+      if (part === found.part || [...its.deferred.values()].some((one) => gone.has(one.object))) this.refold(part, previous);
+    }
     this.parts = [...this.parts];
     this.structure += 1;
     this.changed();
@@ -861,9 +890,21 @@ export class Conversation {
 
   /** Whether the entry `key` is shown cut short, its whole not opened. */
   deferred(key: string): boolean {
+    return this.wholeBytes(key) !== null;
+  }
+
+  /** How many bytes the whole of the entry `key` takes, where it is shown
+   *  cut short; none where it is shown whole. */
+  wholeBytes(key: string): number | null {
+    return this.cutShortOf(key)?.bytes ?? null;
+  }
+
+  /** What holds whole the entry `key`, shown cut short, and how large it is;
+   *  none where the entry is shown whole. */
+  cutShortOf(key: string): { bytes: number; object: string } | null {
     const found = this.placeOfKey(key);
     const deferred = found && found.span.deferred.get(found.span.keys[found.at]!);
-    return !!deferred && !this.expanded.has(deferred.object);
+    return deferred && !this.expanded.has(deferred.object) ? deferred : null;
   }
 
   /** `deferred`, asked of many entries at once: each entry's place is found
@@ -1117,7 +1158,7 @@ export class Conversation {
       if (!earlierSpan && how !== "into" && read.older === null) fresh.older = null;
       const fold = new Fold(`p${++this.folds}`);
       fold.thoughtWords = this.thoughts;
-      fold.history([...fresh.events], [], fresh.keys, false, []);
+      fold.history(this.shown(fresh), [], fresh.keys, false, []);
       const made = this.placed({ start: 0, end: 0, turnsBefore: 0, turns: 0, fold }, fresh);
       this.spans.set(made, fresh);
       this.parts.splice(this.parts.indexOf(later), 0, made);

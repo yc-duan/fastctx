@@ -36,7 +36,7 @@ import { noticeAnswer } from "./notice-answer";
 import { reducedMotion } from "../motion";
 import { ActsMenu } from "../app/acts-menu";
 import { onHeld } from "../app/press";
-import type { AgentActivity, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
+import type { AgentActivity, Change, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
 import type { Attachment } from "../world/attachments";
 import type { Decoding } from "../world/remote-lines";
 import type { RunFacts, WriteFact } from "../world/run-facts";
@@ -62,6 +62,8 @@ import { pictureFrame } from "./picture-frame";
 import { escape, plain, render } from "./prose";
 import { askedSkill } from "./commands";
 import { askedHtml, askedOf } from "./goal-notice";
+import { bytesSaid } from "../bytes";
+import { WHOLE_MOST, WHOLE_UNASKED, cutDiff, mayLackEntries } from "./cut-short";
 import { numbered, parse, type DiffRow } from "./diff";
 import { DiffLines, RemoteDiff, diffPaint, encodeRow, keptDiff, memoryDiff, wholeDiff } from "./diff-lines";
 import { readRun } from "./deeds/read";
@@ -299,6 +301,14 @@ function heldIcon(button: HTMLElement): GlyphName {
 export class ConversationView {
   private retainedWindow: readonly unknown[] | null = null;
   private openRows = new Set<string>();
+  /** The events being read whole, by the entry each is shown as: the object
+   *  asked for, and whether it came. */
+  private readonly wholes = new Map<string, { object: string; read: Promise<boolean> }>();
+  /** Why the last reading of an entry's event whole did not bring it, until
+   *  one does. */
+  private readonly wholeFailed = new Map<string, string>();
+  /** The rows their reader has just opened, until each is filled. */
+  private readonly opened = new Set<string>();
   /** The user's long messages opened whole. */
   private readonly unfolded = new Set<string>();
   private openStretches = new Set<string>();
@@ -311,7 +321,7 @@ export class ConversationView {
    *  file; the lines of their changes as they are read; and how many times
    *  each turn's card changed for either. */
   private readonly changedOpen = new Set<string>();
-  private readonly changedRows = new Map<string, DiffRow[] | null | "reading">();
+  private readonly changedRows = new Map<string, { from: FileChange["rows"]; rows: DiffRow[] | null | "reading" }>();
   private readonly changedMarks = new Map<string, number>();
   /** How many of their latest rows long stretches show, where more than
    *  `STRETCH_ROWS` were asked for. */
@@ -1795,14 +1805,7 @@ export class ConversationView {
       }
       full?.replaceChildren();
       if (!deferred.length) full?.remove();
-      for (const key of deferred) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "tool-more";
-        button.dataset.eventWhole = key;
-        button.textContent = this.context.words.showMore;
-        full!.append(button);
-      }
+      for (const key of deferred) full!.append(this.coming(key) ? this.wholeComing(key) : this.wholeButton(key));
       this.reading = reading;
     }
   }
@@ -2184,7 +2187,11 @@ export class ConversationView {
       .reverse()
       .map((change) => {
         if (!change.rows) return `<p class="cf-note">${escape(change.uncounted ? words.view.uncounted : words.view.notKept)}</p>`;
-        const held = this.changedRows.get(change.id);
+        // Read again as what they are read from is another: the lines kept
+        // with the conversation once they come, in place of a reading that
+        // found none where they were written.
+        const kept = this.changedRows.get(change.id);
+        const held = kept?.from === change.rows ? kept.rows : undefined;
         if (held === undefined) this.readChanged(turn, change);
         if (held === undefined || held === "reading") return `<p class="cf-note">${escape(words.view.reading)}</p>`;
         if (held === null || !held.length) return `<p class="cf-note">${escape(words.view.notKept)}</p>`;
@@ -2196,11 +2203,13 @@ export class ConversationView {
   /** Reads a change's lines, and draws the card of its turn again with
    *  them. */
   private readChanged(turn: string, change: FileChange): void {
-    this.changedRows.set(change.id, "reading");
+    const from = change.rows;
+    this.changedRows.set(change.id, { from, rows: "reading" });
     void change.rows!()
       .catch(() => null)
       .then((rows) => {
-        this.changedRows.set(change.id, rows);
+        if (this.changedRows.get(change.id)?.from !== from) return;
+        this.changedRows.set(change.id, { from, rows });
         this.changedMarks.set(turn, (this.changedMarks.get(turn) ?? 0) + 1);
         const slot = this.slots.get(`e:${turn}`);
         if (slot) this.draw(slot);
@@ -2835,21 +2844,13 @@ export class ConversationView {
       if (entry?.kind !== "tool") continue;
       if (typeof part !== "string" && "write" in part) {
         const write = entry.tool.run?.writes.find((one) => one.id === part.write);
-        if (write) this.fillWrite(key, write, content);
+        if (write) this.fillWrite(key, write, content, part.entry);
         continue;
       }
       if (typeof part !== "string" && "change" in part) {
         if (entry.tool.does.as !== "edit") continue;
         const change = entry.tool.does.changes[part.change];
-        if (!change) continue;
-        const rows = parse(change.diff);
-        const long = this.diffText(memoryDiff(rows).lines, change.path, numbered(rows));
-        longs.push(long);
-        const how = change.how;
-        const { card, shown } = this.changeCard(change.path, entry.tool.machine ?? this.context.residentMachine ?? null, how === "added" ? "added" : how === "deleted" ? "deleted" : "modified");
-        card.body.append(long.element);
-        shown(long);
-        content.append(card.element);
+        if (change) content.append(this.changeOf(part.entry, change, entry.tool.machine, longs));
         continue;
       }
       if (startsAgent(entry.tool)) {
@@ -3436,7 +3437,7 @@ export class ConversationView {
 
   /** What a write changed, read from the machine that keeps it, in its
    *  card: a few rows are read whole, more a screen at a time. */
-  private fillWrite(key: string, write: WriteFact, into: HTMLElement): void {
+  private fillWrite(key: string, write: WriteFact, into: HTMLElement, owner: string): void {
     const { card, shown } = this.changeCard(write.path, write.machine, write.kind === "added" ? "added" : write.kind === "deleted" ? "deleted" : "modified");
     into.append(card.element);
     const kept = this.heldRows(key, write);
@@ -3494,9 +3495,19 @@ export class ConversationView {
       } catch (error) {
         if (request.signal.aborted) return;
         close();
+        // Where the page holds the event cut short, the event whole may
+        // have these rows: read, the row is drawn again with them.
+        if (this.conversation.deferred(owner)) {
+          const whole = await this.readWhole(owner);
+          if (request.signal.aborted) return;
+          const entry = whole ? this.conversation.get(owner) : undefined;
+          if (entry?.kind === "tool" && entry.tool.run?.writes.find((one) => one.id === write.id)?.diff?.lines) return;
+        }
         this.arrive(note, () => {
           note.textContent = gone(error) ? words.output.diffGone : words.output.readFailed;
           note.title = detailOf(error);
+          // Still cut short: the event whole can be asked for again.
+          if (this.conversation.deferred(owner)) note.after(this.wholeButton(owner));
         });
       }
     })();
@@ -3504,6 +3515,124 @@ export class ConversationView {
     void pending.finally(() => {
       if (this.filling.get(key) === pending) this.filling.delete(key);
     });
+  }
+
+  /** A host's change of one file in its card: its diff, or, where the page
+   *  holds the event cut short and the diff ends where it was cut, what says
+   *  the whole is coming or the way to read it. Some of a diff is no diff. */
+  private changeOf(owner: string, change: Change, machine: MachineName | null, longs: OpenedText[]): HTMLElement {
+    const how = change.how;
+    const { card, shown } = this.changeCard(change.path, machine ?? this.context.residentMachine ?? null, how === "added" ? "added" : how === "deleted" ? "deleted" : "modified");
+    if (this.conversation.deferred(owner) && cutDiff(change.diff)) {
+      card.body.append(this.coming(owner) ? this.wholeComing(owner) : this.wholeButton(owner));
+      return card.element;
+    }
+    const rows = parse(change.diff);
+    const long = this.diffText(memoryDiff(rows).lines, change.path, numbered(rows));
+    longs.push(long);
+    card.body.append(long.element);
+    shown(long);
+    return card.element;
+  }
+
+  /** The entries the row `key` shows something of. */
+  private entriesOf(key: string): string[] {
+    const card = this.cards.get(key);
+    if (card) return [...new Set(card.sources.map((source) => source.entry))];
+    const split = key.indexOf(WRITE);
+    return [split === -1 ? key : key.slice(0, split)];
+  }
+
+  /** Whether the row `key` opens to nothing but changes written through
+   *  the World, whose rows are read from where they are kept. */
+  private changeOnly(key: string): boolean {
+    const card = this.cards.get(key);
+    return card ? card.sources.every((source) => "write" in source) : key.includes(WRITE);
+  }
+
+  /** Whether the event of the entry `owner` is being read whole. */
+  private coming(owner: string): boolean {
+    const asked = this.wholes.get(owner);
+    return !!asked && asked.object === this.conversation.cutShortOf(owner)?.object;
+  }
+
+  /** Whether the row `key`, as its reader opens it, reads the event of
+   *  `owner` whole unasked: one no larger than a page of the timeline. A
+   *  row of nothing but written changes does only where the run's lists
+   *  may have lost entries: its own rows it reads where they are kept. */
+  private readsUnasked(key: string, owner: string): boolean {
+    const cut = this.conversation.cutShortOf(owner);
+    if (!cut || cut.bytes > WHOLE_UNASKED || this.coming(owner)) return false;
+    if (!this.changeOnly(key)) return true;
+    const entry = this.conversation.get(owner);
+    return entry?.kind === "tool" && mayLackEntries(entry.tool);
+  }
+
+  /** The way to read whole an event the page holds cut short, said with how
+   *  large it is: for one too large to be read unasked, or one whose reading
+   *  failed. One too large to be read at all says so instead. */
+  private wholeButton(owner: string): HTMLElement {
+    const { words } = this.context;
+    const size = bytesSaid(this.conversation.wholeBytes(owner) ?? 0);
+    if ((this.conversation.wholeBytes(owner) ?? 0) > WHOLE_MOST) {
+      const note = document.createElement("p");
+      note.className = "io-note event-whole";
+      note.dataset.eventWhole = owner;
+      note.textContent = words.wholeTooLarge(size);
+      return note;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "event-whole";
+    button.dataset.eventWhole = owner;
+    const failed = this.wholeFailed.get(owner);
+    button.textContent = failed === undefined ? words.showWhole(size) : words.showWholeAgain(size);
+    if (failed) button.title = failed;
+    return button;
+  }
+
+  /** What stands where an event being read whole will show the rest. */
+  private wholeComing(owner: string): HTMLElement {
+    const note = document.createElement("p");
+    note.className = "io-note event-whole";
+    note.dataset.eventComing = owner;
+    note.innerHTML = waitingInline(this.context.words.output.reading);
+    return note;
+  }
+
+  /** Reads the event of the entry `owner` whole: whether it came. The page
+   *  draws what shows it again as it comes, and what said it was coming
+   *  goes; where it did not come, that gives way to the way to ask again. */
+  private readWhole(owner: string): Promise<boolean> {
+    const cut = this.conversation.cutShortOf(owner);
+    if (!cut) return Promise.resolve(true);
+    const asked = this.wholes.get(owner);
+    if (asked && asked.object === cut.object) return asked.read;
+    const read: Promise<boolean> = this.conversation
+      .readFull(owner)
+      .then(
+        () => {
+          const whole = !this.conversation.deferred(owner);
+          if (!whole) this.wholeFailed.set(owner, "");
+          return whole;
+        },
+        (error: unknown) => {
+          console.warn("an event could not be read whole", error);
+          this.wholeFailed.set(owner, detailOf(error));
+          return false;
+        },
+      )
+      .then((whole) => {
+        if (this.wholes.get(owner)?.read === read) this.wholes.delete(owner);
+        if (whole) this.wholeFailed.delete(owner);
+        for (const mark of this.root.querySelectorAll<HTMLElement>(`[data-event-coming="${CSS.escape(owner)}"]`)) {
+          if (whole) mark.remove();
+          else mark.replaceWith(this.wholeButton(owner));
+        }
+        return whole;
+      });
+    this.wholes.set(owner, { object: cut.object, read });
+    return read;
   }
 
   /** The rows of a change held here: kept with the conversation, or read
@@ -3583,25 +3712,36 @@ export class ConversationView {
       return;
     }
     const card = this.cards.get(key);
-    const owners = card ? [...new Set(card.sources.map((source) => source.entry))] : [key];
-    const deferred = owners.filter((owner) => this.conversation.deferred(owner));
+    const deferred = this.entriesOf(key).filter((owner) => this.conversation.deferred(owner));
+    const opened = this.opened.delete(key);
     if (deferred.length) queueMicrotask(() => {
       if (!content.isConnected || !row.contains(content)) return;
-      // A card's whole event is its raw words: the way to read it all ends
-      // them, opened from the card's foot, not a line under the card that
-      // belongs to nothing (the user, 2026-11-20: under a picture's card).
+      // A card's whole event is its raw words: what says it is being read,
+      // or the way to read it all, ends them, opened from the card's foot,
+      // not a line under the card that belongs to nothing (the user,
+      // 2026-11-20: under a picture's card).
       const raws = content.querySelectorAll<HTMLElement>(".dd-foot .fold-inner");
-      const at = raws.length === 1 ? raws[0]! : content;
+      const foot = raws.length === 1 ? raws[0]! : null;
+      const still = deferred.filter((owner) => this.conversation.deferred(owner));
+      // Read unasked: as the reader opens the row, or, where the raw words
+      // under the foot are all the whole adds, as the reader opens those.
+      const start = () => {
+        for (const owner of still.filter((one) => this.readsUnasked(key, one))) {
+          void this.readWhole(owner);
+          for (const button of content.querySelectorAll<HTMLElement>(`button[data-event-whole="${CSS.escape(owner)}"]`)) button.replaceWith(this.wholeComing(owner));
+        }
+      };
+      if (foot) {
+        const raw = content.querySelector<HTMLButtonElement>(".dd-foot .dd-raw");
+        raw?.addEventListener("click", () => {
+          if (raw.getAttribute("aria-expanded") === "true") start();
+        });
+      } else if (opened) start();
+      // A row of nothing but changes says nothing of its event.
+      if (this.changeOnly(key)) return;
       // Filled twice before this is told, it is put there once.
-      const there = new Set([...content.querySelectorAll<HTMLElement>("[data-event-whole]")].map((button) => button.dataset.eventWhole));
-      for (const owner of deferred.filter((owner) => this.conversation.deferred(owner) && !there.has(owner))) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "tool-more";
-        button.dataset.eventWhole = owner;
-        button.textContent = this.context.words.showMore;
-        at.append(button);
-      }
+      const there = new Set([...content.querySelectorAll<HTMLElement>("[data-event-whole], [data-event-coming]")].map((mark) => mark.dataset.eventWhole ?? mark.dataset.eventComing));
+      for (const owner of still) if (!there.has(owner)) (foot ?? content).append(this.coming(owner) ? this.wholeComing(owner) : this.wholeButton(owner));
     });
     if (card) {
       this.fillCard(key, card, content);
@@ -3611,7 +3751,7 @@ export class ConversationView {
     if (split !== -1) {
       const owner = this.conversation.get(key.slice(0, split));
       const write = owner?.kind === "tool" ? owner.tool.run?.writes.find((one) => one.id === key.slice(split + 1)) : undefined;
-      if (write) this.fillWrite(key, write, content);
+      if (write) this.fillWrite(key, write, content, key.slice(0, split));
       return;
     }
     const entry = this.conversation.get(key);
@@ -3644,16 +3784,7 @@ export class ConversationView {
     if (tool.does.as === "edit") {
       // Each file's change in a card of its own, saying which file it is.
       const longs: LongText[] = [];
-      for (const change of tool.does.changes) {
-        const rows = parse(change.diff);
-        const long = this.diffText(memoryDiff(rows).lines, change.path, numbered(rows));
-        longs.push(long);
-        const how = change.how;
-        const { card, shown } = this.changeCard(change.path, tool.machine ?? this.context.residentMachine ?? null, how === "added" ? "added" : how === "deleted" ? "deleted" : "modified");
-        card.body.append(long.element);
-        shown(long);
-        content.append(card.element);
-      }
+      for (const change of tool.does.changes) content.append(this.changeOf(key, change, tool.machine, longs));
       this.longs.set(key, longs);
       return;
     }
@@ -4100,14 +4231,12 @@ export class ConversationView {
       this.context.openFile(name.dataset.nameMachine ?? this.context.residentMachine, name.dataset.namePath!);
       return;
     }
-    const wholeEvent = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-event-whole]");
+    const wholeEvent = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-event-whole]");
     if (wholeEvent) {
       this.context.reading();
-      wholeEvent.disabled = true;
-      void this.conversation.readFull(wholeEvent.dataset.eventWhole!).catch((error: unknown) => {
-        wholeEvent.disabled = false;
-        wholeEvent.textContent = String(error);
-      });
+      const owner = wholeEvent.dataset.eventWhole!;
+      void this.readWhole(owner);
+      for (const button of this.root.querySelectorAll<HTMLElement>(`button[data-event-whole="${CSS.escape(owner)}"]`)) button.replaceWith(this.wholeComing(owner));
       return;
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
@@ -4219,6 +4348,8 @@ export class ConversationView {
     if (open) this.openRows.add(key);
     else this.openRows.delete(key);
     target.setAttribute("aria-expanded", String(open));
+    if (open) this.opened.add(key);
+    else this.opened.delete(key);
     void this.fold(box, target, open, () => this.fill(key, row)).then((done) => {
       if (done && !open) this.letGo(key);
     });

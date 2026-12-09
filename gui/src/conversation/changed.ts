@@ -54,7 +54,9 @@ const kindOf = (how: How): WriteFact["kind"] => (how === "added" ? "added" : how
  *  hold are added; a host's edit the page holds is told by the kept record
  *  where that keeps its lines — whole, and counted as the page counts,
  *  where the page may hold a shortened stand-in of its call. A run's write
- *  is the page's, told as its facts come, ahead of the record. */
+ *  is the page's, told as its facts come, ahead of the record; its lines
+ *  are the kept record's where that holds them whole and the page, holding
+ *  the call cut short, would read them where they were written. */
 function joined(held: FileChange[], kept: Iterable<FileChange>): FileChange[] {
   const index = new Map<string, number>();
   held.forEach((change, at) => index.set(change.id, at));
@@ -63,6 +65,7 @@ function joined(held: FileChange[], kept: Iterable<FileChange>): FileChange[] {
     const at = index.get(change.id);
     if (at === undefined) out.push(change);
     else if (change.id.startsWith("i:") && change.rows) out[at] = change;
+    else if (change.held && !out[at]!.held) out[at] = { ...out[at]!, rows: change.rows, held: true };
   }
   return out;
 }
@@ -214,6 +217,7 @@ export class TalkChanges {
     const machine = typeof told.machine === "string" && told.machine ? told.machine : maker.machine;
     const write = told.source === "write";
     let rows: FileChange["rows"];
+    let whole = false;
     let counted: { added: number; removed: number } | null = null;
     const diff = told.diff;
     if (!write && typeof diff === "string") {
@@ -226,6 +230,7 @@ export class TalkChanges {
       if (Array.isArray(ref.lines)) {
         const lines = ref.lines;
         rows = async () => rowsOf(lines);
+        whole = true;
       } else if (kept && typeof ref.machine === "string" && typeof ref.path === "string") {
         const fact: WriteFact = { id: item.replace(/^w:/, ""), machine, path, kind: kindOf(how), added, removed, diff: ref };
         rows = async () => kept(fact).then((lines) => (lines ? rowsOf(lines) : null));
@@ -246,6 +251,7 @@ export class TalkChanges {
       from: null,
       turn: typeof told.turn === "string" ? told.turn : null,
       rows,
+      ...(whole ? { held: true } : {}),
     };
   }
 
@@ -308,7 +314,7 @@ export class TalkChanges {
       const inline = write.diff?.lines;
       const kept = maker.kept;
       const rows = inline ? async () => rowsOf(inline) : write.diff && kept ? async () => kept(write).then((lines) => (lines ? rowsOf(lines) : null)) : undefined;
-      out.push({ ...base, id: `w:${write.id}`, machine: write.machine, path: write.path, how: HOW[write.kind], added: write.added ?? 0, removed: write.removed ?? 0, uncounted: write.added === null && write.removed === null, rows });
+      out.push({ ...base, id: `w:${write.id}`, machine: write.machine, path: write.path, how: HOW[write.kind], added: write.added ?? 0, removed: write.removed ?? 0, uncounted: write.added === null && write.removed === null, rows, ...(inline ? { held: true } : {}) });
     }
     this.held.set(tool, out);
     return out;

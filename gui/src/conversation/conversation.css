@@ -1340,6 +1340,32 @@
   transition: color var(--hover) var(--ease);
 }
 
+/* What ends an event the page holds cut short: the way to read it whole,
+   said quietly with how large it is, or that it is being read. */
+.event-whole {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--size-text);
+  font-weight: inherit;
+  color: var(--text-3);
+  text-align: start;
+  transition: color var(--hover) var(--ease);
+}
+
+button.event-whole:hover {
+  color: var(--text);
+}
+
+/* Under a card's foot it ends the raw words, inset as they are. */
+.dd-foot .fold-inner > .event-whole {
+  margin: 0 var(--space-3) var(--space-3);
+}
+
+/* Under a block that does not fold, it starts where the block's words do. */
+[data-event-full-list] > .event-whole {
+  margin-top: var(--space-1);
+}
+
 .io-more:hover {
   color: var(--text);
 }

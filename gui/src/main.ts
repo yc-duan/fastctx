@@ -2197,10 +2197,13 @@ function specimenTalk(address: Address): DeskTalk {
     // read as a shell reads one from the copy its computer holds; `hold`
     // keeps so many of its last events back, to come every `rate` ms as
     // the records a timeline gains, and with `fresh` as happening then.
-    void fetch(params.get("timeline")!)
-      .then((answer) => answer.text())
-      .then((text) => {
+    // `wholes=<address>` names the events it holds cut short, whole: each
+    // is read after `wholeDelay` ms, or with `wholeFail` cannot be read.
+    const wholes = params.has("wholes") ? fetch(params.get("wholes")!).then((answer) => answer.text()) : Promise.resolve(null);
+    void Promise.all([fetch(params.get("timeline")!).then((answer) => answer.text()), wholes])
+      .then(([text, whole]) => {
         const read = new LocalTimeline(timelineLines(text), Number(params.get("partDelay") ?? 2), Number(params.get("hold") ?? 0), params.has("fresh"));
+        if (whole !== null) read.withWholes(whole, Number(params.get("wholeDelay") ?? 0), params.has("wholeFail"));
         if (left) return;
         conversation.openReplica(read.latest(), read);
         page.update({ read: true });

@@ -5,7 +5,8 @@
 //! any other and fetches the whole only to show the rest.
 
 use super::identity;
-use fastctx_types::session::{Content, Happened, SessionEvent, What};
+use fastctx_types::run_facts::WriteFact;
+use fastctx_types::session::{Content, Happened, SessionChange, SessionEvent, What};
 use serde_json::Value;
 
 /// The largest preview, as JSON.
@@ -27,9 +28,10 @@ pub(super) fn preview(event: &SessionEvent) -> Option<Value> {
     // stays the viewer's to say, as for an event that fits a page.
     fastctx_net::history::slim(&mut shown, &fastctx_net::history::Pictures::Inline);
     pictures(&mut shown);
-    let shown = serde_json::to_value(&shown).ok()?;
     KEPT.iter().find_map(|&(text, entries)| {
-        let mut cut = shown.clone();
+        let mut held = shown.clone();
+        rows(&mut held, text, entries);
+        let mut cut = serde_json::to_value(&held).ok()?;
         shorten(&mut cut, text, entries);
         if serde_json::to_vec(&cut).ok()?.len() > BYTES {
             return None;
@@ -69,6 +71,35 @@ fn pictures(event: &mut SessionEvent) {
     };
     if let What::Tool(tool) = &mut item.what {
         tool.output.retain(|content| !matches!(content, Content::Image { .. }));
+    }
+}
+
+/// Takes out of the event the rows of each change that a cut to `text`
+/// characters and `entries` entries would not keep whole: the first of a
+/// change's rows are not the change. A viewer reads such a change from where
+/// its rows are kept, or from the event whole; rows that fit stay, read with
+/// no request as before.
+fn rows(event: &mut SessionEvent, text: usize, entries: usize) {
+    let plain = |writes: &mut [WriteFact]| {
+        for diff in writes.iter_mut().filter_map(|write| write.diff.as_mut()) {
+            let whole = diff.lines.as_ref().is_none_or(|lines| {
+                lines.len() <= entries && lines.iter().all(|line| line.text.chars().count() <= text)
+            });
+            if !whole {
+                diff.lines = None;
+            }
+        }
+    };
+    match &mut event.happened {
+        Happened::Began { item, .. } | Happened::Updated { item, .. } | Happened::Finished { item, .. } => {
+            if let What::Tool(tool) = &mut item.what
+                && let Some(run) = &mut tool.run
+            {
+                plain(&mut run.writes);
+            }
+        }
+        Happened::Changed { change: SessionChange::RunFactsUpdated { update, .. }, .. } => plain(&mut update.writes),
+        _ => {}
     }
 }
 
