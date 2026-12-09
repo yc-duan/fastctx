@@ -814,7 +814,13 @@
 }
 
 /* Text is its lines (`../files/text-lines`), which scroll in their own
-   box: the body holds still around them. */
+   box: the body holds still around them. They take the page whole, across
+   and down, however few they are; the page is that wide from when the
+   read begins, so nothing moves as the lines come. */
+.reader-page.reader-wide {
+  --board: calc(100% - 2 * var(--gutter));
+}
+
 .reader-body.reader-lines {
   display: flex;
   flex-direction: column;
@@ -822,7 +828,7 @@
 }
 
 .reader-lines > .tx-lines {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   margin-bottom: var(--space-5);
 }
 

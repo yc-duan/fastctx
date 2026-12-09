@@ -22,10 +22,10 @@
   color: var(--text-3);
 }
 
-/* Lines drawn whole: the box scrolls where its holder bounds it, and
-   stands as tall as its lines where it does not. */
+/* Lines drawn whole: the box fills its holder and scrolls where that
+   bounds it, and stands as tall as its lines where it does not. */
 .tx-whole {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
   padding: var(--space-2) 0;
   overflow: auto;

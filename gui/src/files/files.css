@@ -779,6 +779,48 @@ a.fx-place:hover {
   padding: 0 0 8px;
 }
 
+/* The file's one change: its card reaches to the foot however few its
+   lines, which scroll in it. */
+.fx-changes.fx-one:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.fx-one > .fx-change {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fx-one .fx-change-head {
+  flex: none;
+}
+
+.fx-one .fx-change-fold {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.fx-one .fx-change-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.fx-one .cf-diff {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.fx-one .cf-longer {
+  flex: none;
+}
+
 /* ---- The page: a tree and a file side by side ---- */
 
 .fb-page {

@@ -404,7 +404,8 @@
 }
 
 /* The sheet: one skill, read (`skill-reader.ts`) or written
-   (`skill-editor.ts`), in a column of the reading width. */
+   (`skill-editor.ts`), as wide as its pane; what else stands on it keeps
+   to a column of the reading width. */
 .skl-sheet {
   min-width: 0;
   min-height: 0;
@@ -555,12 +556,12 @@
   display: none;
 }
 
-/* The folder's card (`skill-folder.css`). Read, it is as tall as its file
-   or its tree, up to the sheet's foot, where each scrolls in its place; a
-   low sheet leaves it its first lines (`--sks-lines`, how many the file
-   has) and scrolls itself. A skill's sheet may be wider than a column of
-   reading by the tree that stands beside its file, whether this one has a
-   tree or not, so its head keeps its place from skill to skill. */
+/* The folder's card (`skill-folder.css`) reaches to the sheet's foot
+   however short its file, as an editor's pane does: the file and the tree
+   scroll each in its place. A low sheet leaves the card its first lines
+   (`--sks-lines`, how many the file has) and scrolls itself. A skill's
+   sheet is as wide as its pane: its lines are code, not a column of
+   reading. */
 .sks-folder,
 .ske-card {
   display: flex;
@@ -569,19 +570,19 @@
 }
 
 .sks-folder {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: min(14em, calc(34px + 2 * var(--space-2) + var(--sks-lines, 6) * var(--size-code) * var(--leading-code)));
 }
 
 .skl-sheet > .sks,
 .skl-sheet > .ske {
-  max-width: calc(var(--column) + 224px);
+  max-width: none;
 }
 
 .sks-picture,
 .sks-binary,
 .ske-binary {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -640,10 +641,6 @@
 .ske-card {
   flex: 1 1 0;
   min-height: 9em;
-}
-
-.ske-card > .skd {
-  flex: 1 1 auto;
 }
 
 .ske-add,
@@ -808,20 +805,23 @@
 }
 
 /* Standing alone, a skill read is a page that scrolls whole: the card is
-   as tall as its file, and only lines too many to draw whole keep a box
-   of their own. */
+   as tall as its file and no shorter than the screen under the head, and
+   only lines too many to draw whole keep a box of their own. */
 .skl-page[data-panes="one"] .sks {
   flex: none;
   min-height: 100%;
 }
 
 .skl-page[data-panes="one"] .sks-folder {
-  flex: none;
+  flex: 1 0 auto;
   min-height: 0;
 }
 
 .skl-page[data-panes="one"] .sks-folder > .skd,
-.skl-page[data-panes="one"] .sks-folder .skd-body,
+.skl-page[data-panes="one"] .sks-folder .skd-body {
+  flex: 1 0 auto;
+}
+
 .skl-page[data-panes="one"] .sks-folder .skd-body > .tx-lines,
 .skl-page[data-panes="one"] .sks-folder .skd-body .tx-whole {
   flex: none;

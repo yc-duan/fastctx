@@ -232,6 +232,9 @@ export class FileView {
     // A conversation's one change of the file needs no line of its own: the
     // head already says how many lines.
     const lone = !!this.options.own && this.changes.length === 1;
+    // One change with its lines is a card that fills the place, as the
+    // file's own lines do; several are a list of them.
+    this.changed.classList.toggle("fx-one", this.changes.length === 1 && !!this.changes[0]!.rows);
     this.changed.innerHTML = `${listed
       .map((change) => {
         const line = changeLine(this.options.own ? { ...change, session: null, agent: null, from: null } : change, words, seams.named, now);

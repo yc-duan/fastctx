@@ -178,8 +178,10 @@ export class ReaderPage implements Page {
     this.facts.innerHTML = `<span class="fact">${escape(machine)}</span><span class="sep"></span><span class="fact reader-path">${escape(path)}</span><span class="sep"></span><span class="fact">${waitingInline(words.reading)}</span>`;
     const ending = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "";
     const held = this.hold(asked);
-    if (ending === "pdf") return this.readPdf(asked, held);
     const image = images[ending];
+    // Lines take the page's whole width; a PDF and a picture keep a column.
+    this.element.classList.toggle("reader-wide", ending !== "pdf" && !image);
+    if (ending === "pdf") return this.readPdf(asked, held);
     let read: TextRead | (BytesRead & { image: string });
     try {
       read = image

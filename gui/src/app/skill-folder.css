@@ -1,9 +1,10 @@
 /* A skill's folder as a card (`skill-folder.ts`): on the code's surface,
    with the tree of its files and the head over the file a shade deeper.
    The tree stands beside the file where the card has the width; where it
-   has not, the head opens it. */
+   has not, the head opens it. The card takes all its holder gives it,
+   however short the file. */
 .skd {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0;
@@ -105,7 +106,7 @@
 
 /* The lines stand on the card, which rounds and tints them. */
 .skd-body > .tx-lines {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   border-radius: 0;
   background: transparent;
 }
