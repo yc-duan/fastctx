@@ -3,6 +3,9 @@
 //! happens, and a place to type below it. Words typed here go in as the
 //! user's; the agent can be told to stop its turn.
 
+mod browse;
+mod words;
+
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -63,6 +66,12 @@ pub struct TalkPage {
     /// The conversation's length and the rows it had, as last drawn.
     last_total: usize,
     last_height: usize,
+    /// Each item as last drawn: the row it begins at, the rows it takes,
+    /// and whether the first of them is a blank line.
+    laid: Vec<(usize, usize, bool)>,
+    /// The item the caret is on, while the conversation is read back
+    /// (`browse`); none while the keys go to the place to type.
+    cursor: Option<usize>,
     /// A turn that ended while watched, to tell the user of when the
     /// terminal is not in front: a title and a line.
     notice: Option<(String, String)>,
@@ -142,6 +151,8 @@ impl TalkPage {
             pending: VecDeque::new(),
             last_total: 0,
             last_height: 0,
+            laid: Vec::new(),
+            cursor: None,
             notice: None,
         }
     }
@@ -338,6 +349,12 @@ impl TalkPage {
         {
             return act;
         }
+        // The caret on an item has the keys, but for those that stop a
+        // turn or show every tool's details.
+        let global = control && matches!(key.code, KeyCode::Char('x' | 'o' | 't' | 'r'));
+        if self.cursor.is_some() && !global {
+            return self.browse_key(ctx, &key);
+        }
         match key.code {
             KeyCode::Esc => return Act::Back,
             // Tab goes to the colleagues only from an empty place to type,
@@ -399,13 +416,18 @@ impl TalkPage {
                 self.note = None;
                 let local = self.transcript.sending(text.clone(), self.here.clone());
                 self.pending.push_back(local);
-                Act::Do(Job::Talk { to: self.address.resident.clone(), machine: self.address.machine.clone(), text, local })
+                Act::Do(Job::Talk {
+                    to: self.address.resident.clone(),
+                    machine: self.address.machine.clone(),
+                    text,
+                    local,
+                })
             }
             Edit::Unhandled => {
                 match key.code {
-                    // With nothing being typed above or below, the arrows
-                    // read back through the conversation.
-                    KeyCode::Up => self.scroll_lines(-3),
+                    // With nothing being typed above, the up arrow reads
+                    // back through the conversation, a caret on its items.
+                    KeyCode::Up => self.browse_from_end(),
                     KeyCode::Down => self.scroll_lines(3),
                     _ => {}
                 }
@@ -633,16 +655,44 @@ impl TalkPage {
         // The conversation, above that.
         let body =
             Rect { x: column.x, y: column.y + 4, width: column.width, height: above.saturating_sub(column.y + 5) };
-        let all = self.transcript.lines(ctx, width);
+        let blocks = self.transcript.blocks(ctx, width);
         let height = body.height as usize;
-        self.last_total = all.len();
-        self.last_height = height;
-        let bottom_top = all.len().saturating_sub(height);
-        let top = self.top.map_or(bottom_top, |top| top.min(bottom_top));
-        for (row, line) in all.iter().skip(top).take(height).enumerate() {
-            paint::line(buffer, body.x, body.y + row as u16, body.width, line, &Line::default(), false, look);
+        self.laid.clear();
+        let mut total = 0;
+        for block in &blocks {
+            let rows = block.lines.len() + usize::from(block.blank);
+            self.laid.push((total, rows, block.blank));
+            total += rows;
         }
-        if all.is_empty() {
+        self.last_total = total;
+        self.last_height = height;
+        let bottom_top = total.saturating_sub(height);
+        let top = self.top.map_or(bottom_top, |top| top.min(bottom_top));
+        // Only the items in view are drawn, from the first that reaches it.
+        let first = self.laid.partition_point(|(start, _, _)| *start <= top).saturating_sub(1);
+        for (index, block) in blocks.iter().enumerate().skip(first) {
+            let (start, _, blank) = self.laid[index];
+            if start >= top + height {
+                break;
+            }
+            let caret = self.cursor == Some(index);
+            for (offset, line) in block.lines.iter().enumerate() {
+                let row = start + usize::from(blank) + offset;
+                if row < top || row >= top + height {
+                    continue;
+                }
+                let y = body.y + (row - top) as u16;
+                paint::line(buffer, body.x, y, body.width, line, &Line::default(), false, look);
+                if caret {
+                    layout.write_line(
+                        buffer,
+                        Rect::new(body.x.saturating_sub(2), y, 1, 1),
+                        &Line::styled(paint::MARK, look.text(Role::Accent)),
+                    );
+                }
+            }
+        }
+        if blocks.iter().all(|block| block.lines.is_empty()) {
             let waiting = match &self.watching {
                 Watching::Starting => words.opening_session(),
                 _ => words.nothing_said_yet(),
@@ -658,9 +708,11 @@ impl TalkPage {
         // The keys.
         let keys = if self.picked.is_some() {
             vec![("Enter", words.key_open_colleague()), ("↑↓", words.key_choose()), ("Esc", words.key_back_to_typing())]
+        } else if self.cursor.is_some() {
+            self.browse_keys(ctx)
         } else {
             let mut keys =
-                vec![("Enter", words.key_send()), ("Ctrl+J", words.key_newline()), ("PgUp PgDn", words.key_scroll())];
+                vec![("Enter", words.key_send()), ("Ctrl+J", words.key_newline()), ("↑", words.key_read_back())];
             if empty && !self.colleagues().is_empty() {
                 keys.push(("Tab", words.key_colleagues()));
             }
@@ -678,7 +730,7 @@ impl TalkPage {
         };
         paint::footer(buffer, footer, look, &keys);
 
-        if !empty && self.picked.is_none() {
+        if !empty && self.picked.is_none() && self.cursor.is_none() {
             let row = caret.0.saturating_sub(first_shown) as u16;
             frame.set_cursor_position(Position::new(left + 4 + caret.1 as u16, box_top + 1 + row));
         }
@@ -701,4 +753,3 @@ fn ended_line(ctx: &Ctx, end: &fastctx_types::session::TurnEnd) -> String {
         TurnHow::Other(how) => words.turn_ended_as(how),
     }
 }
-

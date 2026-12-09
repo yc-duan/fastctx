@@ -119,6 +119,25 @@ impl Words {
         }
     }
 
+    // Words put on the clipboard (`kit/copy.rs`).
+
+    pub fn copied_here(&self) -> &'static str {
+        self.pick("已复制", "Copied")
+    }
+
+    /// Handed to the terminal, which gives no answer.
+    pub fn copied_terminal(&self) -> &'static str {
+        self.pick("已交给终端复制", "Handed to the terminal to copy")
+    }
+
+    pub fn not_copied(&self) -> &'static str {
+        self.pick("未能复制", "Could not be copied")
+    }
+
+    pub fn key_copy(&self) -> &'static str {
+        self.pick("复制", "copy")
+    }
+
     /// The groups of the palette.
     pub fn palette_here(&self) -> &'static str {
         self.pick("这一页", "This page")

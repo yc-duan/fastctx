@@ -1,0 +1,221 @@
+//! Reading back through a conversation with a caret on one item: words
+//! that went in, an answer, a tool. The up arrow leads here from the place
+//! to type; the arrows move a line at a time through an item longer than
+//! the view and on to the next where its end is in view; `[` and `]` go
+//! from turn to turn. What can be done with the item under the caret is
+//! said at the foot. Esc, or the down arrow past the last item, leads back
+//! to the place to type.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::session::{Content, Does};
+use ratatui::text::{Line, Span};
+
+use super::TalkPage;
+use crate::app::{Act, Ctx};
+use crate::design::Role;
+use crate::kit::copy::{Copied, copy};
+use crate::transcript::Seen;
+
+impl TalkPage {
+    /// The rows the item at `index` takes, its blank line aside: the first
+    /// and the last, as the conversation was last drawn; none for an item
+    /// that shows nothing.
+    fn rows(&self, index: usize) -> Option<(usize, usize)> {
+        let (start, height, blank) = *self.laid.get(index)?;
+        let lines = height - usize::from(blank);
+        (lines > 0).then(|| (start + usize::from(blank), start + height - 1))
+    }
+
+    fn view_top(&self) -> usize {
+        let bottom = self.last_total.saturating_sub(self.last_height);
+        self.top.map_or(bottom, |top| top.min(bottom))
+    }
+
+    /// Shows from row `top`; at the end, the view follows what comes.
+    fn view_from(&mut self, top: usize) {
+        let bottom = self.last_total.saturating_sub(self.last_height);
+        self.top = (top < bottom).then_some(top);
+    }
+
+    fn next_shown(&self, from: usize) -> Option<usize> {
+        (from + 1..self.laid.len()).find(|index| self.rows(*index).is_some())
+    }
+
+    fn previous_shown(&self, from: usize) -> Option<usize> {
+        (0..from).rev().find(|index| self.rows(*index).is_some())
+    }
+
+    /// The caret goes to the last item shown.
+    pub(super) fn browse_from_end(&mut self) {
+        self.cursor = self.previous_shown(self.laid.len());
+    }
+
+    /// Brings the item the caret is on into view: its first row at the
+    /// view's top where `from_start`, else its last row at the foot; an
+    /// item that fits is shown whole.
+    fn reveal(&mut self, from_start: bool) {
+        let Some((first, last)) = self.cursor.and_then(|index| self.rows(index)) else { return };
+        let (top, height) = (self.view_top(), self.last_height.max(1));
+        if first >= top && last < top + height {
+            return;
+        }
+        let fits = last - first < height;
+        if fits || from_start {
+            // Shown whole it keeps a line of what is above it in view.
+            let lead = usize::from(fits && first > 0);
+            self.view_from(if from_start || first < top { first - lead } else { (last + 1).saturating_sub(height) });
+        } else {
+            self.view_from((last + 1).saturating_sub(height));
+        }
+    }
+
+    /// The first item of the turn before or after the caret's.
+    fn turn_from(&self, from: usize, forward: bool) -> Option<usize> {
+        let heard =
+            |index: &usize| matches!(self.transcript.seen(*index), Seen::Heard { .. }) && self.rows(*index).is_some();
+        if forward { (from + 1..self.laid.len()).find(heard) } else { (0..from).rev().find(heard) }
+    }
+
+    /// What the item under the caret says, to be copied.
+    fn copyable(&self, index: usize) -> Option<String> {
+        match self.transcript.seen(index) {
+            Seen::Heard { text, .. } | Seen::Message { text, .. } | Seen::Thinking { text } | Seen::Plan { text } => {
+                (!text.trim().is_empty()).then(|| text.to_string())
+            }
+            Seen::Tool { tool, .. } => {
+                // A command and what it printed; anything else, what it
+                // gave back.
+                let mut said = match &tool.does {
+                    Does::Command { command, .. } => format!("$ {command}\n"),
+                    _ => String::new(),
+                };
+                for part in &tool.output {
+                    if let Content::Text { text } = part {
+                        said.push_str(text);
+                    }
+                }
+                (!said.trim().is_empty()).then_some(said)
+            }
+            Seen::Ended { .. } | Seen::Other => None,
+        }
+    }
+
+    /// A key while the caret is on an item.
+    pub(super) fn browse_key(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
+        let words = &ctx.words;
+        let Some(at) = self.cursor else { return Act::Stay };
+        // The item may have gone, or show nothing now: the nearest that
+        // does takes the caret.
+        let at = if self.rows(at).is_some() {
+            at
+        } else {
+            match self.previous_shown(at.min(self.laid.len())).or_else(|| self.next_shown(0)) {
+                Some(near) => near,
+                None => {
+                    self.cursor = None;
+                    return Act::Stay;
+                }
+            }
+        };
+        self.cursor = Some(at);
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return Act::Stay;
+        }
+        let (first, last) = self.rows(at).unwrap_or((0, 0));
+        let (top, height) = (self.view_top(), self.last_height.max(1));
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('i') => {
+                self.cursor = None;
+                self.top = None;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if last >= top + height {
+                    self.view_from(top + 1);
+                } else if let Some(next) = self.next_shown(at) {
+                    self.cursor = Some(next);
+                    self.reveal(true);
+                } else {
+                    // Past the last item is the place to type.
+                    self.cursor = None;
+                    self.top = None;
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if first < top {
+                    self.view_from(top - 1);
+                } else if let Some(previous) = self.previous_shown(at) {
+                    self.cursor = Some(previous);
+                    self.reveal(false);
+                }
+            }
+            KeyCode::PageDown | KeyCode::PageUp => {
+                let down = key.code == KeyCode::PageDown;
+                self.scroll_by(if down { 1 } else { -1 });
+                // The caret stays where it is still in view, else takes
+                // the first item in view.
+                let top = self.view_top();
+                if !(first < top + height && last >= top) {
+                    let seen = (0..self.laid.len()).find(|index| {
+                        self.rows(*index).is_some_and(|(first, last)| last >= top && first < top + height)
+                    });
+                    self.cursor = seen.or(self.cursor);
+                }
+            }
+            KeyCode::Home => {
+                let first = if self.rows(0).is_some() { Some(0) } else { self.next_shown(0) };
+                self.cursor = first.or(self.cursor);
+                self.view_from(0);
+            }
+            KeyCode::End => {
+                self.browse_from_end();
+                self.top = None;
+            }
+            KeyCode::Char(']') => {
+                if let Some(next) = self.turn_from(at, true) {
+                    self.cursor = Some(next);
+                    self.reveal(true);
+                }
+            }
+            KeyCode::Char('[') => {
+                if let Some(previous) = self.turn_from(at, false) {
+                    self.cursor = Some(previous);
+                    self.reveal(true);
+                }
+            }
+            KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') => {
+                if matches!(self.transcript.seen(at), Seen::Tool { .. }) {
+                    self.transcript.toggle_open(at);
+                }
+            }
+            KeyCode::Char('y') => {
+                if let Some(text) = self.copyable(at) {
+                    let (said, role) = match copy(&text) {
+                        Copied::Here => (words.copied_here().to_string(), Role::Faint),
+                        Copied::Terminal => (words.copied_terminal().to_string(), Role::Faint),
+                        Copied::Not(why) => (format!("{}：{why}", words.not_copied()), Role::Wrong),
+                    };
+                    self.note = Some(Line::from(Span::styled(said, ctx.look.text(role))));
+                }
+            }
+            _ => {}
+        }
+        Act::Stay
+    }
+
+    /// The keys said at the foot while the caret is on an item.
+    pub(super) fn browse_keys<'a>(&self, ctx: &'a Ctx) -> Vec<(&'a str, &'a str)> {
+        let words = &ctx.words;
+        let mut keys = Vec::new();
+        if let Some(at) = self.cursor {
+            if let Seen::Tool { open, .. } = self.transcript.seen(at) {
+                keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
+            }
+            if self.copyable(at).is_some() {
+                keys.push(("y", words.key_copy()));
+            }
+        }
+        keys.push(("[ ]", words.key_turns()));
+        keys.push(("Esc", words.key_back_to_typing()));
+        keys
+    }
+}
