@@ -8,7 +8,8 @@
 //! What came before arrives as history and may repeat in what comes live;
 //! the same words in the same turn and the same item are shown once.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use fastctx_types::MachineName;
@@ -33,11 +34,58 @@ pub struct Transcript {
     /// How full the session's context is, as its host last said.
     context: Option<(u64, Option<u64>)>,
     title: Option<String>,
-    /// Each tool's input and output shown under its row.
+    /// Every tool's input and output shown under its row.
     details: bool,
-    /// Its lines as last laid out, and for what width: drawn again and
-    /// again while nothing changes, they are laid out once.
-    drawn: RefCell<Option<(usize, Arc<Vec<Line<'static>>>)>>,
+    /// The tools shown so one by one, by their turn and item.
+    open: HashSet<(String, String)>,
+    /// Each item's lines as last laid out, beside it in `items`: an item
+    /// that changed is laid out again, the rest are not.
+    laid: RefCell<Vec<Option<Arc<Vec<Line<'static>>>>>>,
+    /// The width, and the room the tools' names take, the lines kept were
+    /// laid out for.
+    laid_for: Cell<(usize, usize)>,
+    /// The turn and name of every item that has them, to tell at once that
+    /// one is new: a long conversation is not searched for each.
+    known: HashSet<(String, String)>,
+}
+
+/// One item as it is drawn: its lines, and whether a blank line stands
+/// before them.
+pub struct Block {
+    pub blank: bool,
+    pub lines: Arc<Vec<Line<'static>>>,
+}
+
+/// What an item is, for what can be done with it where it is shown.
+pub enum Seen<'a> {
+    /// Words that went in; `sending`, while the World has not answered.
+    Heard {
+        text: &'a str,
+        turn: Option<&'a str>,
+        sending: bool,
+    },
+    /// What the agent wrote in answer.
+    Message {
+        text: &'a str,
+        turn: &'a str,
+    },
+    Thinking {
+        text: &'a str,
+    },
+    Plan {
+        text: &'a str,
+    },
+    Tool {
+        tool: &'a Tool,
+        turn: &'a str,
+        open: bool,
+    },
+    Ended {
+        turn: &'a str,
+        end: &'a TurnEnd,
+    },
+    /// Anything else: read, with nothing to do to it.
+    Other,
 }
 
 enum Item {
@@ -166,7 +214,12 @@ enum Use {
 
 /// Whether words sent as `said` under `sent` are those heard as `text`
 /// under `heard`: by delivery where both tell one, else by the words.
-fn same(said: &str, sent: Option<&fastctx_types::NoticeId>, text: &str, heard: Option<&fastctx_types::NoticeId>) -> bool {
+fn same(
+    said: &str,
+    sent: Option<&fastctx_types::NoticeId>,
+    text: &str,
+    heard: Option<&fastctx_types::NoticeId>,
+) -> bool {
     match (sent, heard) {
         (Some(sent), Some(heard)) => sent == heard,
         _ => said == text,
@@ -182,13 +235,92 @@ impl Transcript {
             context: None,
             title: None,
             details: false,
-            drawn: RefCell::new(None),
+            open: HashSet::new(),
+            laid: RefCell::new(Vec::new()),
+            laid_for: Cell::new((0, 0)),
+            known: HashSet::new(),
         }
     }
 
-    /// Something shown changed: the lines are laid out again when next drawn.
+    /// What is shown changed in ways not told item by item: every item is
+    /// laid out again when next drawn.
     fn changed(&self) {
-        self.drawn.borrow_mut().take();
+        self.laid.borrow_mut().clear();
+    }
+
+    /// The item at `index` changed: it is laid out again when next drawn.
+    fn touched(&self, index: usize) {
+        if let Some(laid) = self.laid.borrow_mut().get_mut(index) {
+            *laid = None;
+        }
+    }
+
+    /// An item comes after the rest; one with a turn and a name is known
+    /// by them from now.
+    fn push(&mut self, item: Item) {
+        if let Some(key) = Self::key(&item) {
+            self.known.insert(key);
+        }
+        self.items.push(item);
+    }
+
+    /// The items left after some were taken out: what is known and what
+    /// was laid out are told anew.
+    fn taken_out(&mut self) {
+        self.known = self.items.iter().filter_map(Self::key).collect();
+        self.changed();
+    }
+
+    fn key(item: &Item) -> Option<(String, String)> {
+        match item {
+            Item::Prose { item, turn, .. }
+            | Item::Tool { item, turn, .. }
+            | Item::Compaction { item, turn }
+            | Item::Other { item, turn, .. }
+            | Item::Activity { item, turn, .. }
+                if !item.is_empty() =>
+            {
+                Some((turn.clone(), item.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// How many items there are.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// What the item at `index` is.
+    pub fn seen(&self, index: usize) -> Seen<'_> {
+        match self.items.get(index) {
+            Some(Item::Heard { text, turn, sending, .. }) => {
+                Seen::Heard { text, turn: turn.as_deref(), sending: sending.is_some() }
+            }
+            Some(Item::Prose { kind: Prose::Message, text, turn, .. }) => Seen::Message { text, turn },
+            Some(Item::Prose { kind: Prose::Thinking, text, .. }) => Seen::Thinking { text },
+            Some(Item::Prose { kind: Prose::Plan, text, .. }) => Seen::Plan { text },
+            Some(Item::Tool { tool, turn, item, .. }) => {
+                Seen::Tool { tool, turn, open: self.details || self.open.contains(&(turn.clone(), item.clone())) }
+            }
+            Some(Item::Ended { turn, end }) => Seen::Ended { turn, end },
+            _ => Seen::Other,
+        }
+    }
+
+    /// Shows or hides what the tool at `index` was given and gave back.
+    pub fn toggle_open(&mut self, index: usize) {
+        if let Some(Item::Tool { turn, item, .. }) = self.items.get(index) {
+            let key = (turn.clone(), item.clone());
+            if !self.open.remove(&key) {
+                self.open.insert(key);
+            }
+            self.touched(index);
+        }
     }
 
     /// Shows or hides what each tool was given and gave back.
@@ -219,13 +351,13 @@ impl Transcript {
     /// What came before, replacing what was shown; words being sent from
     /// here stay after it until the session says it heard them.
     pub fn history(&mut self, events: Vec<SessionEvent>) {
-        self.changed();
         let mut sending: Vec<Item> = Vec::new();
         for item in self.items.drain(..) {
             if matches!(item, Item::Heard { sending: Some(_), .. }) {
                 sending.push(item);
             }
         }
+        self.taken_out();
         for event in events {
             self.event(event);
         }
@@ -235,8 +367,9 @@ impl Transcript {
             {
                 continue;
             }
-            self.items.push(item);
+            self.push(item);
         }
+        self.changed();
     }
 
     /// Whether words sent from here are heard already: by their delivery
@@ -249,7 +382,6 @@ impl Transcript {
     }
 
     pub fn event(&mut self, event: SessionEvent) {
-        self.changed();
         let at = event.at;
         match event.happened {
             Happened::TurnStarted { .. } | Happened::Realtime { .. } | Happened::RealtimeGrew { .. } => {}
@@ -270,6 +402,7 @@ impl Transcript {
                     if delivery.is_some() {
                         *sent = delivery;
                     }
+                    self.changed();
                     return;
                 }
                 // Told already: the same delivery, or, where either tells
@@ -282,19 +415,22 @@ impl Transcript {
                     _ => false,
                 });
                 if !known {
-                    self.items.push(Item::Heard { from, text, turn, delivery, sending: None });
+                    self.push(Item::Heard { from, text, turn, delivery, sending: None });
                 }
             }
             Happened::Began { turn, item } | Happened::Updated { turn, item } => self.item(turn, item, at, false),
             Happened::Finished { turn, item } => self.item(turn, item, at, true),
-            Happened::Grew { turn, item, part, text: more, .. } => match (self.find(&turn, &item), part) {
-                (Some(Item::Prose { text, laid, .. }), Part::Text) => {
-                    text.push_str(&more);
-                    laid.changed();
+            Happened::Grew { turn, item, part, text: more, .. } => match (self.position(&turn, &item), part) {
+                (Some(index), Part::Text) => {
+                    if let Item::Prose { text, laid, .. } = &mut self.items[index] {
+                        text.push_str(&more);
+                        laid.changed();
+                        self.touched(index);
+                    }
                 }
                 (Some(_), _) => {}
                 // A message's first words can come before any word of it.
-                (None, Part::Text) => self.items.push(Item::Prose {
+                (None, Part::Text) => self.push(Item::Prose {
                     item,
                     turn,
                     kind: Prose::Message,
@@ -311,8 +447,9 @@ impl Transcript {
                     Some(Item::Steps { steps: shown, note: said, .. }) => {
                         *shown = steps;
                         *said = note;
+                        self.changed();
                     }
-                    _ => self.items.push(Item::Steps { turn, steps, note }),
+                    _ => self.push(Item::Steps { turn, steps, note }),
                 }
             }
             Happened::Context { used, window } => self.context = Some((used, window)),
@@ -328,10 +465,11 @@ impl Transcript {
                         _ => {}
                     }
                 }
-                self.items.push(Item::Ended { turn, end });
+                self.changed();
+                self.push(Item::Ended { turn, end });
             }
             Happened::DeliveryUncertain { .. } => {
-                self.items.push(Item::Uncertain);
+                self.push(Item::Uncertain);
             }
             Happened::Health { health, .. } => self.health(health),
             Happened::Changed { change, .. } => {
@@ -347,7 +485,7 @@ impl Transcript {
     fn health(&mut self, health: Health) {
         let repeat = matches!(self.items.last(), Some(Item::Health { health: last, .. }) if *last == health);
         if !repeat {
-            self.items.push(Item::Health { health });
+            self.push(Item::Health { health });
         }
     }
 
@@ -408,6 +546,7 @@ impl Transcript {
                         | Item::Activity { item, turn: own, .. } => item != &id || own != &turn,
                         _ => true,
                     });
+                    self.taken_out();
                 }
                 return;
             }
@@ -417,11 +556,13 @@ impl Transcript {
             What::Other { host_kind } => Item::Other { item: id.clone(), turn: turn.clone(), kind: host_kind.clone() },
         };
         if id.is_empty() {
-            self.items.push(fresh);
+            self.push(fresh);
             return;
         }
-        match self.find(&turn, &id) {
-            Some(shown) => {
+        match self.position(&turn, &id) {
+            Some(index) => {
+                self.touched(index);
+                let shown = &mut self.items[index];
                 let began = match shown {
                     Item::Tool { at, .. } => Some(*at),
                     _ => None,
@@ -446,7 +587,7 @@ impl Transcript {
                     (shown, fresh) => *shown = fresh,
                 }
             }
-            None => self.items.push(fresh),
+            None => self.push(fresh),
         }
     }
 
@@ -454,17 +595,19 @@ impl Transcript {
     /// `draft`: the shown draft becomes that item where it stands; a copy
     /// already read from the host's record stays the one shown.
     fn renamed(&mut self, turn: &str, draft: &str, id: &str) {
-        if self.find(turn, id).is_some() {
+        if self.position(turn, id).is_some() {
             self.items.retain(|item| !Self::named(item, turn, draft));
-        } else if let Some(
-            Item::Prose { item, .. }
+            self.taken_out();
+        } else if let Some(index) = self.position(turn, draft)
+            && let Item::Prose { item, .. }
             | Item::Tool { item, .. }
             | Item::Compaction { item, .. }
             | Item::Other { item, .. }
-            | Item::Activity { item, .. },
-        ) = self.find(turn, draft)
+            | Item::Activity { item, .. } = &mut self.items[index]
         {
             *item = id.to_string();
+            self.known.remove(&(turn.to_string(), draft.to_string()));
+            self.known.insert((turn.to_string(), id.to_string()));
         }
     }
 
@@ -479,8 +622,13 @@ impl Transcript {
         }
     }
 
-    fn find(&mut self, turn: &str, id: &str) -> Option<&mut Item> {
-        self.items.iter_mut().find(|item| Self::named(item, turn, id))
+    /// Where the item `id` of `turn` is: looked for from the end, where
+    /// what is still changing is, and not at all where none is known.
+    fn position(&self, turn: &str, id: &str) -> Option<usize> {
+        if !self.known.contains(&(turn.to_string(), id.to_string())) {
+            return None;
+        }
+        self.items.iter().rposition(|item| Self::named(item, turn, id))
     }
 
     /// Words the user is sending; returns the number they are known by
@@ -490,7 +638,7 @@ impl Transcript {
         let local = self.next_local;
         self.next_local += 1;
         let from = here.map(|machine| Speaker::User { machine });
-        self.items.push(Item::Heard {
+        self.push(Item::Heard {
             from,
             text,
             turn: None,
@@ -512,7 +660,10 @@ impl Transcript {
     /// their attachment, where they went as one — under `delivery`, where
     /// the World told it.
     pub fn resaid(&mut self, local: u64, said: String, delivery: Option<fastctx_types::NoticeId>) {
-        let Some(at) = self.items.iter().position(|item| matches!(item, Item::Heard { sending: Some(sending), .. } if sending.local == local))
+        let Some(at) = self
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Heard { sending: Some(sending), .. } if sending.local == local))
         else {
             return;
         };
@@ -520,14 +671,18 @@ impl Transcript {
         // placed it; told none, the same words come in after these were
         // shown sending, not earlier ones alike.
         let heard = match &delivery {
-            Some(sent) => {
-                self.items.iter().any(|item| matches!(item, Item::Heard { delivery: Some(heard), sending: None, .. } if heard == sent))
-            }
-            None => self.items[at + 1..].iter().any(|item| matches!(item, Item::Heard { text, sending: None, .. } if *text == said)),
+            Some(sent) => self
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Heard { delivery: Some(heard), sending: None, .. } if heard == sent)),
+            None => self.items[at + 1..]
+                .iter()
+                .any(|item| matches!(item, Item::Heard { text, sending: None, .. } if *text == said)),
         };
         self.changed();
         if heard {
             self.items.remove(at);
+            self.taken_out();
             return;
         }
         if let Item::Heard { text, delivery: sent, .. } = &mut self.items[at] {
@@ -555,8 +710,7 @@ impl Transcript {
     }
 
     pub fn note(&mut self, text: String, role: Role) {
-        self.changed();
-        self.items.push(Item::Note { text, role });
+        self.push(Item::Note { text, role });
     }
 
     /// Whether anything shown is happening now.
@@ -567,33 +721,18 @@ impl Transcript {
         })
     }
 
-    /// The conversation laid out in `width` cells. The words that went in
-    /// sit behind `❯` on a band; what the agent writes sits on the ground
-    /// unmarked; its thinking is quieter, whole while it thinks and its
-    /// first line once it has; the tools it uses in a row form one group, a
-    /// line each, with a bar on the left whose colour says how each went. A
-    /// blank line comes before each block. A turn that completed says
-    /// nothing more; one that did not says how it ended.
-    pub fn lines(&self, ctx: &Ctx, width: usize) -> Arc<Vec<Line<'static>>> {
-        // Words still being written and tools still running breathe and
-        // count their seconds: they are laid out at every frame.
-        let moving = self.items.iter().any(|item| {
-            matches!(item, Item::Prose { writing: true, .. }) || matches!(item, Item::Tool { ended: None, .. })
-        });
-        if !moving
-            && let Some((at, lines)) = &*self.drawn.borrow()
-            && *at == width
-        {
-            return lines.clone();
-        }
-        let lines = Arc::new(self.lay_out(ctx, width));
-        *self.drawn.borrow_mut() = if moving { None } else { Some((width, lines.clone())) };
-        lines
-    }
-
-    fn lay_out(&self, ctx: &Ctx, width: usize) -> Vec<Line<'static>> {
-        let look = &ctx.look;
-        let mut out: Vec<Line<'static>> = Vec::new();
+    /// The conversation laid out in `width` cells, item by item. The words
+    /// that went in sit behind `❯` on a band; what the agent writes sits on
+    /// the ground unmarked; its thinking is quieter, whole while it thinks
+    /// and its first line once it has; the tools it uses in a row form one
+    /// group, a line each, with a bar on the left whose colour says how
+    /// each went. A blank line comes before each block. A turn that
+    /// completed says nothing more; one that did not says how it ended.
+    ///
+    /// An item is laid out when it changes, or the width does; words still
+    /// being written and tools still running breathe and count their
+    /// seconds, and are laid out each time.
+    pub fn blocks(&self, ctx: &Ctx, width: usize) -> Vec<Block> {
         let name_width = self
             .items
             .iter()
@@ -603,87 +742,109 @@ impl Transcript {
             })
             .max()
             .unwrap_or(0);
+        let mut laid = self.laid.borrow_mut();
+        if self.laid_for.get() != (width, name_width) {
+            laid.clear();
+            self.laid_for.set((width, name_width));
+        }
+        laid.resize(self.items.len(), None);
+        let mut blocks = Vec::with_capacity(self.items.len());
+        let mut any = false;
         let mut last_was_tool = false;
-        for item in &self.items {
+        for (index, item) in self.items.iter().enumerate() {
+            let moving = matches!(item, Item::Prose { writing: true, .. } | Item::Tool { ended: None, .. })
+                || matches!(item, Item::Heard { sending: Some(Sending { state: SendState::Going, .. }), .. });
+            let lines = match &laid[index] {
+                Some(lines) if !moving => lines.clone(),
+                _ => {
+                    let lines = Arc::new(self.content(ctx, item, width, name_width));
+                    laid[index] = (!moving).then(|| lines.clone());
+                    lines
+                }
+            };
             let is_tool = matches!(item, Item::Tool { .. });
-            match item {
-                Item::Heard { from, text, sending, .. } => {
-                    blank(&mut out);
-                    if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {
-                        out.push(Line::from(Span::styled(label, look.text(Role::Muted))));
-                    }
-                    out.extend(said(ctx, text, width));
-                    if let Some(sending) = sending {
-                        out.extend(sent(ctx, &sending.state, width));
-                    }
+            // One blank line between blocks, never first; none between the
+            // tools of a row, nor before what a host says of its health.
+            let joined = (is_tool && last_was_tool) || matches!(item, Item::Health { .. });
+            let blank = any && !lines.is_empty() && !joined;
+            any |= !lines.is_empty();
+            last_was_tool = is_tool;
+            blocks.push(Block { blank, lines });
+        }
+        blocks
+    }
+
+    /// The whole conversation as lines, one after another.
+    pub fn lines(&self, ctx: &Ctx, width: usize) -> Arc<Vec<Line<'static>>> {
+        let mut out = Vec::new();
+        for block in self.blocks(ctx, width) {
+            if block.blank {
+                out.push(Line::default());
+            }
+            out.extend(block.lines.iter().cloned());
+        }
+        Arc::new(out)
+    }
+
+    /// One item's lines.
+    fn content(&self, ctx: &Ctx, item: &Item, width: usize, name_width: usize) -> Vec<Line<'static>> {
+        let look = &ctx.look;
+        let mut out: Vec<Line<'static>> = Vec::new();
+        match item {
+            Item::Heard { from, text, sending, .. } => {
+                if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {
+                    out.push(Line::from(Span::styled(label, look.text(Role::Muted))));
                 }
-                Item::Prose { kind: Prose::Thinking, text, writing, laid, took, .. } => {
-                    blank(&mut out);
-                    out.extend(thinking(ctx, text, *writing, *took, laid, width));
-                }
-                Item::Prose { kind, text, writing, laid, .. } => {
-                    blank(&mut out);
-                    if *kind == Prose::Plan {
-                        out.push(Line::from(Span::styled(ctx.words.plan().to_string(), look.text(Role::Muted))));
-                    }
-                    let mut lines = laid.lines(ctx, text, width);
-                    if *writing {
-                        cursor(ctx, &mut lines, width);
-                    }
-                    out.extend(lines);
-                }
-                Item::Tool { tool, at, ended, .. } => {
-                    if !last_was_tool {
-                        blank(&mut out);
-                    }
-                    out.push(tool_row(ctx, tool, name_width, *at, *ended, self.here.as_ref(), width));
-                    if self.details {
-                        out.extend(tool_details(ctx, tool, width));
-                    }
-                }
-                Item::Steps { steps, note, .. } => {
-                    blank(&mut out);
-                    out.extend(steps_lines(ctx, steps, note.as_deref(), width));
-                }
-                Item::Compaction { .. } => {
-                    blank(&mut out);
-                    out.push(Line::from(Span::styled(ctx.words.compacted().to_string(), look.text(Role::Faint))));
-                }
-                Item::Other { kind, .. } => {
-                    blank(&mut out);
-                    let line = Line::from(Span::styled(ctx.words.block(kind), look.text(Role::Faint)));
-                    out.push(paint::fit_line(&line, width));
-                }
-                Item::Activity { text, .. } => {
-                    blank(&mut out);
-                    let line = Line::from(Span::styled(text::first_line(text), look.text(Role::Faint)));
-                    out.push(paint::fit_line(&line, width));
-                }
-                Item::Ended { end, .. } => {
-                    if let Some(line) = ended(ctx, end, width) {
-                        blank(&mut out);
-                        out.push(line);
-                    }
-                }
-                Item::Health { health, .. } => {
-                    // Its kind in plain words: what it said is often the
-                    // kernel's, not the interface's to show (`AGENTS.md`, 文案).
-                    let line = Line::from(vec![Span::styled(
-                        format!("▲ {}", ctx.words.health(health.kind)),
-                        look.text(Role::Caution),
-                    )]);
-                    out.push(paint::fit_line(&line, width));
-                }
-                Item::Note { text, role } => {
-                    blank(&mut out);
-                    out.extend(text::wrap_plain(text, look.text(*role), width));
-                }
-                Item::Uncertain => {
-                    blank(&mut out);
-                    out.extend(text::wrap_plain(ctx.words.landing_unknown(), look.text(Role::Caution), width));
+                out.extend(said(ctx, text, width));
+                if let Some(sending) = sending {
+                    out.extend(sent(ctx, &sending.state, width));
                 }
             }
-            last_was_tool = is_tool;
+            Item::Prose { kind: Prose::Thinking, text, writing, laid, took, .. } => {
+                out.extend(thinking(ctx, text, *writing, *took, laid, width));
+            }
+            Item::Prose { kind, text, writing, laid, .. } => {
+                if *kind == Prose::Plan {
+                    out.push(Line::from(Span::styled(ctx.words.plan().to_string(), look.text(Role::Muted))));
+                }
+                let mut lines = laid.lines(ctx, text, width);
+                if *writing {
+                    cursor(ctx, &mut lines, width);
+                }
+                out.extend(lines);
+            }
+            Item::Tool { tool, at, ended, turn, item } => {
+                out.push(tool_row(ctx, tool, name_width, *at, *ended, self.here.as_ref(), width));
+                if self.details || self.open.contains(&(turn.clone(), item.clone())) {
+                    out.extend(tool_details(ctx, tool, width));
+                }
+            }
+            Item::Steps { steps, note, .. } => out.extend(steps_lines(ctx, steps, note.as_deref(), width)),
+            Item::Compaction { .. } => {
+                out.push(Line::from(Span::styled(ctx.words.compacted().to_string(), look.text(Role::Faint))));
+            }
+            Item::Other { kind, .. } => {
+                let line = Line::from(Span::styled(ctx.words.block(kind), look.text(Role::Faint)));
+                out.push(paint::fit_line(&line, width));
+            }
+            Item::Activity { text, .. } => {
+                let line = Line::from(Span::styled(text::first_line(text), look.text(Role::Faint)));
+                out.push(paint::fit_line(&line, width));
+            }
+            Item::Ended { end, .. } => out.extend(ended(ctx, end, width)),
+            Item::Health { health, .. } => {
+                // Its kind in plain words: what it said is often the
+                // kernel's, not the interface's to show (`AGENTS.md`, 文案).
+                let line = Line::from(vec![Span::styled(
+                    format!("▲ {}", ctx.words.health(health.kind)),
+                    look.text(Role::Caution),
+                )]);
+                out.push(paint::fit_line(&line, width));
+            }
+            Item::Note { text, role } => out.extend(text::wrap_plain(text, look.text(*role), width)),
+            Item::Uncertain => {
+                out.extend(text::wrap_plain(ctx.words.landing_unknown(), look.text(Role::Caution), width));
+            }
         }
         out
     }
@@ -702,13 +863,6 @@ impl Transcript {
             Some(Speaker::World) => Some(ctx.words.the_world().to_string()),
             None => Some(ctx.words.heard().to_string()),
         }
-    }
-}
-
-/// One blank line between blocks, never two, never first.
-fn blank(out: &mut Vec<Line<'static>>) {
-    if out.last().is_some_and(|line| text::line_width(line) > 0) {
-        out.push(Line::default());
     }
 }
 
