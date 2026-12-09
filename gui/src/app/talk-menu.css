@@ -213,6 +213,12 @@
   margin-right: var(--space-3);
 }
 
+/* Holding something that draws itself (`acts-menu.ts`), it keeps one width
+   whatever opens in it. */
+.talk-menu.holding:not(.as-sheet) {
+  width: min(22em, calc(100vw - 16px));
+}
+
 .talk-menu-label {
   min-width: 0;
   overflow: hidden;

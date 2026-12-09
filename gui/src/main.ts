@@ -103,6 +103,7 @@ import "./app/profile.css";
 import "./app/host-prefs.css";
 import "./app/subagents.css";
 import "./app/skills.css";
+import "./app/skill-folder.css";
 import { mcp as mcpCall, readProfile, writeProfile } from "./world/profile";
 import { specimenProfileCalls } from "./specimen/profile";
 import { ServerLists } from "./app/mcp-switches";
@@ -3470,6 +3471,7 @@ function show(next: Place): void {
         const skills = new SkillsPage({
           store,
           words: profile,
+          fileWords: english ? enFiles : zhFiles,
           head: settingsHead(head, settings, "skills"),
           calls: live ? skillCalls : specimenSkillsNow!.calls,
           confirm: accountConfirm,

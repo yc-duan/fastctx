@@ -126,6 +126,25 @@ export class FileTree {
     this.draw();
   }
 
+  /** Opens the folders `paths`, each read where it is not yet. */
+  expand(paths: string[]): void {
+    if (this.mode !== "all") return;
+    for (const path of paths) {
+      this.open.add(plain(path));
+      if (!this.listed.has(plain(path))) this.read(path);
+    }
+    this.draw();
+  }
+
+  /** Reads again the folder shown and every folder read in it, for files
+   *  that changed where no folder was pressed; what was read stands until
+   *  the new answer comes. */
+  reread(): void {
+    if (this.root === null || this.mode !== "all") return;
+    const read = [...this.listed.values()].flatMap((held) => (typeof held !== "string" && "entries" in held ? [held.path] : []));
+    for (const path of new Set([this.root, ...read])) this.read(path);
+  }
+
   /** Marks `path` as the file opened, its folders opened down to it. */
   select(path: string | null): void {
     this.selected = path === null ? null : plain(path);

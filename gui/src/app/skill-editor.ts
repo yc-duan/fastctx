@@ -1,11 +1,10 @@
 // One of the account's skills, written (`./skills-page`): the sheet beside
 // the shelf turned to its fields. Its name (its folder's) and when it
 // applies stand first, whatever file is shown; under them the folder's
-// card as it is read (`./skill-reader`): its files' names on a strip,
-// SKILL.md first, and the one chosen written under it in the code face,
-// SKILL.md as what to do, any other text file as it is; a file whose bytes
-// are not text is said, not shown. A new file is named where the strip's
-// names end, and the one chosen taken out at the strip's end. Saving
+// card as it is read (`./skill-folder`): the tree of its files, and the
+// one chosen written in the code face, SKILL.md as what to do, any other
+// text file as it is; a file whose bytes are not text is said, not shown.
+// A new file is named, and the one chosen taken out, at the card's head. Saving
 // changes the folder against the version it was read at; what SKILL.md says
 // beyond its name and when it applies is kept as it was written. The foot
 // holds deleting one kept, leaving without saving, and saving: the sheet's
@@ -13,13 +12,13 @@
 
 import { bytesSaid } from "../bytes";
 import { isMarkdown } from "../conversation/file-kind";
+import type { FilesWords } from "../files/words";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { SKILL_FILE, fileSize, fileText, readSkillText, skillKey, skillNameOk, skillText, textFile, withFields, withInstructions, type SkillFile } from "../world/skills";
-import { ActsMenu } from "./acts-menu";
 import { detailOf } from "./problem";
 import type { ProfileWords } from "./profile-words";
-import { leaves, showChosen } from "./skill-reader";
+import { FolderCard } from "./skill-folder";
 
 /** A skill as it is opened: one kept, at its version, or one not yet kept,
  *  new or taken in from a folder. */
@@ -56,12 +55,6 @@ interface Edited {
 
 /** Characters no portable path holds (`fastctx_types::skill_files`). */
 const UNPORTABLE = /[\\:*?"<>|\u0000-\u001f]/;
-/** How many files stand on the line before the rest fold into a menu. */
-const FILES_SHOWN = 4;
-
-let shared: ActsMenu | null = null;
-const menuOf = (): ActsMenu => (shared ??= new ActsMenu());
-
 export class SkillEditor {
   readonly element = document.createElement("form");
   private files: Edited[] = [];
@@ -80,9 +73,14 @@ export class SkillEditor {
   private was = "";
   private adding = false;
   private busy = false;
+  private readonly card: FolderCard;
 
-  constructor(private readonly words: ProfileWords) {
+  constructor(
+    private readonly words: ProfileWords,
+    fileWords: FilesWords,
+  ) {
     this.element.className = "ske";
+    this.card = new FolderCard(words.skills, fileWords, (path) => this.choose(path));
     this.element.noValidate = true;
     this.element.addEventListener("submit", (event) => event.preventDefault());
     this.element.addEventListener("click", (event) => this.click(event));
@@ -136,46 +134,41 @@ export class SkillEditor {
         <label class="field ske-field"><span class="field-label">${escape(s.name)}</span><input name="name" type="text" spellcheck="false" autocomplete="off" value="${escape(this.name)}"><span class="field-hint" data-ske-hint="name" hidden></span></label>
         <label class="field ske-field"><span class="field-label">${escape(s.when)}</span><textarea class="ske-text ske-when" name="description" rows="2" spellcheck="false">${escape(this.description)}</textarea><span class="field-hint" data-ske-hint="description" hidden></span></label>
       </div>
-      <div class="ske-card"><nav class="ske-files" aria-label="${escape(s.files)}"></nav><div class="ske-file"></div></div>
+      <div class="ske-card"></div>
       <span class="field-hint" data-ske-hint="instructions" hidden></span>
       <footer class="ske-foot">${kept ? `<button class="text-button danger-text ske-remove" type="button" data-ske="remove">${escape(s.remove)}</button>` : ""}<p class="ske-note" role="alert" hidden></p><button class="text-button" type="button" data-ske="cancel">${escape(s.cancel)}</button><button class="sheet-go" type="button" data-ske="save">${escape(s.save)}</button></footer>`;
+    this.element.querySelector(".ske-card")!.append(this.card.element);
     this.drawFiles();
     this.drawFile();
   }
 
-  /** Every file as it is listed: SKILL.md, then the rest by their paths;
-   *  an empty folder is no file. */
-  private listed(): string[] {
+  /** The folder's files; an empty folder is no file. */
+  private paths(): string[] {
     return [SKILL_FILE, ...this.files.filter((file) => file.data !== null).map((file) => file.path)];
   }
 
-  /** The folder's files on the strip: the first few and the one chosen,
-   *  the rest in a menu; at its end a new file's name, and taking the
-   *  chosen one out. */
+  /** The folder's card: its tree and the path of the file chosen; at the
+   *  head's end a new file's name, and taking the chosen one out. */
   private drawFiles(): void {
     const s = this.words.skills;
-    const line = this.element.querySelector<HTMLElement>(".ske-files")!;
-    const all = this.listed();
-    const first = all.slice(0, FILES_SHOWN);
-    const shown = first.includes(this.chosen) ? first : [...first.slice(0, FILES_SHOWN - 1), this.chosen];
-    const names = leaves(shown);
-    const tabs = shown.map((path, at) => `<button class="sks-file${path === this.chosen ? " chosen" : ""}" type="button" data-ske-file="${escape(path)}" aria-current="${path === this.chosen}" title="${escape(path)}">${escape(names[at]!)}</button>`).join("");
-    const more = all.length > shown.length ? `<button class="sks-file sks-file-more" type="button" data-ske="files" data-menu-key="ske-files" aria-haspopup="menu" aria-expanded="false">${escape(s.allFiles(all.length))}${glyph("chevron", 12)}</button>` : "";
+    const { card } = this;
+    card.element.classList.toggle("naming", this.adding);
+    card.show(this.opened?.kept ?? "skill", this.paths(), this.chosen);
     const add = this.adding
       ? `<input class="ske-path" type="text" spellcheck="false" autocomplete="off" aria-label="${escape(s.path)}" placeholder="scripts/notes.md">`
       : `<button class="icon-button ske-add" type="button" data-ske="add" aria-label="${escape(s.addFile)}" title="${escape(s.addFile)}">${glyph("plus", 16)}</button>`;
     const drop = this.chosen === SKILL_FILE ? "" : `<button class="icon-button ske-drop" type="button" data-ske="drop" aria-label="${escape(s.removeFile)}" title="${escape(s.removeFile)}">${glyph("trash", 16)}</button>`;
-    line.innerHTML = `<span class="ske-tabs">${tabs}${more}</span>${add}${drop}`;
-    showChosen(line.querySelector<HTMLElement>(".ske-tabs")!);
-    if (this.adding) line.querySelector<HTMLInputElement>(".ske-path")?.focus();
+    card.acts.innerHTML = `${add}${drop}`;
+    if (this.adding) card.acts.querySelector<HTMLInputElement>(".ske-path")?.focus();
   }
 
-  /** The file chosen, written in place. */
+  /** The file chosen, written in the card. */
   private drawFile(): void {
     const s = this.words.skills;
-    const place = this.element.querySelector<HTMLElement>(".ske-file")!;
+    const place = document.createElement("div");
+    place.className = "ske-file";
+    this.card.body.replaceChildren(place);
     if (this.chosen === SKILL_FILE) {
-      place.className = "ske-file";
       place.innerHTML = `<textarea class="ske-text" name="instructions" spellcheck="false" aria-label="${escape(s.instructions)}" placeholder="${escape(s.instructions)}">${escape(this.instructions)}</textarea>`;
       return;
     }
@@ -186,16 +179,12 @@ export class SkillEditor {
       place.innerHTML = `${glyph("file", 28)}<p>${escape(s.binary(bytesSaid(fileSize(file))))}</p>`;
       return;
     }
-    place.className = "ske-file";
     // Its lines wrap as they do where it is read: Markdown's alone.
     place.innerHTML = `<textarea class="ske-text" name="file" spellcheck="false" wrap="${isMarkdown(file.path) ? "soft" : "off"}" aria-label="${escape(file.path)}">${escape(file.text)}</textarea>`;
   }
 
   private click(event: Event): void {
-    const target = event.target as HTMLElement;
-    const path = target.closest<HTMLElement>("[data-ske-file]")?.dataset.skeFile;
-    if (path !== undefined) return this.choose(path);
-    const act = target.closest<HTMLElement>("[data-ske]");
+    const act = (event.target as HTMLElement).closest<HTMLElement>("[data-ske]");
     switch (act?.dataset.ske) {
       case "cancel":
         return this.seams?.leave();
@@ -208,8 +197,6 @@ export class SkillEditor {
         return this.drawFiles();
       case "drop":
         return this.drop(this.chosen);
-      case "files":
-        return menuOf().open(act, this.words.skills.files, this.listed().map((one) => ({ act: one, label: one, checked: one === this.chosen })), (chosen) => this.choose(chosen));
     }
   }
 

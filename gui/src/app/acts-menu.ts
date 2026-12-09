@@ -3,7 +3,9 @@
 // on a computer, rising from below on a narrow screen, drawn as a
 // conversation's "⋯" is (`talk-menu.css`). Its button pressed again, a
 // press outside, Escape, the system back, the page scrolling or the window
-// resizing closes it.
+// resizing closes it; a finger pulls it down where it rose from below. It
+// also holds, opened and closed the same way, something larger to choose
+// from that draws itself: a folder's tree.
 
 import { glyph, type GlyphName } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -33,6 +35,8 @@ export interface MenuAct {
 export type MenuEntry = MenuAct | { rule: true } | { note: string };
 
 const narrow = matchMedia("(max-width: 760px)");
+/** Room enough below a button for what grows once open. */
+const ROOM_TO_GROW = 160;
 
 export class ActsMenu {
   private readonly element: HTMLElement;
@@ -44,7 +48,7 @@ export class ActsMenu {
   private shown = false;
   private readonly switches = new SwitchChanges();
   private acts = new Map<string, MenuAct>();
-  private readonly layer: Layer = { isOpen: () => this.shown, close: () => this.close() };
+  private readonly layer: Layer = { isOpen: () => this.shown, close: () => this.close(), holds: (target) => this.element.contains(target) };
 
   constructor() {
     this.shade = document.createElement("div");
@@ -119,11 +123,27 @@ export class ActsMenu {
     const sheet = narrow.matches && !beside;
     this.show(title, entries, chosen, sheet);
     anchor.setAttribute("aria-expanded", "true");
-    if (sheet) return;
-    const box = anchor.getBoundingClientRect();
-    const field = anchor.dataset.menuAlign === "start";
-    if (field) this.element.style.minWidth = `${Math.round(box.width)}px`;
-    this.place(box, field);
+    if (!sheet) {
+      const box = anchor.getBoundingClientRect();
+      const field = anchor.dataset.menuAlign === "start";
+      if (field) this.element.style.minWidth = `${Math.round(box.width)}px`;
+      this.place(box, field);
+    }
+    this.toChosen();
+  }
+
+  /** Opens beside `anchor` holding `content`, which draws and hears its
+   *  own rows; pressed again, it closes. What is chosen in it closes the
+   *  menu by `close`. */
+  openWith(anchor: HTMLElement, title: string, content: HTMLElement): void {
+    if (this.shown && this.isAnchor(anchor)) return this.close();
+    this.close();
+    this.anchor = anchor;
+    const sheet = narrow.matches;
+    this.show(title, [], null, sheet, content);
+    anchor.setAttribute("aria-expanded", "true");
+    if (!sheet) this.place(anchor.getBoundingClientRect());
+    this.toChosen();
   }
 
   /** Opens at `at`, a point in the window, as the right button's menu
@@ -134,14 +154,18 @@ export class ActsMenu {
     this.show(title, entries, chosen, sheet);
     this.closed = closed ?? null;
     if (!sheet) this.place({ left: at[0], right: at[0], top: at[1], bottom: at[1] }, true);
+    this.toChosen();
   }
 
-  private show(title: string, entries: MenuEntry[], chosen: (act: string, on?: boolean) => void, sheet: boolean): void {
+  private show(title: string, entries: MenuEntry[], chosen: ((act: string, on?: boolean) => void) | null, sheet: boolean, content?: HTMLElement): void {
     this.chosen = chosen;
     this.acts = new Map(entries.flatMap((entry) => "act" in entry ? [[entry.act, entry] as const] : []));
-    this.element.style.minWidth = "";
+    // A sheet stands where its style puts it, not where a menu last stood.
+    for (const side of ["left", "top", "min-width", "max-height"]) this.element.style.removeProperty(side);
     const head = sheet ? `<div class="talk-menu-head"><span class="talk-menu-name">${escape(title)}</span></div>` : "";
     this.element.innerHTML = head + entries.map(entry).join("");
+    if (content) this.element.append(content);
+    this.element.classList.toggle("holding", !!content);
     this.paintSwitches();
     this.element.classList.remove("leaving");
     this.shade.classList.remove("leaving");
@@ -150,7 +174,13 @@ export class ActsMenu {
     this.element.hidden = false;
     this.shown = true;
     layerOpened(this.layer);
-    this.element.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    (content?.querySelector<HTMLElement>('[tabindex="0"]') ?? this.element.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+  }
+
+  /** A list longer than its room opens at the one chosen of it. */
+  private toChosen(): void {
+    const marked = this.element.querySelector<HTMLElement>('[aria-checked="true"], [aria-selected="true"]');
+    this.element.scrollTop = marked ? marked.getBoundingClientRect().top - this.element.getBoundingClientRect().top + this.element.scrollTop - (this.element.clientHeight - marked.offsetHeight) / 2 : 0;
   }
 
   private paintSwitches(): void {
@@ -234,13 +264,21 @@ export class ActsMenu {
   }
 
   /** Under the button, its right edge on the button's, or from a point,
-   *  rightward; above where the window ends first. */
+   *  rightward; above where the window ends first. It is no taller than the
+   *  room on its side and scrolls in it, the button left in sight. What it
+   *  holds may grow once open, so that keeps to the room below while there
+   *  is some. */
   private place(box: { left: number; right: number; top: number; bottom: number }, rightward = false): void {
     const width = this.element.offsetWidth;
     const height = this.element.offsetHeight;
     const left = Math.min(Math.max(8, rightward ? box.left : box.right - width), innerWidth - width - 8);
-    let top = box.bottom + 4;
-    if (top + height > innerHeight - 8) top = Math.max(8, box.top - 4 - height);
+    const below = innerHeight - 8 - (box.bottom + 4);
+    const above = box.top - 4 - 8;
+    const grows = this.element.classList.contains("holding");
+    const up = height > below && (height <= above || above > below) && !(grows && below >= ROOM_TO_GROW);
+    const room = Math.round(up ? above : below);
+    this.element.style.maxHeight = `${room}px`;
+    const top = up ? box.top - 4 - Math.min(height, room) : box.bottom + 4;
     this.element.style.left = `${Math.round(left)}px`;
     this.element.style.top = `${Math.round(top)}px`;
   }

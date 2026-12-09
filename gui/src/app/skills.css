@@ -555,82 +555,27 @@
   display: none;
 }
 
-/* The folder as an editor shows one: a card on the code's surface, its
-   files' names on a strip a shade deeper, the one read or written under
-   it. Read, the card is as tall as its file, up to the sheet's foot, where
-   the file scrolls in it; a low sheet leaves it its first lines
-   (`--sks-lines`, how many the file has) and scrolls itself. */
-.sks-card,
+/* The folder's card (`skill-folder.css`). Read, it is as tall as its file
+   or its tree, up to the sheet's foot, where each scrolls in its place; a
+   low sheet leaves it its first lines (`--sks-lines`, how many the file
+   has) and scrolls itself. A skill's sheet may be wider than a column of
+   reading by the tree that stands beside its file, whether this one has a
+   tree or not, so its head keeps its place from skill to skill. */
+.sks-folder,
 .ske-card {
   display: flex;
   flex-direction: column;
   margin-top: var(--space-4);
-  border-radius: var(--radius-m);
-  background: var(--surface-code);
-  overflow: hidden;
 }
 
-.sks-card {
+.sks-folder {
   flex: 0 1 auto;
   min-height: min(14em, calc(34px + 2 * var(--space-2) + var(--sks-lines, 6) * var(--size-code) * var(--leading-code)));
 }
 
-.sks-files,
-.ske-files {
-  flex: none;
-  display: flex;
-  align-items: stretch;
-  min-height: 34px;
-  background: var(--surface-header);
-}
-
-/* The names stand on one line, which moves sideways where they are more
-   than it holds. */
-.sks-files,
-.ske-tabs {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-/* A file's name on the strip: the one shown stands on the card's own
-   surface. */
-.sks-file {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 34px;
-  padding: 0 var(--space-3);
-  white-space: nowrap;
-  color: var(--text-3);
-  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-button.sks-file:hover {
-  color: var(--text);
-}
-
-.sks-file.chosen {
-  color: var(--text-strong);
-  background: var(--surface-code);
-}
-
-.sks-file-more .glyph {
-  flex: none;
-}
-
-.sks-read {
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-/* The lines stand on the card, which rounds and tints them. */
-.sks-read > .tx-lines {
-  flex: 0 1 auto;
-  border-radius: 0;
-  background: transparent;
+.skl-sheet > .sks,
+.skl-sheet > .ske {
+  max-width: calc(var(--column) + 224px);
 }
 
 .sks-picture,
@@ -697,13 +642,8 @@ button.sks-file:hover {
   min-height: 9em;
 }
 
-/* The files' names go on one line; naming a new one and taking the chosen
-   one out hold at the strip's end. */
-.ske-tabs {
-  flex: 1;
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
+.ske-card > .skd {
+  flex: 1 1 auto;
 }
 
 .ske-add,
@@ -875,24 +815,42 @@ button.sks-file:hover {
   min-height: 100%;
 }
 
-.skl-page[data-panes="one"] .sks-card {
+.skl-page[data-panes="one"] .sks-folder {
   flex: none;
   min-height: 0;
 }
 
-.skl-page[data-panes="one"] .sks-read,
-.skl-page[data-panes="one"] .sks-read > .tx-lines,
-.skl-page[data-panes="one"] .sks-read .tx-whole {
+.skl-page[data-panes="one"] .sks-folder > .skd,
+.skl-page[data-panes="one"] .sks-folder .skd-body,
+.skl-page[data-panes="one"] .sks-folder .skd-body > .tx-lines,
+.skl-page[data-panes="one"] .sks-folder .skd-body .tx-whole {
   flex: none;
 }
 
-.skl-page[data-panes="one"] .sks-read .tx-whole {
+.skl-page[data-panes="one"] .sks-folder .skd-body .tx-whole {
   overflow-y: visible;
 }
 
-.skl-page[data-panes="one"] .sks-read .lv-viewport {
+.skl-page[data-panes="one"] .sks-folder .skd-body .lv-viewport {
   flex: none;
   height: 70dvh;
+}
+
+/* The card's head stays in sight while its file is read down the page:
+   which file it is, and the way to another. It holds under the sheet's
+   own margin, which it keeps clear of the lines passing behind. */
+.skl-page[data-panes="one"] .sks-folder .skd-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.skl-page[data-panes="one"] .sks-folder .skd-head::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: var(--space-3);
+  background: var(--bg);
 }
 
 .skl-page[data-panes="one"] .sks-head > .sks-bar {
@@ -914,10 +872,6 @@ button.sks-file:hover {
 }
 
 @media (hover: none) {
-  .sks-file {
-    min-height: 40px;
-  }
-
   .ske-add,
   .ske-drop {
     width: 40px;

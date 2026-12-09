@@ -25,6 +25,7 @@ import { detailOf } from "./problem";
 import { AccountChoice, loginKey } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
 import type { Page } from "./shell";
+import type { FilesWords } from "../files/words";
 import { effect } from "./signals";
 import { SkillEditor, type SkillOpened } from "./skill-editor";
 import { SkillReader, type ReaderShown, type Reading } from "./skill-reader";
@@ -38,6 +39,8 @@ export interface SkillsPageOptions {
   store: Store;
   head(title: string, actions?: string): string;
   words: ProfileWords;
+  /** The words of a folder's tree, as a machine's files are shown. */
+  fileWords: FilesWords;
   calls: SkillCalls;
   confirm: Confirm;
   close: string;
@@ -148,7 +151,7 @@ export class SkillsPage implements Page {
     this.title = words.sections.skills;
     this.chosen = chosenOf(options.asked);
     this.choice = new AccountChoice(words, (login) => void this.load(login));
-    this.editor = new SkillEditor(words);
+    this.editor = new SkillEditor(words, options.fileWords);
     this.shelf = new SkillShelf(
       words,
       {
@@ -161,7 +164,7 @@ export class SkillsPage implements Page {
       },
       () => this.drawShelf(),
     );
-    this.reader = new SkillReader(words, {
+    this.reader = new SkillReader(words, options.fileWords, {
       back: () => this.back(),
       ...(calls.edits ? { edit: () => this.edit() } : {}),
       versions: (anchor) => void this.versions(anchor),

@@ -1,0 +1,134 @@
+/* A skill's folder as a card (`skill-folder.ts`): on the code's surface,
+   with the tree of its files and the head over the file a shade deeper.
+   The tree stands beside the file where the card has the width; where it
+   has not, the head opens it. */
+.skd {
+  flex: 0 1 auto;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  border-radius: var(--radius-m);
+  background: var(--surface-code);
+  overflow: hidden;
+  overflow: clip;
+}
+
+.skd[data-tree="beside"] {
+  grid-template-columns: clamp(168px, 28%, 224px) minmax(0, 1fr);
+}
+
+.skd-tree {
+  display: none;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--surface-header);
+}
+
+.skd[data-tree="beside"] > .skd-tree {
+  display: block;
+}
+
+.skd-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The head: the path of the file shown, its folders quiet and cut from
+   their beginning, its name whole. */
+.skd-head {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 34px;
+  background: var(--surface-header);
+}
+
+.skd-where {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+/* Where the head opens the tree, all of it does: the button's press
+   reaches over the whole head, under what else stands on it. */
+.skd-all {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+  color: var(--text-2);
+  transition: color var(--hover) var(--ease);
+}
+
+.skd-all[hidden],
+.skd.naming .skd-all {
+  display: none;
+}
+
+.skd-all::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.skd-head:hover > .skd-all,
+.skd-all[aria-expanded="true"] {
+  color: var(--text);
+}
+
+.skd-all .glyph {
+  flex: none;
+}
+
+.skd-acts {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: stretch;
+}
+
+.skd-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The lines stand on the card, which rounds and tints them. */
+.skd-body > .tx-lines {
+  flex: 0 1 auto;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* The tree in the card, and in the menu the head opens. */
+.skd-files {
+  padding: var(--space-1) var(--space-1) var(--space-3);
+}
+
+.talk-menu .skd-files {
+  padding: 0 0 var(--space-1);
+}
+
+.talk-menu.as-sheet .skd-files .ft-row {
+  min-height: 44px;
+}
+
+@media (hover: none) {
+  .skd-head {
+    min-height: 40px;
+  }
+
+  .skd-files .ft-row {
+    min-height: 40px;
+  }
+}

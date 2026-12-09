@@ -53,6 +53,33 @@ const PAPER_REVIEW = skill(
 
 const LAB_SAFETY = skill("lab-safety", "动机房的机器之前：先看有没有人在用，晚上十点后不重启", "先 `w` 看谁在线、跑着什么作业；有人在用就别动。晚上十点之后不重启任何一台。");
 
+const named = (names: string, path: (name: string) => string, text: (name: string) => string): SkillFile[] => names.split(" ").map((name) => textFile(path(name), text(name)));
+
+/** A folder of dozens of files in folders of their own, as a skill that
+ *  carries its tools and schemas is: more names than its strip holds, two
+ *  of them alike. */
+const DOCX_REPORT = skill(
+  "docx-report",
+  "写 Word 报告时：套组里的模板，图表编号与交叉引用照规范来",
+  "## Word 报告\n\n1. 用 `scripts/unpack.py` 拆开模板，改 `word/document.xml`。\n2. 图表编号与交叉引用照 `reference.md`。\n3. `scripts/validate.py` 通过后再用 `scripts/pack.py` 合上。",
+  [
+    textFile("README.md", "# docx-report\n\n组里写 Word 报告的做法：模板、脚本与校验用的规范。\n"),
+    textFile("reference.md", "# 编号与引用\n\n- 图：图 1-1，按章编号。\n- 表：表 1-1，表题在上。\n- 交叉引用一律用域，不手写编号。\n"),
+    textFile("forms.md", "# 表单\n\n封面、签字页与修订记录各用模板里的对应节。\n"),
+    ...named("unpack pack validate accept_changes comment add_figure number_figures cross_refs toc to_pdf", (name) => `scripts/${name}.py`, (name) => `"""${name}"""\n\nimport sys\n\n\ndef main(path: str) -> int:\n    return 0\n\n\nif __name__ == "__main__":\n    sys.exit(main(sys.argv[1]))\n`),
+    ...named("__init__", (name) => `scripts/${name}.py`, () => ""),
+    ...named("__init__ xml styles", (name) => `scripts/helpers/${name}.py`, (name) => `"""helpers.${name}"""\n`),
+    ...["report", "thesis", "memo"].map((name) => ({ path: `templates/${name}.docx`, data: PICTURE })),
+    { path: "templates/cover.png", data: PICTURE },
+    ...named(
+      "wml dml-main dml-chart dml-picture dml-diagram shared-math shared-commonSimpleTypes shared-relationshipReference shared-documentPropertiesExtended shared-customXmlDataProperties vml-main vml-officeDrawing vml-wordprocessingDrawing sml pml xml",
+      (name) => `ooxml/schemas/${name}.xsd`,
+      (name) => `<?xml version="1.0" encoding="UTF-8"?>\n<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n  <!-- ${name} -->\n</xsd:schema>\n`,
+    ),
+    ...named("quarterly lab-report thesis-ch1 meeting proposal handover postmortem survey", (name) => `examples/${name}.md`, (name) => `# ${name}\n\n照 \`reference.md\` 排好的一份样例。\n`),
+  ],
+);
+
 /** More of the account's own, for a shelf that scrolls. */
 const MORE: [string, string][] = [
   ["bench-report", "跑完基准测试之后：把结果整理成对照表，标出退步超过 3% 的项"],
@@ -187,7 +214,7 @@ export interface SpecimenSkills {
 export function specimenSkills(size: SpecimenSkillsSize = "few", way: "old" | "phone" | null = null, slow = 1): SpecimenSkills {
   slowed = slow;
   const kept: SkillFolder[] =
-    size === "none" ? [] : [RELEASE_NOTES, PAPER_REVIEW, LAB_SAFETY, ...(size === "many" ? MORE.map(([name, description]) => skill(name, description, `## ${name}\n\n${description}。\n\n1. 先核对前提。\n2. 照清单逐项做。\n3. 记下结果。`)) : [])].map((one) => structuredClone(one));
+    size === "none" ? [] : [RELEASE_NOTES, PAPER_REVIEW, LAB_SAFETY, DOCX_REPORT, ...(size === "many" ? MORE.map(([name, description]) => skill(name, description, `## ${name}\n\n${description}。\n\n1. 先核对前提。\n2. 照清单逐项做。\n3. 记下结果。`)) : [])].map((one) => structuredClone(one));
   /** Every version of each skill, by its name, the oldest first. */
   const history = new Map<string, { version: number; at: number; files: SkillFile[] }[]>();
   /** When each was last written, and where. */
