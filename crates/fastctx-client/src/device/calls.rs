@@ -166,7 +166,13 @@ impl Device {
             Call::SkillFiles { hub, account, request } => {
                 let session = self.on_hub(hub.as_ref())?;
                 let account = profile_account(&session, account)?;
-                let result = session.link.skill_files(&account, request).await.map_err(failed)?;
+                // The account's skill sources are answered here: the hub
+                // keeps their records and leaves the rest to whoever asks.
+                let result = if super::skill_sources::asks(&request) {
+                    super::skill_sources::asked(&session, &account, request).await?
+                } else {
+                    session.link.skill_files(&account, request).await.map_err(failed)?
+                };
                 return Ok((Reply::SkillFiles { result: Box::new(result) }, here()));
             }
             Call::AccountRecords { hub, account, request } => {

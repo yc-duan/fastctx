@@ -3,7 +3,8 @@
 //! sources there hold (`scan`) and keeps the account's records of them as
 //! they are: a source in as many records as its list takes, written only
 //! where it changed, taken away when the source is gone. What a conversation
-//! is told of its skills gains the skills of the sources in use (`listed`):
+//! is told of its skills gains the skills of the sources in use and those
+//! picked one by one (`listed`):
 //! one on another computer is said to be there, and a Claude conversation is
 //! not told again of what its host lists itself (`left_out`). A skill of a
 //! source is read where it is (`read`).
@@ -12,15 +13,14 @@ mod scan;
 
 use crate::Node;
 use fastctx_net::link::Link;
+use fastctx_net::link::skill_sources::{self as records, Read};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::AccountName;
 use fastctx_types::MachineName;
 use fastctx_types::ResidentId;
 use fastctx_types::account_records::{Request, Response};
 use fastctx_types::skill_files::{Reply, Request as Asked};
-use fastctx_types::skill_sources::{
-    self as sources, Folder, Item, Listed, SETTINGS_KEY, SETTINGS_KIND, SOURCE_KIND, Settings, Source,
-};
+use fastctx_types::skill_sources::{self as sources, Folder, Item, Listed, SOURCE_KIND, Source};
 use fastctx_types::skills;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -30,9 +30,9 @@ use std::time::Duration;
 
 /// How often the sources here are looked at when nothing asks sooner.
 const EVERY: Duration = Duration::from_secs(10 * 60);
-/// How many times a change of the account's settings is made over the
-/// version standing now before it is given up.
-const TRIES: usize = 3;
+/// How long one who asks for the sources waits for the look that asking
+/// begins, so that what was put there since is in the answer.
+const LOOK: Duration = Duration::from_secs(3);
 
 /// A skill of a source in use, by the name a conversation calls it by.
 #[derive(Clone, Debug)]
@@ -42,10 +42,6 @@ pub(crate) struct Usable {
     pub location: String,
     pub item: Item,
 }
-
-/// The records of sources read for one account, by key: the version read and
-/// what it holds.
-type Read = HashMap<String, (u64, Source)>;
 
 /// A hub and an account of it, as the sources are kept by.
 type Whose = (String, String);
@@ -58,6 +54,9 @@ pub(crate) struct Sources {
     /// The records of sources read, by hub and account, then by key: the
     /// version read and what it holds.
     read: Mutex<HashMap<(String, String), Read>>,
+    /// The account's own word on its sources as last read, by hub and
+    /// account: read again only where a version moved.
+    said: Mutex<HashMap<Whose, records::Said>>,
     /// The skills of the sources in use, by hub and account, as the index
     /// was last made.
     usable: Mutex<HashMap<(String, String), BTreeMap<String, Usable>>>,
@@ -118,7 +117,7 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
         .member(&machine)
         .map(|me| me.key.to_string())
         .ok_or("this computer is not in its network's view")?;
-    let (settings, _) = settings(link, account).await?;
+    let (settings, _) = records::settings(link, account).await?;
     let folders: Vec<PathBuf> = settings
         .folders
         .iter()
@@ -187,7 +186,7 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
     }
     // What stands at the hub, so a record is written over the version it is
     // at, and one of this computer no longer here is taken away.
-    let standing = list(link, account).await?;
+    let standing = records::standing(link, account).await?;
     let held = read_all(node, link, account, &standing).await?;
     for (record_key, record) in &now {
         let current = standing.get(record_key).copied();
@@ -252,31 +251,8 @@ fn written(answer: Result<Response, String>) -> Result<(), String> {
     }
 }
 
-/// The account's settings of its sources, and the version they are at.
-async fn settings(link: &Link, account: &AccountName) -> Result<(Settings, Option<u64>), String> {
-    let request = Request::Read { kind: SETTINGS_KIND.into(), key: SETTINGS_KEY.into() };
-    match link.account_records(account, request).await? {
-        Response::Read { record: Some(record) } if !record.metadata.deleted => {
-            Ok((serde_json::from_value(record.body).unwrap_or_default(), Some(record.metadata.version)))
-        }
-        Response::Read { record } => Ok((Settings::default(), record.map(|record| record.metadata.version))),
-        other => Err(format!("the hub answered reading the skill sources with {other:?}")),
-    }
-}
-
-/// The records of sources standing at the hub, by key: their versions, and
-/// whether each was taken away.
-async fn list(link: &Link, account: &AccountName) -> Result<BTreeMap<String, (u64, bool)>, String> {
-    match link.account_records(account, Request::List { kind: SOURCE_KIND.into() }).await? {
-        Response::Listed { entries } => {
-            Ok(entries.into_iter().map(|entry| (entry.key, (entry.version, entry.deleted))).collect())
-        }
-        other => Err(format!("the hub answered listing the skill sources with {other:?}")),
-    }
-}
-
-/// Every record of a source not taken away, read where its version moved
-/// since it was last read.
+/// Every record of a source standing at the hub and not taken away, read
+/// where its version moved since this node last read it.
 async fn read_all(
     node: &Node,
     link: &Link,
@@ -285,68 +261,39 @@ async fn read_all(
 ) -> Result<Read, String> {
     let scope = whose(link, account);
     let mut held = node.skill_sources.read.lock().get(&scope).cloned().unwrap_or_default();
-    held.retain(|key, _| standing.get(key).is_some_and(|(_, deleted)| !deleted));
-    for (key, (version, deleted)) in standing {
-        if *deleted || held.get(key).is_some_and(|(read, _)| read == version) {
-            continue;
-        }
-        let request = Request::Read { kind: SOURCE_KIND.into(), key: key.clone() };
-        if let Response::Read { record: Some(record) } = link.account_records(account, request).await? {
-            if record.metadata.deleted {
-                continue;
-            }
-            // A source is its computer's word alone: one another wrote of it,
-            // as the hub tells who wrote it, is not taken.
-            if let Ok(source) = serde_json::from_value::<Source>(record.body)
-                && record.metadata.by.as_ref() == Some(&source.machine)
-            {
-                held.insert(key.clone(), (record.metadata.version, source));
-            }
-        }
-    }
+    let read = records::read_all(link, account, standing, &mut held).await;
     node.skill_sources.read.lock().insert(scope, held.clone());
-    Ok(held)
+    read.map(|()| held)
 }
 
-/// Every source found on the account's computers, each with every part of
-/// its list together; a list not all here yet is taken as far as it is.
+/// Every source found on the account's computers, as its records say.
 async fn found(node: &Node, link: &Link, account: &AccountName) -> Result<Vec<Source>, String> {
-    let standing = list(link, account).await?;
-    let held = read_all(node, link, account, &standing).await?;
-    // Written with the key its computer has now: one reinstalled since
-    // tells its sources anew.
-    let view = link.view();
-    let current =
-        |source: &Source| view.member(&source.machine).is_some_and(|member| member.key.to_string() == source.from);
-    let mut by_id: BTreeMap<String, Vec<Source>> = BTreeMap::new();
-    for (_, source) in held.into_values().filter(|(_, source)| current(source)) {
-        by_id.entry(source.id.clone()).or_default().push(source);
-    }
-    Ok(by_id
-        .into_values()
-        .map(|mut parts| {
-            parts.sort_by_key(|part| part.part);
-            let mut whole = parts.remove(0);
-            for part in parts {
-                whole.items.extend(part.items);
-            }
-            whole.part = 0;
-            whole.parts = 1;
-            whole
-        })
-        .collect())
+    let scope = whose(link, account);
+    let mut held = node.skill_sources.read.lock().get(&scope).cloned().unwrap_or_default();
+    let found = records::found(link, account, &mut held).await;
+    node.skill_sources.read.lock().insert(scope, held);
+    found
 }
 
-fn in_use(settings: &Settings, source: &Source) -> bool {
-    settings.enabled.contains(&source.id)
-        || (source.kind == "folder"
-            && settings.folders.iter().any(|folder| folder.machine == source.machine && folder.path == source.location))
+/// The account's word on its sources as it stands: which it uses, the
+/// skills it picked, and a word that changes when either does.
+async fn said(
+    node: &Node,
+    link: &Link,
+    account: &AccountName,
+) -> Result<(sources::Settings, sources::Picks, String), String> {
+    let scope = whose(link, account);
+    let mut kept = node.skill_sources.said.lock().get(&scope).cloned().unwrap_or_default();
+    let told = records::said(link, account, &mut kept).await;
+    node.skill_sources.said.lock().insert(scope, kept);
+    told
 }
 
-/// The skills of the sources the account uses that a conversation may be
-/// told of, each by the name it is called by — not one of `taken`, the
-/// account's own skills', where another source's skill is not called so
-/// already — and a word that changes when they do.
+/// The skills of the sources the account uses, and those it picked one by
+/// one, that a conversation may be told of, each by the name it is called
+/// by — not one of `taken`, the account's own skills', where another
+/// source's skill is not called so already — and a word that changes when
+/// they do.
 pub(crate) async fn listed(
     node: &Node,
     link: &Link,
@@ -354,8 +301,8 @@ pub(crate) async fn listed(
     taken: &BTreeSet<String>,
 ) -> Result<(Vec<skills::Listed>, String), String> {
     let scope = whose(link, account);
-    let (settings, version) = settings(link, account).await?;
-    if settings.enabled.is_empty() && settings.folders.is_empty() {
+    let (settings, picks, version) = said(node, link, account).await?;
+    if settings.enabled.is_empty() && settings.folders.is_empty() && picks.on.is_empty() {
         node.skill_sources.usable.lock().remove(&scope);
         return Ok((Vec::new(), String::new()));
     }
@@ -367,9 +314,9 @@ pub(crate) async fn listed(
     let sources: Vec<Source> = mine.into_values().chain(theirs).collect();
     let mut usable: BTreeMap<String, Usable> = BTreeMap::new();
     let mut listed = Vec::new();
-    for source in sources.iter().filter(|source| in_use(&settings, source)) {
+    for source in &sources {
         for item in source.items.iter().filter(|item| inside(&item.path)) {
-            if settings.off.contains(&format!("{}/{}", source.id, item.name)) {
+            if !records::on(&settings, &picks, source, &item.name) {
                 continue;
             }
             let free = |name: &str| !taken.contains(name) && !usable.contains_key(name);
@@ -404,7 +351,7 @@ pub(crate) async fn listed(
     node.skill_sources.usable.lock().insert(scope, usable);
     let said = serde_json::to_vec(&listed.iter().map(|one| (&one.name, &one.description)).collect::<Vec<_>>())
         .map_err(|error| error.to_string())?;
-    Ok((listed, format!("{}:{}", version.unwrap_or_default(), fastctx_types::skill_tree::digest_of(&said))))
+    Ok((listed, format!("{version}:{}", fastctx_types::skill_tree::digest_of(&said))))
 }
 
 /// Whether `path` stays within its source's place: relative, and never
@@ -489,18 +436,19 @@ pub(crate) async fn asked(
 ) -> Result<Reply, String> {
     match asked {
         // Asked as the skills page opens: what was written in the folders
-        // meanwhile is taken in now.
-        Asked::Sources => super::folder::poke(node),
-        Asked::UseSource { source, enabled } => {
+        // meanwhile is taken in now, and the sources here are looked at
+        // again before the answer, as long as that takes no longer than a
+        // reader waits.
+        Asked::Sources => {
+            super::folder::poke(node);
+            if tokio::time::timeout(LOOK, pass(node)).await.is_err() {
+                poke(node);
+            }
+        }
+        Asked::UseSource { source, enabled, off } => {
             let found = found(node, link, account).await?;
-            let id = resolve(&found, &source)?;
-            change(link, account, |settings| {
-                settings.enabled.retain(|one| *one != id);
-                if enabled {
-                    settings.enabled.push(id.clone());
-                }
-            })
-            .await?;
+            let id = records::resolve(&found, &source)?;
+            records::use_source(link, account, &id, enabled, off.as_deref()).await?;
         }
         Asked::SourceFolder { path, named } => {
             let machine = node.machine();
@@ -509,7 +457,7 @@ pub(crate) async fn asked(
                 return Err(format!("{path} is not a folder on {machine}; name one by its whole path"));
             }
             let path = crate::world::native(&folder);
-            change(link, account, |settings| {
+            records::change(link, account, |settings| {
                 settings.folders.retain(|one| !(one.machine == machine && one.path == path));
                 if named {
                     settings.folders.push(Folder { machine: machine.clone(), path: path.clone() });
@@ -518,78 +466,31 @@ pub(crate) async fn asked(
             .await?;
             poke(node);
         }
-        Asked::SourceSkill { name, on } => {
+        Asked::SourceSkill { name, on, source } => {
             let found = found(node, link, account).await?;
-            let key = usable(node, link, account, &name)
-                .map(|usable| format!("{}/{}", usable.source, usable.item.name))
-                .or_else(|| {
-                    found.iter().find_map(|source| {
-                        source
-                            .items
-                            .iter()
-                            .find(|item| item.name == name || format!("{}:{}", source.machine, item.name) == name)
-                            .map(|item| format!("{}/{}", source.id, item.name))
-                    })
-                })
-                .ok_or_else(|| format!("no skill of a source is called {name}"))?;
-            change(link, account, |settings| {
-                settings.off.retain(|one| *one != key);
-                if !on {
-                    settings.off.push(key.clone());
-                }
-            })
-            .await?;
+            // Of the source named; without one, the skill a conversation
+            // calls so, or the first found so called.
+            let (id, name) = match source {
+                Some(word) => (records::resolve(&found, &word)?, name),
+                None => usable(node, link, account, &name)
+                    .map(|usable| (usable.source, usable.item.name))
+                    .or_else(|| records::skill_of(&found, &name))
+                    .ok_or_else(|| format!("no skill of a source is called {name}"))?,
+            };
+            let source = found.iter().find(|one| one.id == id).ok_or_else(|| sources::words::unknown(&id))?;
+            if !source.items.iter().any(|item| item.name == name) {
+                return Err(format!("{} holds no skill called {name}", source.label));
+            }
+            records::switch(link, account, source, &name, on).await?;
         }
         _ => return Err("this is not asked of the account's skill sources".into()),
     }
-    let (settings, _) = settings(link, account).await?;
+    let (settings, picks, _) = said(node, link, account).await?;
     let sources = found(node, link, account)
         .await?
         .into_iter()
-        .map(|source| Listed { enabled: in_use(&settings, &source), source })
+        .map(|source| Listed { enabled: records::in_use(&settings, &source), source })
         .collect();
     let folders = super::folder::kept(node, link, account).await;
-    Ok(Reply::Sources { sources, settings, folders })
-}
-
-/// The source `word` names: its number, the start of it, or a word of its
-/// label or place found in one alone.
-fn resolve(found: &[Source], word: &str) -> Result<String, String> {
-    if let Some(source) = found.iter().find(|source| source.id == word) {
-        return Ok(source.id.clone());
-    }
-    let lower = word.to_lowercase();
-    let matching: Vec<&Source> = found
-        .iter()
-        .filter(|source| {
-            (word.len() >= 4 && source.id.starts_with(word))
-                || source.label.to_lowercase().contains(&lower)
-                || source.location.to_lowercase().contains(&lower)
-        })
-        .collect();
-    match matching.as_slice() {
-        [one] => Ok(one.id.clone()),
-        [] => Err(sources::words::unknown(word)),
-        _ => Err(format!(
-            "{word} names more than one source: {}",
-            matching.iter().map(|source| source.id.as_str()).collect::<Vec<_>>().join(", ")
-        )),
-    }
-}
-
-/// Makes `edit` to the account's settings of its sources, over the version
-/// standing now.
-async fn change(link: &Link, account: &AccountName, edit: impl Fn(&mut Settings)) -> Result<(), String> {
-    for _ in 0..TRIES {
-        let (mut settings, expected) = settings(link, account).await?;
-        edit(&mut settings);
-        let body = serde_json::to_value(&settings).map_err(|error| error.to_string())?;
-        let request = Request::Write { kind: SETTINGS_KIND.into(), key: SETTINGS_KEY.into(), expected, body };
-        match link.account_records(account, request).await? {
-            Response::Written { .. } => return Ok(()),
-            Response::Conflict { .. } => continue,
-            other => return Err(format!("the hub answered writing the skill sources with {other:?}")),
-        }
-    }
-    Err("the account's skill sources changed meanwhile; try again".into())
+    Ok(Reply::Sources { sources, settings, folders, picks: Some(picks.on) })
 }

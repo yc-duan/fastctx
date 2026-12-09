@@ -9,6 +9,12 @@
   margin-left: var(--space-3);
 }
 
+/* A page under this head is measured by its own width, not the window's:
+   beside an open sidebar it is far narrower than the window. */
+:has(> .page-head .cset-tabs) {
+  container: cset / inline-size;
+}
+
 .cset-tabs .segment {
   white-space: nowrap;
   text-decoration: none;
@@ -70,12 +76,15 @@
   margin-top: var(--space-3);
 }
 
-/* On a phone the tabs take a line of their own below the menu and the
-   name, across the page, all five in reach without sliding. */
-@media (max-width: 760px) {
+/* Where the page is too narrow for the name, the tabs and what the page
+   does beside them (a phone; a window beside its sidebar), the tabs take a
+   line of their own below, across the page, all five in reach without
+   sliding. */
+@container cset (max-width: 760px) {
   .page-head:has(.cset-tabs) {
     flex-wrap: wrap;
     row-gap: var(--space-2);
+    padding-top: max(var(--safe-top), var(--space-2));
     padding-bottom: var(--space-2);
   }
 
@@ -95,7 +104,9 @@
     padding: 4px 8px;
     text-align: center;
   }
+}
 
+@media (max-width: 760px) {
   .cset-cards {
     padding-top: var(--space-2);
   }

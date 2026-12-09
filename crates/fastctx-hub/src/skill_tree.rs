@@ -60,7 +60,7 @@ pub(crate) fn ask(
         Request::Commit { name, base, changes, skill } => at.commit(name, *base, changes, skill.as_deref())?,
         Request::Retire { name, version } => at.retire(name, *version)?,
         Request::Restore { name, version } => at.restore(name, *version)?,
-        Request::Forget { name } => at.forget(name)?,
+        Request::Forget { name, version } => at.forget(name, *version)?,
         Request::Rename { name, to } => at.rename(name, to)?,
         Request::Log { name } => at.log(name)?,
         _ => return legacy::ask(&mut at, request),
@@ -511,9 +511,14 @@ impl Skills<'_> {
         self.commit(name, Some(current.version), &changes, Some(&current.skill))
     }
 
-    fn forget(&mut self, name: &str) -> Result<Reply, String> {
+    fn forget(&mut self, name: &str, version: Option<u64>) -> Result<Reply, String> {
         let trees = self.described()?;
         if let Some(head) = trees.named(name)?.filter(|head| head.name == name) {
+            // Looked at as another version: it was brought back or made anew
+            // since, and is not the one meant.
+            if version.is_some_and(|version| version != head.version) {
+                return Ok(Reply::Behind { head: Some(head), changed: Vec::new() });
+            }
             let gone: Vec<Written> = trees.files(&head.skill)?.into_keys().map(|path| (path, None)).collect();
             trees.write(&self.hub.assets, &head.skill, gone, None)?;
             legacy::refresh(self, &trees);

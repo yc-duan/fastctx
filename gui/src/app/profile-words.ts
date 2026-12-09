@@ -265,16 +265,79 @@ export interface ProfileWords {
   };
   /** The account's skills (`world-user-config.md`, 技能). */
   skills: {
+    /** The box that finds skills by their names and when they apply, and
+     *  what stands where it finds none. */
+    search: string;
+    searchNone: string;
+    /** The account's own, kept alike on each of its computers; and that it
+     *  keeps none yet. */
+    own: string;
+    ownNone: string;
+    /** Those of them taken down, and how many. */
+    gone(count: number): string;
+    /** On the sheet of one taken down. */
+    goneSaid: string;
+    /** Brings one taken down back, or deletes it for good. */
+    revive: string;
+    forget: string;
+    forgetTitle(name: string): string;
+    forgetWhat: string;
+    /** It was brought back or made anew meanwhile, and is left. */
+    forgetLeft: string;
     add: string;
     /** Takes in a folder from this device as a new skill. */
     import: string;
     importUnread: string;
-    /** The account keeps none yet. */
-    none: string;
-    /** Back to the list from a skill. */
+    /** A folder picked that holds several skills: asked before they are
+     *  taken in; those left out, by their folders; none of them new; those
+     *  that were not written; and what stands between the names listed. */
+    importSeveral(count: number): string;
+    /** While they are written: how many are, of how many. */
+    importing(done: number, all: number): string;
+    importLeft(names: string): string;
+    importNone: string;
+    importFailed: string;
+    listed: string;
+    /** After the name of the computer the page is on, and of one offline. */
+    here: string;
+    /** This computer holds no skill of a host's. */
+    hereNone: string;
+    offline: string;
+    /** A plugin's skills, by its name. */
+    plugin(name: string): string;
+    /** How many of a place's skills are on, of how many. */
+    count(on: number, all: number): string;
+    /** A switch as a screen reader says it: every skill of a place, one
+     *  skill; what a switch does, said where the pointer rests on one; and
+     *  beside the switch on a found skill's sheet. */
+    useAll(place: string): string;
+    use(name: string): string;
+    useSaid: string;
+    /** On a switch that only shows: the computer asked picks no skill
+     *  alone yet. */
+    switchLocked: string;
+    given: string;
+    /** Names a folder of this computer as a place skills are found in, and
+     *  names one so no longer. */
+    addFolder: string;
+    addFolderSaid: string;
+    dropFolder: string;
+    dropFolderTitle: string;
+    /** Back to the shelf from a skill, where the sheet stands alone. */
     back: string;
-    /** A skill's files, as a phone's menu of them is headed. */
+    edit: string;
+    cancel: string;
+    /** Looks at a found skill's folder among its computer's files. */
+    browse: string;
+    /** A found skill called by its name alone, and what that means. */
+    byName: string;
+    byNameSaid(name: string): string;
+    /** A found skill's computer is offline: its file is not read. */
+    away(machine: string): string;
+    /** A skill's files, as their line and its menu are named; all of them,
+     *  on the way to the menu. */
     files: string;
+    allFiles(count: number): string;
     /** Adds a file to the folder. */
     addFile: string;
     /** The field a new file's path is typed in, as a screen reader says it. */
@@ -307,13 +370,6 @@ export interface ProfileWords {
     restore: string;
     restoreTitle(version: number): string;
     restoreWhat: string;
-    /** The sources of skills found on the account's computers. */
-    sourcesTitle: string;
-    sourcesSaid: string;
-    /** A source: where it is and how many skills it holds. */
-    sourceSaid(machine: string, count: number): string;
-    sourceUse: string;
-    sourceDrop: string;
     /** Opens the skills' folder on this computer, or one skill's; on the
      *  folder's mark, with where the folder is. */
     openFolder: string;
@@ -540,17 +596,54 @@ export const zhProfile: ProfileWords = {
   },
   focus: { title: "MCP", when: "开关在此对话下次唤醒时生效" },
   skills: {
+    search: "搜索技能",
+    searchNone: "无匹配的技能",
+    own: "我的技能",
+    ownNone: "暂无技能",
+    gone: (count) => `已删除 ${count}`,
+    goneSaid: "已删除",
+    revive: "恢复",
+    forget: "彻底删除",
+    forgetTitle: (name) => `彻底删除「${name}」？`,
+    forgetWhat: "其全部版本将一并删除，无法恢复。",
+    forgetLeft: "该技能已在别处恢复或重新建立，未删除",
     add: "新建",
     import: "导入",
     importUnread: "无法读取此文件夹",
-    none: "暂无技能",
+    importSeveral: (count) => `导入 ${count} 个技能？`,
+    importing: (done, all) => `正在导入 ${done} / ${all}`,
+    importLeft: (names) => `已有同名技能或名称不可用，不导入：${names}`,
+    importNone: "此文件夹中的技能均已存在",
+    importFailed: "以下技能未能导入",
+    listed: "、",
+    here: "本机",
+    hereNone: "未在此电脑上发现技能",
+    offline: "离线",
+    plugin: (name) => `插件 ${name}`,
+    count: (on, all) => `${on} / ${all}`,
+    useAll: (place) => `使用 ${place} 的全部技能`,
+    use: (name) => `使用 ${name}`,
+    useSaid: "开启后，此账号的对话可使用该技能；技能留在其所在的电脑上，该电脑离线时无法读取",
+    switchLocked: "此电脑上的 Fastctx 更新后，可在此逐个开启或关闭技能",
+    given: "给对话使用",
+    addFolder: "添加文件夹",
+    addFolderSaid: "将这台电脑上的一个文件夹作为技能来源，留在原处使用",
+    dropFolder: "移除此文件夹",
+    dropFolderTitle: "不再从此文件夹读取技能？",
     back: "全部技能",
+    edit: "编辑",
+    cancel: "取消",
+    browse: "在文件页查看",
+    byName: "仅点名使用",
+    byNameSaid: (name) => `模型不会自行选用；在输入框以 $${name} 点名`,
+    away: (machine) => `${machine} 离线，暂时无法读取内容`,
     files: "文件",
-    addFile: "文件",
+    allFiles: (count) => `全部 ${count} 个`,
+    addFile: "添加文件",
     path: "文件路径",
     pathRule: "文件夹里的相对路径，用 / 分开",
     pathTaken: "该文件已存在",
-    removeFile: "移除",
+    removeFile: "移除此文件",
     binary: (size) => `二进制文件，${size}`,
     discardTitle: "放弃未保存的修改？",
     discard: "放弃",
@@ -564,18 +657,13 @@ export const zhProfile: ProfileWords = {
     save: "保存",
     remove: "删除",
     removeTitle: (name) => `删除「${name}」？`,
-    removeWhat: "此账号的对话将不再看到该技能。",
+    removeWhat: "此账号的对话将不再看到该技能；之后可在「已删除」中恢复。",
     versions: "版本",
     versionLine: (version, at, by) => `第 ${version} 版　${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}${by ? `　${by}` : ""}`,
     versionsUnread: "未能读取版本记录",
     restore: "恢复",
     restoreTitle: (version) => `恢复到第 ${version} 版？`,
-    restoreWhat: "该版本将成为最新的一版，其后各版仍予保留；未保存的修改将被放弃。",
-    sourcesTitle: "其他地方的技能",
-    sourcesSaid: "在此账号的电脑上找到的技能，留在原处使用；启用后，替此账号工作的对话即可看到。",
-    sourceSaid: (machine, count) => `${machine} · ${count} 个技能`,
-    sourceUse: "启用",
-    sourceDrop: "停用",
+    restoreWhat: "该版本将成为最新的一版，其后各版仍予保留。",
     openFolder: "打开文件夹",
     openFolderAt: (path) => `打开技能文件夹：${path}`,
     openFailed: "未能打开文件夹",
@@ -796,17 +884,54 @@ export const enProfile: ProfileWords = {
   },
   focus: { title: "MCP", when: "Switches take effect at this conversation's next wake" },
   skills: {
+    search: "Search skills",
+    searchNone: "No skill matches",
+    own: "My skills",
+    ownNone: "No skills yet",
+    gone: (count) => `Deleted ${count}`,
+    goneSaid: "Deleted",
+    revive: "Restore",
+    forget: "Delete for good",
+    forgetTitle: (name) => `Delete “${name}” for good?`,
+    forgetWhat: "Every version of it is deleted too. This can't be undone.",
+    forgetLeft: "It was brought back or made anew elsewhere, and was not deleted",
     add: "New",
     import: "Import",
     importUnread: "Could not read this folder",
-    none: "No skills yet",
+    importSeveral: (count) => `Import ${count} skills?`,
+    importing: (done, all) => `Importing ${done} / ${all}`,
+    importLeft: (names) => `Left out, as a skill has the name already or it can't name one: ${names}`,
+    importNone: "Every skill in this folder is here already",
+    importFailed: "These skills could not be imported",
+    listed: ", ",
+    here: "This computer",
+    hereNone: "No skills found on this computer",
+    offline: "Offline",
+    plugin: (name) => `${name} plugin`,
+    count: (on, all) => `${on} / ${all}`,
+    useAll: (place) => `Use every skill of ${place}`,
+    use: (name) => `Use ${name}`,
+    useSaid: "On, the conversations working for this account can use the skill. It stays on its computer and can't be read while that computer is offline",
+    switchLocked: "Skills can be turned on or off one by one here once Fastctx on this computer is updated",
+    given: "Give to conversations",
+    addFolder: "Add a folder",
+    addFolderSaid: "Use the skills in a folder of this computer, left where they are",
+    dropFolder: "Remove this folder",
+    dropFolderTitle: "Stop reading skills from this folder?",
     back: "All skills",
+    edit: "Edit",
+    cancel: "Cancel",
+    browse: "View in Files",
+    byName: "By name only",
+    byNameSaid: (name) => `A model never picks it by itself; call it with $${name} in the input`,
+    away: (machine) => `${machine} is offline, so this can't be read for now`,
     files: "Files",
-    addFile: "File",
+    allFiles: (count) => `All ${count}`,
+    addFile: "Add a file",
     path: "File path",
     pathRule: "A path inside the folder, its parts separated by /",
     pathTaken: "There's a file at this path already",
-    removeFile: "Remove",
+    removeFile: "Remove this file",
     binary: (size) => `Binary file, ${size}`,
     discardTitle: "Discard unsaved changes?",
     discard: "Discard",
@@ -820,18 +945,13 @@ export const enProfile: ProfileWords = {
     save: "Save",
     remove: "Delete",
     removeTitle: (name) => `Delete “${name}”?`,
-    removeWhat: "Conversations working for this account no longer see it.",
+    removeWhat: "Conversations working for this account no longer see it. It can be restored from Deleted.",
     versions: "Versions",
-    versionLine: (version, at, by) => `Version ${version} · ${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${two(at.getHours())}:${two(at.getMinutes())}${by ? ` · ${by}` : ""}`,
+    versionLine: (version, at, by) => `Version ${version}\u2003${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${two(at.getHours())}:${two(at.getMinutes())}${by ? `\u2003${by}` : ""}`,
     versionsUnread: "Couldn't read its versions",
     restore: "Restore",
     restoreTitle: (version) => `Restore version ${version}?`,
-    restoreWhat: "It becomes the newest version; the later ones are kept. Unsaved changes are discarded.",
-    sourcesTitle: "Skills found elsewhere",
-    sourcesSaid: "Skills found on this account's computers, used where they are; once in use, the conversations working for the account see them.",
-    sourceSaid: (machine, count) => `${machine} · ${count} ${count === 1 ? "skill" : "skills"}`,
-    sourceUse: "Use",
-    sourceDrop: "Stop using",
+    restoreWhat: "It becomes the newest version; the later ones are kept.",
     openFolder: "Open folder",
     openFolderAt: (path) => `Open the skills folder: ${path}`,
     openFailed: "The folder could not be opened",

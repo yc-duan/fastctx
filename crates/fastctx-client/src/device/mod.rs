@@ -17,6 +17,7 @@ mod mcp;
 mod project_memory;
 #[cfg(feature = "replica")]
 pub mod replica;
+mod skill_sources;
 mod store;
 mod sync_status;
 mod thumbnail;
@@ -76,6 +77,9 @@ pub struct Device {
 
 pub(super) struct Session {
     link: Arc<Link>,
+    /// What was read of each account's skill sources, read again only
+    /// where it moved (`skill_sources`).
+    skill_sources: fastctx_platform::sync::Mutex<BTreeMap<AccountName, skill_sources::Held>>,
 }
 
 impl Drop for Session {
@@ -342,7 +346,7 @@ impl Device {
         });
         let link = Arc::new(start(self.store.net(&id), membership, key, handler.clone())?);
         let _ = handler.link.set(Arc::downgrade(&link));
-        self.sessions.write().insert(id, Arc::new(Session { link: link.clone() }));
+        self.sessions.write().insert(id, Arc::new(Session { link: link.clone(), skill_sources: Default::default() }));
         // Among the sessions first: a copy kept from now on follows it either
         // here or as it is asked for (`replicate`), never not at all.
         #[cfg(feature = "replica")]

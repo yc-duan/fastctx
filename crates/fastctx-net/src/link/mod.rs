@@ -55,6 +55,7 @@ mod profile;
 mod questions;
 mod session;
 mod skill_files;
+pub mod skill_sources;
 pub mod state;
 mod update_policy;
 mod version_parts;

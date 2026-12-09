@@ -94,6 +94,8 @@ export interface Asked {
   act(): Promise<void>;
   /** It was done; the sheet has closed. */
   done(): void;
+  /** The sheet closed with it not done. */
+  left?(): void;
 }
 
 export class Confirm {
@@ -114,6 +116,10 @@ export class Confirm {
       ${asked.fields ?? ""}
       <p class="sheet-note" role="alert" hidden></p>
       <footer class="sheet-foot"><span></span><button class="sheet-go${asked.gentle ? "" : " danger"}" type="submit">${escape(asked.go)}</button></footer>`;
+    let done = false;
+    sheet.dialog.onclose = () => {
+      if (!done) asked.left?.();
+    };
     sheet.body.onsubmit = (event) => {
       event.preventDefault();
       if (sheet.busy) return;
@@ -127,6 +133,7 @@ export class Confirm {
       within(asked.act())
         .then(() => {
           sheet.busy = false;
+          done = true;
           sheet.close();
           asked.done();
         })

@@ -57,12 +57,12 @@ pub(crate) fn run(args: SkillArgs) -> anyhow::Result<()> {
             let request = if std::path::Path::new(source).is_absolute() {
                 Request::SourceFolder { path: source.clone(), named: enabled }
             } else {
-                Request::UseSource { source: source.clone(), enabled }
+                Request::UseSource { source: source.clone(), enabled, off: None }
             };
             sources(files(request)?)
         }
         [word, name] if word == "off" || word == "on" => {
-            sources(files(Request::SourceSkill { name: name.clone(), on: word == "on" })?)
+            sources(files(Request::SourceSkill { name: name.clone(), on: word == "on", source: None })?)
         }
         [name] if !WORDS.contains(&name.as_str()) => show(name),
         _ => anyhow::bail!(USAGE),
@@ -72,7 +72,7 @@ pub(crate) fn run(args: SkillArgs) -> anyhow::Result<()> {
 /// The sources of skills found on the account's computers, those in use
 /// first.
 fn sources(reply: Files) -> anyhow::Result<()> {
-    let Files::Sources { mut sources, settings, folders } = reply else {
+    let Files::Sources { mut sources, settings, folders, picks } = reply else {
         anyhow::bail!("the node did not list the skill sources")
     };
     if let Some(here) = folders.and_then(|folders| folders.here) {
@@ -90,9 +90,16 @@ fn sources(reply: Files) -> anyhow::Result<()> {
     });
     for listed in &sources {
         let source = &listed.source;
-        let off =
-            source.items.iter().filter(|item| settings.off.contains(&format!("{}/{}", source.id, item.name))).count();
-        let off = if off > 0 { format!(", {off} turned off") } else { String::new() };
+        let count = |among: &[String]| {
+            source.items.iter().filter(|item| among.contains(&format!("{}/{}", source.id, item.name))).count()
+        };
+        // Of a source used whole, the skills turned off; of one that is not,
+        // those picked one by one.
+        let off = match (listed.enabled, count(&settings.off), count(picks.as_deref().unwrap_or_default())) {
+            (true, off @ 1.., _) => format!(", {off} turned off"),
+            (false, _, picked @ 1..) => format!(", {picked} picked"),
+            _ => String::new(),
+        };
         println!(
             "{} {} on {}: {}, {} skills{off}",
             if listed.enabled { "in use " } else { "not used" },
@@ -227,7 +234,7 @@ fn restore(name: &str, version: Option<u64>) -> anyhow::Result<()> {
 fn delete(name: &str, forever: bool) -> anyhow::Result<()> {
     if forever {
         return said(
-            files(Request::Forget { name: name.into() })?,
+            files(Request::Forget { name: name.into(), version: None })?,
             &format!("{name} and every version of it deleted for good"),
         );
     }

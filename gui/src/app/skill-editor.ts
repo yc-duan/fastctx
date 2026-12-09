@@ -1,22 +1,25 @@
-// One skill, its folder opened (`world-user-config.md`, 技能): one card on
-// the page, its files down the left in the folder's order with SKILL.md
-// first, the one chosen washed; beside them that file, written in place.
-// SKILL.md is shown as the skill's name (its folder's), when it applies and
-// what to do; any other text file is written as it is, in the code face; a
-// file whose bytes are not text is said, not shown. A new file is named
-// where the list ends. On a phone the list folds into one line naming the
-// file, its menu rising from below. Saving changes the folder against the
-// version it was read at; what SKILL.md says beyond its name and when it
-// applies is kept as it was written. A skill kept lists its versions, one
-// of which can be made the newest again.
+// One of the account's skills, written (`./skills-page`): the sheet beside
+// the shelf turned to its fields. Its name (its folder's) and when it
+// applies stand first, whatever file is shown; under them the folder's
+// card as it is read (`./skill-reader`): its files' names on a strip,
+// SKILL.md first, and the one chosen written under it in the code face,
+// SKILL.md as what to do, any other text file as it is; a file whose bytes
+// are not text is said, not shown. A new file is named where the strip's
+// names end, and the one chosen taken out at the strip's end. Saving
+// changes the folder against the version it was read at; what SKILL.md says
+// beyond its name and when it applies is kept as it was written. The foot
+// holds deleting one kept, leaving without saving, and saving: the sheet's
+// one solid button.
 
+import { bytesSaid } from "../bytes";
+import { isMarkdown } from "../conversation/file-kind";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
-import { bytesSaid } from "../bytes";
-import { SKILL_FILE, fileSize, fileText, readSkillText, skillKey, skillNameOk, skillText, textFile, withFields, withInstructions, type SkillFile, type SkillVersionSaid } from "../world/skills";
+import { SKILL_FILE, fileSize, fileText, readSkillText, skillKey, skillNameOk, skillText, textFile, withFields, withInstructions, type SkillFile } from "../world/skills";
 import { ActsMenu } from "./acts-menu";
 import { detailOf } from "./problem";
 import type { ProfileWords } from "./profile-words";
+import { leaves, showChosen } from "./skill-reader";
 
 /** A skill as it is opened: one kept, at its version, or one not yet kept,
  *  new or taken in from a folder. */
@@ -38,16 +41,8 @@ export interface SkillEditorSeams {
   save(name: string, files: SkillFile[]): Promise<void>;
   /** Asks to delete it; only for one kept. */
   remove(): void;
-  /** Goes back to the list. */
+  /** Leaves without saving. */
   leave(): void;
-  /** Every version of it, the newest first; only for one kept. */
-  versions?(): Promise<SkillVersionSaid[]>;
-  /** Asks to make its version `version` the newest again; only for one
-   *  kept. */
-  restore?(version: number): void;
-  /** Opens its folder on this computer; only for one kept, where this
-   *  computer keeps the account's skills as folders. */
-  openFolder?(): void;
 }
 
 /** One file as it is being written: its text, or its bytes where they are
@@ -61,15 +56,14 @@ interface Edited {
 
 /** Characters no portable path holds (`fastctx_types::skill_files`). */
 const UNPORTABLE = /[\\:*?"<>|\u0000-\u001f]/;
-/** How many of its versions a skill lists, the newest first. */
-const VERSIONS_SHOWN = 40;
+/** How many files stand on the line before the rest fold into a menu. */
+const FILES_SHOWN = 4;
 
-const narrow = matchMedia("(max-width: 760px)");
 let shared: ActsMenu | null = null;
 const menuOf = (): ActsMenu => (shared ??= new ActsMenu());
 
 export class SkillEditor {
-  readonly element = document.createElement("div");
+  readonly element = document.createElement("form");
   private files: Edited[] = [];
   private chosen = SKILL_FILE;
   private name = "";
@@ -89,6 +83,8 @@ export class SkillEditor {
 
   constructor(private readonly words: ProfileWords) {
     this.element.className = "ske";
+    this.element.noValidate = true;
+    this.element.addEventListener("submit", (event) => event.preventDefault());
     this.element.addEventListener("click", (event) => this.click(event));
     this.element.addEventListener("input", (event) => this.input(event));
     this.element.addEventListener("keydown", (event) => this.key(event));
@@ -113,27 +109,20 @@ export class SkillEditor {
     this.chosen = SKILL_FILE;
     this.adding = false;
     this.busy = false;
+    this.element.inert = false;
+    this.element.removeAttribute("aria-busy");
     this.was = this.state();
     this.draw();
-  }
-
-  /** Takes `kept`, the version just saved, as the one it is changed from
-   *  next, what is shown left as it is. */
-  saved(kept: { name: string; description: string; files: SkillFile[] }): void {
-    if (!this.opened) return;
-    const begun = this.opened.kept === null;
-    this.opened = { ...this.opened, kept: kept.name, files: kept.files, description: kept.description };
-    if (begun) this.drawFoot();
-    const skill = kept.files.find((file) => file.path === SKILL_FILE) ?? null;
-    const read = readSkillText(skill ? (fileText(skill) ?? "") : "");
-    this.source = skill;
-    this.frontName = read.name;
-    this.start = { name: kept.name, description: kept.description, instructions: read.instructions };
   }
 
   /** Whether anything was changed since it was opened. */
   changed(): boolean {
     return this.opened !== null && this.state() !== this.was;
+  }
+
+  /** The field a skill begun here is named in, taken up. */
+  focus(): void {
+    this.element.querySelector<HTMLInputElement>(this.opened?.kept ? "textarea[name=instructions]" : "input[name=name]")?.focus({ preventScroll: true });
   }
 
   private state(): string {
@@ -142,62 +131,43 @@ export class SkillEditor {
 
   private draw(): void {
     const s = this.words.skills;
-    this.element.innerHTML = `<button class="text-button quiet-button ske-back" type="button" data-ske="back">${glyph("back", 15)}<span>${escape(s.back)}</span></button>
-      <div class="ske-card">
-        <nav class="ske-files" aria-label="${escape(s.files)}"></nav>
-        <div class="ske-rule" aria-hidden="true"></div>
-        <div class="ske-file"></div>
+    const kept = this.opened?.kept ?? null;
+    this.element.innerHTML = `<div class="ske-top">
+        <label class="field ske-field"><span class="field-label">${escape(s.name)}</span><input name="name" type="text" spellcheck="false" autocomplete="off" value="${escape(this.name)}"><span class="field-hint" data-ske-hint="name" hidden></span></label>
+        <label class="field ske-field"><span class="field-label">${escape(s.when)}</span><textarea class="ske-text ske-when" name="description" rows="2" spellcheck="false">${escape(this.description)}</textarea><span class="field-hint" data-ske-hint="description" hidden></span></label>
       </div>
-      <footer class="ske-foot"></footer>`;
-    this.drawFoot();
+      <div class="ske-card"><nav class="ske-files" aria-label="${escape(s.files)}"></nav><div class="ske-file"></div></div>
+      <span class="field-hint" data-ske-hint="instructions" hidden></span>
+      <footer class="ske-foot">${kept ? `<button class="text-button danger-text ske-remove" type="button" data-ske="remove">${escape(s.remove)}</button>` : ""}<p class="ske-note" role="alert" hidden></p><button class="text-button" type="button" data-ske="cancel">${escape(s.cancel)}</button><button class="sheet-go" type="button" data-ske="save">${escape(s.save)}</button></footer>`;
     this.drawFiles();
     this.drawFile();
   }
 
-  /** What is said under the card and its buttons: its versions and delete
-   *  for one kept, and save. */
-  private drawFoot(): void {
-    const s = this.words.skills;
-    const foot = this.element.querySelector<HTMLElement>(".ske-foot");
-    if (!foot) return;
-    const kept = this.opened?.kept ?? null;
-    const folder = kept && this.seams?.openFolder ? `<button class="text-button quiet-button" type="button" data-ske="folder">${glyph("folder-open", 15)}<span>${escape(s.openFolder)}</span></button>` : "";
-    foot.innerHTML = `<p class="ske-note" role="alert" hidden></p>${folder}${
-      kept
-        ? `<button class="text-button quiet-button" type="button" data-ske="versions" data-menu-key="ske-versions" aria-haspopup="menu" aria-expanded="false">${glyph("history", 15)}<span>${escape(s.versions)}</span></button><button class="text-button danger-text" type="button" data-ske="remove">${escape(s.remove)}</button>`
-        : ""
-    }<button class="sheet-go" type="button" data-ske="save">${escape(s.save)}</button>`;
+  /** Every file as it is listed: SKILL.md, then the rest by their paths;
+   *  an empty folder is no file. */
+  private listed(): string[] {
+    return [SKILL_FILE, ...this.files.filter((file) => file.data !== null).map((file) => file.path)];
   }
 
-  /** The folder's files, SKILL.md first, each folder named once above
-   *  what is in it; on a phone, one line naming the file chosen. */
+  /** The folder's files on the strip: the first few and the one chosen,
+   *  the rest in a menu; at its end a new file's name, and taking the
+   *  chosen one out. */
   private drawFiles(): void {
     const s = this.words.skills;
-    const list = this.element.querySelector<HTMLElement>(".ske-files")!;
-    const row = (path: string, depth: number) => {
-      const leaf = path.split("/").pop()!;
-      const removable = path !== SKILL_FILE;
-      return `<li class="ske-row${path === this.chosen ? " chosen" : ""}" style="--depth: ${depth}"><button class="ske-pick" type="button" data-ske-file="${escape(path)}" aria-current="${path === this.chosen}">${glyph(path === SKILL_FILE ? "skill" : "file", 15)}<span class="ske-leaf" title="${escape(path)}">${escape(leaf)}</span></button>${
-        removable ? `<button class="icon-button ske-drop" type="button" data-ske-drop="${escape(path)}" title="${escape(s.removeFile)}" aria-label="${escape(`${s.removeFile} ${path}`)}">${glyph("close", 14)}</button>` : ""
-      }</li>`;
-    };
-    const rows = [row(SKILL_FILE, 0)];
-    const named = new Set<string>();
-    for (const file of this.files) {
-      const parts = file.path.split("/");
-      for (let depth = 1; depth < parts.length; depth += 1) {
-        const folder = parts.slice(0, depth).join("/");
-        if (named.has(folder)) continue;
-        named.add(folder);
-        rows.push(`<li class="ske-folder" style="--depth: ${depth - 1}">${glyph("folder", 15)}<span>${escape(parts[depth - 1]!)}</span></li>`);
-      }
-      if (file.data !== null) rows.push(row(file.path, parts.length - 1));
-    }
-    const adding = this.adding
-      ? `<li class="ske-adding"><input class="ske-path" type="text" spellcheck="false" autocomplete="off" aria-label="${escape(s.path)}" placeholder="scripts/notes.md"></li>`
-      : `<li><button class="text-button quiet-button ske-add" type="button" data-ske="add">${glyph("plus", 15)}<span>${escape(s.addFile)}</span></button></li>`;
-    list.innerHTML = `<button class="ske-which" type="button" data-ske="which" data-menu-key="ske-which" aria-haspopup="menu" aria-expanded="false">${glyph(this.chosen === SKILL_FILE ? "skill" : "file", 15)}<span class="ske-leaf">${escape(this.chosen)}</span>${glyph("chevron", 12)}</button><ul class="ske-list">${rows.join("")}${adding}</ul>`;
-    if (this.adding) list.querySelector<HTMLInputElement>(".ske-path")?.focus();
+    const line = this.element.querySelector<HTMLElement>(".ske-files")!;
+    const all = this.listed();
+    const first = all.slice(0, FILES_SHOWN);
+    const shown = first.includes(this.chosen) ? first : [...first.slice(0, FILES_SHOWN - 1), this.chosen];
+    const names = leaves(shown);
+    const tabs = shown.map((path, at) => `<button class="sks-file${path === this.chosen ? " chosen" : ""}" type="button" data-ske-file="${escape(path)}" aria-current="${path === this.chosen}" title="${escape(path)}">${escape(names[at]!)}</button>`).join("");
+    const more = all.length > shown.length ? `<button class="sks-file sks-file-more" type="button" data-ske="files" data-menu-key="ske-files" aria-haspopup="menu" aria-expanded="false">${escape(s.allFiles(all.length))}${glyph("chevron", 12)}</button>` : "";
+    const add = this.adding
+      ? `<input class="ske-path" type="text" spellcheck="false" autocomplete="off" aria-label="${escape(s.path)}" placeholder="scripts/notes.md">`
+      : `<button class="icon-button ske-add" type="button" data-ske="add" aria-label="${escape(s.addFile)}" title="${escape(s.addFile)}">${glyph("plus", 16)}</button>`;
+    const drop = this.chosen === SKILL_FILE ? "" : `<button class="icon-button ske-drop" type="button" data-ske="drop" aria-label="${escape(s.removeFile)}" title="${escape(s.removeFile)}">${glyph("trash", 16)}</button>`;
+    line.innerHTML = `<span class="ske-tabs">${tabs}${more}</span>${add}${drop}`;
+    showChosen(line.querySelector<HTMLElement>(".ske-tabs")!);
+    if (this.adding) line.querySelector<HTMLInputElement>(".ske-path")?.focus();
   }
 
   /** The file chosen, written in place. */
@@ -205,10 +175,8 @@ export class SkillEditor {
     const s = this.words.skills;
     const place = this.element.querySelector<HTMLElement>(".ske-file")!;
     if (this.chosen === SKILL_FILE) {
-      place.className = "ske-file ske-skill";
-      place.innerHTML = `<label class="field ske-field"><span class="field-label">${escape(s.name)}</span><input name="name" type="text" spellcheck="false" autocomplete="off" value="${escape(this.name)}"><span class="field-hint" data-ske-hint="name" hidden></span></label>
-        <label class="field ske-field"><span class="field-label">${escape(s.when)}</span><textarea class="ske-text ske-prose ske-when" name="description" rows="2" spellcheck="false">${escape(this.description)}</textarea><span class="field-hint" data-ske-hint="description" hidden></span></label>
-        <label class="field ske-field ske-grow"><span class="field-label">${escape(s.instructions)}</span><textarea class="ske-text ske-prose" name="instructions" spellcheck="false">${escape(this.instructions)}</textarea><span class="field-hint" data-ske-hint="instructions" hidden></span></label>`;
+      place.className = "ske-file";
+      place.innerHTML = `<textarea class="ske-text" name="instructions" spellcheck="false" aria-label="${escape(s.instructions)}" placeholder="${escape(s.instructions)}">${escape(this.instructions)}</textarea>`;
       return;
     }
     const file = this.files.find((one) => one.path === this.chosen);
@@ -218,19 +186,18 @@ export class SkillEditor {
       place.innerHTML = `${glyph("file", 28)}<p>${escape(s.binary(bytesSaid(fileSize(file))))}</p>`;
       return;
     }
-    place.className = "ske-file ske-code";
-    place.innerHTML = `<textarea class="ske-text" name="file" spellcheck="false" aria-label="${escape(file.path)}">${escape(file.text)}</textarea>`;
+    place.className = "ske-file";
+    // Its lines wrap as they do where it is read: Markdown's alone.
+    place.innerHTML = `<textarea class="ske-text" name="file" spellcheck="false" wrap="${isMarkdown(file.path) ? "soft" : "off"}" aria-label="${escape(file.path)}">${escape(file.text)}</textarea>`;
   }
 
   private click(event: Event): void {
     const target = event.target as HTMLElement;
-    const drop = target.closest<HTMLElement>("[data-ske-drop]")?.dataset.skeDrop;
-    if (drop !== undefined) return this.drop(drop);
     const path = target.closest<HTMLElement>("[data-ske-file]")?.dataset.skeFile;
     if (path !== undefined) return this.choose(path);
     const act = target.closest<HTMLElement>("[data-ske]");
     switch (act?.dataset.ske) {
-      case "back":
+      case "cancel":
         return this.seams?.leave();
       case "remove":
         return this.seams?.remove();
@@ -239,40 +206,16 @@ export class SkillEditor {
       case "add":
         this.adding = true;
         return this.drawFiles();
-      case "which":
-        return this.which(act);
-      case "versions":
-        return void this.versions(act);
-      case "folder":
-        return this.seams?.openFolder?.();
+      case "drop":
+        return this.drop(this.chosen);
+      case "files":
+        return menuOf().open(act, this.words.skills.files, this.listed().map((one) => ({ act: one, label: one, checked: one === this.chosen })), (chosen) => this.choose(chosen));
     }
-  }
-
-  /** Its versions in a menu beside the button, the newest marked; another
-   *  chosen is asked to be made the newest again. */
-  private async versions(anchor: HTMLElement): Promise<void> {
-    const seams = this.seams;
-    if (!seams?.versions || this.busy) return;
-    const s = this.words.skills;
-    let listed: SkillVersionSaid[];
-    try {
-      listed = (await seams.versions()).filter((one) => !one.retired);
-    } catch (error) {
-      return this.say(s.versionsUnread, detailOf(error));
-    }
-    if (this.seams !== seams) return;
-    const newest = listed[0]?.version;
-    if (newest === undefined) return this.say(s.versionsUnread, "");
-    const entries = listed.slice(0, VERSIONS_SHOWN).map((one) => ({ act: `v:${one.version}`, label: s.versionLine(one.version, new Date(one.at), one.by), checked: one.version === newest }));
-    menuOf().open(anchor, s.versions, entries, (act) => {
-      const version = Number(act.slice("v:".length));
-      if (version !== newest) seams.restore?.(version);
-    });
   }
 
   private input(event: Event): void {
     const field = event.target as HTMLInputElement | HTMLTextAreaElement;
-    field.closest(".field")?.querySelector<HTMLElement>(".field-hint")?.setAttribute("hidden", "");
+    this.hint(field.name, null);
     switch (field.name) {
       case "name":
         this.name = field.value;
@@ -320,9 +263,10 @@ export class SkillEditor {
 
   private choose(path: string): void {
     this.chosen = path;
+    this.adding = false;
     this.drawFiles();
     this.drawFile();
-    this.element.querySelector<HTMLElement>(".ske-file textarea, .ske-file input")?.focus({ preventScroll: true });
+    this.element.querySelector<HTMLElement>(".ske-file textarea")?.focus({ preventScroll: true });
   }
 
   private drop(path: string): void {
@@ -332,18 +276,12 @@ export class SkillEditor {
     this.drawFile();
   }
 
-  /** A phone's menu of the files, rising from below. */
-  private which(anchor: HTMLElement): void {
-    const s = this.words.skills;
-    const entries = [SKILL_FILE, ...this.files.filter((file) => file.data !== null).map((file) => file.path)].map((path) => ({ act: `file:${path}`, label: path, checked: path === this.chosen }));
-    const drop = this.chosen === SKILL_FILE ? [] : [{ act: "drop", icon: "trash" as const, label: s.removeFile, danger: true }];
-    menuOf().open(anchor, s.files, [...entries, { rule: true as const }, { act: "add", icon: "plus" as const, label: s.addFile }, ...drop], (act) => {
-      if (act === "add") {
-        this.adding = true;
-        this.drawFiles();
-      } else if (act === "drop") this.drop(this.chosen);
-      else this.choose(act.slice("file:".length));
-    });
+  /** Says under a field what is wrong with it, or nothing. */
+  private hint(field: string, text: string | null): void {
+    const hint = this.element.querySelector<HTMLElement>(`[data-ske-hint="${field}"]`);
+    if (!hint) return;
+    hint.textContent = text ?? "";
+    hint.hidden = text === null;
   }
 
   private async save(): Promise<void> {
@@ -353,12 +291,9 @@ export class SkillEditor {
     const name = this.name.trim();
     const description = this.description.trim();
     const wrong = (field: string, text: string) => {
-      if (this.chosen !== SKILL_FILE) this.choose(SKILL_FILE);
-      const hint = this.element.querySelector<HTMLElement>(`[data-ske-hint="${field}"]`);
-      if (!hint) return;
-      hint.textContent = text;
-      hint.hidden = false;
-      hint.closest(".field")?.querySelector<HTMLElement>("input, textarea")?.focus();
+      if (field === "instructions" && this.chosen !== SKILL_FILE) this.choose(SKILL_FILE);
+      this.hint(field, text);
+      this.element.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
     };
     if (!skillNameOk(name)) return wrong("name", s.nameRule);
     if (seams.taken.some((one) => skillKey(one) === skillKey(name))) return wrong("name", s.taken);
@@ -368,21 +303,34 @@ export class SkillEditor {
       this.skillFile(name, description),
       ...this.files.map((file) => ({ ...(file.text === null ? { path: file.path, data: file.data } : textFile(file.path, file.text)), ...(file.executable ? { executable: true } : {}) })),
     ];
-    this.busy = true;
+    // While it is saved nothing of it is written on: what is typed after
+    // the save was sent would be neither saved nor kept.
+    const opened = this.opened;
     const go = this.element.querySelector<HTMLButtonElement>("[data-ske=save]");
+    this.busy = true;
+    this.element.inert = true;
+    this.element.setAttribute("aria-busy", "true");
     if (go) go.disabled = true;
     this.note(null);
+    let failed: unknown = null;
     try {
       await seams.save(name, files);
-      this.was = this.state();
     } catch (error) {
-      const detail = detailOf(error);
-      if (/named .* already/.test(detail)) wrong("name", s.taken);
-      else this.say(/changed meanwhile/.test(detail) ? this.words.changedElsewhere : this.words.saveFailed, detail);
-    } finally {
-      this.busy = false;
-      if (go) go.disabled = false;
+      failed = error ?? new Error("not saved");
     }
+    // Another skill was opened here meanwhile: it is not this save's.
+    if (this.opened !== opened) return;
+    this.busy = false;
+    this.element.inert = false;
+    this.element.removeAttribute("aria-busy");
+    if (go) go.disabled = false;
+    if (failed === null) {
+      this.was = this.state();
+      return;
+    }
+    const detail = detailOf(failed);
+    if (/named .* already/.test(detail)) wrong("name", s.taken);
+    else this.say(/changed meanwhile/.test(detail) ? this.words.changedElsewhere : this.words.saveFailed, detail);
   }
 
   /** SKILL.md as it is saved: as it was opened where nothing of it changed;
@@ -417,10 +365,5 @@ export class SkillEditor {
     note.textContent = said?.text ?? "";
     if (said?.detail) note.title = said.detail;
     else note.removeAttribute("title");
-  }
-
-  /** Whether a phone's width folds the list. */
-  static folded(): boolean {
-    return narrow.matches;
   }
 }

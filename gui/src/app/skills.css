@@ -1,212 +1,396 @@
-/* The account's skills (`skills-page.ts`): a solid row for each, its name
-   and when it applies; 「新建」 at the end of the list's rule. The page holds
-   still and the list scrolls in its own place, however many there are. */
+/* The account's skills (`skills-page.ts`): under the head, a shelf beside a
+   sheet, a pen's line between them. The page holds still: the shelf's list
+   and the sheet scroll each in its own place. In a narrow window the shelf
+   stands alone, and the sheet comes over it from the right when a row is
+   pressed. */
 
-.skl-body.host-prefs {
-  padding-bottom: 0;
-}
-
-.skl-board {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+.skl-body {
+  position: relative;
+  flex: 1;
   min-height: 0;
-  padding-bottom: max(var(--space-6), var(--safe-bottom));
-}
-
-.skl-board > .skl-section {
-  flex: 0 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.skl-title::after {
-  order: 1;
-}
-
-/* The page's own name says what the list is: the rule starts the list
-   without saying it again, the name kept for a screen reader. */
-.skl-said {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.skl-title .skl-add {
-  order: 2;
-  height: 28px;
-  margin-right: calc(-1 * var(--space-2));
-  padding: 0 var(--space-2);
-  letter-spacing: 0;
-}
-
-.skl-rows {
   display: grid;
-  align-content: start;
-  gap: 6px;
+  grid-template-columns: minmax(280px, 372px) 7px minmax(0, 1fr);
+  padding-left: var(--gutter);
+}
+
+.skl-divide {
+  margin: var(--space-5) 0 var(--space-8);
+  background: var(--pen-graphite);
+  opacity: 0.45;
+  mix-blend-mode: var(--pen-blend);
+  -webkit-mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
+  mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
+}
+
+.skl-head-act[hidden] {
+  display: none;
+}
+
+/* The shelf (`skills-shelf.ts`): the box that finds skills, then the list. */
+.skl-shelf {
+  /* How tall a group's title stands: what holds under it starts there. */
+  --skl-title: 34px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  padding-top: var(--space-4);
+}
+
+.skl-shelf .skl-search {
+  flex: none;
+  margin-right: var(--space-4);
+}
+
+.skl-list {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-4);
+  padding: 0 var(--space-4) max(var(--space-10), var(--safe-bottom)) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
-.skl-row {
-  display: grid;
-  grid-template-columns: 11em minmax(0, 1fr);
+.skl-group + .skl-group {
+  margin-top: var(--space-6);
+}
+
+/* A group's name on a ruled line; what is done to the group at the line's
+   end. It holds at the list's top while its group is read, so a long group
+   still says whose it is. */
+.skl-group-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: var(--skl-title);
+  margin-bottom: 0;
+  background: var(--bg);
+}
+
+.skl-group-title::after {
+  order: 1;
+}
+
+.skl-group-title > .skl-open,
+.skl-group-title > .skl-help-mark,
+.skl-group-title > .skl-add-folder {
+  order: 2;
+}
+
+.skl-machine {
+  display: inline-flex;
   align-items: center;
-  column-gap: var(--space-4);
-  width: 100%;
-  min-height: 52px;
-  padding: 6px var(--space-4);
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-2);
+  letter-spacing: 0;
+}
+
+.skl-machine .glyph {
+  flex: none;
+  color: var(--text-3);
+}
+
+.skl-machine-note {
+  color: var(--text-3);
+}
+
+/* A computer offline: its name and what is on it a shade fainter. */
+.skl-group.away .skl-machine,
+.skl-group.away .skl-source-name {
+  color: var(--text-3);
+}
+
+.skl-group.away .skl-rows > li .skl-row-name {
+  color: var(--text-2);
+}
+
+/* Naming a folder of this computer: at the end of its ruled line, there
+   while the pointer is on the group, always under a finger. */
+.skl-add-folder,
+.skl-drop-folder {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-s);
+  color: var(--text-3);
+  --shown: 0;
+  opacity: var(--shown);
+  transition: --shown var(--hover) var(--ease), color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+
+.skl-group:hover .skl-add-folder,
+.skl-add-folder:focus-visible,
+.skl-source-line:hover .skl-drop-folder,
+.skl-drop-folder:focus-visible {
+  --shown: 1;
+}
+
+.skl-add-folder:hover,
+.skl-drop-folder:hover {
+  color: var(--text);
+  background: var(--fill-strong);
+}
+
+@media (hover: none) {
+  .skl-add-folder,
+  .skl-drop-folder {
+    width: 44px;
+    height: 44px;
+    margin: -10px -10px -10px 0;
+    --shown: 1;
+  }
+}
+
+/* A skill's row: its name over when it applies, a hairline between rows.
+   The one chosen is washed whole, its switch with it. */
+.skl-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skl-rows > li {
+  position: relative;
+  display: flex;
+  align-items: center;
   border-radius: var(--radius-m);
+  transition: background-color var(--hover) var(--ease);
+}
+
+.skl-rows > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+  right: var(--space-3);
+  height: 1px;
+  background: var(--hairline);
+}
+
+.skl-rows > li:hover {
   background: var(--fill);
+}
+
+.skl-row {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  min-height: var(--touch-target);
+  /* Brought into view, it clears the lines that hold at the list's top. */
+  scroll-margin-top: calc(var(--skl-title) + 40px);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  text-align: left;
+}
+
+.skl-row[aria-current="true"] {
+  background: var(--accent-wash);
+}
+
+.skl-row-name,
+.skl-row-when {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skl-row-name {
+  font-family: var(--font-emphasis);
+  color: var(--text-strong);
+}
+
+.skl-row-when {
+  color: var(--text-3);
+}
+
+/* Turned off, or taken down: a shade fainter, its name in the plain weight. */
+.skl-rows > li.off .skl-row-name {
+  font-family: var(--font-reading);
+  color: var(--text-2);
+}
+
+.skl-begun .skl-row-name {
+  color: var(--text-2);
+}
+
+/* A row washed or pointed at stands clear of the hairlines beside it. */
+.skl-rows > li:hover::before,
+.skl-rows > li:hover + li::before {
+  background: none;
+}
+
+@supports selector(:has(a)) {
+  .skl-rows > li:has(> .skl-row[aria-current="true"]) {
+    background: var(--accent-wash);
+  }
+
+  .skl-rows > li:has(> .skl-row[aria-current="true"])::before,
+  .skl-rows > li:has(> .skl-row[aria-current="true"]) + li::before {
+    background: none;
+  }
+
+  .skl-rows > li:has(> .skl-row[aria-current="true"]) > .skl-row {
+    background: none;
+  }
+}
+
+.skl-switch {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  min-height: var(--touch-target);
+  border-radius: var(--radius-m);
+}
+
+/* A switch that only shows how its skill stands, not being saved: fainter,
+   and not pressed. */
+.skl-switch[aria-disabled="true"][aria-busy="false"],
+.sks-use[aria-disabled="true"][aria-busy="false"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.skl-none {
+  padding: var(--space-2) var(--space-3);
+}
+
+/* Those taken down fold under the account's own. */
+.skl-gone-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border-radius: var(--radius-full);
+  color: var(--text-3);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+
+.skl-gone-fold:hover {
+  color: var(--text);
+  background: var(--hairline);
+}
+
+.skl-gone-fold > .glyph,
+.skl-source-fold > .glyph:first-child {
+  flex: none;
+  color: var(--text-3);
+  rotate: -90deg;
+  transition: rotate var(--hover) var(--ease);
+}
+
+.skl-gone-fold[aria-expanded="true"] > .glyph,
+.skl-source-fold[aria-expanded="true"] > .glyph:first-child {
+  rotate: 0deg;
+}
+
+/* A place skills were found in: a line that folds, with how many of its
+   skills are on and the switch for all of them; its skills a step in. */
+.skl-source + .skl-source {
+  margin-top: var(--space-1);
+}
+
+/* The line holds under its computer's name while its skills are read. */
+.skl-source-line {
+  position: sticky;
+  top: var(--skl-title);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  background: var(--bg);
+}
+
+.skl-source-fold {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border-radius: var(--radius-m);
   color: var(--text);
   text-align: left;
   transition: background-color var(--hover) var(--ease);
 }
 
-.skl-row:hover,
-.skl-row:focus-visible {
-  outline: 0;
-  background: var(--fill-strong);
-}
-
-.skl-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-emphasis);
-  color: var(--text-strong);
-  white-space: nowrap;
-}
-
-.skl-when {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-3);
-}
-
-/* None yet: the book alone, quiet, where the rows would be. */
-.skl-none {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-3);
-  padding: var(--space-12) 0 var(--space-8);
-  color: var(--text-3);
-}
-
-/* A phone: the name, then when it applies under it. */
-@media (max-width: 600px) {
-  .skl-row {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 2px;
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .skl-when {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-}
-
-/* The sources found elsewhere, under the account's own skills: each its
-   label, where it is and how many it holds, and the word that uses it or
-   stops. */
-.skl-board > .skl-sources {
-  flex: none;
-  margin-top: var(--space-6);
-}
-
-.skl-sources-said {
-  margin: 0 0 var(--space-3);
-}
-
-.skl-source {
-  display: grid;
-  grid-template-columns: 11em minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--space-4);
-  min-height: 52px;
-  padding: 6px var(--space-2) 6px var(--space-4);
-  border-radius: var(--radius-m);
+.skl-source-fold:hover {
   background: var(--fill);
 }
 
-@media (max-width: 600px) {
-  .skl-source {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 2px;
-  }
-
-  .skl-source .skl-when {
-    grid-column: 1;
-  }
+.skl-source-mark {
+  flex: none;
+  display: grid;
+  color: var(--text-2);
 }
 
-/* The folder's mark and the question mark, before 「导入」: quiet marks, as
-   the page's other marks are. */
-.skl-title .skl-open,
-.skl-title .skl-help {
-  order: 2;
+.skl-source-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.skl-title .skl-open,
+.skl-source-place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.skl-source.off .skl-source-name,
+.skl-source.off .skl-source-mark {
+  color: var(--text-3);
+}
+
+.skl-source-count {
+  flex: none;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  color: var(--text-3);
+  font-size: var(--size-fine);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A place's skills stand under its name. */
+.skl-found {
+  padding-left: 47px;
+}
+
+/* The folder's mark and the question mark, at the end of the account's own
+   line: quiet marks, as the page's other marks are. */
+.skl-group-title .skl-open,
 .skl-help-mark {
   width: 28px;
   height: 28px;
 }
 
-.skl-help {
-  position: relative;
-  display: inline-flex;
-}
-
 /* How the skills are kept alike: a small film in a card under the question
    mark while the pointer rests there or it has focus (a tap, on a touch
-   screen). */
+   screen). It stands over the page, not in the list, which would cut it. */
 .skl-help-card {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 5;
-  display: none;
+  position: fixed;
+  z-index: 60;
   width: min(380px, calc(100vw - 32px));
   padding: var(--space-3) var(--space-3) var(--space-2);
   border-radius: var(--radius-m);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-pop);
-  font-family: var(--font-reading);
-  font-weight: 400;
-  letter-spacing: 0;
-}
-
-.skl-help:hover .skl-help-card,
-.skl-help:focus-within .skl-help-card {
-  display: block;
+  pointer-events: none;
   opacity: var(--shown);
   animation: paper-in var(--quick) var(--ease) both;
-}
-
-/* The gap between the mark and the card is the card's: the pointer
-   crossing it to reach the card keeps it open. */
-.skl-help-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  height: 8px;
 }
 
 .skl-help-card .film {
@@ -219,157 +403,327 @@
   line-height: 1.5;
 }
 
-/* Import beside 「新建」, the same quiet word. */
-.skl-title .skl-import {
-  order: 2;
-  height: 28px;
-  padding: 0 var(--space-2);
-  letter-spacing: 0;
+/* The sheet: one skill, read (`skill-reader.ts`) or written
+   (`skill-editor.ts`), in a column of the reading width. */
+.skl-sheet {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--space-5) var(--gutter) 0 var(--space-8);
 }
 
-/* One skill opened (`skill-editor.ts`): the way back above one solid card,
-   its files down the left, a pen's line, the file chosen written beside
-   them; the buttons under the card. The page holds still: the list and
-   the file scroll each in its own place. */
-.skl-board.skl-editing {
-  padding-bottom: 0;
+.skl-sheet > * {
+  max-width: var(--column);
 }
 
-.ske {
+/* No skill yet: the film of how they are kept, over the ways to begin. */
+.skl-empty {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  height: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  min-height: 100%;
+  padding-bottom: var(--space-12);
+}
+
+.skl-empty-film {
+  width: min(100%, 520px);
+}
+
+/* Read or written, the sheet holds still: the head stands, and the folder
+   under it takes what is left, the file scrolling in its own place. */
+.skl-sheet:has(> .sks),
+.skl-sheet:has(> .ske) {
+  display: flex;
+  flex-direction: column;
+}
+
+.sks {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   min-height: 0;
   padding-bottom: max(var(--space-5), var(--safe-bottom));
 }
 
-.ske-back {
-  align-self: flex-start;
-  height: 28px;
-  margin-left: calc(-1 * var(--space-2));
-  padding: 0 var(--space-2);
-  letter-spacing: 0;
-}
-
-.ske-card {
-  flex: 1 1 auto;
-  display: grid;
-  grid-template-columns: 15rem 6px minmax(0, 1fr);
-  min-height: 0;
-  border-radius: var(--radius-m);
-  background: var(--bg-sunken);
-}
-
-.ske-files {
-  min-height: 0;
-  padding: var(--space-3) var(--space-2);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.ske-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ske-row {
+/* The name, with what is done to the skill beside it at the head's end;
+   where the sheet stands alone, the way back and those on a bar above. */
+.sks-head {
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  border-radius: var(--radius-s);
-  transition: background-color var(--hover) var(--ease);
+  column-gap: var(--space-4);
+  align-items: end;
+  overflow-wrap: anywhere;
 }
 
-.ske-row:hover,
-.ske-row:focus-within {
-  background: var(--fill);
+.sks-head > * {
+  grid-column: 1 / -1;
 }
 
-.ske-row.chosen {
-  background: var(--accent-wash);
+.sks-head > .sks-title {
+  grid-column: 1;
+  grid-row: 1;
 }
 
-.ske-pick {
+.sks-head > .sks-bar {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.sks-bar {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
-  min-width: 0;
   min-height: 32px;
-  padding: 0 var(--space-2) 0 calc(var(--space-2) + var(--depth) * 16px);
-  color: var(--text-2);
-  text-align: left;
 }
 
-.ske-row.chosen .ske-pick {
+.sks-back {
+  display: none;
+  margin-right: auto;
+  margin-left: calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+}
+
+.sks-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-3));
+}
+
+.sks-title {
+  margin: 0;
+  font-family: var(--font-emphasis);
+  font-weight: 400;
+  font-size: var(--size-h2);
+  line-height: var(--leading-heading);
   color: var(--text-strong);
 }
 
-.ske-pick .glyph {
-  flex: none;
+.sks-when {
+  margin: var(--space-2) 0 0;
+  color: var(--text-2);
+  line-height: var(--leading-prose);
+}
+
+/* Where a found skill is: its computer's mark and its place's, side by
+   side. */
+.sks-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0 0;
   color: var(--text-3);
 }
 
-.ske-leaf {
-  min-width: 0;
+.sks-where-one {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A found skill's switch, named. */
+.sks-use {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  color: var(--text-2);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+
+.sks-use:hover {
+  color: var(--text);
+  background: var(--hairline);
+}
+
+/* How the folder's reading stands, said in its place. */
+.sks-said {
+  margin-top: var(--space-5);
+}
+
+.sks-said[hidden] {
+  display: none;
+}
+
+/* The folder as an editor shows one: a card on the code's surface, its
+   files' names on a strip a shade deeper, the one read or written under
+   it. Read, the card is as tall as its file, up to the sheet's foot, where
+   the file scrolls in it; a low sheet leaves it its first lines
+   (`--sks-lines`, how many the file has) and scrolls itself. */
+.sks-card,
+.ske-card {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--surface-code);
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.sks-card {
+  flex: 0 1 auto;
+  min-height: min(14em, calc(34px + 2 * var(--space-2) + var(--sks-lines, 6) * var(--size-code) * var(--leading-code)));
+}
+
+.sks-files,
+.ske-files {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 34px;
+  background: var(--surface-header);
+}
+
+/* The names stand on one line, which moves sideways where they are more
+   than it holds. */
+.sks-files,
+.ske-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* A file's name on the strip: the one shown stands on the card's own
+   surface. */
+.sks-file {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 var(--space-3);
   white-space: nowrap;
-}
-
-/* Taking a file out waits under the pointer, at the row's end. */
-.ske-drop {
-  --shown: 0;
-  width: 28px;
-  height: 28px;
-  margin-right: 2px;
   color: var(--text-3);
-  opacity: var(--shown);
-  transition: --shown var(--hover) var(--ease), color var(--hover) var(--ease);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
 }
 
-.ske-row:hover .ske-drop,
-.ske-row:focus-within .ske-drop {
-  --shown: 1;
+button.sks-file:hover {
+  color: var(--text);
+}
+
+.sks-file.chosen {
+  color: var(--text-strong);
+  background: var(--surface-code);
+}
+
+.sks-file-more .glyph {
+  flex: none;
+}
+
+.sks-read {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The lines stand on the card, which rounds and tints them. */
+.sks-read > .tx-lines {
+  flex: 0 1 auto;
+  border-radius: 0;
+  background: transparent;
+}
+
+.sks-picture,
+.sks-binary,
+.ske-binary {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-5);
+  color: var(--text-3);
+}
+
+.sks-picture {
+  overflow: auto;
+}
+
+.sks-picture img {
+  display: block;
+  max-width: 100%;
+  min-width: 64px;
+  border-radius: var(--radius-s);
+  background: var(--fill);
+}
+
+.sks-binary p,
+.ske-binary p {
+  margin: 0;
+}
+
+/* Written: the fields stand over the folder's card; the buttons hold at
+   the foot. */
+.skl-sheet:has(> .ske) {
+  overflow: hidden;
+}
+
+.ske {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding-bottom: max(var(--space-5), var(--safe-bottom));
+}
+
+.ske-top {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ske-top .ske-field {
+  margin-top: 0;
+}
+
+.ske-top input {
+  font-family: var(--font-emphasis);
+}
+
+.ske-card {
+  flex: 1 1 0;
+  min-height: 9em;
+}
+
+/* The files' names go on one line; naming a new one and taking the chosen
+   one out hold at the strip's end. */
+.ske-tabs {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.ske-add,
+.ske-drop {
+  width: 34px;
+  height: 34px;
+  border-radius: 0;
 }
 
 .ske-drop:hover {
   color: var(--wrong);
 }
 
-@media (hover: none) {
-  .ske-drop {
-    --shown: 1;
-  }
-}
-
-/* A folder names what is under it; it is not pressed. */
-.ske-folder {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  padding-left: calc(var(--space-2) + var(--depth) * 16px);
-  color: var(--text-3);
-}
-
-.ske-add {
-  height: 32px;
-  margin-top: var(--space-1);
-  padding: 0 var(--space-2);
-  letter-spacing: 0;
-}
-
-.ske-adding {
-  padding: var(--space-1) 0;
-}
-
 .ske-path {
-  width: 100%;
-  min-height: 32px;
-  padding: 4px var(--space-2);
+  flex: 0 1 14em;
+  align-self: center;
+  min-width: 6em;
+  height: 26px;
+  margin: 0 var(--space-1);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-s);
   outline: 0;
@@ -377,45 +731,13 @@
   color: var(--text);
   font-family: var(--font-code);
   font-variation-settings: var(--code-axes);
-  font-size: var(--size-text);
-}
-
-/* On a phone the list folds into one line naming the file. */
-.ske-which {
-  display: none;
-}
-
-.ske-rule {
-  margin: var(--space-4) 0;
-  background: var(--pen-graphite);
-  opacity: 0.5;
-  mix-blend-mode: var(--pen-blend);
-  -webkit-mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
-  mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
+  font-size: var(--size-code);
 }
 
 .ske-file {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: var(--space-4);
-}
-
-.ske-skill {
-  gap: var(--space-1);
-}
-
-.ske-skill .ske-field {
-  margin-top: 0;
-}
-
-.ske-skill .ske-field + .ske-field {
-  margin-top: var(--space-3);
-}
-
-.ske-grow {
-  flex: 1 1 auto;
   min-height: 0;
 }
 
@@ -424,11 +746,10 @@
   flex: 1 1 auto;
   width: 100%;
   min-height: 6em;
-  height: 100%;
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 0;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   outline: 0;
   background: var(--field);
   color: var(--text);
@@ -442,105 +763,168 @@
   tab-size: 4;
 }
 
-.field .ske-prose {
+/* The file written stands on the card as the one read does. */
+.ske-file > .ske-text {
+  border-radius: 0;
+  background: transparent;
+}
+
+/* When it applies: a sentence, in the reading face; two lines to begin
+   with, growing with what is written where the engine can size a field by
+   its content. */
+.field .ske-when {
+  flex: none;
+  height: auto;
+  min-height: 0;
+  max-height: 8em;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  field-sizing: content;
   font-family: var(--font-reading);
   font-variation-settings: normal;
   font-size: var(--size-text);
   line-height: var(--leading-prose);
 }
 
-/* When it applies: two lines to begin with, growing with what is written
-   where the engine can size a field by its content. */
-.field .ske-when {
-  flex: none;
-  height: auto;
-  min-height: 0;
-  max-height: 10em;
-  field-sizing: content;
-}
-
-.ske-binary {
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  color: var(--text-3);
-}
-
-.ske-binary p {
-  margin: 0;
+.ske > .field-hint {
+  margin-top: var(--space-1);
 }
 
 .ske-foot {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
-.ske-foot .sheet-go {
-  margin-left: auto;
+.ske-remove {
+  margin-left: calc(-1 * var(--space-3));
 }
 
 .ske-note {
-  margin: 0;
+  flex: 1;
   min-width: 0;
-  font-size: var(--size-text);
+  margin: 0;
   color: var(--wrong);
 }
 
-@media (max-width: 760px) {
-  .ske-card {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+/* Leaving and saving stand at the foot's end, deleting at its start. */
+.ske-foot [data-ske="cancel"] {
+  margin-left: auto;
+}
+
+.ske-note:not([hidden]) + [data-ske="cancel"] {
+  margin-left: 0;
+}
+
+/* One of the two at a time: the shelf alone, the sheet over it once a row
+   is pressed, come from the right. */
+.skl-page[data-panes="one"] .skl-body {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 0;
+}
+
+.skl-page[data-panes="one"] .skl-divide {
+  display: none;
+}
+
+.skl-page[data-panes="one"] .skl-shelf {
+  padding-left: var(--gutter);
+}
+
+.skl-page[data-panes="one"] .skl-search {
+  margin-right: var(--gutter);
+}
+
+.skl-page[data-panes="one"] .skl-list {
+  padding-right: var(--gutter);
+}
+
+.skl-page[data-panes="one"] .skl-sheet {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: var(--space-3) var(--gutter) 0;
+  background: var(--bg);
+}
+
+.skl-page[data-panes="one"][data-open] .skl-sheet {
+  display: block;
+}
+
+.skl-page[data-panes="one"][data-open] .skl-sheet:has(> .sks),
+.skl-page[data-panes="one"][data-open] .skl-sheet:has(> .ske) {
+  display: flex;
+}
+
+.skl-page[data-panes="one"][data-open] .skl-shelf {
+  visibility: hidden;
+}
+
+/* What comes in is clipped across, so no scrollbar flickers in under it. */
+.skl-page[data-panes="one"] .skl-body {
+  overflow-x: hidden;
+}
+
+/* Standing alone, a skill read is a page that scrolls whole: the card is
+   as tall as its file, and only lines too many to draw whole keep a box
+   of their own. */
+.skl-page[data-panes="one"] .sks {
+  flex: none;
+  min-height: 100%;
+}
+
+.skl-page[data-panes="one"] .sks-card {
+  flex: none;
+  min-height: 0;
+}
+
+.skl-page[data-panes="one"] .sks-read,
+.skl-page[data-panes="one"] .sks-read > .tx-lines,
+.skl-page[data-panes="one"] .sks-read .tx-whole {
+  flex: none;
+}
+
+.skl-page[data-panes="one"] .sks-read .tx-whole {
+  overflow-y: visible;
+}
+
+.skl-page[data-panes="one"] .sks-read .lv-viewport {
+  flex: none;
+  height: 70dvh;
+}
+
+.skl-page[data-panes="one"] .sks-head > .sks-bar {
+  grid-column: 1 / -1;
+  margin-bottom: var(--space-3);
+}
+
+.skl-page[data-panes="one"] .sks-head > .sks-title {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.skl-page[data-panes="one"] .sks-back {
+  display: inline-flex;
+}
+
+.skl-page[data-panes="one"] .sks-acts {
+  margin-right: calc(-1 * var(--space-2));
+}
+
+@media (hover: none) {
+  .sks-file {
+    min-height: 40px;
   }
 
-  .ske-rule,
-  .ske-list {
-    display: none;
-  }
-
-  .ske-files {
-    padding: var(--space-3) var(--space-3) 0;
-    overflow: visible;
-  }
-
-  .ske-files:has(.ske-adding) .ske-list {
-    display: block;
-  }
-
-  .ske-files:has(.ske-adding) .ske-list > li:not(.ske-adding) {
-    display: none;
-  }
-
-  .ske-which {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: 100%;
-    min-height: 44px;
-    padding: 0 var(--space-3);
-    border-radius: var(--radius-s);
-    background: var(--field);
-    color: var(--text);
-    text-align: left;
-  }
-
-  .ske-which .ske-leaf {
-    flex: 1;
-  }
-
-  .ske-which .glyph {
-    flex: none;
-    color: var(--text-3);
-  }
-
-  .ske-file {
-    padding: var(--space-3);
-  }
-
-  .ske-pick,
-  .ske-folder,
   .ske-add,
+  .ske-drop {
+    width: 40px;
+    height: 40px;
+  }
+
   .ske-path {
-    min-height: 44px;
+    height: 32px;
   }
 }

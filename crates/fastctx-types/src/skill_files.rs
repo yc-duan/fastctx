@@ -119,9 +119,13 @@ pub enum Request {
         name: String,
         version: Option<u64>,
     },
-    /// The skill and every version of it, for good.
+    /// The skill and every version of it, for good. With `version`, only
+    /// where its newest version is that one: one brought back, or made anew
+    /// under the name, since it was looked at is left.
     Forget {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u64>,
     },
     /// The skill called `to` from now on.
     Rename {
@@ -136,10 +140,14 @@ pub enum Request {
     /// use (`crate::skill_sources`); answered by the node.
     Sources,
     /// Uses the source `source`, its number or a word of its label, or no
-    /// longer.
+    /// longer. With `off`, the skills of it turned off from then on are
+    /// those named, in place of the ones turned off before: a source set
+    /// whole in one change.
     UseSource {
         source: String,
         enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        off: Option<Vec<String>>,
     },
     /// Names the folder `path` of the computer asked as a source, or no
     /// longer.
@@ -147,10 +155,16 @@ pub enum Request {
         path: String,
         named: bool,
     },
-    /// Turns the skill `name` of a source in use off, or on again.
+    /// Turns the skill `name` of a source on or off. With `source`, its
+    /// number or a word of its label, the skill is that source's: where the
+    /// source is used whole it is turned off or no longer, where it is not
+    /// it is picked or no longer, as the account's word stands when this is
+    /// done. Without, the skill the name finds, as before sources were named.
     SourceSkill {
         name: String,
         on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
 }
 impl Request {
@@ -206,7 +220,7 @@ impl Request {
             | Self::Commit { name, .. }
             | Self::Retire { name, .. }
             | Self::Restore { name, .. }
-            | Self::Forget { name }
+            | Self::Forget { name, .. }
             | Self::Rename { name, .. }
             | Self::Log { name } => Some(name),
             _ => None,
@@ -308,6 +322,11 @@ pub enum Reply {
         settings: crate::skill_sources::Settings,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folders: Option<Folders>,
+        /// The skills picked one by one, as `<source>/<name>`; none from a
+        /// node of a release that picks none, which a skill is not to be
+        /// switched through.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picks: Option<Vec<String>>,
     },
 }
 

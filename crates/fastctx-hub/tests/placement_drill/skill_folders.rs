@@ -14,12 +14,19 @@
 //! program writes is the profile's on both, a subagent's file added is a
 //! subagent without the fields one may not have, one removed is taken away,
 //! the same line written on both is kept somewhere, and a prompt's file
-//! removed gives that family none. Given the release before
+//! removed gives that family none. A folder named as a source is listed to a
+//! phone, which keeps no node, as its computer lists it, and which of its
+//! skills the phone turns off is so on both computers. Of a source the
+//! account does not use whole the phone picks one skill, which alone is a
+//! skill on both; two who switch different skills of it at once both stand;
+//! and through a run of switches from the phone and a computer the skills a
+//! computer reads are those the account's word has on. Given the release before
 //! (`FASTCTX_DRILL_EARLIER`), a node of it beside them lists and reads the
 //! folders' skills through its own command. Nodes pass every two seconds
 //! here.
 use super::*;
 use fastctx_types::skill_files::{File, Reply, Request};
+use fastctx_types::skill_sources::{Listed, Picks, Settings};
 
 const A: &str = "skills-a";
 const B: &str = "skills-b";
@@ -97,6 +104,40 @@ async fn head(world: &World, name: &str) -> Option<fastctx_types::skill_tree::He
     match world.skill_files(None, Some(super::name("owner")), Request::Tree { name: name.into() }).await {
         Ok(Reply::Tree { head, .. }) => head,
         _ => None,
+    }
+}
+
+/// The account's sources and which it uses, as `world` is told them after
+/// `request`, in the order of their numbers.
+async fn sources_of(
+    world: &World,
+    account: Option<AccountName>,
+    request: Request,
+) -> Result<(Vec<Listed>, Settings), String> {
+    match world.skill_files(None, account, request).await {
+        Ok(Reply::Sources { mut sources, settings, .. }) => {
+            sources.sort_by(|one, other| one.source.id.cmp(&other.source.id));
+            Ok((sources, settings))
+        }
+        Ok(other) => Err(format!("{other:?}")),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The account's whole word on its sources, as `world` is told it after
+/// `request`: the sources, which it uses, and the skills it picked one by
+/// one.
+async fn word_of(
+    world: &World,
+    account: Option<AccountName>,
+    request: Request,
+) -> Result<(Vec<Listed>, Settings, Picks), String> {
+    match world.skill_files(None, account, request).await {
+        Ok(Reply::Sources { sources, settings, picks, .. }) => {
+            Ok((sources, settings, Picks { on: picks.unwrap_or_default() }))
+        }
+        Ok(other) => Err(format!("{other:?}")),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -575,6 +616,283 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         until(async || said(&b, &["skill", "kit-skill"]).contains(&format!("is on {A}"))).await,
         json!({"b": said(&b, &["skill", "kit-skill"]), "sources": said(&b, &["skill", "sources"])}),
     );
+
+    // 18b. A second skill in the folder, and a phone: it keeps no node, reads
+    // the account's sources over its own link, and what it says of them is
+    // the account's word on every computer.
+    write(
+        &kit.join("kit-other/SKILL.md"),
+        "---\nname: kit-other\ndescription: The folder's second skill\n---\nOTHER_BODY\n",
+    )?;
+    let there = format!("is on {A}");
+    record(
+        "a skill added to the named folder is read there once its sources are asked for, and said to be there on the other",
+        until(async || {
+            // A source is looked at again as it is asked for, as the skills
+            // page asks on opening, and otherwise every ten minutes.
+            let _ = said(&a, &["skill", "sources"]);
+            said(&a, &["skill", "kit-other"]).contains("OTHER_BODY")
+                && said(&b, &["skill", "kit-other"]).contains(&there)
+        })
+        .await,
+        json!({"a": said(&a, &["skill", "kit-other"]), "b": said(&b, &["skill", "kit-other"])}),
+    );
+    let owner = || Some(name("owner"));
+    let at_a = World::new(WorldDir::under(&a), Peer::Command { resident: None, session: None });
+    let kit_of = |sources: &[Listed]| {
+        sources
+            .iter()
+            .find(|listed| {
+                listed.source.kind == "folder"
+                    && ["kit-skill", "kit-other"]
+                        .iter()
+                        .all(|name| listed.source.items.iter().any(|item| item.name == *name))
+            })
+            .cloned()
+    };
+    let mut seen = (None, None);
+    let same = until(async || {
+        seen = (
+            sources_of(&world, owner(), Request::Sources).await.ok(),
+            sources_of(&at_a, None, Request::Sources).await.ok(),
+        );
+        matches!(&seen, (Some(phone), Some(computer))
+            if phone == computer && kit_of(&phone.0).is_some_and(|kit| kit.enabled && kit.source.machine == machine(A)))
+    })
+    .await;
+    record(
+        "a phone, which keeps no node, lists the account's sources as the computer they are on does",
+        same,
+        json!({"phone": seen.0, "computer": seen.1}),
+    );
+    let kit_id = seen.0.as_ref().and_then(|(sources, _)| kit_of(sources)).map(|kit| kit.source.id).unwrap_or_default();
+    let off_key = format!("{kit_id}/kit-other");
+
+    // One change from the phone: the source in use, one of its skills off.
+    let set = sources_of(
+        &world,
+        owner(),
+        Request::UseSource { source: kit_id.clone(), enabled: true, off: Some(vec!["kit-other".into()]) },
+    )
+    .await;
+    record(
+        "the phone sets a source whole in one change: in use, one of its skills turned off",
+        set.as_ref().is_ok_and(|(_, settings)| settings.enabled.contains(&kit_id) && settings.off == [off_key.clone()]),
+        json!({"set": format!("{set:?}")}),
+    );
+    record(
+        "the skill the phone turned off is no skill on either computer, and the folder's other skill still is",
+        until(async || {
+            said(&a, &["skill", "kit-skill"]).contains("KIT_BODY")
+                && !said(&a, &["skill", "kit-other"]).contains("OTHER_BODY")
+                && said(&b, &["skill", "kit-skill"]).contains(&there)
+                && !said(&b, &["skill", "kit-other"]).contains(&there)
+        })
+        .await,
+        json!({"a": said(&a, &["skill", "kit-other"]), "b": said(&b, &["skill", "kit-other"])}),
+    );
+
+    // One skill turned on again from the phone.
+    let on =
+        sources_of(&world, owner(), Request::SourceSkill { name: "kit-other".into(), on: true, source: None }).await;
+    record(
+        "a skill the phone turns on again is a skill on both computers again",
+        on.as_ref().is_ok_and(|(_, settings)| settings.off.is_empty())
+            && until(async || {
+                said(&a, &["skill", "kit-other"]).contains("OTHER_BODY")
+                    && said(&b, &["skill", "kit-other"]).contains(&there)
+            })
+            .await,
+        json!({"on": format!("{on:?}"), "a": said(&a, &["skill", "kit-other"])}),
+    );
+
+    // A phone has no folders to name.
+    let refused =
+        sources_of(&world, owner(), Request::SourceFolder { path: kit.to_string_lossy().into_owned(), named: true })
+            .await;
+    record(
+        "a phone is told a folder is named on the computer it is on",
+        refused.as_ref().is_err_and(|error| error.contains("on the computer it is on")),
+        json!({"refused": format!("{refused:?}")}),
+    );
+
+    // Said not in use from the phone: as it was before, the folder in use
+    // still for being named, and both tell the same.
+    let unset = sources_of(
+        &world,
+        owner(),
+        Request::UseSource { source: kit_id.clone(), enabled: false, off: Some(Vec::new()) },
+    )
+    .await;
+    let mut seen = (None, None);
+    let same = until(async || {
+        seen = (
+            sources_of(&world, owner(), Request::Sources).await.ok(),
+            sources_of(&at_a, None, Request::Sources).await.ok(),
+        );
+        matches!(&seen, (Some(phone), Some(computer))
+            if phone == computer
+                && !phone.1.enabled.contains(&kit_id)
+                && phone.1.off.is_empty()
+                && kit_of(&phone.0).is_some_and(|kit| kit.enabled))
+    })
+    .await;
+    record(
+        "after the phone's changes the phone and the computer tell the same, the named folder in use still",
+        unset.is_ok() && same,
+        json!({"unset": format!("{unset:?}"), "phone": seen.0.map(|(_, settings)| settings)}),
+    );
+
+    // 18c. Skills where a host keeps its own, in a source the account does
+    // not use whole.
+    let hosts = base.join("user/.agents/skills");
+    for (name, body) in [("host-one", "HOST_ONE_BODY"), ("host-two", "HOST_TWO_BODY")] {
+        write(
+            &hosts.join(name).join("SKILL.md"),
+            &format!("---\nname: {name}\ndescription: Kept by a host\n---\n{body}\n"),
+        )?;
+    }
+    let host_of = |sources: &[Listed]| {
+        sources
+            .iter()
+            .find(|listed| {
+                listed.source.kind == "codex"
+                    && listed.source.machine == machine(A)
+                    && ["host-one", "host-two"]
+                        .iter()
+                        .all(|name| listed.source.items.iter().any(|item| item.name == *name))
+            })
+            .cloned()
+    };
+    let mut host = None;
+    let listed = until(async || {
+        let _ = said(&a, &["skill", "sources"]);
+        host = word_of(&world, owner(), Request::Sources).await.ok().and_then(|(sources, ..)| host_of(&sources));
+        host.as_ref().is_some_and(|host| !host.enabled)
+    })
+    .await;
+    record(
+        "skills where a host keeps its own are listed to the phone, their source not in use",
+        listed,
+        json!({"host": host}),
+    );
+    let host_id = host.map(|host| host.source.id).unwrap_or_default();
+    let key = |name: &str| format!("{host_id}/{name}");
+    let switch = |name: &str, on: bool| Request::SourceSkill { name: name.into(), on, source: Some(host_id.clone()) };
+    let reads = |root: &Path, name: &str, body: &str| said(root, &["skill", name]).contains(body);
+
+    // One picked from the phone: it alone is a skill, its source not in use.
+    let picked = word_of(&world, owner(), switch("host-one", true)).await;
+    record(
+        "a skill the phone picks of a source not in use is picked alone, the source still not in use",
+        picked.as_ref().is_ok_and(|(sources, settings, picks)| {
+            picks.on == [key("host-one")]
+                && !settings.enabled.contains(&host_id)
+                && host_of(sources).is_some_and(|host| !host.enabled)
+        }),
+        json!({"picked": format!("{picked:?}")}),
+    );
+    record(
+        "the skill picked is a skill on both computers, and the source's other skill on neither",
+        until(async || {
+            reads(&a, "host-one", "HOST_ONE_BODY")
+                && said(&b, &["skill", "host-one"]).contains(&there)
+                && !reads(&a, "host-two", "HOST_TWO_BODY")
+                && !said(&b, &["skill", "host-two"]).contains(&there)
+        })
+        .await,
+        json!({"a": said(&a, &["skill", "host-one"]), "b": said(&b, &["skill", "host-one"]), "other": said(&a, &["skill", "host-two"])}),
+    );
+
+    // Two at once, the phone and the computer, each a different skill.
+    let unpicked = word_of(&world, owner(), switch("host-one", false)).await;
+    let (first, second) = tokio::join!(
+        word_of(&world, owner(), switch("host-one", true)),
+        word_of(&at_a, None, switch("host-two", true)),
+    );
+    let both = word_of(&world, owner(), Request::Sources).await;
+    record(
+        "two who each pick a different skill of one source at once both stand",
+        unpicked.as_ref().is_ok_and(|(_, _, picks)| picks.on.is_empty())
+            && first.is_ok()
+            && second.is_ok()
+            && both.as_ref().is_ok_and(|(_, _, picks)| {
+                let mut on = picks.on.clone();
+                on.sort();
+                on == [key("host-one"), key("host-two")]
+            }),
+        json!({"first": format!("{first:?}"), "second": format!("{second:?}"), "both": both.map(|(_, _, picks)| picks.on).ok()}),
+    );
+
+    // Used whole, then its skills turned off one by one.
+    let whole =
+        word_of(&world, owner(), Request::UseSource { source: host_id.clone(), enabled: true, off: Some(Vec::new()) })
+            .await;
+    record(
+        "a source used whole leaves none of its skills picked apart",
+        whole.as_ref().is_ok_and(|(_, settings, picks)| settings.enabled.contains(&host_id) && picks.on.is_empty()),
+        json!({"whole": format!("{whole:?}")}),
+    );
+    let one_off = word_of(&world, owner(), switch("host-one", false)).await;
+    let none_left = word_of(&at_a, None, switch("host-two", false)).await;
+    record(
+        "the last skill of a source used whole turned off leaves it used no longer, nothing of it turned off",
+        one_off
+            .as_ref()
+            .is_ok_and(|(_, settings, _)| settings.enabled.contains(&host_id) && settings.off == [key("host-one")])
+            && none_left.as_ref().is_ok_and(|(_, settings, picks)| {
+                !settings.enabled.contains(&host_id) && settings.off.is_empty() && picks.on.is_empty()
+            }),
+        json!({"one_off": format!("{one_off:?}"), "none_left": format!("{none_left:?}")}),
+    );
+
+    // A run of switches, from the phone and the computer by turns: after
+    // each, what the computer reads is what the account's word has on.
+    const STEPS: u32 = 12;
+    let mut seed = 0x2545_f491_u32;
+    let mut next = |below: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % below
+    };
+    let mut apart = Vec::new();
+    for step in 0..STEPS {
+        let request = match next(4) {
+            0 => Request::UseSource { source: host_id.clone(), enabled: next(2) == 0, off: Some(Vec::new()) },
+            _ => switch(if next(2) == 0 { "host-one" } else { "host-two" }, next(2) == 0),
+        };
+        let told = if step % 2 == 0 {
+            word_of(&world, owner(), request.clone()).await
+        } else {
+            word_of(&at_a, None, request.clone()).await
+        };
+        let wanted = told.as_ref().ok().and_then(|(sources, settings, picks)| {
+            let host = host_of(sources)?;
+            let on = |name: &str| fastctx_net::link::skill_sources::on(settings, picks, &host.source, name);
+            Some((on("host-one"), on("host-two")))
+        });
+        let Some(wanted) = wanted else {
+            apart.push(json!({"step": step, "request": format!("{request:?}"), "told": format!("{told:?}")}));
+            break;
+        };
+        let agreed =
+            until(async || (reads(&a, "host-one", "HOST_ONE_BODY"), reads(&a, "host-two", "HOST_TWO_BODY")) == wanted)
+                .await;
+        if !agreed {
+            apart.push(json!({"step": step, "request": format!("{request:?}"), "wanted": wanted,
+                "one": said(&a, &["skill", "host-one"]), "two": said(&a, &["skill", "host-two"])}));
+        }
+    }
+    record(
+        "through a run of switches from a phone and a computer, the skills the computer reads are those the account's word has on",
+        apart.is_empty(),
+        json!({"steps": STEPS, "apart": apart}),
+    );
+    let _ =
+        word_of(&world, owner(), Request::UseSource { source: host_id.clone(), enabled: false, off: Some(Vec::new()) })
+            .await;
+    std::fs::remove_dir_all(&hosts)?;
 
     // 19. No longer named: no longer a skill on either.
     ask(&a, folder(false)).await?;

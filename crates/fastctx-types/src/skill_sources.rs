@@ -4,8 +4,9 @@
 //! has turned on, Codex's `~/.agents/skills` and `$CODEX_HOME/skills`, and a
 //! folder the account names are sources. What a source holds is written only
 //! by the computer it is on (`skill-source` records, one source split over
-//! as many records as its list takes); which sources the account uses, and
-//! which of their skills it turned off, are the account's own word
+//! as many records as its list takes); which sources the account uses, which
+//! of their skills it turned off, and which skills it picked one by one of
+//! sources it does not use whole, are the account's own word
 //! (`skill-sources`). A skill of a source is read on its computer.
 
 use crate::MachineName;
@@ -16,6 +17,10 @@ pub const SOURCE_KIND: &str = "skill-source";
 /// The record kind, and its one key, of which sources the account uses.
 pub const SETTINGS_KIND: &str = "skill-sources";
 pub const SETTINGS_KEY: &str = "settings";
+/// The key, of the same kind, of the skills picked one by one. A record of
+/// its own: a release that knows nothing of picks changes which sources are
+/// used without losing them.
+pub const PICKS_KEY: &str = "picks";
 
 /// The most characters of what a skill is for that a source's list keeps;
 /// the rest is read where the skill is.
@@ -87,6 +92,14 @@ pub struct Settings {
     /// The skills of sources in use turned off, as `<source>/<name>`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+}
+
+/// The skills picked one by one, as `<source>/<name>`: each is used though
+/// its source, as a whole, is not; what the source gains later is not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picks {
+    #[serde(default)]
+    pub on: Vec<String>,
 }
 
 /// A folder named as a source, on its computer.

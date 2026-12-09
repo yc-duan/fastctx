@@ -24,12 +24,18 @@ pub(crate) struct Picked {
 
 /// The most files a folder taken in may hold; the hub checks its own.
 const FILES_MOST: usize = 2000;
+/// The most bytes read of a folder picked: it may hold several skills, each
+/// of which is checked against what one skill may be as it is written.
+const BYTES_MOST: usize = 8 * fastctx_types::skill_files::ENCODED_LIMIT;
 
 /// Picks a folder with the system's own picker and reads it, every file
 /// under it by its path there; none when the user changed their mind. Links
 /// are passed over, as they may lead out of the folder.
 #[fastctx_gui_command::command]
-pub(crate) async fn skill_folder_pick(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<Picked>, String> {
+pub(crate) async fn skill_folder_pick(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Option<Picked>, String> {
     let Some(root) = crate::folder_picker::pick(app, window).await? else { return Ok(None) };
     tauri::async_runtime::spawn_blocking(move || read_folder(&root).map(Some))
         .await
@@ -67,8 +73,8 @@ fn read_folder(root: &std::path::Path) -> Result<Picked, String> {
                 .join("/");
             let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
             total += bytes.len();
-            if files.len() >= FILES_MOST || total > fastctx_types::skill_files::ENCODED_LIMIT {
-                return Err("the folder is larger than a skill may be".into());
+            if files.len() >= FILES_MOST || total > BYTES_MOST {
+                return Err("the folder is larger than can be taken in at once".into());
             }
             #[cfg(unix)]
             let executable = {

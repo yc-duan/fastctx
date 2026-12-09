@@ -37,11 +37,14 @@ export class SwitchChanges {
 
   /** Saves the position the reader chose. False means the caller has shown
    *  why it failed; exceptions also restore the previous position. The key
-   *  locks the setting even if its control is redrawn or reopened. */
-  async run(key: string, button: HTMLElement, save: (on: boolean) => Promise<boolean>): Promise<boolean> {
+   *  locks the setting even if its control is redrawn or reopened: `again`
+   *  finds the control as it stands then, which is the one let go of once
+   *  the save ends. */
+  async run(key: string, button: HTMLElement, save: (on: boolean) => Promise<boolean>, again?: () => HTMLElement | null): Promise<boolean> {
     if (this.pending.has(key) || button.getAttribute("aria-disabled") === "true") return false;
     const before = button.getAttribute("aria-checked") === "true";
     const on = !before;
+    const standing = () => (button.isConnected ? button : (again?.() ?? button));
     this.pending.set(key, on);
     paintSwitch(button, { on, busy: true });
     const moved = this.motion(button);
@@ -53,11 +56,11 @@ export class SwitchChanges {
     } finally {
       if (!saved) {
         this.pending.set(key, before);
-        paintSwitch(button, { on: before, busy: true });
-        await this.motion(button);
+        paintSwitch(standing(), { on: before, busy: true });
+        await this.motion(standing());
       }
       this.pending.delete(key);
-      paintSwitch(button, { on: saved ? on : before, busy: false });
+      paintSwitch(standing(), { on: saved ? on : before, busy: false });
     }
   }
 }

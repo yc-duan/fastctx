@@ -2,17 +2,38 @@
 // them at the account's hub: each a folder, called by the folder's name, its
 // SKILL.md saying when it applies, beside the files it uses. A folder is read
 // whole with the version it is at and changed against that version, so a
-// change made elsewhere meanwhile is not lost; every version is kept, and an
-// earlier one can be made the newest again.
+// change made elsewhere meanwhile is not lost; every version is kept, an
+// earlier one can be made the newest again, and one taken down brought back
+// or deleted for good. Beside them, the skills found where a host keeps its
+// own on the account's computers (`SkillSource`), used where they are, each
+// turned on or off.
 
 import { invoke } from "@tauri-apps/api/core";
-import { onComputer } from "./bridge";
+import { onComputer, pickFolder } from "./bridge";
 import { openLocal } from "./files";
 
 /** A skill's name and when it applies, as the list shows it. */
 export interface SkillListed {
   name: string;
   description: string;
+}
+
+/** A skill of the account's as its newest version says it
+ *  (`fastctx_types::skill_tree::Head`). */
+export interface SkillHead extends SkillListed {
+  /** The name its SKILL.md gives, where that is not its folder's. */
+  title: string;
+  version: number;
+  /** How many files its folder holds, and their bytes; nothing known of a
+   *  skill listed by a hub of an earlier release. */
+  files: number;
+  bytes: number;
+  /** When it was last written, in milliseconds since the epoch, and the
+   *  computer it was written on; none where the hub does not say. */
+  at: number | null;
+  by: string | null;
+  /** Taken down: kept with its versions, to be brought back. */
+  retired: boolean;
 }
 
 /** One file of a skill's folder: its path in the folder, written with `/`,
@@ -91,16 +112,30 @@ export interface SkillSource {
   kind: string;
   location: string;
   label: string;
-  items: { name: string; description: string; path: string; by_name?: boolean }[];
+  items: SkillFound[];
   /** The account uses it. */
   enabled: boolean;
 }
 
-/** The sources found, and the skills of those in use turned off, as
+/** A skill a source holds: the name its host calls it by, when it applies,
+ *  and its file under the source's place. */
+export interface SkillFound {
+  name: string;
+  description: string;
+  path: string;
+  /** Called by its name alone, never listed for a model to choose from. */
+  by_name?: boolean;
+}
+
+/** The sources found; the skills turned off of those the account uses
+ *  whole, and those picked one by one of the rest, each as
  *  `<source>/<name>`. */
 export interface SkillSources {
   sources: SkillSource[];
   off: string[];
+  /** Null from a node of a release that picks none: no skill is switched
+   *  alone through it. */
+  picks: string[] | null;
   /** That the account's skills are kept as folders on its computers; none
    *  where its hub keeps them otherwise, or the node is of an earlier
    *  release. */
@@ -126,6 +161,9 @@ export interface SkillVersionSaid {
 
 export interface SkillCalls {
   list(hub: string, account: string): Promise<SkillListed[]>;
+  /** Every skill of the account as its newest version says it, those taken
+   *  down among them. */
+  heads(hub: string, account: string): Promise<SkillHead[]>;
   /** The skill `name`, or null where there is none. */
   read(hub: string, account: string, name: string): Promise<SkillFolder | null>;
   /** Writes a skill's folder whole as `name` over the version `expected`,
@@ -141,10 +179,30 @@ export interface SkillCalls {
   versions(hub: string, account: string, name: string): Promise<SkillVersionSaid[]>;
   /** Makes the version `version` of the skill `name` its newest again. */
   restore(hub: string, account: string, name: string, version: number): Promise<SkillWritten>;
+  /** Brings back the skill `name`, taken down. */
+  revive(hub: string, account: string, name: string): Promise<SkillWritten>;
+  /** Deletes the skill `name` and every version of it, for good, where its
+   *  newest version is still `version` (0: whichever it is): one brought
+   *  back or made anew since is left, and said. */
+  forget(hub: string, account: string, name: string, version: number): Promise<SkillWritten>;
   /** The sources of skills found on the account's computers. */
   sources(hub: string, account: string): Promise<SkillSources>;
-  /** Uses the source `source`, or no longer. */
-  useSource(hub: string, account: string, source: string, enabled: boolean): Promise<SkillSources>;
+  /** Uses the source `source` whole, or no longer, its skills named in
+   *  `off` turned off in place of those turned off before: one change,
+   *  after which none of its skills is picked apart. */
+  setSource(hub: string, account: string, source: string, enabled: boolean, off: string[]): Promise<SkillSources>;
+  /** Turns the one skill `name` of `source` on or off, the rest of the
+   *  account's word left as it stands. */
+  setSkill(hub: string, account: string, source: string, name: string, on: boolean): Promise<SkillSources>;
+  /** Whether this device changes the files of the account's own skills: a
+   *  phone, with no library to hand them over from, reads them only. */
+  edits: boolean;
+  /** Names the folder `path` of this computer as a source, or no longer.
+   *  Absent where this device has no folders. */
+  nameFolder?: ((hub: string, account: string, path: string, named: boolean) => Promise<SkillSources>) | undefined;
+  /** Picks a folder on this device, for its path; null when the user
+   *  changed their mind. Absent where this device has no folders. */
+  pickPath?: (() => Promise<string | null>) | undefined;
   /** Picks a folder on this device and reads it; null when the user changed
    *  their mind. Absent where this device has no folders to pick. */
   pick?: (() => Promise<PickedFolder | null>) | undefined;
@@ -155,7 +213,12 @@ export interface SkillCalls {
 
 /** A version of a skill kept as a folder (`fastctx_types::skill_tree::Head`). */
 interface Head {
+  name: string;
+  title?: string;
+  description: string;
   version: number;
+  files: number;
+  bytes: number;
   at: string;
   by?: string;
   retired?: boolean;
@@ -167,6 +230,7 @@ type Reply =
   | { result: "written" }
   | { result: "conflict"; current?: SkillVersion | null }
   | { result: "committed"; head: Head }
+  | { result: "trees"; heads: Head[] }
   | { result: "behind"; head?: Head | null }
   | { result: "log"; versions: Head[] }
   | {
@@ -174,16 +238,29 @@ type Reply =
       sources: SkillSource[];
       settings: { off?: string[] };
       folders?: { here?: string };
+      picks?: string[];
     };
 
 const foldersOf = (folders: Extract<Reply, { result: "sources" }>["folders"]): SkillFolders | null => (folders ? { here: folders.here ?? null } : null);
 
 const sourcesOf = (reply: Reply): SkillSources =>
   reply.result === "sources"
-    ? { sources: reply.sources, off: reply.settings.off ?? [], folders: foldersOf(reply.folders) }
-    : { sources: [], off: [], folders: null };
+    ? { sources: reply.sources, off: reply.settings.off ?? [], picks: reply.picks ?? null, folders: foldersOf(reply.folders) }
+    : { sources: [], off: [], picks: null, folders: null };
 
 const ask = (hub: string, account: string, request: Record<string, unknown>) => invoke<Reply>("skill_files", { hub, account, request });
+
+const headOf = (head: Head): SkillHead => ({
+  name: head.name,
+  title: head.title ?? "",
+  description: head.description,
+  version: head.version,
+  files: head.files,
+  bytes: head.bytes,
+  at: Number.isFinite(Date.parse(head.at)) ? Date.parse(head.at) : null,
+  by: head.by ?? null,
+  retired: !!head.retired,
+});
 
 /** A change's answer, from a hub keeping skills as folders or as records. */
 function written(reply: Reply): SkillWritten {
@@ -205,6 +282,17 @@ export const skillCalls: SkillCalls = {
     const reply = await ask(hub, account, { operation: "list" });
     return reply.result === "listed" ? reply.skills : [];
   },
+  heads: async (hub, account) => {
+    try {
+      const reply = await ask(hub, account, { operation: "trees" });
+      if (reply.result === "trees") return reply.heads.map(headOf);
+    } catch {
+      // A hub of an earlier release keeps no trees: its skills as it lists
+      // them, a failure of that one told.
+    }
+    const reply = await ask(hub, account, { operation: "list" });
+    return reply.result === "listed" ? reply.skills.map((skill) => ({ ...skill, title: "", version: 0, files: 0, bytes: 0, at: null, by: null, retired: false })) : [];
+  },
   read: async (hub, account, name) => {
     const reply = await ask(hub, account, { operation: "read", name });
     if (reply.result !== "read") return null;
@@ -222,11 +310,20 @@ export const skillCalls: SkillCalls = {
     return reply.versions.map((head) => ({ version: head.version, at: Date.parse(head.at), by: head.by ?? null, retired: !!head.retired })).sort((a, b) => b.version - a.version);
   },
   restore: async (hub, account, name, version) => written(await ask(hub, account, { operation: "restore", name, version })),
+  revive: async (hub, account, name) => written(await ask(hub, account, { operation: "restore", name, version: null })),
+  forget: async (hub, account, name, version) => {
+    const reply = await ask(hub, account, { operation: "forget", name, ...(version > 0 ? { version } : {}) });
+    return reply.result === "behind" ? written(reply) : true;
+  },
   sources: async (hub, account) => sourcesOf(await ask(hub, account, { operation: "sources" })),
-  useSource: async (hub, account, source, enabled) => sourcesOf(await ask(hub, account, { operation: "use_source", source, enabled })),
-  // A phone has no folder of its own to take in, nor to open.
+  setSource: async (hub, account, source, enabled, off) => sourcesOf(await ask(hub, account, { operation: "use_source", source, enabled, off })),
+  setSkill: async (hub, account, source, name, on) => sourcesOf(await ask(hub, account, { operation: "source_skill", source, name, on })),
+  edits: onComputer(),
+  // A phone has no folder of its own to take in, to name, nor to open.
   ...(onComputer()
     ? {
+        nameFolder: async (hub: string, account: string, path: string, named: boolean) => sourcesOf(await ask(hub, account, { operation: "source_folder", path, named })),
+        pickPath: () => pickFolder(),
         pick: () => invoke<PickedFolder | null>("skill_folder_pick"),
         open: async (path: string) => {
           await openLocal(path);

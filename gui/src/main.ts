@@ -513,8 +513,15 @@ const profileCalls: ProfileCalls = {
   },
 };
 const serverLists = new ServerLists(profileCalls, store, english ? enProfile : zhProfile);
-/** The account's skills: the World's, or the specimen's. */
-const specimenSkillCalls = live ? null : specimenSkills();
+/** The account's skills: the World's, or the specimen's, of the size the
+ *  address asks for (`?skills=none`, `many`), answered as a computer of the
+ *  release before answers (`?skillsWay=old`) or shown as on a device that
+ *  changes none of them (`?skillsWay=phone`), `?skillsSlow` times as slowly. */
+const specimenSkillsNow = live
+  ? null
+  : specimenSkills(params.get("skills") === "none" ? "none" : params.get("skills") === "many" ? "many" : "few", params.get("skillsWay") === "old" ? "old" : params.get("skillsWay") === "phone" ? "phone" : null, Number(params.get("skillsSlow")) || 1);
+/** The most of a found skill's file read for the page. */
+const SKILL_READ_MOST = 1024 * 1024;
 /** The account's Claude subagents: the World's, or the specimen's. */
 const subagentCalls = live ? profileSubagents : specimenSubagents(params.get("subagents") === "older");
 
@@ -3207,11 +3214,18 @@ function sideFiles(): NonNullable<SideSeams["files"]> {
 /** A machine's files page while it is shown: another file of it asked for
  *  is opened in it, the page staying as it is. */
 let filesShown: { shell: Page | null; page: FilesPage | null } | null = null;
+/** The skills page shown, which takes another skill of the address in place. */
+let skillsShown: SkillsPage | null = null;
 
 function show(next: Place): void {
   if (next.kind === "files" && place.kind === "files" && filesShown && filesShown.shell === shownPage && filesShown.page) {
     place = next;
     filesShown.page.go(next.machine, next.path, next.tab, next.folder ?? null);
+    return;
+  }
+  if (next.kind === "agents" && next.section === "skills" && place.kind === "agents" && place.section === "skills" && skillsShown && skillsShown === shownPage) {
+    place = next;
+    skillsShown.go(next.machine);
     return;
   }
   // The front page belongs to the workbench: without it, the interface opens on
@@ -3453,7 +3467,37 @@ function show(next: Place): void {
       const profile = english ? enProfile : zhProfile;
       const settings = english ? enTalkSettings : zhTalkSettings;
       if (section === "skills") {
-        page = new SkillsPage({ store, words: profile, head: settingsHead(head, settings, "skills"), calls: live ? skillCalls : specimenSkillCalls!, confirm: accountConfirm, close: closeWord });
+        const skills = new SkillsPage({
+          store,
+          words: profile,
+          head: settingsHead(head, settings, "skills"),
+          calls: live ? skillCalls : specimenSkillsNow!.calls,
+          confirm: accountConfirm,
+          close: closeWord,
+          read: async (machine, path) => {
+            if (!live) return specimenSkillsNow!.read(machine, path);
+            const read = await readText(machine, path, { kind: "range", offset: 0, bytes: SKILL_READ_MOST });
+            if (read.text === null) throw new Error(`${path} is not text`);
+            return read.text;
+          },
+          browse: (machine, folder) => {
+            location.hash = link({ kind: "files", machine, path: null, tab: null, folder });
+          },
+          // The address's last part names a skill here, not a machine.
+          asked: next.machine,
+          showing: (key, step) => {
+            const shown: Place = { kind: "agents", machine: key, section: "skills" };
+            if (link(shown) === location.hash) return;
+            if (step) {
+              location.hash = link(shown);
+              return;
+            }
+            place = shown;
+            history.replaceState(history.state, "", link(shown));
+          },
+        });
+        skillsShown = skills;
+        page = skills;
         break;
       }
       if (!isHost(section)) {
