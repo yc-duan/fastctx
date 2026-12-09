@@ -4,7 +4,8 @@
 // is set as a page of prose): each line numbered, in the code face, coloured
 // for its language. Markdown's lines go on to the next row rather than run
 // off sideways, as an editor wraps them, and so are drawn whole while they
-// are few enough, in a box that scrolls where its holder bounds it; so are
+// are few enough, in a box that scrolls where its holder bounds it, the
+// header it opens with coloured as the YAML it is; so are
 // the few lines of any file held here, a row a line. Every other file, and
 // one of more lines than that, is a box that draws only the rows in view
 // and reads them a screen at a time (`../longview`), a row a line.
@@ -63,13 +64,16 @@ export class TextLines {
   /** A read of the whole is under way; the lines changed meanwhile. */
   private reading = false;
   private stale = false;
+  /** The last line of the header the lines drawn whole open with; none
+   *  without one. */
+  private header = -1;
 
   constructor(
     private readonly source: LineSource,
     private readonly options: TextLinesOptions,
   ) {
     this.element.className = `tx-lines${options.numbered === false ? " tx-bare" : ""}`;
-    this.paint = linePaint(options.path, options.numbered !== false);
+    this.paint = linePaint(options.path, options.numbered !== false, () => this.header);
     this.wraps = isMarkdown(options.path);
     this.stops.push(source.subscribe(() => this.changed()));
     if (this.whole()) {
@@ -176,6 +180,13 @@ export class TextLines {
     this.note?.remove();
     this.note = null;
     this.digits(box);
+    // A header that begins or ends elsewhere colours other lines: all are
+    // drawn again.
+    const header = this.wraps ? headerEnd(lines) : -1;
+    if (header !== this.header) {
+      this.header = header;
+      this.drawn = [];
+    }
     for (let index = 0; index < lines.length; index += 1) {
       const held = box.children[index];
       if (held && this.drawn[index] === lines[index]) continue;
@@ -198,6 +209,7 @@ export class TextLines {
     this.digits(viewport.element);
     this.box = null;
     this.drawn = [];
+    this.header = -1;
     this.note = null;
     this.viewport = viewport;
     this.element.replaceChildren(viewport.element);
@@ -209,11 +221,21 @@ export class TextLines {
   }
 }
 
+/** The last line of the header a Markdown file opens with, between two
+ *  lines of three dashes; none without one. */
+function headerEnd(lines: readonly string[]): number {
+  if (lines[0]?.trim() !== "---") return -1;
+  for (let at = 1; at < lines.length; at += 1) if (lines[at]!.trim() === "---") return at;
+  return -1;
+}
+
 /** Draws a line under its number, unless `numbered` is false, in its
- *  language's colours where it has one. */
-export function linePaint(path: string, numbered = true): LinePaint {
-  const lang = language(path);
+ *  language's colours where it has one. `header`: the last line of the
+ *  header the lines open with, which are YAML whatever the file is. */
+export function linePaint(path: string, numbered = true, header: () => number = () => -1): LinePaint {
+  const own = language(path);
   return (row, line, index, match) => {
+    const lang = index <= header() ? "yaml" : own;
     if (numbered) {
       const number = document.createElement("span");
       number.className = "lv-number";

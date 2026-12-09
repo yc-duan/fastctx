@@ -958,49 +958,13 @@ html.sh-carrying * {
   }
 }
 
-/* The history a conversation's model works with: its documents one to a
-   line, and the way to write one under them. In a project, under the
-   project's name, which leads there; what the conversation wrote before it
-   joined, under its own title after them. */
-.sp-history {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.sp-history-title a {
-  color: inherit;
-  text-decoration: none;
-  transition: color var(--hover) var(--ease);
-}
-
-.sp-history-title a:hover {
-  color: var(--accent-bright);
-}
-
-.sp-history-write + .sp-history-title {
-  margin-top: var(--space-6);
-}
-
-/* Each line says what its document covers in two lines at most; the rest
-   is where the pointer rests. */
-.sp-history .page-link-about {
-  display: -webkit-box;
+/* The histories a conversation's model works with (`../history/browser`):
+   the page holds still, its list and its document scrolling in their own
+   boxes. */
+.sp-page.hb {
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
-.sp-history .page-links {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sp-history-write {
-  align-self: flex-start;
-  margin: var(--space-2) 0 0 calc(-1 * var(--space-3));
+  padding: var(--space-2) calc(var(--sp-end) + var(--space-3)) 0 calc(var(--sp-start) + var(--space-3));
+  line-height: inherit;
 }
 
 /* The corner's line stays where it is as the side opens and folds away,

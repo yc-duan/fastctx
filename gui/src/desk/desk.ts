@@ -21,6 +21,7 @@ import type { Page } from "../app/shell";
 import { placeForDrops, type Carried } from "../app/talk-drag";
 import { forkCard, type ForkFrom } from "../conversation/fork-card";
 import { glyph } from "../conversation/glyphs";
+import type { Chosen } from "../history/shelf";
 import type { KeepablePage } from "../conversation/kept";
 import type { ConversationPage } from "../conversation/page";
 import { escape } from "../conversation/prose";
@@ -214,6 +215,13 @@ export class Desk implements Page {
   reach(address: Address, turn: string): void {
     const talk = this.find(keyOf(address))?.talk;
     if (talk?.reach) queueMicrotask(() => talk.reach!(turn));
+  }
+
+  /** Reads a document of the histories of a conversation shown, in its
+   *  side, once it is in focus. */
+  note(address: Address, chosen: Chosen): void {
+    const talk = this.find(keyOf(address))?.talk;
+    queueMicrotask(() => talk?.page.sideParts?.readNote(chosen));
   }
 
   /** The page of `address` was let go to be made anew, as when the World

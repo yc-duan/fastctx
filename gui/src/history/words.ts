@@ -1,6 +1,6 @@
-// The words of a history (`world-history.md`): its documents on a project's
-// page and in a conversation's side panel, a document read, edited, taken
-// down and brought back, and a new one written.
+// The words of a history (`world-history.md`): its documents listed on a
+// project's page and in a conversation's side, one of them read, edited,
+// taken down and brought back, and a new one written.
 
 export interface HistoryWords {
   history: string;
@@ -17,8 +17,8 @@ export interface HistoryWords {
   look: string;
   /** The text field, edited. */
   text: string;
-  /** Looking at a version before the newest. */
-  older(n: number): string;
+  /** Said of a version read that is not the newest. */
+  older: string;
   latest: string;
   /** Takes an earlier version's words as the newest. */
   restore: string;
@@ -29,6 +29,8 @@ export interface HistoryWords {
   loadThat: string;
   notSaved: string;
   unreadable: string;
+  /** Reads again what could not be read. */
+  retry: string;
   you: string;
   /** The user, as who wrote a version on a machine they may see. */
   youOn(machine: string): string;
@@ -46,17 +48,20 @@ export interface HistoryWords {
   remove: string;
   removeTitle(name: string): string;
   removeWhat: string;
-  /** The new document's card. */
+  /** A new document's fields. */
   name: string;
   nameRule: string;
   description: string;
-  firstParagraph: string;
-  write: string;
   taken: string;
+  /** Leaving what was written unsaved, and the card that asks first. */
+  discardTitle: string;
+  discard: string;
+  /** Said while a history or a document is read. */
+  reading: string;
+  /** How many documents a history holds. */
+  count(n: number): string;
   /** Who changed it last and when, said where the pointer rests on a row. */
   changed(who: string, ago: string): string;
-  /** A day, short: the month and the day, with the year where not this one. */
-  date(at: string, now: Date): string;
   /** A project's history, as the mark that opens it in a conversation's
    *  side names it. */
   of(project: string): string;
@@ -67,14 +72,6 @@ export interface HistoryWords {
    *  what it says when it finds none. */
   find: string;
   noneFound: string;
-  /** A conversation the World no longer lists, as the way back names it. */
-  untitled: string;
-}
-
-function shortDate(at: string, now: Date, locale: string): string {
-  const day = new Date(at);
-  const year = day.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  return day.toLocaleDateString(locale, { year, month: locale.startsWith("zh") ? "numeric" : "short", day: "numeric" });
 }
 
 export const zhHistory: HistoryWords = {
@@ -89,7 +86,7 @@ export const zhHistory: HistoryWords = {
   current: "当前",
   look: "查看",
   text: "正文",
-  older: (n) => `第 ${n} 版`,
+  older: "旧版本",
   latest: "查看最新版",
   restore: "恢复此版",
   changedElsewhere: "已在别处修改",
@@ -97,6 +94,7 @@ export const zhHistory: HistoryWords = {
   loadThat: "载入该版本",
   notSaved: "保存失败",
   unreadable: "无法读取",
+  retry: "重试",
   you: "你",
   youOn: (machine) => `${machine} 上的你`,
   elsewhere: (page) => (page ? "一个页面" : "一段对话"),
@@ -111,16 +109,16 @@ export const zhHistory: HistoryWords = {
   name: "名称",
   nameRule: "只用小写字母、数字与连字符",
   description: "适用范围与检索关键词",
-  firstParagraph: "第一段",
-  write: "写下",
   taken: "已存在同名笔记",
+  discardTitle: "放弃未保存的修改？",
+  discard: "放弃",
+  reading: "正在读取",
+  count: (n) => `${n} 篇`,
   changed: (who, ago) => `${who}　${ago}`,
-  date: (at, now) => shortDate(at, now, "zh-CN"),
   of: (project) => `${project}${/[A-Za-z0-9]$/.test(project) ? " " : ""}的笔记`,
   earlier: "此前的笔记",
   find: "搜索笔记",
   noneFound: "没有找到",
-  untitled: "对话",
 };
 
 export const enHistory: HistoryWords = {
@@ -135,7 +133,7 @@ export const enHistory: HistoryWords = {
   current: "Current",
   look: "Open",
   text: "Text",
-  older: (n) => `This is version ${n}`,
+  older: "An earlier version",
   latest: "See the newest",
   restore: "Make this the newest",
   changedElsewhere: "Changed elsewhere just now",
@@ -143,6 +141,7 @@ export const enHistory: HistoryWords = {
   loadThat: "Load that version",
   notSaved: "Not saved",
   unreadable: "This one cannot be read",
+  retry: "Try again",
   you: "You",
   youOn: (machine) => `You on ${machine}`,
   elsewhere: (page) => (page ? "A page" : "A conversation"),
@@ -157,14 +156,14 @@ export const enHistory: HistoryWords = {
   name: "Name",
   nameRule: "Lower-case letters, numbers and hyphens only",
   description: "What it covers, and the words to find it by",
-  firstParagraph: "First paragraph",
-  write: "Write",
   taken: "One by that name already exists",
+  discardTitle: "Discard unsaved changes?",
+  discard: "Discard",
+  reading: "Reading",
+  count: (n) => (n === 1 ? "1 note" : `${n} notes`),
   changed: (who, ago) => `${who}　${ago}`,
-  date: (at, now) => shortDate(at, now, "en-GB"),
   of: (project) => `Notes of ${project}`,
   earlier: "Earlier notes",
   find: "Find a note",
   noneFound: "Nothing found",
-  untitled: "Conversation",
 };

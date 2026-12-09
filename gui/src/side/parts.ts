@@ -17,7 +17,8 @@ import type { Address } from "../world/wire";
 import { CollabPage } from "./collab-page";
 import { GoalBar } from "./goal-bar";
 import { GoalPage } from "./goal-page";
-import { HistoryCard } from "./history-card";
+import { HistoryBrowser } from "../history/browser";
+import type { Chosen } from "../history/shelf";
 import { SideHome } from "./home";
 import { SideFiles } from "./files-page";
 import type { ChangedFile } from "../files/model";
@@ -137,6 +138,8 @@ export class SideParts implements PartSet {
   private readonly goalPage: GoalPage;
   private readonly filesPage: SideFiles | null = null;
   private readonly planPage: PlanPage;
+  /** Its histories' page, where it has any. */
+  private notes: HistoryBrowser | null = null;
   private readonly stops: (() => void)[] = [];
   private colleagues: CollabNode[] = [];
   /** The colleagues followed, read in full while a page shows them. */
@@ -229,25 +232,17 @@ export class SideParts implements PartSet {
       ONLY === "files" && this.filesPage && seams.files
         ? [{ id: PART.files, name: seams.files.words.side.name, page: this.filesPage }]
         : [{ id: PART.home, name: words.home.name, page: this.home }, ...(seams.noGoal ? [] : [{ id: PART.goal, name: words.pages.goal, page: this.goalPage }])];
-    // The history its model works with, a page of its own that the mark in
-    // the desk's corner opens: its project's, else its own.
+    // The histories its model works with, a page of its own that the mark
+    // in the desk's corner opens: its project's, else its own.
     if (seams.history && !ONLY) {
-      const history = seams.history;
-      const earlier = history.earlier;
-      const card = new HistoryCard({
-        words: history.words,
-        link: history.link,
-        write: history.write,
-        ...(history.project ? { project: history.project } : {}),
-        ...(earlier ? { earlier: (name: string) => earlier.link(name) } : {}),
-      });
-      this.parts.push({ id: PART.history, name: words.pages.history, page: card });
+      const browser = new HistoryBrowser(seams.history.browser);
+      this.notes = browser;
+      this.parts.push({ id: PART.history, name: words.pages.history, page: { element: browser.element, shown: () => browser.shown() } });
       this.history = {
         part: PART.history,
-        label: history.project ? history.words.of(history.project.name) : words.pages.history,
+        label: seams.history.project !== undefined ? seams.history.browser.words.of(seams.history.project) : words.pages.history,
       };
-      this.stops.push(history.watch((catalog) => card.show(catalog)));
-      if (earlier) this.stops.push(earlier.watch((catalog) => card.showEarlier(catalog)));
+      this.stops.push(() => browser.leave());
     }
     this.following = seams.colleagues((nodes) => {
       this.colleagues = nodes;
@@ -305,6 +300,15 @@ export class SideParts implements PartSet {
   showTab(id: string): boolean {
     if (!this.frame || !this.tabs.some((tab) => tab.id === id)) return false;
     this.frame.show(id);
+    return true;
+  }
+
+  /** Opens the side at its histories and reads a document of them there;
+   *  false where it has none, or the side shows another conversation's. */
+  readNote(chosen: Chosen): boolean {
+    if (!this.frame || !this.notes) return false;
+    this.frame.show(PART.history);
+    this.notes.read(chosen);
     return true;
   }
 

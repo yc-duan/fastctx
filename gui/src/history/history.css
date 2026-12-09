@@ -1,0 +1,524 @@
+/* The histories a place shows (`browser.ts`): a shelf beside a sheet, a
+   pen's line between them, where the place is wide enough for both; one of
+   the two at a time where it is not, the sheet coming over the shelf from
+   the right. The place holds still: the shelf's list and the document's
+   lines scroll each in its own box. */
+
+.hb {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.hb[data-panes="two"] {
+  grid-template-columns: minmax(260px, 340px) 7px minmax(0, 1fr);
+}
+
+.hb-divide {
+  display: none;
+  margin: var(--space-1) 0 var(--space-6);
+  background: var(--pen-graphite);
+  opacity: 0.45;
+  mix-blend-mode: var(--pen-blend);
+  -webkit-mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
+  mask: var(--pen-rule-down) 50% 0 / 100% 100% no-repeat;
+}
+
+.hb[data-panes="two"] > .hb-divide {
+  display: block;
+}
+
+/* The shelf (`shelf.ts`): the box that finds documents, the way to write
+   one at its end, then the list. */
+.hb-shelf {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hb[data-panes="two"] > .hb-shelf {
+  padding-right: var(--space-4);
+}
+
+.hb-find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.hb-new {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-m);
+  color: var(--accent);
+}
+
+.hb-list {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-3);
+  padding-bottom: max(var(--space-8), var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.hb-group + .hb-group {
+  margin-top: var(--space-6);
+}
+
+.hb-group[hidden],
+.hb-rows > li[hidden],
+.hb-none[hidden] {
+  display: none;
+}
+
+/* Whose documents these are, and how many: one quiet line over them. */
+.hb-of {
+  margin: 0 0 var(--space-1);
+  padding: 0 var(--space-3);
+  color: var(--text-3);
+}
+
+.hb-of a {
+  color: inherit;
+  text-decoration: none;
+  transition: color var(--hover) var(--ease);
+}
+
+.hb-of a:hover {
+  color: var(--text);
+}
+
+.hb-empty,
+.hb-none {
+  padding: var(--space-2) var(--space-3);
+}
+
+/* A document's row: its name beside when it last changed, over what it
+   covers in two lines at most, a hairline between rows. The one read is
+   washed whole. */
+.hb-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hb-rows > li {
+  position: relative;
+}
+
+.hb-rows > li:not([hidden]) ~ li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+  right: var(--space-3);
+  height: 1px;
+  background: var(--hairline);
+}
+
+.hb-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--hover) var(--ease);
+}
+
+.hb-row:hover {
+  background: var(--fill);
+}
+
+.hb-row[aria-current="true"] {
+  background: var(--accent-wash);
+}
+
+.hb-row-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hb-row-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-emphasis);
+  color: var(--text-strong);
+}
+
+.hb-row-line > .tag {
+  flex: none;
+}
+
+.hb-row-when {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.hb-row-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-2);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+
+/* Taken down: a shade fainter, its name in the plain weight. */
+.hb-rows > li.retired .hb-row-name {
+  font-family: inherit;
+  color: var(--text-2);
+}
+
+.hb-rows > li.retired .hb-row-about {
+  color: var(--text-3);
+}
+
+/* The sheet (`sheet.ts`): the document's name, with what is done to it at
+   the head's end; then the document on a card that reaches to the foot.
+   Where the sheet stands alone, the way back and those on a bar above the
+   name. */
+.hb-sheet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hb[data-panes="two"] > .hb-sheet {
+  padding-left: var(--space-6);
+}
+
+/* One of the two at a time: both in the one place, the shelf kept as it
+   was scrolled under the sheet that stands in it. */
+.hb[data-panes="one"] > .hb-shelf,
+.hb[data-panes="one"] > .hb-sheet {
+  grid-area: 1 / 1;
+}
+
+.hb[data-panes="one"] > .hb-sheet {
+  display: none;
+}
+
+.hb[data-panes="one"][data-open] > .hb-sheet {
+  display: flex;
+}
+
+.hb[data-panes="one"][data-open] > .hb-shelf {
+  visibility: hidden;
+}
+
+.hb-head {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+  align-items: end;
+  overflow-wrap: anywhere;
+}
+
+.hb-head[hidden] {
+  display: none;
+}
+
+.hb-head > * {
+  grid-column: 1 / -1;
+}
+
+.hb-head > .hb-title {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.hb-head > .hb-bar {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.hb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+.hb-back {
+  display: none;
+  margin-right: auto;
+  margin-left: calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+}
+
+.hb-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-3));
+}
+
+.hb[data-panes="one"] .hb-head > .hb-bar {
+  grid-column: 1 / -1;
+  margin-bottom: var(--space-1);
+}
+
+.hb[data-panes="one"] .hb-head > .hb-title {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.hb[data-panes="one"] .hb-back {
+  display: inline-flex;
+}
+
+.hb[data-panes="one"] .hb-acts {
+  margin-right: calc(-1 * var(--space-2));
+}
+
+.hb-title {
+  margin: 0;
+  font-family: var(--font-emphasis);
+  font-weight: 400;
+  font-size: var(--size-h2);
+  line-height: var(--leading-heading);
+  color: var(--text-strong);
+}
+
+/* Which version this is, who wrote it and when. */
+.hb-facts {
+  margin: var(--space-1) 0 0;
+  color: var(--text-3);
+}
+
+/* An earlier version read, or a document taken down: said on a field's
+   shade over it, with what can be done about it. */
+.hb-note {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--fill);
+}
+
+.hb-note[hidden] {
+  display: none;
+}
+
+.hb-note > span {
+  flex: 1;
+}
+
+.hb-said {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-3) 0 0;
+  color: var(--text);
+}
+
+.hb-said[hidden] {
+  display: none;
+}
+
+.hb-wrong {
+  color: var(--caution);
+}
+
+/* Under the head: the document's lines, how its reading stands, or its
+   fields. */
+.hb-place {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: var(--space-4);
+  padding-bottom: max(var(--space-4), var(--safe-bottom));
+}
+
+.hb-place > .hb-lines {
+  flex: 1 1 auto;
+}
+
+/* No document yet: the way to write the first, in the sheet's middle. */
+.hb-vacant {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding-bottom: var(--space-12);
+}
+
+/* Written: a new one's name and what it covers in fields, its text on the
+   card; leaving and saving at the foot. */
+.hb-form {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.hb-form .hb-field {
+  flex: none;
+  margin-top: 0;
+}
+
+.hb-name {
+  font-family: var(--font-code);
+  font-variation-settings: var(--code-axes);
+  font-size: var(--size-code);
+}
+
+/* What it covers: a sentence and the words to find it by, two lines to
+   begin with, growing with what is written where the engine can size a
+   field by its content. */
+.field .hb-about {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: 9em;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-s);
+  outline: 0;
+  background: var(--field);
+  color: var(--text);
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  field-sizing: content;
+  font: inherit;
+  line-height: var(--leading-prose);
+}
+
+.hb-write {
+  flex: 1 1 0;
+  display: flex;
+  min-height: 9em;
+  border-radius: var(--radius-m);
+  background: var(--surface-code);
+  overflow: hidden;
+}
+
+.hb-text {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  font-family: var(--font-code);
+  font-variation-settings: var(--code-axes);
+  font-size: var(--size-code);
+  line-height: var(--leading-code);
+  tab-size: 4;
+}
+
+.hb-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.hb-foot > .hb-said {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+/* Its versions, the newest first; the one read is marked. */
+.hb-versions-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.hb-version {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--space-3);
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-m);
+}
+
+.hb-version.shown {
+  background: var(--bg-sunken);
+}
+
+.hb-version-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-strong);
+}
+
+.hb-version-by {
+  grid-column: 1;
+  color: var(--text-3);
+}
+
+.hb-version-go {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.hb-version-go .text-button,
+.hb-versions .sheet-foot .text-button {
+  color: var(--accent);
+}
+
+.hb-versions .text-button.danger {
+  color: var(--wrong);
+}
+
+/* Taking a document down and deleting it for good, side by side. */
+.hb-versions-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+@media (hover: none) {
+  .hb-new {
+    width: 44px;
+    height: 44px;
+  }
+}

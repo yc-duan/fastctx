@@ -111,8 +111,8 @@
   color: var(--caution);
 }
 
-/* The page's two views, chosen above the board: the work now, drawn
-   (`hub.css`), and what the project keeps. */
+/* The page's views, chosen above the board: the work now, drawn
+   (`hub.css`), what the project keeps, and its history. */
 .tabs {
   flex: none;
   display: flex;
@@ -180,12 +180,19 @@
   padding: 0 0 var(--space-8);
 }
 
-/* A decision, a journal or a page: its name and one line of what it is;
-   who wrote it and when, where the pointer rests. */
-.ph-reference .page-link-about {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Its history (`../history/browser`), in the board's place: it holds
+   still, its list and its document scrolling in their own boxes. It begins
+   where the page's column does, under the views' names, and takes the room
+   to the page's far edge: its document is lines of code, not a column of
+   reading. */
+.project-notes {
+  flex: 1;
+  min-height: 0;
+  margin: var(--space-4) var(--gutter) 0 calc((100% - var(--board)) / 2);
+}
+
+.project-notes[hidden] {
+  display: none;
 }
 
 @container (min-width: 920px) {
@@ -222,10 +229,6 @@
   .ph-reference .home-section {
     padding: 0;
   }
-}
-
-.start-history {
-  margin: var(--space-2) 0 0 calc(-1 * var(--space-3));
 }
 
 /* Where things are: what, then its machine and path. */

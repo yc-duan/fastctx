@@ -66,8 +66,11 @@
   padding-left: var(--space-2);
 }
 
+/* A number keeps to one row whatever its holder does with long words. */
 .tx-lines .lv-number {
+  width: calc(var(--line-digits, 7) * 1ch + 1.6ch);
   padding-right: 1.6ch;
+  overflow-wrap: normal;
   opacity: 0.7;
 }
 

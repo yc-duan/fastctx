@@ -5,8 +5,7 @@
 import type { Listing } from "../files/tree";
 import type { FilesWords } from "../files/words";
 import type { PageSeams, PlanShown } from "../plan/panel";
-import type { HistoryWords } from "../project/history-words";
-import type { HistoryCatalog } from "../world/history";
+import type { BrowserOptions } from "../history/browser";
 import type { PlanWords } from "../plan/words";
 import type { Address } from "../world/wire";
 import type { CollabNode, GoalShown, PastGoal, WhereShown } from "./types";
@@ -69,21 +68,12 @@ export interface SideSeams {
     /** Goes to a machine's own page of files, at one of its folders. */
     browse?(machine: string, folder: string | null): void;
   };
-  /** The history its model works with (`world-history.md`): its project's,
-   *  or, in no project, its own. */
-  history?: HistorySeam & {
-    words: HistoryWords;
-    /** The project whose history it is, for one in a project. */
-    project?: { name: string; href: string };
-    /** Its own history from before it joined its project. */
-    earlier?: HistorySeam;
+  /** The histories its model works with (`world-history.md`): its project's,
+   *  with its own from before it joined after it; or, in no project, its
+   *  own. They are shown as `../history/browser` shows them. */
+  history?: {
+    browser: BrowserOptions;
+    /** The project whose history the first is, for one in a project. */
+    project?: string;
   };
-}
-
-/** One history, followed as it changes. */
-export interface HistorySeam {
-  watch(show: (catalog: HistoryCatalog | null) => void): () => void;
-  /** Where a document is read. */
-  link(name: string): string;
-  write(): void;
 }

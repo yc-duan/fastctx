@@ -249,10 +249,11 @@ import { installPresses } from "./app/press";
 import { installPointerHints } from "./app/pointer-hint";
 import { installPens } from "./pen/filters";
 import { installRules } from "./pen/rules";
-import { HistoryPage } from "./project/history-page";
-import { enHistory, zhHistory } from "./project/history-words";
+import type { BrowserOptions, HistorySource } from "./history/browser";
+import type { Chosen } from "./history/shelf";
+import { enHistory, zhHistory } from "./history/words";
 import { history as historySeam, type HistoryAuthor, type HistoryCatalog, type HistoryScope } from "./world/history";
-import { specimenHistory, specimenHistoryDocument } from "./specimen/history";
+import { specimenHistory, specimenHistoryDocument, specimenHistoryRemove, specimenHistoryRestore, specimenHistoryRetire, specimenHistorySave, specimenHistoryWatch } from "./specimen/history";
 import { sentinelList, sentinelListAll, sentinelOverview, sentinelRecord, sentinelStop, sentinels as liveSentinels, type SentinelSummary } from "./world/sentinels";
 import { planRead } from "./world/plan";
 import { specimenHubPlans, specimenHubSenses } from "./specimen/hub";
@@ -260,7 +261,6 @@ import type { Job as PanelJob } from "./conversation/jobs-panel";
 import { specimenSentinels } from "./specimen/sentinels";
 import { specimenWatcherRecord, specimenWatchers, specimenWatchersOverview } from "./specimen/watchers";
 import { enSentinel, zhSentinel } from "./sentinel/words";
-import { HistoryForm } from "./project/history-form";
 import { ProjectPage } from "./project/page";
 import { enProject, zhProject } from "./project/words";
 import { specimenMap } from "./specimen/project";
@@ -555,7 +555,7 @@ function inner(at: Place): boolean {
   // An agent's own page is a step in from the agents' overview, which the
   // sidebar names; the agents themselves it does not.
   if (at.kind === "agents" && (at.section === "claude" || at.section === "codex")) return true;
-  return ["feature", "data", "sync", "history", "talk-history", "file", "files", "login", "talks", "archived", "machine", "usage", "subagents", "prompt", "sentinel", "sentinels"].includes(at.kind);
+  return ["feature", "data", "sync", "file", "files", "login", "talks", "archived", "machine", "usage", "subagents", "prompt", "sentinel", "sentinels"].includes(at.kind);
 }
 
 /** Where a page's back goes when it was not come into from another page,
@@ -580,10 +580,6 @@ function parentOf(at: Place): Place {
       return { kind: "machines" };
     case "files":
       return { kind: "activity" };
-    case "history":
-      return at.from ? { kind: "talk", address: at.from } : { kind: "project", town: at.town };
-    case "talk-history":
-      return { kind: "talk", address: at.address };
     case "archived":
       return { kind: "data" };
     case "sentinel":
@@ -1062,61 +1058,59 @@ const removal = (() => {
 })();
 
 const historyWords = english ? enHistory : zhHistory;
-/** Where a document of a history is read; one of a project's read from a
- *  conversation in it leads back to that conversation. */
-function historyLink(scope: HistoryScope, name: string, from?: Address): string {
-  return scope.kind === "project"
-    ? link({ kind: "history", town: scope.project, name, ...(from ? { from } : {}) })
-    : link({ kind: "talk-history", address: { resident: scope.resident, machine: scope.machine }, name });
+
+/** One history as `./history/browser` reads and writes it: the World's,
+ *  or the specimen's own, kept in memory. */
+function historySource(id: string, scope: HistoryScope, title?: { name: string; href?: string }): HistorySource {
+  const at = () => specimen!.now;
+  return {
+    id,
+    ...(title ? { title } : {}),
+    watch: (show) => followHistoryOf(scope, show),
+    read: (name, version) => (live ? historySeam.read(scope, name, version) : Promise.resolve().then(() => specimenHistoryDocument(scope, name, version, at()))),
+    save: (name, text, expected) => (live ? historySeam.save(scope, name, text, expected) : Promise.resolve().then(() => specimenHistorySave(scope, name, text, expected, at()))),
+    restore: (name, version) => (live ? historySeam.restore(scope, name, version) : Promise.resolve().then(() => specimenHistoryRestore(scope, name, version, at()))),
+    retire: (name, expected) => (live ? historySeam.retire(scope, name, expected) : Promise.resolve().then(() => specimenHistoryRetire(scope, name, expected, at()))),
+    remove: (name, expected) => (live ? historySeam.remove(scope, name, expected) : Promise.resolve().then(() => specimenHistoryRemove(scope, name, expected, at()))),
+  };
 }
 
-/** The history a conversation's side shows: its project's, with what it
+/** How histories are shown, wherever they are (`./history/browser`). */
+function historyBrowser(histories: HistorySource[], asked?: Chosen | null): BrowserOptions {
+  return {
+    words: historyWords,
+    close: projectWords.close,
+    histories,
+    confirm: historyConfirm,
+    writer: (author) => historyWriter(author).name,
+    ago: (at) => homeWords.ago((live ? Date.now() : specimen!.now.getTime()) - at.getTime()),
+    ...(asked ? { asked } : {}),
+  };
+}
+
+/** The histories a conversation's side shows: its project's, with what it
  *  wrote before it joined the project after it, or else its own
  *  (`world-history.md`, 项目一份，对话一份). */
-function sideHistory(address: Address, town: string | null) {
+function sideHistory(address: Address, town: string | null): SideSeams["history"] {
   const world = live ? store.world.peek() : specimen!.world;
   const acting = residentsOf(world).find((r) => sameAddress(addressOf(r), address))?.about.acting ?? null;
   if (town ? !historyForProject(world, town, live) : !historyForTalk(world, acting, live)) return undefined;
-  const seam = (scope: HistoryScope) => ({
-    watch: (show: (catalog: HistoryCatalog | null) => void) => followHistoryOf(scope, show),
-    link: (name: string) => historyLink(scope, name, address),
-    write: () => historyForm.open(scope),
-  });
-  const own = seam({ kind: "conversation", resident: address.resident, machine: address.machine });
-  if (!town) return { words: historyWords, ...own };
+  const own: HistoryScope = { kind: "conversation", resident: address.resident, machine: address.machine };
+  if (!town) return { browser: historyBrowser([historySource("own", own)]) };
   const name = world?.towns.find((one) => one.town === town)?.record.name ?? town;
   return {
-    words: historyWords,
-    ...seam({ kind: "project", project: town }),
-    project: { name, href: link({ kind: "project", town }) },
-    earlier: own,
+    browser: historyBrowser([historySource("project", { kind: "project", project: town }, { name, href: link({ kind: "project", town }) }), historySource("own", own, { name: historyWords.earlier })]),
+    project: name,
   };
 }
-const historyForm = new HistoryForm({
-  words: historyWords,
-  close: projectWords.close,
-  write: async (scope, name, text) => {
-    if (!live) return notLive();
-    await historySeam.save(scope, name, text, null);
-  },
-  written(scope, name) {
-    const there = historyLink(scope, name);
-    if (location.hash === there) show(placeOf(there));
-    else location.hash = there;
-  },
-  // The user's own day, not the one at Greenwich.
-  today: () => {
-    const at = live ? new Date() : specimen!.now;
-    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
-  },
-});
 
 /** Follows a history's catalog as it changes; returns how to stop. A
  *  World without the watch still answers a single read. */
 function followHistoryOf(scope: HistoryScope, show: (catalog: HistoryCatalog | null) => void): () => void {
   if (!live) {
-    show(specimenHistory(scope, specimen!.now));
-    return () => {};
+    const told = () => show(specimenHistory(scope, specimen!.now));
+    told();
+    return specimenHistoryWatch(scope, specimen!.now, told);
   }
   let stopped = false;
   let id: number | null = null;
@@ -2864,6 +2858,11 @@ function openBeside(address: Address): void {
 
 /** A turn to bring into view as its conversation is shown. */
 let turnWanted: { key: string; turn: string } | null = null;
+/** A document of its histories to read in a conversation's side as it is
+ *  shown, and one of a project's to read on its page: where the address of
+ *  a document leads, which has no page of its own. */
+let noteWanted: { key: string; chosen: Chosen } | null = null;
+let projectNote: { town: string; name: string } | null = null;
 
 /** Opens a conversation at one of its turns: a request's, from its
  *  login's usage. */
@@ -2891,7 +2890,7 @@ async function openCalls(about: { machine: string; host: { agent: string }; home
 }
 const talkKey = (address: Address) => `${address.resident}@${address.machine}`;
 
-function projectPage(town: string): Page {
+function projectPage(town: string, note: string | null = null): Page {
   const page = new ProjectPage({
     words: projectWords,
     home: homeWords,
@@ -2903,12 +2902,8 @@ function projectPage(town: string): Page {
     begin: (town) => beginTalk(town),
     revise: (town, record) => projectForm.open({ town, record }),
     link: talkLink,
-    history: {
-      words: historyWords,
-      link: (town, name) => link({ kind: "history", town, name }),
-      write: (town) => historyForm.open({ kind: "project", project: town }),
-      writer: (author) => historyWriter(author).name,
-    },
+    notes: historyWords.history,
+    ...(note ? { asked: "notes" as const } : {}),
     machineLink: (name) => link({ kind: "machine", name }),
     senseLink: (one) => link({ kind: "sentinel", home: one.definition.home, id: one.definition.id, generation: one.definition.generation }),
     phase: (phase) => words.sentinelPhase(phase),
@@ -2922,34 +2917,21 @@ function projectPage(town: string): Page {
       },
     },
   });
-  // Its history: the catalog as it stands, then as anyone writes to it.
-  let historyLeft = false;
-  let historyWatch: number | null = null;
-  const followHistory = async () => {
-    const scope: HistoryScope = { kind: "project", project: town };
-    if (!historyForProject(store.world.peek(), town, live)) return page.showHistory(null);
-    if (!live) return page.showHistory(specimenHistory(scope, specimen!.now));
-    try {
-      const id = await historySeam.watch(scope, (catalog) => {
-        if (!historyLeft) page.showHistory(catalog);
-      });
-      if (historyLeft) void unwatch(id);
-      else historyWatch = id;
-    } catch {
-      // A World without the watch still answers a single read.
-      await historySeam.catalog(scope).then(
-        (catalog) => !historyLeft && page.showHistory(catalog),
-        () => !historyLeft && page.showHistory(null),
-      );
-    }
+  // Its history, on a view of its own while it is offered: opened on the
+  // document the address asked for.
+  let asked: Chosen | null = note ? { history: "project", name: note } : null;
+  const offerNotes = (world: WorldNow | null) => {
+    const offered = historyForProject(world, town, live);
+    page.showNotes(offered ? historyBrowser([historySource("project", { kind: "project", project: town })], asked) : null);
+    if (offered) asked = null;
   };
-  void followHistory();
   if (!live) {
     const map = specimenMap();
     page.showPlans(specimenHubPlans());
     if (PREVIEW) page.showSenses(specimenHubSenses().map(remembered));
     page.update(map, { machine: specimen!.world.here, scope: { kind: "town", town, record: null }, machines: specimen!.world.who.machines.map((machine) => machine.kind === "answered" ? { ...machine, reply: { ...machine.reply, residents: machine.reply.residents.filter((r) => r.town === town) } } : machine) }, specimen!.now);
-    return { element: page.element, title: map.record.name };
+    offerNotes(specimen!.world);
+    return { element: page.element, title: map.record.name, leave: () => page.leave() };
   }
   let left = false;
   // Each conversation's plan, read again when the conversation first shows
@@ -3018,6 +3000,7 @@ function projectPage(town: string): Page {
   });
   const stopWorld = effect(() => {
     const world = store.world.get();
+    offerNotes(world);
     for (const machine of world?.who.machines ?? []) {
       if (machine.kind !== "answered") continue;
       for (const resident of machine.reply.residents) {
@@ -3034,8 +3017,7 @@ function projectPage(town: string): Page {
     title: store.world.peek()?.towns.find((t) => t.town === town)?.record.name ?? town,
     leave() {
       left = true;
-      historyLeft = true;
-      if (historyWatch !== null) void unwatch(historyWatch);
+      page.leave();
       stopMap();
       stopWorld();
       formerReader.close();
@@ -3045,55 +3027,6 @@ function projectPage(town: string): Page {
 }
 
 const historyConfirm = new Confirm({ close: projectWords.close, working: talkMenuWords.working, failed: talkMenuWords.failed });
-
-/** One document of a project's history, or of a conversation's, under the
- *  name of what it belongs to. */
-function historyPage(scope: HistoryScope, name: string): Page {
-  const world = live ? store.world.peek() : specimen!.world;
-  let back: { href: string; name: string };
-  if (scope.kind === "project") {
-    back = { href: link({ kind: "project", town: scope.project }), name: world?.towns.find((t) => t.town === scope.project)?.record.name ?? scope.project };
-  } else {
-    const address = { resident: scope.resident, machine: scope.machine };
-    const known = residentsOf(world).find((r) => sameAddress(addressOf(r), address));
-    // Named as the list names it: its title, else who and where.
-    back = { href: talkLink(address), name: listedTitle(address) ?? (known ? someoneSaid(known, homeWords) : historyWords.untitled) };
-  }
-  const notHere = () => Promise.reject(new Error("specimen"));
-  const page = new HistoryPage({
-    words: historyWords,
-    head,
-    back,
-    name,
-    close: projectWords.close,
-    read: (version) => (live ? historySeam.read(scope, name, version) : Promise.resolve(specimenHistoryDocument(scope, name, version, specimen!.now))),
-    save: (text, expected) => (live ? historySeam.save(scope, name, text, expected) : notHere()),
-    retire: (expected, done) =>
-      historyConfirm.ask({
-        title: historyWords.retireTitle(name),
-        what: historyWords.retireWhat,
-        go: historyWords.retire,
-        gentle: true,
-        act: () => (live ? historySeam.retire(scope, name, expected).then(() => undefined) : notHere()),
-        done,
-      }),
-    restore: (version) => (live ? historySeam.restore(scope, name, version) : notHere()),
-    // Deleted, it is read no more: the way back is taken.
-    remove: (expected) =>
-      historyConfirm.ask({
-        title: historyWords.removeTitle(name),
-        what: historyWords.removeWhat,
-        go: historyWords.remove,
-        act: () => (live ? historySeam.remove(scope, name, expected).then(() => undefined) : notHere()),
-        done: () => {
-          location.hash = back.href.replace(/^#/, "");
-        },
-      }),
-    writer: (author) => historyWriter(author).name,
-    ago: (at) => homeWords.ago((live ? Date.now() : specimen!.now.getTime()) - at.getTime()),
-  });
-  return { element: page.element, title: name };
-}
 
 /** Who wrote a version of a document, and where their conversation is. */
 function historyWriter(author: HistoryAuthor): { name: string; href: string | null } {
@@ -3232,6 +3165,16 @@ function show(next: Place): void {
   // The front page belongs to the workbench: without it, the interface opens on
   // the agents (`world-gui.md`, 界面的结构).
   if (!workbenchShown.on.peek() && WORKBENCH_PLACES.includes(next.kind)) next = { kind: "agents", machine: null };
+  // A document of a history is read where its history is shown: one of a
+  // conversation's in that conversation's side, a project's on the
+  // project's page (`history/browser.ts`).
+  if (next.kind === "history" || next.kind === "talk-history") {
+    const address = next.kind === "history" ? next.from : next.address;
+    if (address) noteWanted = { key: talkKey(address), chosen: { history: next.kind === "history" ? "project" : "own", name: next.name } };
+    else if (next.kind === "history") projectNote = { town: next.town, name: next.name };
+    replacePlace(address ? talkLink(address) : link({ kind: "project", town: (next as { town: string }).town }));
+    return;
+  }
   // The workbench opens in a login now, not as the account's mode: the
   // places that chose it lead to the agents.
   if (next.kind === "mode" || next.kind === "features") next = { kind: "agents", machine: null };
@@ -3270,6 +3213,8 @@ function show(next: Place): void {
       desk().show(address);
       if (turnWanted?.key === talkKey(address)) desk().reach(address, turnWanted.turn);
       turnWanted = null;
+      if (noteWanted?.key === talkKey(address)) desk().note(address, noteWanted.chosen);
+      noteWanted = null;
       break;
     }
     case "new": {
@@ -3280,15 +3225,12 @@ function show(next: Place): void {
       page = { element: talk.element, title: talk.title, leave: () => talk.leave() };
       break;
     }
-    case "project":
-      page = projectPage(next.town);
+    case "project": {
+      const note = projectNote?.town === next.town ? projectNote.name : null;
+      projectNote = null;
+      page = projectPage(next.town, note);
       break;
-    case "history":
-      page = historyPage({ kind: "project", project: next.town }, next.name);
-      break;
-    case "talk-history":
-      page = historyPage({ kind: "conversation", resident: next.address.resident, machine: next.address.machine }, next.name);
-      break;
+    }
     case "machine": {
       const name = next.name;
       page = deferredPage(next.name, async () => {

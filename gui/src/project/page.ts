@@ -1,12 +1,11 @@
 // A project's overview, on one screen: what waits for the user, the work
 // in it drawn as each conversation's way with the machines it stands on
-// (`hub-view.ts`), where its things are,
-// as its record has them, and its history beside its record
-// (`world-history.md`). Its "⋯" shares it and
-// hands it on, where the reader may (`../app/project-acts.ts`).
-// Side by side where there is room, each column scrolling on its own;
-// behind tabs on a narrow screen. Like the front page, every line is the
-// World's record, nothing summarised.
+// (`hub-view.ts`); what it keeps, as its record has it; and its history
+// (`world-history.md`), a shelf beside a sheet (`../history/browser`). Each
+// is a view of the page, chosen above it. Its "⋯" shares it and hands it
+// on, where the reader may (`../app/project-acts.ts`). What it keeps stands
+// side by side where there is room, each column scrolling on its own. Like
+// the front page, every line is the World's record, nothing summarised.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -17,9 +16,7 @@ import type { MapView, ProjectRecord, ResidentNow, WorldWho, Writer } from "../w
 import type { HomeWords } from "../home/words";
 import type { ProjectWords } from "./words";
 import { agentName } from "../world/names";
-import type { HistoryAuthor, HistoryCatalog, HistoryRevision } from "../world/history";
-import type { HistoryWords } from "./history-words";
-import { followHistory, historyFind, historyRows } from "./history-list";
+import { HistoryBrowser, type BrowserOptions } from "../history/browser";
 import type { SentinelPhase, SentinelSummary } from "../world/sentinels";
 import { hubOf } from "./hub-model";
 import { hubPicture, type HubViewOptions } from "./hub-view";
@@ -43,9 +40,10 @@ export interface ProjectOptions {
   /** The project's "⋯": whether it has anything for the reader, opening
    *  it, and whose the project is where it is another's. */
   more?: { label: string; shown(town: string): boolean; open(town: string, name: string, anchor: HTMLElement): void; sharedBy(town: string): string | null };
-  /** The project's history, where it is offered: where a document is
-   *  read, and writing a new one. */
-  history?: { words: HistoryWords; link(town: string, name: string): string; write(town: string): void; writer(author: HistoryAuthor): string };
+  /** What the view of its history is called. */
+  notes: string;
+  /** The view it opens on, where the address asks for one. */
+  asked?: View | undefined;
   /** A machine's own page. */
   machineLink(machine: string): string;
   /** A watcher's own page. */
@@ -54,15 +52,17 @@ export interface ProjectOptions {
   phase(phase: SentinelPhase): string;
 }
 
-type Tab = "instructions" | "description" | "history" | "places";
-/** The page's two views: the work now, drawn; and what the project keeps. */
-type View = "now" | "reference";
+type Tab = "instructions" | "description" | "places";
+/** The page's views: the work now, drawn; what the project keeps; and its
+ *  history. */
+export type View = "now" | "reference" | "notes";
 
 /** The view a project was last read in on this device: the work now,
- *  unless its reference was asked for. */
+ *  unless another was asked for. */
 function storedView(town: string): View {
   try {
-    return localStorage.getItem(`project-view:${town}`) === "reference" ? "reference" : "now";
+    const kept = localStorage.getItem(`project-view:${town}`);
+    return kept === "reference" || kept === "notes" ? kept : "now";
   } catch {
     return "now";
   }
@@ -70,7 +70,7 @@ function storedView(town: string): View {
 
 function keepView(town: string, view: View): void {
   try {
-    if (view === "reference") localStorage.setItem(`project-view:${town}`, view);
+    if (view !== "now") localStorage.setItem(`project-view:${town}`, view);
     else localStorage.removeItem(`project-view:${town}`);
   } catch {
     // Not kept: the project opens on its work now next time.
@@ -83,13 +83,15 @@ export class ProjectPage {
   private intro: HTMLElement;
   private tabs: HTMLElement;
   private board: HTMLElement;
+  /** Where its history stands, in place of the board. */
+  private notesPlace: HTMLElement;
+  /** Its history, while it is offered. */
+  private notes: HistoryBrowser | null = null;
+  /** The view asked for; the work now is shown in the history's place
+   *  while there is none. */
   private view: View;
   private record: ProjectRecord | null = null;
   private drawn = "";
-  /** Its history as last read; none while it is not offered or unread. */
-  private catalog: HistoryCatalog | null = null;
-  /** What the box above its history finds documents by. */
-  private historyQuery = "";
   private last: { map: MapView; who: WorldWho; now: Date } | null = null;
   /** Each conversation's plan as last read, by `resident@machine`. */
   private plans: ReadonlyMap<string, string | null> = new Map();
@@ -105,14 +107,17 @@ export class ProjectPage {
         `<button class="text-button revise" type="button" disabled>${glyph("edit", 16)}<span>${escape(options.edit)}</span></button><button class="text-button begin-here" type="button">${glyph("plus", 16)}<span>${escape(options.newTalk)}</span></button>${options.more ? `<button class="icon-button project-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(options.more.label)}" title="${escape(options.more.label)}" hidden>${glyph("more", 18)}</button>` : ""}`,
       )}
       <header class="project-intro"></header>
-      <div class="tabs" role="tablist"><button class="tab" type="button" role="tab" data-view="now">${escape(options.words.nowTab)}</button><button class="tab" type="button" role="tab" data-view="reference">${escape(options.words.referenceTab)}</button></div>
-      <div class="project-board" role="tabpanel"></div>`;
+      <div class="tabs" role="tablist"><button class="tab" type="button" role="tab" data-view="now">${escape(options.words.nowTab)}</button><button class="tab" type="button" role="tab" data-view="reference">${escape(options.words.referenceTab)}</button><button class="tab" type="button" role="tab" data-view="notes" hidden>${escape(options.notes)}</button></div>
+      <div class="project-board" role="tabpanel"></div>
+      <div class="project-notes" role="tabpanel" hidden></div>`;
     this.title = this.element.querySelector<HTMLElement>(".page-title")!;
     this.title.textContent = options.town;
     this.intro = this.element.querySelector<HTMLElement>(".project-intro")!;
     this.tabs = this.element.querySelector<HTMLElement>(".tabs")!;
     this.board = this.element.querySelector<HTMLElement>(".project-board")!;
-    this.view = storedView(options.town);
+    this.notesPlace = this.element.querySelector<HTMLElement>(".project-notes")!;
+    this.view = options.asked ?? storedView(options.town);
+    if (options.asked) keepView(options.town, options.asked);
     this.element.querySelector(".begin-here")!.addEventListener("click", () => options.begin(options.town));
     this.element.querySelector(".project-more")?.addEventListener("click", (event) => {
       options.more?.open(options.town, this.record?.name ?? options.town, event.currentTarget as HTMLElement);
@@ -120,11 +125,7 @@ export class ProjectPage {
     this.element.querySelector(".revise")!.addEventListener("click", () => {
       if (this.record) options.revise(options.town, this.record);
     });
-    followHistory(this.element, (query) => {
-      this.historyQuery = query;
-    });
     this.element.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("[data-write-history]")) options.history?.write(options.town);
       // A watcher's mark, in its conversation's row, opens its own page.
       const sense = (event.target as HTMLElement).closest<HTMLElement>("[data-sense]");
       if (sense) {
@@ -153,10 +154,20 @@ export class ProjectPage {
     this.choose();
   }
 
-  /** The project's history, read again; null where it is not offered. */
-  showHistory(catalog: HistoryCatalog | null): void {
-    this.catalog = catalog;
-    if (this.last) this.update(this.last.map, this.last.who, this.last.now);
+  /** The project's history, shown on a view of its own while it is
+   *  offered: `browser`, how it is read and written; null once it is not. */
+  showNotes(browser: BrowserOptions | null): void {
+    if (!browser === !this.notes) return;
+    this.notes?.leave();
+    this.notes = browser ? new HistoryBrowser(browser) : null;
+    this.notesPlace.replaceChildren(...(this.notes ? [this.notes.element] : []));
+    this.tabs.querySelector<HTMLElement>("[data-view='notes']")!.hidden = !this.notes;
+    this.choose();
+  }
+
+  leave(): void {
+    this.notes?.leave();
+    this.notes = null;
   }
 
   /** The plans of its conversations, read again. */
@@ -203,14 +214,13 @@ export class ProjectPage {
           ? `<p class="project-instructions">${escape(record.description.trim())}</p>`
           : `<p class="quiet">${escape(words.noStanding)}</p>`,
       ],
-      ...this.historySection(map.town, now),
       ["places", words.places, record.places.length ? this.places(map) : `<p class="quiet">${escape(words.noPlaces)}</p>`],
     ];
     const section = ([tab, title, body]: [Tab, string, string]) =>
       `<section class="home-section" data-tab="${tab}"><h2 class="section-title">${escape(title)}</h2>${body}</section>`;
-    // What the project keeps: its history on one side; what it asks of
-    // everyone working in it and where its things are on the other.
-    const first: Tab[] = sections.some(([tab]) => tab === "history") ? ["history"] : ["instructions", "description"];
+    // What the project keeps: what it asks of everyone working in it on one
+    // side, where its things are on the other.
+    const first: Tab[] = ["instructions", "description"];
     const reference = `<div class="ph-reference">${facts}<div class="board-column">${sections
       .filter(([tab]) => first.includes(tab))
       .map(section)
@@ -242,12 +252,16 @@ export class ProjectPage {
   }
 
   private choose(): void {
-    this.board.dataset.view = this.view;
+    const view = this.view === "notes" && !this.notes ? "now" : this.view;
+    this.board.dataset.view = view;
+    this.board.hidden = view === "notes";
+    this.notesPlace.hidden = view !== "notes";
     for (const button of this.tabs.querySelectorAll<HTMLElement>("[data-view]")) {
-      const chosen = button.dataset.view === this.view;
+      const chosen = button.dataset.view === view;
       button.classList.toggle("chosen", chosen);
       button.setAttribute("aria-selected", String(chosen));
     }
+    if (view === "notes") this.notes?.shown();
   }
 
   private writer(writer: Writer): string {
@@ -256,30 +270,6 @@ export class ProjectPage {
     if (writer.kind === "page") return writer.page.page;
     if (writer.kind === "elsewhere") return this.options.words.elsewhere(writer.page);
     return agentName(writer.agent);
-  }
-
-  /** Its documents, the latest changed first; one taken down stays at
-   *  the end, marked, so it can be read and brought back. */
-  private historySection(town: string, now: Date): [Tab, string, string][] {
-    const history = this.options.history;
-    const catalog = this.catalog;
-    if (!history || !catalog) return [];
-    const words = history.words;
-    const write = `<button class="text-button start-history" type="button" data-write-history>${glyph("plus", 16)}<span>${escape(words.newDocument)}</span></button>`;
-    if (!catalog.documents.length) return [["history", words.history, `<p class="quiet">${escape(words.noDocuments)}</p>${write}`]];
-    const changed = (one: HistoryRevision) => Date.parse(one.author.at);
-    const rows = historyRows(
-      catalog.documents,
-      {
-        link: (name) => history.link(town, name),
-        retired: words.retired,
-        title: (one) => words.changed(history.writer(one.author), this.options.home.ago(now.getTime() - changed(one))),
-        changed,
-      },
-      this.historyQuery,
-    );
-    const find = historyFind(words.find, words.noneFound, this.historyQuery, catalog.documents);
-    return [["history", words.history, `${find}${rows}${write}`]];
   }
 
   private places(map: MapView): string {
