@@ -60,6 +60,11 @@ impl Editor {
         self.caret = 0;
     }
 
+    /// Puts the caret before the first character.
+    pub fn to_start(&mut self) {
+        self.caret = 0;
+    }
+
     /// Text as it may stand here: one line keeps no line ends.
     fn fit(&self, text: &str) -> String {
         if self.multiline { text.to_string() } else { text.replace(['\r', '\n'], " ") }

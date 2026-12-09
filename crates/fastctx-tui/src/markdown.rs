@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use crate::design::{Look, Role};
 use crate::text;
 
-mod highlight;
+pub mod highlight;
 mod table;
 
 pub use highlight::Memo;

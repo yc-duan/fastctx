@@ -171,7 +171,22 @@ pub(crate) async fn attend<S: Surface>(
                     failed = Some(why);
                     break;
                 }
-                Some(input) => app.input(input),
+                Some(input) => {
+                    // Whatever else was typed meanwhile is taken with it:
+                    // the screen is drawn once for all of it.
+                    let mut works = app.input(input);
+                    while let Ok(more) = inputs.try_recv() {
+                        if let Input::Failed(why) = more {
+                            failed = Some(why);
+                            break;
+                        }
+                        works.extend(app.input(more));
+                    }
+                    if failed.is_some() {
+                        break;
+                    }
+                    works
+                }
                 None => break,
             },
             Some((page, data)) = answers.recv() => app.data(page, data),

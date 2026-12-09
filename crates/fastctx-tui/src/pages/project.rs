@@ -84,7 +84,7 @@ impl ProjectPage {
         Act::Stay
     }
 
-    pub fn key(&mut self, _ctx: &Ctx, key: KeyEvent) -> Act {
+    pub fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         let items = self.items();
         if self.list.key(&key, items.len()) {
             return Act::Stay;
@@ -112,6 +112,17 @@ impl ProjectPage {
             KeyCode::Char('a') => {
                 self.all = !self.all;
                 Act::Stay
+            }
+            // The project's notes, where this release keeps them.
+            KeyCode::Char('b') if crate::places::notes::offered(ctx) => {
+                let shelf = crate::places::notes::Shelf {
+                    crumbs: vec![ctx.words.world().to_string(), self.name()],
+                    histories: vec![crate::places::notes::History {
+                        scope: fastctx_types::history::Scope::Project { project: self.town.clone() },
+                        title: String::new(),
+                    }],
+                };
+                Act::Push(Page::View(Box::new(crate::places::notes::list::NotesPage::new(shelf))))
             }
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => Act::Back,
             _ => Act::Stay,
@@ -240,9 +251,13 @@ impl ProjectPage {
                 ("Enter", words.key_talk()),
                 ("n", words.key_new_agent_here()),
                 ("e", words.key_edit_project()),
+                ("b", if crate::places::notes::offered(ctx) { words.notes() } else { "" }),
                 ("a", if self.all { words.key_present_only() } else { words.key_all() }),
                 ("Esc", words.key_back()),
-            ],
+            ]
+            .into_iter()
+            .filter(|(_, does)| !does.is_empty())
+            .collect(),
             note,
         };
         sheet(ctx, frame, area, &page, &mut self.list);

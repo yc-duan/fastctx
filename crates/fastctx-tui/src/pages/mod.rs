@@ -91,6 +91,7 @@ impl Page {
             Page::Form(page) => page.data(ctx, data),
             Page::View(page) => match data {
                 Data::Got(got) => page.got(ctx, got),
+                Data::Returned(returned) => page.got(ctx, Box::new(crate::view::Returned(returned))),
                 _ => Act::Stay,
             },
         }

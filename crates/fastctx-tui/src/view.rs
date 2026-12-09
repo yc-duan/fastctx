@@ -19,6 +19,11 @@ use crate::feed::Sender;
 /// What came back for a page: the page that asked knows what it is.
 pub type Got = Box<dyn Any + Send>;
 
+/// A program the page gave the terminal to exited, with its exit code when
+/// it had one, or could not be started: what a page of the newer kind gets
+/// in answer to `Act::HandOver`.
+pub struct Returned(pub Result<Option<i32>, String>);
+
 type Working = Pin<Box<dyn Future<Output = Got> + Send>>;
 
 /// Work for the World, done beside the screen; what it gives comes back to

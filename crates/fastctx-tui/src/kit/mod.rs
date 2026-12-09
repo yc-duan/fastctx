@@ -2,7 +2,10 @@
 //! from the foot of the screen to be chosen from or answered, the fields of
 //! a form, finding among names, a text read and a text written.
 
+pub mod doc;
 pub mod fields;
 pub mod find;
+pub mod outside;
 pub mod panel;
+pub mod viewer;
 mod words;

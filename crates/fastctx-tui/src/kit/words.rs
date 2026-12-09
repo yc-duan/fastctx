@@ -79,6 +79,46 @@ impl Words {
         }
     }
 
+    // A text read (`kit/viewer.rs`).
+
+    pub fn viewer_find(&self) -> &'static str {
+        self.pick("查找", "find")
+    }
+
+    pub fn viewer_line(&self) -> &'static str {
+        self.pick("跳到行", "go to line")
+    }
+
+    pub fn viewer_fold(&self) -> &'static str {
+        self.pick("折行", "fold lines")
+    }
+
+    pub fn viewer_unfold(&self) -> &'static str {
+        self.pick("不折行", "unfold lines")
+    }
+
+    /// Where the view is in the text.
+    pub fn viewer_at(&self, line: usize, lines: usize) -> String {
+        match self.lang {
+            crate::words::Lang::Zh => format!("第 {line} 行，共 {lines} 行"),
+            crate::words::Lang::En => format!("Line {line} of {lines}"),
+        }
+    }
+
+    pub fn viewer_found(&self, at: usize, of: usize) -> String {
+        match self.lang {
+            crate::words::Lang::Zh => format!("第 {at} 处，共 {of} 行有"),
+            crate::words::Lang::En => format!("{at} of {of} lines"),
+        }
+    }
+
+    pub fn viewer_no_line(&self, lines: usize) -> String {
+        match self.lang {
+            crate::words::Lang::Zh => format!("行号在 1 到 {lines} 之间"),
+            crate::words::Lang::En => format!("Lines run from 1 to {lines}"),
+        }
+    }
+
     /// The groups of the palette.
     pub fn palette_here(&self) -> &'static str {
         self.pick("这一页", "This page")
