@@ -23,7 +23,9 @@
 //! ```
 //!
 //! What the interface copies while a script drives it stays in the program:
-//! the user's clipboard is left alone.
+//! the user's clipboard is left alone. Everything that comes back for a page
+//! is written, a line each with when it came, to `came.log` beside the
+//! screens: what the World told, to set against what the screen shows.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -51,6 +53,20 @@ pub struct Options {
     pub height: u16,
     pub lang: Lang,
     pub look: Look,
+}
+
+/// Where what comes back for the pages is written, and since when.
+static CAME: std::sync::OnceLock<Mutex<(std::time::Instant, std::fs::File)>> = std::sync::OnceLock::new();
+
+/// Something came back for the page `page`: written down while a script
+/// drives the interface, its head only where it is long.
+pub(crate) fn came(page: u64, data: &crate::app::Data) {
+    use std::io::Write;
+    let Some(log) = CAME.get() else { return };
+    let said: String = format!("{data:?}").chars().take(600).collect();
+    let mut log = log.lock().expect("the log of what came");
+    let at = log.0.elapsed().as_millis();
+    let _ = writeln!(log.1, "{at:>7} page {page}: {said}");
 }
 
 /// The screen as it was last drawn: its text line by line, and its cells.
@@ -125,6 +141,9 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         std::fs::read_to_string(&options.script).with_context(|| format!("reading {}", options.script.display()))?;
     std::fs::create_dir_all(&options.out)?;
     crate::kit::copy::hold();
+    if let Ok(log) = std::fs::File::create(options.out.join("came.log")) {
+        let _ = CAME.set(Mutex::new((std::time::Instant::now(), log)));
+    }
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {

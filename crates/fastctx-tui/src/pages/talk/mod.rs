@@ -5,6 +5,8 @@
 
 mod browse;
 mod menu;
+mod model;
+mod slash;
 mod words;
 
 use std::collections::VecDeque;
@@ -12,6 +14,7 @@ use std::collections::VecDeque;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::logins::idle::IdleChoice;
 use fastctx_types::residents::{Activity, Landed, Origin};
+use fastctx_types::session::control::{Control, ControlState};
 use fastctx_types::session::{Happened, SessionChange};
 use fastctx_types::town::ResidentNow;
 use fastctx_types::{Address, MachineName, TownName};
@@ -89,6 +92,12 @@ pub struct TalkPage {
     gone: Option<String>,
     /// The telling of the World last taken (`follow_world`).
     world_seen: usize,
+    /// What the conversation offers: its commands, its models, the
+    /// controls it takes; none until its node first answers.
+    offers: Option<fastctx_types::session::control::Offers>,
+    offers_asked: Option<std::time::Instant>,
+    /// The list under `/`.
+    slash: slash::Slash,
 }
 
 enum Watching {
@@ -177,7 +186,30 @@ impl TalkPage {
             native: false,
             gone: None,
             world_seen: 0,
+            offers: None,
+            offers_asked: None,
+            slash: slash::Slash::default(),
         }
+    }
+
+    /// The conversation at `address`, known by no more than where it is:
+    /// one just made, as a fork is.
+    pub(super) fn at(
+        address: Address,
+        agent: String,
+        town: Option<TownName>,
+        project: Option<String>,
+        here: Option<MachineName>,
+    ) -> Self {
+        let mut page = Self::bare(address, agent, project, here);
+        page.town = town;
+        page.origin = Some(Origin::User);
+        page
+    }
+
+    /// What it asks of the World as it opens.
+    pub fn start(&mut self) -> Vec<crate::view::Ask> {
+        vec![self.ask_offers()]
     }
 
     /// Takes what the World last told of the conversation, once for each
@@ -243,8 +275,12 @@ impl TalkPage {
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         match data {
             Data::Got(got) => {
-                return match got.downcast::<menu::Came>() {
-                    Ok(came) => self.came(ctx, *came),
+                let got = match got.downcast::<menu::Came>() {
+                    Ok(came) => return self.came(ctx, *came),
+                    Err(got) => got,
+                };
+                return match got.downcast::<slash::Came>() {
+                    Ok(came) => self.slash_came(ctx, *came),
                     Err(_) => Act::Stay,
                 };
             }
@@ -267,7 +303,24 @@ impl TalkPage {
                 if let Happened::TurnEnded { end, .. } = &event.happened {
                     self.notice = Some((who::name(ctx, &self.agent, &self.address.machine), ended_line(ctx, end)));
                 }
+                // Its host lists other commands now: asked for when next needed.
+                if matches!(&event.happened, Happened::Changed { change: SessionChange::CommandsChanged, .. }) {
+                    self.offers_asked = None;
+                }
+                // A compaction asked for is done: its line is in the host's
+                // record, read again where it did not come by itself.
+                let compacted = match &event.happened {
+                    Happened::Changed { change: SessionChange::Metadata { metadata }, .. } => {
+                        crate::transcript::commands::told(metadata).filter(|row| {
+                            matches!(row.control, Control::Compact) && row.state == ControlState::Completed
+                        })
+                    }
+                    _ => None,
+                };
                 self.transcript.event(event);
+                if compacted.is_some_and(|row| self.transcript.compaction_unshown(&row.id)) {
+                    self.round += 1;
+                }
             }
             Data::Unwatched(why) => self.watching = Watching::Ended(why),
             Data::Interrupted { why, since } => self.watching = Watching::Interrupted(why, since),
@@ -425,6 +478,13 @@ impl TalkPage {
         if self.cursor.is_some() && !global {
             return self.browse_key(ctx, &key);
         }
+        // The list under `/` has the keys that choose from it.
+        if !control
+            && let Some(listed) = self.listed(ctx)
+            && let Some(act) = self.slash_key(ctx, &key, &listed)
+        {
+            return act;
+        }
         match key.code {
             KeyCode::Esc => return Act::Back,
             // Tab goes to the colleagues only from an empty place to type,
@@ -433,14 +493,7 @@ impl TalkPage {
                 self.picked = self.colleagues().first().map(fastctx_client::town::address);
                 return Act::Stay;
             }
-            KeyCode::Char('x') if control => {
-                self.stopping = true;
-                self.note = Some(quiet(ctx, ctx.words.stopping()));
-                return Act::Do(Job::Stop {
-                    resident: self.address.resident.clone(),
-                    machine: self.address.machine.clone(),
-                });
-            }
+            KeyCode::Char('x') if control => return self.stop(ctx),
             KeyCode::Char('o') if control => {
                 self.transcript.toggle_details();
                 return Act::Stay;
@@ -478,18 +531,20 @@ impl TalkPage {
             }
             Edit::Enter if !self.editor.is_empty() => {
                 let text = self.editor.text().to_string();
+                // Words that begin with a command's name are the command.
+                if let Some((name, args)) = slash::typed(text.trim()) {
+                    return self.run_typed(ctx, &name, args);
+                }
                 self.editor.clear();
-                self.top = None;
                 self.note = None;
-                let local = self.transcript.sending(text.clone(), self.here.clone());
-                self.pending.push_back(local);
-                Act::Do(Job::Talk {
-                    to: self.address.resident.clone(),
-                    machine: self.address.machine.clone(),
-                    text,
-                    local,
-                })
+                self.say(text)
             }
+            // A `/` begun asks what the conversation offers, where that is
+            // not fresh.
+            Edit::Changed if self.editor.text() == "/" => match self.offers_anew() {
+                Some(ask) => Act::Ask(ask),
+                None => Act::Stay,
+            },
             Edit::Unhandled => {
                 match key.code {
                     // With nothing being typed above, the up arrow reads
@@ -502,6 +557,14 @@ impl TalkPage {
             }
             _ => Act::Stay,
         }
+    }
+
+    /// Says `text` to the conversation: shown as on its way at once.
+    fn say(&mut self, text: String) -> Act {
+        self.top = None;
+        let local = self.transcript.sending(text.clone(), self.here.clone());
+        self.pending.push_back(local);
+        Act::Do(Job::Talk { to: self.address.resident.clone(), machine: self.address.machine.clone(), text, local })
     }
 
     /// Hands the terminal to its host's own interface, which is reached on
@@ -622,7 +685,7 @@ impl TalkPage {
         if let Some(title) = self.transcript.title() {
             about.push(words.quoted(title));
         }
-        about.extend(self.model.clone());
+        about.extend(Some(self.model_said(ctx)).filter(|model| !model.is_empty()));
         about.push(self.address.resident.to_string());
         paint::line(
             buffer,
@@ -722,7 +785,11 @@ impl TalkPage {
         // in at most half the room left for the conversation.
         let mut around = self.around_rows(ctx);
         let room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
-        let picked = self.picked_index();
+        let mut picked = self.picked_index();
+        // The commands under `/` take that room while they are listed.
+        if let Some(listed) = self.listed(ctx) {
+            (around, picked) = self.slash_rows(ctx, &listed);
+        }
         if around.len() > room {
             // Rows keep the colleague they belong to, so the pick still
             // finds its row after the list is cut.
@@ -809,9 +876,7 @@ impl TalkPage {
             if matches!(self.watching, Watching::Ended(_)) {
                 keys.push(("Ctrl+R", words.key_watch_again()));
             }
-            if self.here.as_ref() == Some(&self.address.machine) {
-                keys.push(("Ctrl+T", words.key_attach()));
-            }
+            keys.push(("/", words.key_commands()));
             keys.push(("Ctrl+K", words.key_more()));
             keys.push(("Esc", words.key_back()));
             keys

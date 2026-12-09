@@ -67,6 +67,7 @@ impl Page {
     pub fn starts(&mut self, ctx: &Ctx) -> Vec<Work> {
         match self {
             Page::Journal(page) => page.start().map(|job| Work::Job(Box::new(job))).into_iter().collect(),
+            Page::Talk(page) => page.start().into_iter().map(Work::Ask).collect(),
             Page::View(page) => page.start(ctx).into_iter().map(Work::Ask).collect(),
             _ => Vec::new(),
         }

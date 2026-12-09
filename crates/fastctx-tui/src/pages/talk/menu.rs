@@ -17,6 +17,7 @@ use fastctx_types::{ResidentId, TownName};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
+use super::slash::After;
 use super::{TalkPage, Watching};
 use crate::app::{Act, Ctx};
 use crate::kit::copy::{Copied, copy};
@@ -35,6 +36,13 @@ pub(super) enum Over {
     Delete(Confirm),
     Export(Form),
     Idle(Form),
+    Model(Menu<String>),
+    /// The efforts of the model named, or of the one chosen now.
+    Effort(Option<String>, Menu<String>),
+    Speed(Menu<String>),
+    /// A turn and those after it are taken back, after being asked: the
+    /// turn, and what follows.
+    Rewind(Confirm, String, Option<After>),
 }
 
 /// What came back of something the menu asked for.
@@ -79,7 +87,7 @@ impl TalkPage {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.state, Some((Activity::Busy, _)))
     }
 
@@ -95,6 +103,13 @@ impl TalkPage {
         let words = &ctx.words;
         let view = if self.transcript.said_only() { words.talk_view_steps() } else { words.talk_view_said() };
         let mut items = vec![Item::new(words.talk_rename(), "rename").key('r'), Item::new(view, "view").key('v')];
+        if self.gone.is_none() && self.held_by_world {
+            items.push(Item::new(words.model_title(), "model").key('o').about(self.model_said(ctx)));
+            items.push(Item::new(words.model_effort(), "effort").key('h'));
+            items.push(Item::new(words.model_speed(), "speed").key('s'));
+            items.push(Item::new(words.slash_compact(), "compact").key('k'));
+            items.push(Item::new(words.slash_fork(), "fork").key('f'));
+        }
         if self.gone.is_none() {
             items.push(Item::new(words.talk_move(), "move").key('m').about(self.project.clone().unwrap_or_default()));
             if self.compacts() {
@@ -186,6 +201,9 @@ impl TalkPage {
                 return Act::Ask(self.markdown(Came::Markdown));
             }
             "copy-id" => self.copied(ctx, &format!("{}@{}", self.address.resident, self.address.machine)),
+            "model" | "effort" | "speed" => return self.open_model(ctx, id),
+            "compact" => return self.control(Control::Compact, After::Nothing),
+            "fork" => return self.control(Control::Fork { through: None, side: false }, After::Nothing),
             "attach" => return self.attach(ctx),
             "archive" if self.busy() => {
                 self.over = Some(Over::Archive(Confirm::new(
@@ -302,8 +320,10 @@ impl TalkPage {
 
     pub(super) fn over_paste(&mut self, text: &str) {
         match &mut self.over {
-            Some(Over::Menu(_)) | None => {}
+            Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_)) | None => {}
             Some(Over::Move(menu)) => menu.paste(text),
+            Some(Over::Model(menu)) => menu.paste(text),
+            Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => form.paste(text),
             Some(Over::Archive(confirm) | Over::Delete(confirm)) => confirm.paste(text),
         }
@@ -378,6 +398,33 @@ impl TalkPage {
                 Answer::Go => {
                     confirm.working();
                     return self.manage(ctx, Did::Archived);
+                }
+            },
+            Over::Model(menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(model) => return self.model_taken(ctx, model),
+            },
+            Over::Effort(model, menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(effort) => {
+                    let model = model.take();
+                    return self.effort_taken(model, effort);
+                }
+            },
+            Over::Speed(menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(tier) => return self.speed_taken(tier),
+            },
+            Over::Rewind(confirm, turn, after) => match confirm.key(key) {
+                Answer::Nothing => {}
+                Answer::Left => self.over = None,
+                Answer::Go => {
+                    let (turn, after) = (turn.clone(), after.take().unwrap_or(After::Nothing));
+                    self.over = None;
+                    return self.control(Control::Rewind { from: turn }, after);
                 }
             },
             Over::Delete(confirm) => match confirm.key(key) {
@@ -495,6 +542,8 @@ impl TalkPage {
             None => {}
             Some(Over::Menu(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Move(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Model(menu) | Over::Effort(_, menu) | Over::Speed(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Rewind(confirm, ..)) => confirm.draw(ctx, frame, area),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => {
                 form.draw_panel(ctx, frame, area, pasting);
             }

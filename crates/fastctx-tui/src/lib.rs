@@ -189,7 +189,11 @@ pub(crate) async fn attend<S: Surface>(
                 }
                 None => break,
             },
-            Some((page, data)) = answers.recv() => app.data(page, data),
+            Some((page, data)) = answers.recv() => {
+                #[cfg(feature = "preview")]
+                script::came(page, &data);
+                app.data(page, data)
+            }
             Some(changed) = features.recv() => {
                 app.features(changed);
                 Vec::new()

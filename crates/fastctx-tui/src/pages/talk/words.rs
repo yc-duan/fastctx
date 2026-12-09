@@ -24,6 +24,10 @@ impl Words {
         self.pick("更多", "more")
     }
 
+    pub fn key_commands(&self) -> &'static str {
+        self.pick("命令", "commands")
+    }
+
     pub fn key_menu(&self) -> &'static str {
         self.pick("菜单", "menu")
     }
@@ -258,5 +262,228 @@ impl Words {
             Lang::Zh => format!("未能完成：{why}"),
             Lang::En => format!("Not done: {why}"),
         }
+    }
+
+    /// A command while it is being done.
+    pub fn command_running(&self, name: &str) -> String {
+        let known = match (self.lang, name) {
+            (Lang::Zh, "compact") => "正在压缩…",
+            (Lang::Zh, "review") => "正在审查…",
+            (Lang::Zh, "fork") => "正在分叉…",
+            (Lang::Zh, "rewind") => "正在回退…",
+            (Lang::Zh, "rename") => "正在改名…",
+            (Lang::Zh, "model") => "正在换模型…",
+            (Lang::Zh, "goal") => "正在设目标…",
+            (Lang::En, "compact") => "Compacting…",
+            (Lang::En, "review") => "Reviewing…",
+            (Lang::En, "fork") => "Forking…",
+            (Lang::En, "rewind") => "Rewinding…",
+            (Lang::En, "rename") => "Renaming…",
+            (Lang::En, "model") => "Changing model…",
+            (Lang::En, "goal") => "Setting the goal…",
+            (Lang::Zh, _) => return format!("正在运行 /{name}…"),
+            (Lang::En, _) => return format!("Running /{name}…"),
+        };
+        known.to_string()
+    }
+
+    pub fn command_failed(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("/{name} 未成功"),
+            Lang::En => format!("/{name} did not go through"),
+        }
+    }
+
+    pub fn command_unsure(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("/{name} 结果未知"),
+            Lang::En => format!("Not sure whether /{name} went through"),
+        }
+    }
+
+    pub fn command_ran(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("/{name} 已执行"),
+            Lang::En => format!("/{name} ran"),
+        }
+    }
+
+    pub fn command_rewound(&self, files: bool) -> &'static str {
+        if files {
+            self.pick("已回退到本轮之前", "Back to before this turn")
+        } else {
+            self.pick("已回退到本轮之前，改动的文件未还原", "Back to before this turn; changed files were not restored")
+        }
+    }
+
+    pub fn command_fork_partial(&self) -> &'static str {
+        self.pick("已分叉，部分内容未带入", "Forked; part of it did not come over")
+    }
+
+    pub fn command_goal_set(&self, goal: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("已设目标：{goal}"),
+            Lang::En => format!("Goal set: {goal}"),
+        }
+    }
+
+    pub fn slash_compact(&self) -> &'static str {
+        self.pick("压缩上下文", "Compact the context")
+    }
+
+    pub fn slash_rename(&self) -> &'static str {
+        self.pick("重命名对话", "Rename the conversation")
+    }
+
+    pub fn slash_rename_args(&self) -> &'static str {
+        self.pick("<名称>", "<name>")
+    }
+
+    pub fn slash_fork(&self) -> &'static str {
+        self.pick("分叉出新对话", "Fork into a new conversation")
+    }
+
+    pub fn slash_stop(&self) -> &'static str {
+        self.pick("停止这一轮", "Stop this turn")
+    }
+
+    pub fn slash_goal(&self) -> &'static str {
+        self.pick("设定目标", "Set its goal")
+    }
+
+    pub fn slash_goal_args(&self) -> &'static str {
+        self.pick("<目标>", "<goal>")
+    }
+
+    pub fn slash_skill(&self) -> &'static str {
+        self.pick("技能", "skill")
+    }
+
+    pub fn slash_none(&self) -> &'static str {
+        self.pick("无匹配命令", "No matching commands")
+    }
+
+    pub fn slash_reading(&self) -> &'static str {
+        self.pick("正在读取本对话可用的命令…", "Reading what this conversation offers…")
+    }
+
+    /// The commands could not be read, and the words were not sent.
+    pub fn slash_unread(&self) -> &'static str {
+        self.pick("无法读取本对话可用的命令，未发送", "Its commands could not be read: not sent")
+    }
+
+    pub fn slash_unknown(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("未知命令 /{name}，未发送"),
+            Lang::En => format!("No command /{name}: not sent"),
+        }
+    }
+
+    pub fn slash_needs(&self, usage: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("需要参数：{usage}"),
+            Lang::En => format!("Needs arguments: {usage}"),
+        }
+    }
+
+    /// A command taken to be done once the turn at work ends.
+    pub fn slash_queued(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("/{name} 已排队，这一轮结束后执行"),
+            Lang::En => format!("/{name} waits for this turn to end"),
+        }
+    }
+
+    pub fn model_title(&self) -> &'static str {
+        self.pick("模型", "Model")
+    }
+
+    pub fn model_effort(&self) -> &'static str {
+        self.pick("推理强度", "Reasoning effort")
+    }
+
+    pub fn model_speed(&self) -> &'static str {
+        self.pick("速度", "Speed")
+    }
+
+    pub fn model_default(&self) -> &'static str {
+        self.pick("默认", "default")
+    }
+
+    pub fn model_standard(&self) -> &'static str {
+        self.pick("标准", "Standard")
+    }
+
+    pub fn model_too_long(&self) -> &'static str {
+        self.pick("此对话已超出该模型的上下文", "This conversation is longer than its context")
+    }
+
+    pub fn model_none_listed(&self) -> &'static str {
+        self.pick("这段对话的智能体没有列出可选的模型", "Its agent lists no models to choose from")
+    }
+
+    pub fn model_no_efforts(&self) -> &'static str {
+        self.pick("当前模型没有可选的推理强度", "The model chosen takes no reasoning efforts")
+    }
+
+    pub fn model_no_speeds(&self) -> &'static str {
+        self.pick("当前模型没有可选的速度", "The model chosen offers no other speed")
+    }
+
+    pub fn model_next_turn(&self, model: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("下一轮起使用 {model}"),
+            Lang::En => format!("Using {model} from the next turn"),
+        }
+    }
+
+    /// A reasoning effort, in the host's own word where there is no other.
+    pub fn effort(&self, effort: &str) -> String {
+        let known = match (self.lang, effort) {
+            (Lang::Zh, "none") => "无",
+            (Lang::Zh, "minimal") => "最低",
+            (Lang::Zh, "low") => "低",
+            (Lang::Zh, "medium") => "中",
+            (Lang::Zh, "high") => "高",
+            (Lang::Zh, "xhigh") => "很高",
+            (Lang::Zh, "max") => "最高",
+            (Lang::En, "xhigh") => "extra high",
+            _ => effort,
+        };
+        known.to_string()
+    }
+
+    pub fn rewind_ask(&self) -> &'static str {
+        self.pick(
+            "从这条消息重新开始？之后的对话将被移除，文件改动不会撤销。",
+            "Restart from this message? Later messages will be removed; file changes stay.",
+        )
+    }
+
+    pub fn rewind_go(&self) -> &'static str {
+        self.pick("重新开始", "Restart")
+    }
+
+    pub fn rewind_again_ask(&self) -> &'static str {
+        self.pick(
+            "重新回答这一轮？这一轮及之后的对话将被移除，文件改动不会撤销。",
+            "Answer this turn again? It and later messages will be removed; file changes stay.",
+        )
+    }
+
+    pub fn rewind_again_go(&self) -> &'static str {
+        self.pick("重新回答", "Answer again")
+    }
+
+    pub fn key_say_again(&self) -> &'static str {
+        self.pick("编辑并重发", "edit and resend")
+    }
+
+    pub fn key_answer_again(&self) -> &'static str {
+        self.pick("重新回答", "answer again")
+    }
+
+    pub fn key_fork_here(&self) -> &'static str {
+        self.pick("从这里分叉", "fork from here")
     }
 }

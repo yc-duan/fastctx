@@ -124,6 +124,10 @@ impl<T: Clone> Menu<T> {
         self.items.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
     /// The items anew, as what they list changed; the one selected stays
     /// where its name still is.
     pub fn refill(&mut self, items: Vec<Item<T>>) {

@@ -6,11 +6,16 @@
 //! said at the foot. Esc, or the down arrow past the last item, leads back
 //! to the place to type.
 
-use super::TalkPage;
-use crate::app::{Act, Ctx};
-use crate::transcript::Seen;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::session::control::{Control, ControlKind};
 use fastctx_types::session::{Content, Does};
+
+use super::TalkPage;
+use super::menu::Over;
+use super::slash::After;
+use crate::app::{Act, Ctx};
+use crate::kit::panel::Confirm;
+use crate::transcript::{Seen, commands};
 
 impl TalkPage {
     /// The rows the item at `index` takes, its blank line aside: the first
@@ -92,12 +97,42 @@ impl TalkPage {
                 }
                 (!said.trim().is_empty()).then_some(said)
             }
+            Seen::Command { row, .. } => commands::said(row).map(str::to_string),
             Seen::Ended { .. } | Seen::Other => None,
         }
     }
 
+    /// The turn the item under the caret belongs to, where the conversation
+    /// can be forked through it (`fork`) or taken back to before it.
+    fn turn_for(&self, index: usize, fork: bool) -> Option<String> {
+        let offers = self.offers.as_ref()?;
+        if !offers.controls.contains(&if fork { ControlKind::Fork } else { ControlKind::Rewind }) {
+            return None;
+        }
+        let turn = match self.transcript.seen(index) {
+            Seen::Heard { turn: Some(turn), sending: false, .. } => turn,
+            Seen::Message { turn, .. } | Seen::Tool { turn, .. } | Seen::Ended { turn, .. } => turn,
+            _ => return None,
+        };
+        // A host that keeps its own marks of where turns begin takes only
+        // the turns it marked.
+        let marked = offers.checkpoints.as_ref().is_none_or(|marks| {
+            marks.iter().any(|mark| mark.turn == turn && if fork { mark.fork } else { mark.rewind })
+        });
+        marked.then(|| turn.to_string())
+    }
+
+    /// The words that began `turn`.
+    fn words_of(&self, turn: &str) -> Option<String> {
+        (0..self.transcript.len()).find_map(|index| match self.transcript.seen(index) {
+            Seen::Heard { text, turn: Some(heard), .. } if heard == turn => Some(text.to_string()),
+            _ => None,
+        })
+    }
+
     /// A key while the caret is on an item.
     pub(super) fn browse_key(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
+        let words = &ctx.words;
         let Some(at) = self.cursor else { return Act::Stay };
         // The item may have gone, or show nothing now: the nearest that
         // does takes the caret.
@@ -178,8 +213,37 @@ impl TalkPage {
                 }
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') => {
-                if matches!(self.transcript.seen(at), Seen::Tool { .. }) {
+                let opens = match self.transcript.seen(at) {
+                    Seen::Tool { .. } => true,
+                    Seen::Command { row, .. } => commands::opens(row),
+                    _ => false,
+                };
+                if opens {
                     self.transcript.toggle_open(at);
+                }
+            }
+            // A fork takes nothing away: it is made at once, and opens.
+            KeyCode::Char('f') => {
+                if let Some(turn) = self.turn_for(at, true) {
+                    return self.control(Control::Fork { through: Some(turn), side: false }, After::Nothing);
+                }
+            }
+            // Saying the words again, changed or as they were, takes the
+            // turn and those after it away: asked first.
+            KeyCode::Char('e') | KeyCode::Char('g') => {
+                let again = key.code == KeyCode::Char('g');
+                let heard = matches!(self.transcript.seen(at), Seen::Heard { .. });
+                if again != heard
+                    && let Some(turn) = self.turn_for(at, false)
+                {
+                    let said = self.words_of(&turn);
+                    let (ask, go, after) = match (again, said) {
+                        (true, Some(said)) => (words.rewind_again_ask(), words.rewind_again_go(), After::Resay(said)),
+                        (true, None) => return Act::Stay,
+                        (false, Some(said)) => (words.rewind_ask(), words.rewind_go(), After::Edit(said)),
+                        (false, None) => (words.rewind_ask(), words.rewind_go(), After::Nothing),
+                    };
+                    self.over = Some(Over::Rewind(Confirm::new(go, ask, go), turn, Some(after)));
                 }
             }
             KeyCode::Char('y') => {
@@ -198,11 +262,27 @@ impl TalkPage {
         let words = &ctx.words;
         let mut keys = Vec::new();
         if let Some(at) = self.cursor {
-            if let Seen::Tool { open, .. } = self.transcript.seen(at) {
-                keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
+            match self.transcript.seen(at) {
+                Seen::Tool { open, .. } => {
+                    keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
+                }
+                Seen::Command { row, open } if commands::opens(row) => {
+                    keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
+                }
+                _ => {}
             }
             if self.copyable(at).is_some() {
                 keys.push(("y", words.key_copy()));
+            }
+            if self.turn_for(at, false).is_some() {
+                if matches!(self.transcript.seen(at), Seen::Heard { .. }) {
+                    keys.push(("e", words.key_say_again()));
+                } else {
+                    keys.push(("g", words.key_answer_again()));
+                }
+            }
+            if self.turn_for(at, true).is_some() {
+                keys.push(("f", words.key_fork_here()));
             }
         }
         keys.push(("[ ]", words.key_turns()));

@@ -8,14 +8,18 @@
 //! What came before arrives as history and may repeat in what comes live;
 //! the same words in the same turn and the same item are shown once.
 
+pub mod commands;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use fastctx_types::MachineName;
 use fastctx_types::residents::Landed;
+use fastctx_types::session::control::{ControlState, PendingControl};
 use fastctx_types::session::{
-    Does, Happened, Health, Part, SessionEvent, Speaker, Step, StepStatus, Tool, ToolStatus, TurnEnd, TurnHow, What,
+    Does, Happened, Health, Part, SessionChange, SessionEvent, Speaker, Step, StepStatus, Tool, ToolStatus, TurnEnd,
+    TurnHow, What,
 };
 use jiff::Timestamp;
 use ratatui::text::{Line, Span};
@@ -87,6 +91,12 @@ pub enum Seen<'a> {
         turn: &'a str,
         end: &'a TurnEnd,
     },
+    /// Something the user asked of the conversation; `open`, where what its
+    /// host said of it is shown under it.
+    Command {
+        row: &'a PendingControl,
+        open: bool,
+    },
     /// Anything else: read, with nothing to do to it.
     Other,
 }
@@ -145,6 +155,11 @@ enum Item {
     },
     Health {
         health: Health,
+    },
+    /// Something the user asked of the conversation, as its node last told
+    /// how it stands.
+    Command {
+        row: Box<PendingControl>,
     },
     Note {
         text: String,
@@ -312,19 +327,22 @@ impl Transcript {
                 Seen::Tool { tool, turn, open: self.details || self.open.contains(&(turn.clone(), item.clone())) }
             }
             Some(Item::Ended { turn, end }) => Seen::Ended { turn, end },
+            Some(Item::Command { row }) => Seen::Command { row, open: self.open.contains(&command_key(row)) },
             _ => Seen::Other,
         }
     }
 
     /// Shows or hides what the tool at `index` was given and gave back.
     pub fn toggle_open(&mut self, index: usize) {
-        if let Some(Item::Tool { turn, item, .. }) = self.items.get(index) {
-            let key = (turn.clone(), item.clone());
-            if !self.open.remove(&key) {
-                self.open.insert(key);
-            }
-            self.touched(index);
+        let key = match self.items.get(index) {
+            Some(Item::Tool { turn, item, .. }) => (turn.clone(), item.clone()),
+            Some(Item::Command { row }) => command_key(row),
+            _ => return,
+        };
+        if !self.open.remove(&key) {
+            self.open.insert(key);
         }
+        self.touched(index);
     }
 
     /// Shows or hides what each tool was given and gave back.
@@ -400,6 +418,19 @@ impl Transcript {
         match event.happened {
             Happened::TurnStarted { .. } | Happened::Realtime { .. } | Happened::RealtimeGrew { .. } => {}
             Happened::Heard { turn, from, text, delivery, .. } => {
+                // What a host tells its own model beside the conversation is
+                // not the conversation's: its record leaves it out, and so
+                // does what is shown as it happens.
+                if from.is_none() && aside(&text) {
+                    return;
+                }
+                // Where the World has no record of handing the words over,
+                // as in a conversation forked from another, the host's
+                // history carries them under the head note the World wrote.
+                let (from, text) = match (from, user_words(&text)) {
+                    (None, Some((machine, body))) => (Some(Speaker::User { machine }), body),
+                    (from, _) => (from, text),
+                };
                 // Words sent from here are now heard: they keep their place.
                 if matches!(from, Some(Speaker::User { .. }))
                     && let Some(Item::Heard { sending, turn: heard_turn, from: heard_from, delivery: sent, .. }) =
@@ -486,11 +517,42 @@ impl Transcript {
                 self.push(Item::Uncertain);
             }
             Happened::Health { health, .. } => self.health(health),
+            Happened::Changed { change: SessionChange::Metadata { metadata }, .. } => {
+                if let Some(row) = commands::told(&metadata) {
+                    self.command(row);
+                }
+            }
             Happened::Changed { change, .. } => {
                 if let Some(health) = change.health() {
                     self.health(health);
                 }
             }
+        }
+    }
+
+    /// Whether the compaction the command `id` asked for is not shown: no
+    /// compaction stands after where the command began. Its host writes one
+    /// in its record, which is told only when the record is read again.
+    pub fn compaction_unshown(&self, id: &str) -> bool {
+        let Some(began) = self.items.iter().rposition(|item| matches!(item, Item::Command { row } if row.id == id))
+        else {
+            return false;
+        };
+        !self.items[began..].iter().any(|item| matches!(item, Item::Compaction { .. }))
+    }
+
+    /// A command moved on: it is shown from when it began, where it first
+    /// appeared; one still waiting its turn is not, nor one withdrawn.
+    fn command(&mut self, row: PendingControl) {
+        let shown =
+            self.items.iter().rposition(|item| matches!(item, Item::Command { row: shown } if shown.id == row.id));
+        match shown {
+            Some(index) => {
+                self.items[index] = Item::Command { row: Box::new(row) };
+                self.touched(index);
+            }
+            None if matches!(row.state, ControlState::Waiting | ControlState::Cancelled) => {}
+            None => self.push(Item::Command { row: Box::new(row) }),
         }
     }
 
@@ -732,6 +794,7 @@ impl Transcript {
         self.items.iter().any(|item| {
             matches!(item, Item::Tool { ended: None, .. } | Item::Prose { writing: true, .. })
                 || matches!(item, Item::Heard { sending: Some(Sending { state: SendState::Going, .. }), .. })
+                || matches!(item, Item::Command { row } if row.state == ControlState::Running)
         })
     }
 
@@ -767,7 +830,8 @@ impl Transcript {
         let mut last_was_tool = false;
         for (index, item) in self.items.iter().enumerate() {
             let moving = matches!(item, Item::Prose { writing: true, .. } | Item::Tool { ended: None, .. })
-                || matches!(item, Item::Heard { sending: Some(Sending { state: SendState::Going, .. }), .. });
+                || matches!(item, Item::Heard { sending: Some(Sending { state: SendState::Going, .. }), .. })
+                || matches!(item, Item::Command { row } if row.state == ControlState::Running);
             let lines = match &laid[index] {
                 Some(lines) if !moving => lines.clone(),
                 _ => {
@@ -866,6 +930,9 @@ impl Transcript {
                 )]);
                 out.push(paint::fit_line(&line, width));
             }
+            Item::Command { row } => {
+                out.extend(commands::lines(ctx, row, self.open.contains(&command_key(row)), width));
+            }
             Item::Note { text, role } => out.extend(text::wrap_plain(text, look.text(*role), width)),
             Item::Uncertain => {
                 out.extend(text::wrap_plain(ctx.words.landing_unknown(), look.text(Role::Caution), width));
@@ -886,9 +953,36 @@ impl Transcript {
             }
             Some(Speaker::Page { page }) => Some(page.to_string()),
             Some(Speaker::World) => Some(ctx.words.the_world().to_string()),
-            None => Some(ctx.words.heard().to_string()),
+            // Words whose speaker the World has no record of are the
+            // user's, typed in the host's own interface or carried over by
+            // a fork: they need no name either.
+            None => None,
         }
     }
+}
+
+/// Whether words that went in are a host's note to its model and nothing
+/// else: one `<system-reminder>` from end to end.
+fn aside(text: &str) -> bool {
+    let text = text.trim();
+    text.strip_prefix("<system-reminder>")
+        .and_then(|rest| rest.strip_suffix("</system-reminder>"))
+        .is_some_and(|inner| !inner.contains("<system-reminder>"))
+}
+
+/// The user's own words as the World handed them to a session, under the
+/// head note it writes (`fastctx-hands/src/told.rs`): the machine they were
+/// said on, and the words.
+fn user_words(text: &str) -> Option<(MachineName, String)> {
+    let rest = text.strip_prefix("=== from the user, on ")?;
+    let (machine, body) = rest.split_once(" ===")?;
+    let body = body.strip_prefix("\r\n").or_else(|| body.strip_prefix('\n'))?;
+    Some((machine.parse().ok()?, body.to_string()))
+}
+
+/// What a command is known by among the items shown open.
+fn command_key(row: &PendingControl) -> (String, String) {
+    (String::new(), format!("c:{}", row.id))
 }
 
 /// The breathing mark after text still being written.
