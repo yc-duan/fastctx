@@ -3,6 +3,8 @@
 //! arrows, or ticked. The last one's Enter sends them. Drawn as a page of
 //! its own, or risen from the screen's foot where the answers are few.
 
+use std::borrow::Cow;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -36,7 +38,7 @@ pub enum Kind {
 }
 
 pub struct Field {
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     pub label: String,
     /// Said under it while the keys are on it.
     pub hint: Option<String>,
@@ -46,38 +48,47 @@ pub struct Field {
 }
 
 impl Field {
-    fn new(id: &'static str, label: impl Into<String>, kind: Kind) -> Self {
-        Self { id, label: label.into(), hint: None, kind, needed: false }
+    fn new(id: impl Into<Cow<'static, str>>, label: impl Into<String>, kind: Kind) -> Self {
+        Self { id: id.into(), label: label.into(), hint: None, kind, needed: false }
     }
 
-    pub fn text(id: &'static str, label: impl Into<String>, value: &str) -> Self {
+    pub fn text(id: impl Into<Cow<'static, str>>, label: impl Into<String>, value: &str) -> Self {
         Self::new(id, label, Kind::Text(Editor::single().with(value)))
     }
 
-    pub fn lines(id: &'static str, label: impl Into<String>, value: &str) -> Self {
+    pub fn lines(id: impl Into<Cow<'static, str>>, label: impl Into<String>, value: &str) -> Self {
         Self::new(id, label, Kind::Lines(Editor::multi().with(value)))
     }
 
-    pub fn secret(id: &'static str, label: impl Into<String>) -> Self {
+    pub fn secret(id: impl Into<Cow<'static, str>>, label: impl Into<String>) -> Self {
         Self::new(id, label, Kind::Secret(Editor::single()))
     }
 
     /// One of `options` (shown, value), opening on the one whose value is
     /// `chosen`.
-    pub fn choice(id: &'static str, label: impl Into<String>, options: Vec<(String, String)>, chosen: &str) -> Self {
+    pub fn choice(
+        id: impl Into<Cow<'static, str>>,
+        label: impl Into<String>,
+        options: Vec<(String, String)>,
+        chosen: &str,
+    ) -> Self {
         let index = options.iter().position(|(_, value)| value == chosen).unwrap_or(0);
         Self::new(id, label, Kind::Choice { options, index })
     }
 
-    pub fn ticks(id: &'static str, label: impl Into<String>, options: Vec<(String, String, bool)>) -> Self {
+    pub fn ticks(
+        id: impl Into<Cow<'static, str>>,
+        label: impl Into<String>,
+        options: Vec<(String, String, bool)>,
+    ) -> Self {
         Self::new(id, label, Kind::Ticks { options, at: 0 })
     }
 
-    pub fn toggle(id: &'static str, label: impl Into<String>, on: bool) -> Self {
+    pub fn toggle(id: impl Into<Cow<'static, str>>, label: impl Into<String>, on: bool) -> Self {
         Self::new(id, label, Kind::Toggle(on))
     }
 
-    pub fn said(id: &'static str, label: impl Into<String>, said: impl Into<String>) -> Self {
+    pub fn said(id: impl Into<Cow<'static, str>>, label: impl Into<String>, said: impl Into<String>) -> Self {
         Self::new(id, label, Kind::Said(said.into()))
     }
 

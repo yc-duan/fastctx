@@ -90,6 +90,8 @@ pub enum Chose<T> {
 /// A list to choose one thing from.
 pub struct Menu<T> {
     title: String,
+    /// Said under the title, before what is chosen from: what is asked.
+    said: Vec<Line<'static>>,
     items: Vec<Item<T>>,
     /// The box that narrows the items; without it they are taken by their
     /// keys.
@@ -103,7 +105,14 @@ pub struct Menu<T> {
 impl<T: Clone> Menu<T> {
     pub fn new(title: impl Into<String>, items: Vec<Item<T>>) -> Self {
         let shown = (0..items.len()).collect();
-        Self { title: title.into(), items, find: None, shown, selected: 0, top: 0 }
+        Self { title: title.into(), said: Vec::new(), items, find: None, shown, selected: 0, top: 0 }
+    }
+
+    /// With `said` under the title: as much of it as leaves room for what
+    /// is chosen from.
+    pub fn saying(mut self, said: Vec<Line<'static>>) -> Self {
+        self.said = said;
+        self
     }
 
     /// With a box to type in, which narrows the items.
@@ -242,7 +251,16 @@ impl<T: Clone> Menu<T> {
         if self.shown.is_empty() {
             rows.push(Row::new(Span::styled(words.kit_none_found(), look.text(Role::Faint))));
         }
-        let head = usize::from(!self.title.is_empty()) + usize::from(self.find.is_some());
+        // What is said keeps to the room the panel has beyond its title
+        // and a few of the items; cut, its last line says so.
+        let width = paint::column(area).width as usize;
+        let mut said: Vec<Line<'static>> = self.said.iter().map(|line| paint::fit_line(line, width)).collect();
+        let most = (area.height as usize * 3 / 5).saturating_sub(8 + rows.len().min(6)).max(1);
+        if said.len() > most {
+            said.truncate(most.saturating_sub(1));
+            said.push(Line::from(Span::styled("…", look.text(Role::Faint))));
+        }
+        let head = usize::from(!self.title.is_empty()) + said.len() + usize::from(self.find.is_some());
         let shape = shape(area, head as u16, rows.len() as u16);
         rise(ctx, frame, area, &shape);
         let buffer = frame.buffer_mut();
@@ -251,6 +269,10 @@ impl<T: Clone> Menu<T> {
             let title =
                 Line::from(Span::styled(self.title.clone(), look.text(Role::Text).add_modifier(Modifier::BOLD)));
             paint::line(buffer, shape.head.x, y, shape.head.width, &title, &Line::default(), false, look);
+            y += 1;
+        }
+        for line in &said {
+            paint::line(buffer, shape.head.x, y, shape.head.width, line, &Line::default(), false, look);
             y += 1;
         }
         let mut caret = None;

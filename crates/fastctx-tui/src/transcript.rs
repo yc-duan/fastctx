@@ -530,6 +530,17 @@ impl Transcript {
         }
     }
 
+    /// The files the change `item` of `turn` touches.
+    pub fn edited(&self, turn: &str, item: &str) -> Vec<String> {
+        match self.position(turn, item).map(|index| &self.items[index]) {
+            Some(Item::Tool { tool, .. }) => match &tool.does {
+                Does::Edit { changes } => changes.iter().map(|change| change.path.clone()).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the compaction the command `id` asked for is not shown: no
     /// compaction stands after where the command began. Its host writes one
     /// in its record, which is told only when the record is read again.

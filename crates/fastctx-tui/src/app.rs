@@ -539,6 +539,13 @@ impl App {
         self.apply(id, act)
     }
 
+    /// An answer for the page on the screen, as a script makes one up.
+    #[cfg(feature = "preview")]
+    pub(crate) fn data_top(&mut self, data: Data) -> Vec<(u64, Work)> {
+        let id = self.pages.last().map(|(id, _)| *id).unwrap_or(0);
+        self.data(id, data)
+    }
+
     fn apply(&mut self, id: u64, act: Act) -> Vec<(u64, Work)> {
         match act {
             Act::Stay => Vec::new(),

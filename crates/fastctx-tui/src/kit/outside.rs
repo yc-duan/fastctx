@@ -30,6 +30,45 @@ pub fn end(file: &Path) -> std::io::Result<String> {
     text
 }
 
+/// Whether the user reaches this computer from another, over SSH: what is
+/// opened here is not opened where they sit.
+pub fn remote() -> bool {
+    ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| std::env::var_os(name).is_some())
+}
+
+/// Opens a web link with this computer's browser. Only a link to the web
+/// is opened: nothing else is handed to the system to run.
+pub fn open_link(link: &str) -> Result<(), String> {
+    if !(link.starts_with("https://") || link.starts_with("http://")) {
+        return Err(format!("not a web link: {link}"));
+    }
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", link]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(link);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(link);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(windows)]
 const DEFAULT: &str = "notepad";
 #[cfg(not(windows))]

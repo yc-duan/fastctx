@@ -20,6 +20,11 @@
 //!                     fails where they never come
 //! shot world          writes the screen as world.txt and world.json
 //! clip id             writes what was last copied as id.clip.txt
+//! ask cmd REQUEST {…} the page on the screen is told its host asks
+//!                     REQUEST with these parameters, as JSON; what the
+//!                     interface answers it is written as answer-cmd.json
+//!                     and sent to no node
+//! resolve cmd         that request is answered elsewhere
 //! ```
 //!
 //! What the interface copies while a script drives it stays in the program:
@@ -67,6 +72,33 @@ pub(crate) fn came(page: u64, data: &crate::app::Data) {
     let mut log = log.lock().expect("the log of what came");
     let at = log.0.elapsed().as_millis();
     let _ = writeln!(log.1, "{at:>7} page {page}: {said}");
+}
+
+/// Where the script's screens are written.
+static OUT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// What the script tells the page on the screen happened in its
+/// conversation, until the interface takes it.
+static TOLD: Mutex<Vec<fastctx_types::session::SessionEvent>> = Mutex::new(Vec::new());
+
+/// What the script told since last asked.
+pub(crate) fn told() -> Vec<fastctx_types::session::SessionEvent> {
+    std::mem::take(&mut *TOLD.lock().expect("what the script told"))
+}
+
+/// A request the script made up is answered: the answer is written beside
+/// the screens, and true says no node is to be asked.
+pub(crate) fn answers(request: &serde_json::Value, answer: &serde_json::Value) -> bool {
+    let name = match request.as_array().map(Vec::as_slice) {
+        Some([first, name]) if first == "script" => name.as_str(),
+        _ => None,
+    };
+    let Some(name) = name else { return false };
+    if let Some(out) = OUT.get() {
+        let written = serde_json::to_string_pretty(answer).unwrap_or_default();
+        let _ = std::fs::write(out.join(format!("answer-{name}.json")), written);
+    }
+    true
 }
 
 /// The screen as it was last drawn: its text line by line, and its cells.
@@ -144,6 +176,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     if let Ok(log) = std::fs::File::create(options.out.join("came.log")) {
         let _ = CAME.set(Mutex::new((std::time::Instant::now(), log)));
     }
+    let _ = OUT.set(options.out.clone());
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
@@ -223,6 +256,32 @@ async fn play(
                 };
                 std::fs::write(out.join(format!("{rest}.txt")), lines)?;
                 std::fs::write(out.join(format!("{rest}.json")), cells)?;
+            }
+            "ask" | "resolve" => {
+                use fastctx_types::session::{Happened, SessionChange, SessionEvent};
+                let mut parts = rest.splitn(3, ' ');
+                let name = parts.next().unwrap_or_default();
+                let id = serde_json::json!(["script", name]);
+                let change = if step == "resolve" {
+                    SessionChange::Resolved { id, resolution: serde_json::json!({"reason": "the script resolved it"}) }
+                } else {
+                    let request = parts.next().unwrap_or_default().to_string();
+                    let params = match serde_json::from_str(parts.next().unwrap_or("{}")) {
+                        Ok(params) => params,
+                        Err(error) => {
+                            leave();
+                            bail!(failed(format!("the request's parameters do not read as JSON: {error}")));
+                        }
+                    };
+                    SessionChange::Request { id, request, params }
+                };
+                TOLD.lock().expect("what the script told").push(SessionEvent {
+                    at: jiff::Timestamp::now(),
+                    happened: Happened::Changed { turn: Some("script".into()), change },
+                });
+                // The interface is woken to take it.
+                let _ = input.send(Input::Resize);
+                tokio::time::sleep(Duration::from_millis(60)).await;
             }
             "clip" => {
                 std::fs::write(out.join(format!("{rest}.clip.txt")), crate::kit::copy::held().unwrap_or_default())?;

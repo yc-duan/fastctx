@@ -4,6 +4,7 @@
 //! the one in its place; the palette finds them by name.
 
 pub mod notes;
+pub mod reading;
 pub mod side;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

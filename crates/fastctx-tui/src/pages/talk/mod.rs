@@ -3,6 +3,7 @@
 //! happens, and a place to type below it. Words typed here go in as the
 //! user's; the agent can be told to stop its turn.
 
+mod asks;
 mod browse;
 mod menu;
 mod model;
@@ -98,6 +99,8 @@ pub struct TalkPage {
     offers_asked: Option<std::time::Instant>,
     /// The list under `/`.
     slash: slash::Slash,
+    /// What its host asks the user, oldest first, until each is answered.
+    asks: Vec<asks::Asked>,
 }
 
 enum Watching {
@@ -189,6 +192,7 @@ impl TalkPage {
             offers: None,
             offers_asked: None,
             slash: slash::Slash::default(),
+            asks: Vec::new(),
         }
     }
 
@@ -279,8 +283,12 @@ impl TalkPage {
                     Ok(came) => return self.came(ctx, *came),
                     Err(got) => got,
                 };
-                return match got.downcast::<slash::Came>() {
-                    Ok(came) => self.slash_came(ctx, *came),
+                let got = match got.downcast::<slash::Came>() {
+                    Ok(came) => return self.slash_came(ctx, *came),
+                    Err(got) => got,
+                };
+                return match got.downcast::<asks::Answered>() {
+                    Ok(answered) => self.answered(ctx, *answered),
                     Err(_) => Act::Stay,
                 };
             }
@@ -306,6 +314,14 @@ impl TalkPage {
                 // Its host lists other commands now: asked for when next needed.
                 if matches!(&event.happened, Happened::Changed { change: SessionChange::CommandsChanged, .. }) {
                     self.offers_asked = None;
+                }
+                // What its host asks the user, and what was answered.
+                match &event.happened {
+                    Happened::Changed { turn, change: SessionChange::Request { id, request, params } } => {
+                        self.asked(ctx, id, turn.as_deref(), request, params);
+                    }
+                    Happened::Changed { change: SessionChange::Resolved { id, .. }, .. } => self.resolved(ctx, id),
+                    _ => {}
                 }
                 // A compaction asked for is done: its line is in the host's
                 // record, read again where it did not come by itself.
@@ -487,6 +503,11 @@ impl TalkPage {
         }
         match key.code {
             KeyCode::Esc => return Act::Back,
+            // What the host asks comes before anything else Tab leads to.
+            KeyCode::Tab if !self.asks.is_empty() => {
+                self.open_first_ask(ctx);
+                return Act::Stay;
+            }
             // Tab goes to the colleagues only from an empty place to type,
             // so that while typing it stays what it always was.
             KeyCode::Tab if self.editor.is_empty() && !self.colleagues().is_empty() => {
@@ -759,6 +780,8 @@ impl TalkPage {
             Some(wrong(ctx, words.watch_interrupted(&words.duration(lasted), &text::first_line(why))))
         } else if self.note.is_some() {
             self.note.clone()
+        } else if let Some(asked) = self.ask_line(ctx) {
+            Some(asked)
         } else if self.archived {
             Some(quiet(ctx, words.talk_archived_note()))
         } else if self.waiting_for_user {

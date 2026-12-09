@@ -40,7 +40,7 @@ pub fn copy(text: &str) -> Copied {
         *held = text.to_string();
         return Copied::Here;
     }
-    let remote = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| std::env::var_os(name).is_some());
+    let remote = super::outside::remote();
     let mut why = None;
     if !remote {
         match here(text) {

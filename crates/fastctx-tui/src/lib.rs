@@ -8,6 +8,7 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod app;
+pub mod asks;
 pub mod design;
 pub mod editor;
 pub mod feed;
@@ -204,6 +205,15 @@ pub(crate) async fn attend<S: Surface>(
             }
             _ = breath.tick(), if app.animating() => Vec::new(),
             _ = clock.tick() => Vec::new(),
+        };
+        // What a script tells the page on the screen.
+        #[cfg(feature = "preview")]
+        let works = {
+            let mut works = works;
+            for event in script::told() {
+                works.extend(app.data_top(app::Data::Event(event)));
+            }
+            works
         };
         let run = |works: Vec<(u64, Work)>| {
             for (page, work) in works {

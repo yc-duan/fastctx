@@ -43,6 +43,12 @@ pub(super) enum Over {
     /// A turn and those after it are taken back, after being asked: the
     /// turn, and what follows.
     Rewind(Confirm, String, Option<After>),
+    /// A request of the host's, by its reply address, with what it offers.
+    Ask(String, Menu<super::asks::Chosen>),
+    /// The form a request asks for.
+    AskForm(String, Form, Vec<crate::asks::Field>),
+    /// What should change in a plan kept planning: the decision it goes with.
+    AskNote(String, usize, Form),
 }
 
 /// What came back of something the menu asked for.
@@ -362,6 +368,8 @@ impl TalkPage {
             Some(Over::Move(menu)) => menu.paste(text),
             Some(Over::Model(menu)) => menu.paste(text),
             Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
+            Some(Over::Ask(..)) => {}
+            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form)) => form.paste(text),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => form.paste(text),
             Some(Over::Archive(confirm) | Over::Delete(confirm)) => confirm.paste(text),
         }
@@ -370,8 +378,12 @@ impl TalkPage {
     /// A key while something lies over the conversation.
     pub(super) fn over_key(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
         let words = &ctx.words;
+        if matches!(self.over, Some(Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..))) {
+            return self.ask_key(ctx, key);
+        }
         let Some(over) = &mut self.over else { return Act::Stay };
         match over {
+            Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..) => {}
             Over::Menu(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -582,6 +594,8 @@ impl TalkPage {
             Some(Over::Move(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Model(menu) | Over::Effort(_, menu) | Over::Speed(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Rewind(confirm, ..)) => confirm.draw(ctx, frame, area),
+            Some(Over::Ask(_, menu)) => menu.draw(ctx, frame, area),
+            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form)) => form.draw_panel(ctx, frame, area, pasting),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => {
                 form.draw_panel(ctx, frame, area, pasting);
             }
