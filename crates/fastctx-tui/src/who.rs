@@ -3,9 +3,10 @@
 //! facts `fastctx w` gives and nothing more.
 
 use fastctx_client::town::busy;
+use fastctx_types::access::{Acting, HubId};
 use fastctx_types::residents::{Activity, Origin};
 use fastctx_types::town::{MachineWho, ResidentNow, RunningJob};
-use fastctx_types::{Address, MachineName};
+use fastctx_types::{AccountName, Address, HubName, MachineName};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
@@ -38,6 +39,27 @@ pub fn standing<'a>(ctx: &'a Ctx, address: &Address) -> Option<&'a ResidentNow> 
             .find(|resident| resident.about.id == address.resident && resident.about.machine == address.machine),
         _ => None,
     })
+}
+
+/// The single account the conversation at `address` works for, by its
+/// hub's name: the one it was opened for, or the one logged in on this
+/// computer where it works for those. None where that is not one account
+/// this computer is logged in to.
+pub fn account_of(ctx: &Ctx, address: &Address) -> Option<(HubName, AccountName)> {
+    let world = ctx.world.as_ref()?;
+    let resident = standing(ctx, address)?;
+    let accounts: Vec<(HubId, AccountName)> = match &resident.about.acting {
+        Acting::Accounts { accounts } => accounts.iter().map(|one| (one.hub.clone(), one.account.clone())).collect(),
+        Acting::Here => world
+            .accounts
+            .hubs
+            .iter()
+            .flat_map(|hub| hub.logins.iter().map(|account| (hub.hub.clone(), account.clone())))
+            .collect(),
+    };
+    let [(hub, account)] = accounts.as_slice() else { return None };
+    let hub = world.accounts.hubs.iter().find(|one| one.hub == *hub)?;
+    hub.logins.contains(account).then(|| (hub.name.clone(), account.clone()))
 }
 
 /// The mark before an agent: busy breathes, idle is open, asleep is faint.

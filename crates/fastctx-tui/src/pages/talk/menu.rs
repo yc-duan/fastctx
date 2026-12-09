@@ -23,7 +23,7 @@ use crate::app::{Act, Ctx};
 use crate::kit::copy::{Copied, copy};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
-use crate::pages::{quiet, wrong};
+use crate::pages::{Page, quiet, wrong};
 use crate::text;
 use crate::view::{Ask, Offer};
 
@@ -110,6 +110,11 @@ impl TalkPage {
             items.push(Item::new(words.slash_compact(), "compact").key('k'));
             items.push(Item::new(words.slash_fork(), "fork").key('f'));
         }
+        // What stands beside it, each a page of its own.
+        items.push(Item::new(words.plan_title(), "plan").key('p'));
+        if crate::places::notes::offered(ctx) {
+            items.push(Item::new(words.notes(), "notes").key('b'));
+        }
         if self.gone.is_none() {
             items.push(Item::new(words.talk_move(), "move").key('m').about(self.project.clone().unwrap_or_default()));
             if self.compacts() {
@@ -137,6 +142,15 @@ impl TalkPage {
         });
         items.push(Item::new(words.talk_delete(), "delete").key('d').grave());
         items
+    }
+
+    /// The conversation as the pages beside it know it: the way that leads
+    /// to it, and where it is.
+    pub(super) fn beside(&self, ctx: &Ctx) -> crate::places::side::Of {
+        let mut crumbs = vec![ctx.words.world().to_string()];
+        crumbs.extend(self.project.clone());
+        crumbs.push(crate::who::name(ctx, &self.agent, &self.address.machine));
+        crate::places::side::Of { crumbs, address: self.address.clone() }
     }
 
     /// How it compacts once idle, in a few words.
@@ -202,6 +216,30 @@ impl TalkPage {
             }
             "copy-id" => self.copied(ctx, &format!("{}@{}", self.address.resident, self.address.machine)),
             "model" | "effort" | "speed" => return self.open_model(ctx, id),
+            "plan" => {
+                let page = crate::places::side::plan::PlanPage::new(self.beside(ctx));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            "notes" => {
+                use crate::places::notes::{History, Shelf, list::NotesPage};
+                use fastctx_types::history::Scope;
+                // The project's, where it is in one, then what it wrote of
+                // its own.
+                let own = Scope::Conversation {
+                    resident: self.address.resident.clone(),
+                    machine: self.address.machine.clone(),
+                };
+                let mut histories = Vec::new();
+                if let Some(town) = &self.town {
+                    let title = self.project.clone().unwrap_or_else(|| town.to_string());
+                    histories.push(History { scope: Scope::Project { project: town.clone() }, title });
+                    histories.push(History { scope: own, title: words.talk_notes_own().to_string() });
+                } else {
+                    histories.push(History { scope: own, title: String::new() });
+                }
+                let shelf = Shelf { crumbs: self.beside(ctx).crumbs, histories };
+                return Act::Push(Page::View(Box::new(NotesPage::new(shelf))));
+            }
             "compact" => return self.control(Control::Compact, After::Nothing),
             "fork" => return self.control(Control::Fork { through: None, side: false }, After::Nothing),
             "attach" => return self.attach(ctx),

@@ -20,6 +20,11 @@ impl Words {
         self.pick("读记录", "read back")
     }
 
+    /// Over the notes a conversation wrote of its own, under its project's.
+    pub fn talk_notes_own(&self) -> &'static str {
+        self.pick("这段对话自己的", "This conversation's own")
+    }
+
     pub fn key_more(&self) -> &'static str {
         self.pick("更多", "more")
     }
