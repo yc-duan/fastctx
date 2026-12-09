@@ -237,7 +237,7 @@ export class SideParts implements PartSet {
     if (seams.history && !ONLY) {
       const browser = new HistoryBrowser(seams.history.browser);
       this.notes = browser;
-      this.parts.push({ id: PART.history, name: words.pages.history, page: { element: browser.element, shown: () => browser.shown() } });
+      this.parts.push({ id: PART.history, name: words.pages.history, page: { element: browser.element, shown: () => browser.shown(), back: () => browser.stepBack() } });
       this.history = {
         part: PART.history,
         label: seams.history.project !== undefined ? seams.history.browser.words.of(seams.history.project) : words.pages.history,

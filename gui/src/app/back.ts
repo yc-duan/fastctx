@@ -28,6 +28,13 @@ export function layerOpened(layer: Layer): void {
   stack.push(layer);
 }
 
+/** Says `layer` is open still, as what holds it comes back into view: on
+ *  top where it is not among the layers, left where it stands otherwise,
+ *  under what opened over it since. */
+export function layerStands(layer: Layer): void {
+  if (!stack.includes(layer)) layerOpened(layer);
+}
+
 /** Closes the topmost open layer; whether there was one. A layer that
  *  declines to close, a sheet still at work, takes the back all the same. */
 export function closeTopmost(): boolean {

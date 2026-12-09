@@ -114,10 +114,13 @@ export class SideFrame implements PartsFrame {
   /** Where the side stands for the room the desk has now. */
   private placed: Dock | "over" = this.dock;
   private readonly fitting: ResizeObserver;
-  /** The side lying open over the page, as the system back shuts it. */
+  /** The side lying open over the page, as the system back shuts it: a
+   *  page of it that has somewhere to step back from steps back first. */
   private readonly layer: Layer = {
     isOpen: () => this.pane.open && this.placed === "over" && this.host.isConnected,
-    close: () => this.pane.close(),
+    close: () => {
+      if (!this.pane.stepBack()) this.pane.close();
+    },
   };
   /** Stops a phone's swipes from pulling the side. */
   private readonly unpulled: () => void;

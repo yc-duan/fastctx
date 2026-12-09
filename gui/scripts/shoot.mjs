@@ -229,19 +229,18 @@ for (const session of sessions) {
         await send("Runtime.evaluate", { awaitPromise: true, expression: `new Promise((r) => { ${keep} location.hash = ${JSON.stringify(where)}; setTimeout(r, 2400); })` });
       }
       // `journal-edit` is a history document being edited, `journal-versions`
-      // its versions' sheet; `project-history` a
-      // project's page turned to what it keeps, `project-write` the sheet
-      // for writing a new document there.
+      // its versions' sheet; `project-history` a project's page turned to
+      // its history, `project-write` a new document being written there.
       if (named === "journal-edit" || named === "journal-versions") {
         await send("Runtime.evaluate", {
           awaitPromise: true,
-          expression: `new Promise((r) => setTimeout(() => { document.querySelector(${JSON.stringify(named === "journal-edit" ? ".hd-edit" : ".hd-versions")})?.click(); setTimeout(r, 700); }, 900))`,
+          expression: `new Promise((r) => setTimeout(() => { document.querySelector(${JSON.stringify(named === "journal-edit" ? "[data-hb='edit']" : "[data-hb='versions']")})?.click(); setTimeout(r, 700); }, 900))`,
         });
       }
       if (named === "project-history" || named === "project-write") {
         await send("Runtime.evaluate", {
           awaitPromise: true,
-          expression: `new Promise((r) => setTimeout(() => { document.querySelector('[data-view="reference"]')?.click(); setTimeout(() => { ${named === "project-write" ? 'document.querySelector("[data-write-history]")?.click();' : ""} setTimeout(r, 700); }, 500); }, 900))`,
+          expression: `new Promise((r) => setTimeout(() => { document.querySelector('[data-view="notes"]')?.click(); setTimeout(() => { ${named === "project-write" ? 'document.querySelector("[data-hb-new]")?.click();' : ""} setTimeout(r, 700); }, 500); }, 900))`,
         });
       }
       // `alerts` is what went wrong lately, as the machines page shows it;
@@ -375,12 +374,16 @@ for (const session of sessions) {
           expression: `new Promise((r) => setTimeout(() => { const name = document.querySelector('.sidebar .talk-item[data-resident] .talk-name'); const from = name.getBoundingClientRect(); const box = document.querySelector('.sp-split').getBoundingClientRect(); const x = box.left + box.width * ${at[0]}, y = box.top + box.height * ${at[1]}; const pointer = (type, cx, cy) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: cx, clientY: cy }); name.dispatchEvent(pointer('pointerdown', from.left + 8, from.top + 8)); window.dispatchEvent(pointer('pointermove', from.left + 30, from.top + 20)); window.dispatchEvent(pointer('pointermove', x, y)); setTimeout(r, 600); }, 600))`,
         });
       } else if (named.startsWith("panel") || named.startsWith("history-side")) {
-        const opened = named === "history-side-all" || named === "history-side-project-all" ? `'.sp-history-mark'` : named === "history-side-project-doc" ? `'.sp-history .page-link'` : named === "panel-file" ? `'a[data-file$="控制环.md"]'` : named === "panel-talk" ? `'.sh-page [data-id="codex-b10g"]'` : named === "panel-agent" ? `'.sh-page [data-id="b7c1d9e4f2"]'` : named === "panel-all" ? `'.sh-page [data-open="team"]'` : named === "panel-plan" || named.startsWith("panel-plan-") ? `'.sh-page [data-open="plan"]'` : named === "panel-goal" ? `'.gb-act[data-act="expand"]'` : named === "panel-menu" ? `'.sp-more'` : named === "panel-where" || named === "panel-shut-where" ? `'.sw-line:not([hidden])'` : named === "panel-bottom" || named === "panel-left" ? `'.sp-menu-row[data-dock="${named.slice("panel-".length)}"]'` : named.startsWith("panel-goalpage-") ? `'.sh-page [data-open="goal"]'` : null;
+        const opened = named === "history-side-all" || named === "history-side-project-all" || named === "history-side-project-doc" ? `'.sp-history-mark'` : named === "panel-file" ? `'a[data-file$="控制环.md"]'` : named === "panel-talk" ? `'.sh-page [data-id="codex-b10g"]'` : named === "panel-agent" ? `'.sh-page [data-id="b7c1d9e4f2"]'` : named === "panel-all" ? `'.sh-page [data-open="team"]'` : named === "panel-plan" || named.startsWith("panel-plan-") ? `'.sh-page [data-open="plan"]'` : named === "panel-goal" ? `'.gb-act[data-act="expand"]'` : named === "panel-menu" ? `'.sp-more'` : named === "panel-where" || named === "panel-shut-where" ? `'.sw-line:not([hidden])'` : named === "panel-bottom" || named === "panel-left" ? `'.sp-menu-row[data-dock="${named.slice("panel-".length)}"]'` : named.startsWith("panel-goalpage-") ? `'.sh-page [data-open="goal"]'` : null;
         await send("Runtime.evaluate", {
           awaitPromise: true,
           // The row to press is waited for: an agent comes as the stream goes.
           expression: `new Promise((r) => { if (!document.querySelector(".sp-host.sp-shown") !== ${named.startsWith("panel-shut")}) document.querySelector(".sp-toggle")?.click(); let tries = 0; const press = () => { const row = ${opened ? `([...document.querySelectorAll(${opened})].find((one) => one.offsetParent) ?? document.querySelector(${opened}))` : "null"}; if (row) row.click(); else if (${opened ? "true" : "false"} && tries++ < 40) return setTimeout(press, 200); setTimeout(r, 1300); }; setTimeout(press, 300); })`,
         });
+      }
+      // The first document of the history the side now shows, read there.
+      if (named === "history-side-project-doc") {
+        await send("Runtime.evaluate", { awaitPromise: true, expression: `new Promise((r) => { document.querySelector("[data-hb-row]")?.click(); setTimeout(r, 900); })` });
       }
       // `panel-goalpage-none-typed` and the like: a new goal's words typed
       // on the goal's page, and chosen to stand.

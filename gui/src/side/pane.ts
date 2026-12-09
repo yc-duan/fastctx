@@ -27,6 +27,9 @@ export interface SidePage {
   readonly element: HTMLElement;
   /** It came into view: it may draw what needs its size. */
   shown?(): void;
+  /** Steps back within it, as from a document to the list it was chosen
+   *  from; false where it has nowhere to step back from. */
+  back?(): boolean;
 }
 
 /** Where the side stands beside the conversations. */
@@ -212,6 +215,12 @@ export class SidePane {
   /** The tab in view now, a part's or a file's: none while it is shut. */
   get visible(): string | null {
     return this.open ? this.shown() : null;
+  }
+
+  /** Steps back within the page in view; false where it has nowhere to
+   *  step back from, or the side is shut. */
+  stepBack(): boolean {
+    return this.open && (this.page()?.back?.() ?? false);
   }
 
   /** Still drawn as it shuts. */

@@ -56,7 +56,7 @@ export function splitHeader(text: string): { description: string | null; body: s
   let description: string | null = null;
   for (let at = 1; at < lines.length; at++) {
     const line = lines[at]!.replace(/\r$/, "");
-    if (line === "---") return { description, body: lines.slice(at + 1).join("\n").replace(/^\n+/, "") };
+    if (line === "---") return { description, body: lines.slice(at + 1).join("\n").replace(/^(?:\r?\n)+/, "") };
     const colon = line.indexOf(":");
     if (colon > 0 && line.slice(0, colon) === "description") description = line.slice(colon + 1).trim();
   }

@@ -5,6 +5,11 @@
 // (`./versions`). It is edited where it stands, what it covers in a field
 // and its text in the card, and saved as the next version of the one read.
 // A new document is written on the same sheet, its name asked first.
+//
+// What is written and unsaved is given up only at the user's word: nothing
+// else takes the sheet while a change is being made, and a sheet let go
+// with its fields open leaves them kept (`./drafts`) for the one made in
+// its place.
 
 import { waiting } from "../app/waiting";
 import { glyph } from "../conversation/glyphs";
@@ -14,6 +19,7 @@ import { TextLines, linesOf } from "../files/text-lines";
 import { MemoryLines } from "../longview";
 import { whyOf } from "../world/again";
 import { NAME, composeText, splitHeader, type HistoryAuthor, type HistoryDocument, type HistoryRevision } from "../world/history";
+import type { Draft } from "./drafts";
 import type { Chosen } from "./shelf";
 import { HistoryVersions } from "./versions";
 import type { HistoryWords } from "./words";
@@ -33,20 +39,38 @@ export interface SheetSeams {
   remove(chosen: Chosen, expected: number, done: () => void): void;
   /** Begins a new document; absent where none is written here. */
   begin?: (() => void) | undefined;
-  /** A new document was written: it is the one read now. */
-  written(chosen: Chosen): void;
+  /** A new document was written, as `version`: it is the one read now. */
+  written(chosen: Chosen, version: number): void;
   /** The document read was deleted for good. */
   gone(chosen: Chosen): void;
   /** A new document was given up. */
   left(): void;
-  /** Does `then` once nothing written here and unsaved stands in its way:
-   *  the user is asked first where something does. */
-  leaving(then: () => void): void;
+  /** Asks whether what is written and unsaved is given up; `done` once
+   *  the user says so. */
+  discard(done: () => void): void;
+  /** The fields closed with nothing saved: the document stands as its
+   *  history lists it. */
+  freed(): void;
+  /** Takes the fields kept of `target` when a sheet was let go with them
+   *  open; a new document's where its name is empty. */
+  kept(target: Chosen): Draft | null;
+  keep(target: Chosen, draft: Draft): void;
   writer(author: HistoryAuthor): string;
   ago(at: Date): string;
 }
 
-type Shown = { kind: "none"; any: boolean } | { kind: "new"; history: string } | { kind: "doc"; chosen: Chosen; doc: HistoryDocument | null; failed: string | null };
+type Shown =
+  | { kind: "none"; any: boolean }
+  | { kind: "new"; history: string }
+  | {
+      kind: "doc";
+      chosen: Chosen;
+      doc: HistoryDocument | null;
+      failed: string | null;
+      /** The earlier version asked for by itself; null while the newest is
+       *  followed. */
+      pinned: number | null;
+    };
 
 /** How many times a save is written over a newer version before it is
  *  given up. */
@@ -56,6 +80,15 @@ const SAVE_TRIES = 3;
 class Rewritten extends Error {}
 
 const keyOf = (chosen: Chosen) => `${chosen.history}\n${chosen.name}`;
+
+/** A text as a field holds it, its lines ended one way. */
+const fielded = (text: string) => text.replace(/\r\n?/g, "\n");
+
+/** What a sheet's fields are kept under: the document read, or a new one
+ *  of its history. */
+function targetOf(shown: Shown): Chosen | null {
+  return shown.kind === "new" ? { history: shown.history, name: "" } : shown.kind === "doc" ? shown.chosen : null;
+}
 
 export class HistorySheet {
   readonly element = document.createElement("article");
@@ -69,7 +102,8 @@ export class HistorySheet {
   private shown: Shown = { kind: "none", any: true };
   /** The document's fields are open. */
   private editing = false;
-  private saving = false;
+  /** A change being made: a save, or a version taken as the newest. */
+  private work: Promise<void> | null = null;
   /** What the fields held as they opened. */
   private was = { about: "", body: "" };
   /** The newest version known of the document read. */
@@ -77,6 +111,8 @@ export class HistorySheet {
   /** Counts the reads asked for: one answered after another was asked is
    *  passed over. */
   private asked = 0;
+  /** Let go with its page: nothing asked before is drawn. */
+  private gone = false;
   private lines: { key: string; text: string; source: MemoryLines; view: TextLines } | null = null;
   /** What stands in the place, drawn again only once it would differ. */
   private placed = "";
@@ -102,14 +138,11 @@ export class HistorySheet {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && (event.target as HTMLElement).closest(".hb-form")) void this.save();
     });
     this.element.addEventListener("input", (event) => {
-      if ((event.target as HTMLElement).matches(".hb-name")) this.checkName(false);
+      const target = event.target as HTMLElement;
+      if (target.matches(".hb-name")) this.checkName(false);
+      target.removeAttribute("aria-invalid");
     });
     this.draw();
-  }
-
-  /** The document read, none while none is. */
-  get reading(): Chosen | null {
-    return this.shown.kind === "doc" ? this.shown.chosen : null;
   }
 
   /** Whether what is written here is not saved. */
@@ -121,50 +154,76 @@ export class HistorySheet {
     return about !== this.was.about || body !== this.was.body;
   }
 
-  /** Reads `chosen`; the one read already stays as it is. */
-  show(chosen: Chosen): void {
+  /** Whether its fields are open or a change is being made: the document
+   *  stays on the sheet whatever else would take it. */
+  held(): boolean {
+    return this.editing || this.work !== null;
+  }
+
+  /** Whether the document read is of a life begun after `version`: one
+   *  written anew since the one of its name was deleted for good. */
+  after(version: number): boolean {
+    const shown = this.shown;
+    return shown.kind === "doc" && (shown.doc ? shown.doc.revision.version : this.newest) > version;
+  }
+
+  /** Does `then` once nothing written here stands in its way: a change
+   *  being made is waited for, and what is written and unsaved is given up
+   *  only at the user's word. A save that failed keeps its fields open,
+   *  and what waited for it is not done. */
+  free(then: () => void): void {
+    const work = this.work;
+    if (work) {
+      void work.then(() => {
+        if (!this.gone && !this.changed()) then();
+      });
+      return;
+    }
+    if (!this.changed()) return then();
+    this.seams.discard(() => {
+      this.editing = false;
+      then();
+    });
+  }
+
+  /** Reads `chosen`; the one read already stays as it is. `known`: a
+   *  version it is known to have, as one just written is. */
+  show(chosen: Chosen, known = 0): void {
     const shown = this.shown;
     if (shown.kind === "doc" && keyOf(shown.chosen) === keyOf(chosen) && !shown.failed) return;
-    this.editing = false;
-    this.newest = 0;
-    this.shown = { kind: "doc", chosen, doc: null, failed: null };
-    this.fail("");
+    this.turned();
+    this.newest = known;
+    this.shown = { kind: "doc", chosen, doc: null, failed: null, pinned: null };
     this.draw();
     void this.load(null);
   }
 
-  /** A new document of `history`, its fields empty. */
+  /** A new document of `history`: its fields empty, or as they were left
+   *  when a sheet was let go with them open. */
   begin(history: string): void {
-    this.asked += 1;
+    this.turned();
     this.editing = true;
     this.shown = { kind: "new", history };
     // Begun again, its fields are empty again.
     this.placed = "";
-    this.fail("");
     this.draw();
+    const kept = this.seams.kept({ history, name: "" });
+    if (kept) this.fill(kept);
     this.place.querySelector<HTMLElement>(".hb-name")?.focus({ preventScroll: true });
   }
 
   /** Nothing to read: `any` whether the histories shown hold a document. */
   clear(any: boolean): void {
-    this.asked += 1;
-    this.editing = false;
+    this.turned();
     this.shown = { kind: "none", any };
-    this.fail("");
     this.draw();
   }
 
-  /** The document read as its history now lists it: a version newer than
-   *  the newest known is read in its place, unless an earlier one is being
-   *  looked at or the fields are open. */
+  /** The document read as its history now lists it. */
   stands(revision: HistoryRevision): void {
-    const shown = this.shown;
-    if (shown.kind !== "doc" || !shown.doc || revision.version <= this.newest) return;
-    const latest = shown.doc.revision.version >= this.newest;
+    if (this.shown.kind !== "doc" || revision.version <= this.newest) return;
     this.newest = revision.version;
-    if (this.editing) return;
-    if (latest) void this.load(null);
-    else this.draw();
+    this.follow();
   }
 
   /** It came back into view: the lines may draw what needs their size. */
@@ -172,33 +231,86 @@ export class HistorySheet {
     this.lines?.view.shown();
   }
 
+  /** Let go with its page: fields open and unsaved are kept for the sheet
+   *  made in its place. */
   leave(): void {
+    const target = this.changed() ? targetOf(this.shown) : null;
+    if (target) this.seams.keep(target, { name: this.field(".hb-name"), about: this.field(".hb-about"), body: this.field(".hb-text") });
+    this.gone = true;
     this.asked += 1;
+    this.work = null;
     this.versions.leave();
     this.letGo();
+  }
+
+  /** Something else takes the sheet: what was asked of the one it showed
+   *  is passed over. */
+  private turned(): void {
+    this.asked += 1;
+    this.work = null;
+    this.editing = false;
+    this.newest = 0;
+    this.versions.leave();
+    this.hold(false);
+    this.fail("");
   }
 
   private field(selector: string): string {
     return this.place.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)?.value ?? "";
   }
 
+  /** Puts what was kept of the fields back in them. */
+  private fill(draft: Draft): void {
+    for (const [selector, value] of [[".hb-name", draft.name], [".hb-about", draft.about], [".hb-text", draft.body]] as const) {
+      const field = this.place.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+      if (field) field.value = value;
+    }
+  }
+
+  /** Reads the newest version where the one read is behind it. An earlier
+   *  one asked for by itself stays, said to be earlier; open fields and a
+   *  change being made read it as they end. */
+  private follow(): void {
+    const shown = this.shown;
+    if (shown.kind !== "doc" || !shown.doc || this.held()) return;
+    if (shown.pinned !== null) return this.draw();
+    if (shown.doc.revision.version < this.newest) void this.load(null);
+  }
+
+  /** Reads a version of the document shown, the newest where `version` is
+   *  null. One that cannot be read leaves the one read where it is. */
   private async load(version: number | null): Promise<void> {
     const shown = this.shown;
     if (shown.kind !== "doc") return;
     const asked = ++this.asked;
+    const known = this.newest;
+    const first = !shown.doc;
+    let doc: HistoryDocument;
     try {
-      const doc = await this.seams.read(shown.chosen, version);
-      if (asked !== this.asked) return;
-      shown.doc = doc;
-      shown.failed = null;
-      this.newest = Math.max(this.newest, doc.revision.version, ...doc.versions.map((one) => one.version));
+      doc = await this.seams.read(shown.chosen, version);
     } catch (error) {
       if (asked !== this.asked) return;
-      shown.failed = whyOf(error);
+      const why = whyOf(error);
+      if (shown.doc) this.fail(`<span>${escape(this.words.unreadable)}</span>`, why);
+      else {
+        shown.failed = why;
+        this.draw();
+      }
+      return;
     }
-    this.editing = false;
-    this.saving = false;
+    if (asked !== this.asked) return;
+    shown.doc = doc;
+    shown.failed = null;
+    this.newest = Math.max(this.newest, doc.revision.version, ...doc.versions.map((one) => one.version));
+    shown.pinned = version !== null && doc.revision.version < this.newest ? version : null;
+    this.fail("");
+    // Its fields as they were left when a sheet was let go with them open.
+    const kept = first ? this.seams.kept(shown.chosen) : null;
+    if (kept) this.editing = true;
     this.draw();
+    if (kept) this.fill(kept);
+    // Listed newer while it was read: the newest is read in its place.
+    else if (this.newest > known) this.follow();
   }
 
   private letGo(): void {
@@ -207,8 +319,10 @@ export class HistorySheet {
   }
 
   private draw(): void {
+    if (this.gone) return;
     const shown = this.shown;
     this.element.dataset.kind = shown.kind;
+    this.element.toggleAttribute("data-written", this.editing);
     this.drawHead();
     this.drawNote();
     if (shown.kind === "none") return this.put(`none:${shown.any}`, () => this.vacant(shown.any));
@@ -226,7 +340,7 @@ export class HistorySheet {
     const doc = shown.doc;
     if (this.editing) {
       return this.put(`edit:${keyOf(shown.chosen)}`, () => {
-        this.form(doc.revision.description, splitHeader(doc.text).body);
+        this.form(doc.revision.description, splitHeader(fielded(doc.text)).body);
         const text = this.place.querySelector<HTMLTextAreaElement>(".hb-text");
         text?.focus({ preventScroll: true });
         text?.setSelectionRange(0, 0);
@@ -258,6 +372,12 @@ export class HistorySheet {
     fill();
   }
 
+  /** Whether the version read is an earlier one, asked for by itself. */
+  private older(): boolean {
+    const shown = this.shown;
+    return shown.kind === "doc" && !!shown.doc && shown.pinned !== null && shown.doc.revision.version < this.newest;
+  }
+
   private drawHead(): void {
     const { words, seams } = this;
     const shown = this.shown;
@@ -266,8 +386,7 @@ export class HistorySheet {
     if (shown.kind === "new") html = `<div class="hb-bar">${back}</div><h2 class="hb-title">${escape(words.newDocument)}</h2>`;
     else if (shown.kind === "doc") {
       const doc = shown.doc;
-      const older = !!doc && doc.revision.version < this.newest;
-      const edit = doc && !this.editing && !older && !doc.revision.retired ? `<button class="text-button" type="button" data-hb="edit">${glyph("edit", 16)}<span>${escape(words.edit)}</span></button>` : "";
+      const edit = doc && !this.editing && !this.older() && !doc.revision.retired ? `<button class="text-button" type="button" data-hb="edit">${glyph("edit", 16)}<span>${escape(words.edit)}</span></button>` : "";
       const versions = doc && !this.editing ? `<button class="text-button" type="button" data-hb="versions">${glyph("versions", 16)}<span>${escape(words.versions)}</span></button>` : "";
       const facts = doc ? `<p class="hb-facts">${factRow([words.version(doc.revision.version), seams.writer(doc.revision.author), seams.ago(new Date(doc.revision.author.at))].map(escape))}</p>` : "";
       html = `<div class="hb-bar">${back}<span class="hb-acts">${versions}${edit}</span></div><h2 class="hb-title">${escape(shown.chosen.name)}</h2>${facts}`;
@@ -284,10 +403,9 @@ export class HistorySheet {
     const { words } = this;
     const shown = this.shown;
     const doc = shown.kind === "doc" && !this.editing ? shown.doc : null;
-    const older = !!doc && doc.revision.version < this.newest;
     const html = !doc
       ? ""
-      : older
+      : this.older()
         ? `<span>${escape(words.older)}</span><button class="text-button" type="button" data-hb="latest">${escape(words.latest)}</button><button class="text-button" type="button" data-hb="restore">${escape(words.restore)}</button>`
         : doc.revision.retired
           ? `<span>${escape(words.retired)}</span><button class="text-button" type="button" data-hb="restore">${escape(words.bringBack)}</button>`
@@ -334,7 +452,10 @@ export class HistorySheet {
     if (shown.kind !== "doc") return;
     switch (act) {
       case "edit":
-        if (!shown.doc || this.editing) return;
+        if (!shown.doc || this.held()) return;
+        // A read under way does not take the fields' place: the newest is
+        // read once they close.
+        this.asked += 1;
         this.editing = true;
         this.fail("");
         return this.draw();
@@ -350,30 +471,45 @@ export class HistorySheet {
     }
   }
 
+  /** The versions of the document read, in their sheet: what is asked
+   *  there is asked of that document, and of no other the sheet has turned
+   *  to since. */
   private listVersions(): void {
     const shown = this.shown;
     if (shown.kind !== "doc" || !shown.doc) return;
     const { chosen } = shown;
     const { seams } = this;
+    const still = () => this.shown === shown && !this.gone;
     this.versions.show(shown.doc, {
-      look: (version) => void this.load(version),
-      restore: (version) => void this.attempt(() => seams.restore(chosen, version)),
-      retire: (expected) => seams.retire(chosen, expected, () => void this.load(null)),
-      remove: (expected) => seams.remove(chosen, expected, () => seams.gone(chosen)),
+      look: (version) => {
+        if (still()) void this.load(version);
+      },
+      restore: (version) => {
+        if (still()) void this.attempt(() => seams.restore(chosen, version));
+      },
+      retire: (expected) => {
+        if (still()) seams.retire(chosen, expected, () => (still() ? void this.load(null) : undefined));
+      },
+      remove: (expected) => {
+        if (still()) seams.remove(chosen, expected, () => seams.gone(chosen));
+      },
       writer: seams.writer,
       ago: seams.ago,
     });
   }
 
   /** Leaves the fields, asked first where something was written in them:
-   *  a document read stands as it was; a new one is given up. */
+   *  a document read stands as its history lists it; a new one is given
+   *  up. */
   private cancel(): void {
-    if (this.saving) return;
-    this.seams.leaving(() => {
+    if (this.work) return;
+    this.free(() => {
       if (this.shown.kind === "new") return this.seams.left();
       this.editing = false;
       this.fail("");
       this.draw();
+      this.follow();
+      this.seams.freed();
     });
   }
 
@@ -387,37 +523,50 @@ export class HistorySheet {
     return good;
   }
 
+  /** Says a field is still to be filled, and brings it into focus. */
+  private lacking(selector: string, said: string): void {
+    const field = this.place.querySelector<HTMLElement>(selector);
+    field?.setAttribute("aria-invalid", "true");
+    field?.focus({ preventScroll: true });
+    this.fail(escape(said));
+  }
+
   /** What the user saves stands: written elsewhere since it was read, the
    *  document is read again and the user's text written over the version
    *  standing now (the user, 2026-11-18: "「已在别处修改」的规矩，推到计划、
    *  笔记、目标、哨兵设置"). */
   private async save(): Promise<void> {
+    const { words } = this;
     const shown = this.shown;
-    if (!this.editing || this.saving) return;
+    if (!this.editing || this.work) return;
     const about = this.field(".hb-about").trim();
     const body = this.field(".hb-text");
     if (shown.kind === "new") {
       const name = this.field(".hb-name").trim();
-      if (!this.checkName(true) || !about || !body.trim()) return;
+      if (!this.checkName(true)) return void this.place.querySelector<HTMLElement>(".hb-name")?.focus({ preventScroll: true });
+      if (!about) return this.lacking(".hb-about", words.needAbout);
+      if (!body.trim()) return this.lacking(".hb-text", words.needText);
       const chosen = { history: shown.history, name };
-      await this.attempt(async () => {
-        const saved = await this.seams.save(chosen, composeText(name, about, body), null);
-        this.seams.written(chosen);
-        return saved;
-      }, true);
+      await this.attempt(() => this.seams.save(chosen, composeText(name, about, body), null), chosen);
       return;
     }
     if (shown.kind !== "doc" || !shown.doc) return;
     const doc = shown.doc;
     const { chosen } = shown;
-    await this.attempt(async () => {
+    // A document whose lines end the other way keeps them so.
+    const composed = (name: string) => {
+      const text = composeText(name, about || doc.revision.description, body);
+      return doc.text.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text;
+    };
+    await this.attempt(async (mine) => {
       let standing = doc.revision;
       for (let tries = 1; ; tries += 1) {
         try {
-          return await this.seams.save(chosen, composeText(standing.name, about || doc.revision.description, body), standing.version);
+          return await this.seams.save(chosen, composed(standing.name), standing.version);
         } catch (error) {
-          if (tries >= SAVE_TRIES || !stale(error, whyOf(error))) throw error;
+          if (!mine() || tries >= SAVE_TRIES || !stale(error, whyOf(error))) throw error;
           const now = await this.seams.read(chosen, null);
+          if (!mine()) throw error;
           // Deleted for good and written anew since it was read: the edit is
           // not written over the new one.
           if (!now.versions.some((one) => one.version === doc.revision.version)) throw new Rewritten();
@@ -428,43 +577,58 @@ export class HistorySheet {
   }
 
   /** Makes a change and reads the document as it then stands; what went
-   *  wrong is said beside what was pressed. `fresh`: a new document, which
-   *  its owner turns to once it is written. */
-  private async attempt(act: () => Promise<HistoryRevision>, fresh = false): Promise<void> {
+   *  wrong is said beside what was pressed. While it is made the fields
+   *  take nothing more, and nothing else takes the sheet (`free`). `fresh`:
+   *  the new document written, which its owner turns to. `act` is told
+   *  whether the sheet still shows what the change was begun on. */
+  private async attempt(act: (mine: () => boolean) => Promise<HistoryRevision>, fresh: Chosen | null = null): Promise<void> {
     const { words } = this;
-    if (this.saving) return;
+    if (this.work || this.gone) return;
     const shown = this.shown;
-    this.saving = true;
+    const mine = () => this.shown === shown && !this.gone;
     this.hold(true);
     this.fail("");
-    try {
-      const saved = await act();
-      // Another document on the sheet since: this one's change is its own.
-      if (fresh || this.shown !== shown) return;
-      this.newest = Math.max(this.newest, saved.version);
-      await this.load(null);
-    } catch (error) {
-      if (this.shown !== shown) return;
-      this.hold(false);
-      const why = whyOf(error);
-      const again = `<button class="text-button" type="button" data-hb="reload">${escape(words.loadThat)}</button>`;
-      const said =
-        fresh && /^the document changed;|already exists/i.test(why)
-          ? escape(words.taken)
-          : error instanceof Rewritten
-            ? `<span>${escape(words.rewritten)}</span>${again}`
-            : !fresh && stale(error, why)
-              ? `<span>${escape(words.changedElsewhere)}</span>${again}`
-              : escape(words.notSaved);
-      this.fail(said, why);
-    } finally {
-      this.saving = false;
-    }
+    const work = (async () => {
+      try {
+        const saved = await act(mine);
+        if (!mine()) {
+          // Let go while it was saved: the fields kept as it went are saved
+          // now, and kept no longer.
+          const target = this.gone && this.editing ? targetOf(shown) : null;
+          if (target) this.seams.kept(target);
+          return;
+        }
+        this.hold(false);
+        this.editing = false;
+        if (fresh) return this.seams.written(fresh, saved.version);
+        this.newest = Math.max(this.newest, saved.version);
+        await this.load(null);
+      } catch (error) {
+        if (!mine()) return;
+        this.hold(false);
+        const why = whyOf(error);
+        const again = `<button class="text-button" type="button" data-hb="reload">${escape(words.loadThat)}</button>`;
+        const said =
+          fresh && /^the document changed;|already exists/i.test(why)
+            ? escape(words.taken)
+            : error instanceof Rewritten
+              ? `<span>${escape(words.rewritten)}</span>${again}`
+              : !fresh && stale(error, why)
+                ? `<span>${escape(words.changedElsewhere)}</span>${again}`
+                : escape(words.notSaved);
+        this.fail(said, why);
+      }
+    })();
+    this.work = work;
+    await work;
+    if (this.work === work) this.work = null;
   }
 
-  /** The buttons that change the document wait while a change is made. */
+  /** While a change is made, the buttons that would make another wait and
+   *  the fields take nothing more: what is typed then would not be in it. */
   private hold(held: boolean): void {
-    for (const button of this.element.querySelectorAll<HTMLButtonElement>("[data-hb='save'], [data-hb='restore']")) button.disabled = held;
+    for (const button of this.element.querySelectorAll<HTMLButtonElement>("[data-hb='save'], [data-hb='cancel'], [data-hb='restore'], [data-hb='edit']")) button.disabled = held;
+    for (const field of this.place.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.readOnly = held;
   }
 
   /** Says what went wrong, at the fields' foot while they are open and

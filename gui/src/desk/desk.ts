@@ -102,6 +102,9 @@ export class Desk implements Page {
   /** The panes moving to their places as one opens or closes. */
   private readonly morph: Morph;
   private panes: Pane[] = [];
+  /** A document asked for in a conversation's side that the side could not
+   *  show yet (`note`). */
+  private noteAsked: { key: string; chosen: Chosen } | null = null;
   private focusKey: string | null = null;
   /** Keys in the order they were last in focus, the latest at the end. */
   private used: string[] = [];
@@ -167,6 +170,7 @@ export class Desk implements Page {
    *  of the one in focus. */
   show(address: Address): void {
     this.wake();
+    if (this.noteAsked && this.noteAsked.key !== keyOf(address)) this.noteAsked = null;
     let pane = this.find(keyOf(address));
     if (!pane) {
       const focused = this.current();
@@ -218,10 +222,19 @@ export class Desk implements Page {
   }
 
   /** Reads a document of the histories of a conversation shown, in its
-   *  side, once it is in focus. */
+   *  side, once it is in focus. Asked before the World answered for the
+   *  conversation, it is read when the page made then takes its place; it
+   *  is asked for no longer once another conversation is shown. */
   note(address: Address, chosen: Chosen): void {
-    const talk = this.find(keyOf(address))?.talk;
-    queueMicrotask(() => talk?.page.sideParts?.readNote(chosen));
+    this.noteAsked = { key: keyOf(address), chosen };
+    this.readNote();
+  }
+
+  private readNote(): void {
+    queueMicrotask(() => {
+      const asked = this.noteAsked;
+      if (asked && this.find(asked.key)?.talk?.page.sideParts?.readNote(asked.chosen)) this.noteAsked = null;
+    });
   }
 
   /** The page of `address` was let go to be made anew, as when the World
@@ -386,6 +399,7 @@ export class Desk implements Page {
     pane.element.replaceChildren(talk.element);
     talk.page.paneTools(this.closer());
     if (this.away) talk.suspend();
+    if (this.noteAsked?.key === pane.key) this.readNote();
   }
 
   /** `pane` shows `address` instead; the one it showed is let go to be kept
@@ -453,6 +467,7 @@ export class Desk implements Page {
       one.talk?.page.setActive(focused);
     }
     this.frame.use(pane.talk?.page.sideParts ?? null);
+    if (this.noteAsked?.key === pane.key) this.readNote();
     if (changed) this.lay();
     this.keep();
     if (byHand && changed && pane.address) this.seams.focused(pane.address);

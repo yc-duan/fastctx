@@ -1060,18 +1060,31 @@ const removal = (() => {
 const historyWords = english ? enHistory : zhHistory;
 
 /** One history as `./history/browser` reads and writes it: the World's,
- *  or the specimen's own, kept in memory. */
+ *  or the specimen's own, kept in memory. The specimen answers after
+ *  `?notes-wait=` milliseconds where that is asked, to show a sheet while
+ *  it reads and saves. */
 function historySource(id: string, scope: HistoryScope, title?: { name: string; href?: string }): HistorySource {
   const at = () => specimen!.now;
+  const answered = <T>(make: () => T): Promise<T> =>
+    new Promise((resolve, reject) => {
+      window.setTimeout(() => {
+        try {
+          resolve(make());
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      }, Number(new URLSearchParams(location.search).get("notes-wait")) || 0);
+    });
   return {
     id,
+    key: scope.kind === "project" ? `project:${scope.project}` : `conversation:${scope.resident}@${scope.machine}`,
     ...(title ? { title } : {}),
     watch: (show) => followHistoryOf(scope, show),
-    read: (name, version) => (live ? historySeam.read(scope, name, version) : Promise.resolve().then(() => specimenHistoryDocument(scope, name, version, at()))),
-    save: (name, text, expected) => (live ? historySeam.save(scope, name, text, expected) : Promise.resolve().then(() => specimenHistorySave(scope, name, text, expected, at()))),
-    restore: (name, version) => (live ? historySeam.restore(scope, name, version) : Promise.resolve().then(() => specimenHistoryRestore(scope, name, version, at()))),
-    retire: (name, expected) => (live ? historySeam.retire(scope, name, expected) : Promise.resolve().then(() => specimenHistoryRetire(scope, name, expected, at()))),
-    remove: (name, expected) => (live ? historySeam.remove(scope, name, expected) : Promise.resolve().then(() => specimenHistoryRemove(scope, name, expected, at()))),
+    read: (name, version) => (live ? historySeam.read(scope, name, version) : answered(() => specimenHistoryDocument(scope, name, version, at()))),
+    save: (name, text, expected) => (live ? historySeam.save(scope, name, text, expected) : answered(() => specimenHistorySave(scope, name, text, expected, at()))),
+    restore: (name, version) => (live ? historySeam.restore(scope, name, version) : answered(() => specimenHistoryRestore(scope, name, version, at()))),
+    retire: (name, expected) => (live ? historySeam.retire(scope, name, expected) : answered(() => specimenHistoryRetire(scope, name, expected, at()))),
+    remove: (name, expected) => (live ? historySeam.remove(scope, name, expected) : answered(() => specimenHistoryRemove(scope, name, expected, at()))),
   };
 }
 
@@ -3152,6 +3165,10 @@ let filesShown: { shell: Page | null; page: FilesPage | null } | null = null;
 let skillsShown: SkillsPage | null = null;
 
 function show(next: Place): void {
+  // A document asked for by an address that led elsewhere in the end is
+  // not read at the next place.
+  if (noteWanted && !(next.kind === "talk" && talkKey(next.address) === noteWanted.key)) noteWanted = null;
+  if (projectNote && !(next.kind === "project" && next.town === projectNote.town)) projectNote = null;
   if (next.kind === "files" && place.kind === "files" && filesShown && filesShown.shell === shownPage && filesShown.page) {
     place = next;
     filesShown.page.go(next.machine, next.path, next.tab, next.folder ?? null);
@@ -3165,14 +3182,15 @@ function show(next: Place): void {
   // The front page belongs to the workbench: without it, the interface opens on
   // the agents (`world-gui.md`, 界面的结构).
   if (!workbenchShown.on.peek() && WORKBENCH_PLACES.includes(next.kind)) next = { kind: "agents", machine: null };
-  // A document of a history is read where its history is shown: one of a
-  // conversation's in that conversation's side, a project's on the
-  // project's page (`history/browser.ts`).
+  // A document of a history is read where its history is shown: a
+  // conversation's own in that conversation's side, a project's on the
+  // project's page (`history/browser.ts`). The project named is the one
+  // read, whichever conversation the address was come to from: that one
+  // may be of another project by now.
   if (next.kind === "history" || next.kind === "talk-history") {
-    const address = next.kind === "history" ? next.from : next.address;
-    if (address) noteWanted = { key: talkKey(address), chosen: { history: next.kind === "history" ? "project" : "own", name: next.name } };
-    else if (next.kind === "history") projectNote = { town: next.town, name: next.name };
-    replacePlace(address ? talkLink(address) : link({ kind: "project", town: (next as { town: string }).town }));
+    if (next.kind === "talk-history") noteWanted = { key: talkKey(next.address), chosen: { history: "own", name: next.name } };
+    else projectNote = { town: next.town, name: next.name };
+    replacePlace(next.kind === "talk-history" ? talkLink(next.address) : link({ kind: "project", town: next.town }));
     return;
   }
   // The workbench opens in a login now, not as the account's mode: the

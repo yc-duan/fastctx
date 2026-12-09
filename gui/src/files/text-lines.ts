@@ -224,8 +224,8 @@ export class TextLines {
 /** The last line of the header a Markdown file opens with, between two
  *  lines of three dashes; none without one. */
 function headerEnd(lines: readonly string[]): number {
-  if (lines[0]?.trim() !== "---") return -1;
-  for (let at = 1; at < lines.length; at += 1) if (lines[at]!.trim() === "---") return at;
+  if (lines[0]?.trimEnd() !== "---") return -1;
+  for (let at = 1; at < lines.length; at += 1) if (lines[at]!.trimEnd() === "---") return at;
   return -1;
 }
 

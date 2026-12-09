@@ -43,6 +43,9 @@ export class Sheet {
       this.close();
     });
     this.dialog.addEventListener("close", () => {
+      // Its closing is told a moment after it closed: shown again in that
+      // moment, it is open, and stays in the document.
+      if (this.dialog.open) return;
       this.steady.free();
       this.dialog.remove();
     });
@@ -118,7 +121,9 @@ export class Confirm {
       <footer class="sheet-foot"><span></span><button class="sheet-go${asked.gentle ? "" : " danger"}" type="submit">${escape(asked.go)}</button></footer>`;
     let done = false;
     sheet.dialog.onclose = () => {
-      if (!done) asked.left?.();
+      // The closing of the question asked before this one, told late, is
+      // not this one's.
+      if (!done && !sheet.dialog.open) asked.left?.();
     };
     sheet.body.onsubmit = (event) => {
       event.preventDefault();

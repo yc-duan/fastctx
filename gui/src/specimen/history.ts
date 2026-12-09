@@ -22,12 +22,19 @@ interface Version {
   on: string;
   model: string | null;
   body: string;
+  /** What the document covered as this version was written, where that
+   *  differs from what it covers now. */
+  about?: string;
   retired?: true;
 }
 
 interface Kept {
   description: string;
+  /** The versions of this life of the name. */
   versions: Version[];
+  /** The version the name was last deleted for good at: this life's
+   *  versions are counted on from it. */
+  base: number;
 }
 
 interface Held {
@@ -185,7 +192,7 @@ function held(scope: HistoryScope, at: Date): Held {
   const told = scope.kind === "project" ? (asked === "none" ? {} : asked === "many" ? { ...project(), ...many() } : project()) : conversation(scope.resident);
   const now = at.getTime();
   history = {
-    documents: new Map(Object.entries(told).map(([name, one]) => [name, { description: one.description, versions: one.versions.map(({ ago, ...version }) => ({ ...version, at: now - ago })) }])),
+    documents: new Map(Object.entries(told).map(([name, one]) => [name, { description: one.description, base: 0, versions: one.versions.map(({ ago, ...version }) => ({ ...version, at: now - ago })) }])),
     deleted: {},
     watching: new Set(),
   };
@@ -198,8 +205,8 @@ function revision(name: string, one: Kept, index: number): HistoryRevision {
   const host = version.by.kind === "resident" ? { agent: version.by.address.resident.startsWith("codex") ? "codex" : "claude" } : null;
   return {
     name,
-    description: one.description,
-    version: index + 1,
+    description: version.about ?? one.description,
+    version: one.base + index + 1,
     ...(version.retired ? { retired: true as const } : {}),
     author: { by: version.by, on: version.on, at: new Date(version.at).toISOString(), model: version.model, host },
   };
@@ -232,10 +239,10 @@ export function specimenHistoryWatch(scope: HistoryScope, at: Date, told: () => 
 export function specimenHistoryDocument(scope: HistoryScope, name: string, version: number | null, at: Date): HistoryDocument {
   const one = held(scope, at).documents.get(name);
   if (!one) throw new Error("no such document");
-  const index = version === null ? one.versions.length - 1 : Math.min(Math.max(version - 1, 0), one.versions.length - 1);
+  const index = version === null ? one.versions.length - 1 : Math.min(Math.max(version - one.base - 1, 0), one.versions.length - 1);
   return {
     revision: revision(name, one, index),
-    text: `---\nname: ${name}\ndescription: ${one.description}\n---\n\n${one.versions[index]!.body}`,
+    text: `---\nname: ${name}\ndescription: ${one.versions[index]!.about ?? one.description}\n---\n\n${one.versions[index]!.body}`,
     versions: one.versions.map((_, each) => revision(name, one, each)),
   };
 }
@@ -246,13 +253,17 @@ export function specimenHistorySave(scope: HistoryScope, name: string, text: str
   const history = held(scope, at);
   const { description, body } = splitHeader(text);
   let one = history.documents.get(name);
-  if (expected === null ? one !== undefined : !one || one.versions.length !== expected) throw stale();
+  if (expected === null ? one !== undefined : !one || one.base + one.versions.length !== expected) throw stale();
   if (!one) {
-    one = { description: description ?? "", versions: [] };
+    one = { description: description ?? "", versions: [], base: history.deleted[name] ?? 0 };
     history.documents.set(name, one);
     delete history.deleted[name];
   }
-  one.description = description ?? one.description;
+  // Each earlier version keeps what the document covered then.
+  if (description !== null && description !== one.description) {
+    for (const earlier of one.versions) earlier.about ??= one.description;
+    one.description = description;
+  }
   one.versions.push({ at: at.getTime(), by: user, on: "desktop", model: null, body });
   changed(history);
   return revision(name, one, one.versions.length - 1);
@@ -262,8 +273,13 @@ export function specimenHistorySave(scope: HistoryScope, name: string, text: str
 export function specimenHistoryRestore(scope: HistoryScope, name: string, version: number, at: Date): HistoryRevision {
   const history = held(scope, at);
   const one = history.documents.get(name);
-  const from = one?.versions[version - 1];
+  const from = one?.versions[version - (one?.base ?? 0) - 1];
   if (!one || !from) throw new Error("no such version");
+  // A version taken as the newest brings what it covered with it.
+  if (from.about !== undefined && from.about !== one.description) {
+    for (const earlier of one.versions) earlier.about ??= one.description;
+    one.description = from.about;
+  }
   one.versions.push({ at: at.getTime(), by: user, on: "desktop", model: null, body: from.body });
   changed(history);
   return revision(name, one, one.versions.length - 1);
@@ -273,8 +289,8 @@ export function specimenHistoryRestore(scope: HistoryScope, name: string, versio
 export function specimenHistoryRetire(scope: HistoryScope, name: string, expected: number, at: Date): HistoryRevision {
   const history = held(scope, at);
   const one = history.documents.get(name);
-  if (!one || one.versions.length !== expected) throw stale();
-  one.versions.push({ at: at.getTime(), by: user, on: "desktop", model: null, body: one.versions[expected - 1]!.body, retired: true });
+  if (!one || one.base + one.versions.length !== expected) throw stale();
+  one.versions.push({ at: at.getTime(), by: user, on: "desktop", model: null, body: one.versions[one.versions.length - 1]!.body, retired: true });
   changed(history);
   return revision(name, one, one.versions.length - 1);
 }
@@ -283,10 +299,11 @@ export function specimenHistoryRetire(scope: HistoryScope, name: string, expecte
 export function specimenHistoryRemove(scope: HistoryScope, name: string, expected: number, at: Date): HistoryRevision {
   const history = held(scope, at);
   const one = history.documents.get(name);
-  if (!one || one.versions.length !== expected) throw stale();
+  if (!one || one.base + one.versions.length !== expected) throw stale();
   const last = revision(name, one, one.versions.length - 1);
   history.documents.delete(name);
-  history.deleted[name] = expected;
+  // The deletion is a version of its own, as the World counts it.
+  history.deleted[name] = expected + 1;
   changed(history);
-  return { ...last, deleted: true };
+  return { ...last, version: expected + 1, deleted: true };
 }

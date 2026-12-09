@@ -366,6 +366,15 @@
   flex: 1 1 auto;
 }
 
+/* Its fields open, a sheet too short for them scrolls to their foot: the
+   fields keep the height they need, and the buttons that leave and save
+   are never out of reach. */
+.hb-sheet[data-written] > .hb-place {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 /* No document yet: the way to write the first, in the sheet's middle. */
 .hb-vacant {
   flex: 1;
@@ -377,11 +386,10 @@
 /* Written: a new one's name and what it covers in fields, its text on the
    card; leaving and saving at the foot. */
 .hb-form {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 0;
 }
 
 .hb-form .hb-field {

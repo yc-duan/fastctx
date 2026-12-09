@@ -6,6 +6,7 @@
 // already name says whose it is over its rows. The row of the document read
 // is washed whole.
 
+import { waiting } from "../app/waiting";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { factRow } from "../design/fact-row";
@@ -18,8 +19,13 @@ export interface ShelfHistory {
   /** What is said over its documents: a project's name, which leads to the
    *  project, or a name alone. */
   title?: { name: string; href?: string } | undefined;
-  /** Its documents, each one's newest version; null until they are read. */
+  /** Its documents, each one's newest version; null until they are read,
+   *  and where they cannot be. */
   documents: HistoryRevision[] | null;
+  unreadable: boolean;
+  /** The documents written on and left unsaved as their page was let go
+   *  (`./drafts`). */
+  unsaved: string[];
 }
 
 /** A document of one of the histories shown. */
@@ -80,24 +86,27 @@ export class HistoryShelf {
     });
   }
 
-  /** The histories as they now stand. */
+  /** The histories as they now stand: each under its own state, so one
+   *  that cannot be read does not hide another that can. Until any is
+   *  answered the list waits whole. */
   draw(histories: ShelfHistory[]): void {
     const { words } = this;
-    const reading = histories.every((one) => one.documents === null);
-    const html = reading
-      ? ""
+    const html = histories.every((one) => one.documents === null && !one.unreadable)
+      ? waiting({ label: words.reading, shape: "rows", rows: 5 })
       : histories
           .map((history, index) => {
             const documents = history.documents ?? [];
-            // A history after the first is listed only where it holds any.
-            if (index > 0 && !documents.length) return "";
+            // A history after the first is listed only where it holds any,
+            // or cannot be read.
+            if (index > 0 && !documents.length && !history.unreadable) return "";
             // How many, where there are any; an empty one is said to be so.
             const count = documents.length ? [`<span>${escape(words.count(documents.length))}</span>`] : [];
             const title = history.title;
             const named = !title ? [] : [title.href ? `<a href="${escape(title.href)}">${escape(title.name)}</a>` : `<span>${escape(title.name)}</span>`];
             const facts = [...named, ...count];
             const head = facts.length ? `<p class="hb-of">${factRow(facts)}</p>` : "";
-            const rows = documents.length ? `<ul class="hb-rows">${listed(documents).map((one) => this.row(history.id, one)).join("")}</ul>` : `<p class="quiet hb-empty">${escape(words.noDocuments)}</p>`;
+            const none = history.unreadable ? words.unreadable : history.documents === null ? words.reading : words.noDocuments;
+            const rows = documents.length ? `<ul class="hb-rows">${listed(documents).map((one) => this.row(history.id, one, history.unsaved.includes(one.name))).join("")}</ul>` : `<p class="quiet hb-empty">${escape(none)}</p>`;
             return `<section class="hb-group" data-hb-history="${escape(history.id)}">${head}${rows}</section>`;
           })
           .join("") + `<p class="quiet hb-none" hidden>${escape(words.noneFound)}</p>`;
@@ -108,20 +117,14 @@ export class HistoryShelf {
     this.paint();
   }
 
-  /** Said in the list's place while the histories are read, or where they
-   *  cannot be. */
-  say(html: string): void {
-    if (this.drawn === html) return;
-    this.drawn = html;
-    this.list.innerHTML = html;
-  }
-
   /** Marks the row of the document read, none where none is; `reveal`
-   *  brings it into the list's view. */
-  mark(chosen: Chosen | null, reveal: boolean): void {
+   *  brings it into the list's view. Whether its row is listed. */
+  mark(chosen: Chosen | null, reveal: boolean): boolean {
     this.marked = chosen ? keyOf(chosen) : null;
     this.paint();
-    if (reveal) this.current()?.scrollIntoView({ block: "nearest" });
+    const row = this.current();
+    if (reveal) row?.scrollIntoView({ block: "nearest" });
+    return row !== null;
   }
 
   private current(): HTMLElement | null {
@@ -136,12 +139,12 @@ export class HistoryShelf {
     }
   }
 
-  private row(history: string, one: HistoryRevision): string {
+  private row(history: string, one: HistoryRevision, unsaved: boolean): string {
     const { words, seams } = this;
     const when = seams.ago(new Date(one.author.at));
     // Who changed it last, and all of what it covers, where the pointer rests.
     const title = `${words.changed(seams.writer(one.author), when)}\n${one.description}`;
-    return `<li${one.retired ? ' class="retired"' : ""} data-hb-find="${escape(`${one.name} ${one.description}`)}"><button class="hb-row" type="button" data-hb-row="${escape(keyOf({ history, name: one.name }))}" title="${escape(title)}"><span class="hb-row-line"><span class="hb-row-name">${escape(one.name)}</span>${one.retired ? `<span class="tag">${escape(words.retired)}</span>` : ""}<span class="hb-row-when">${escape(when)}</span></span><span class="hb-row-about">${escape(one.description)}</span></button></li>`;
+    return `<li${one.retired ? ' class="retired"' : ""} data-hb-find="${escape(`${one.name} ${one.description}`)}"><button class="hb-row" type="button" data-hb-row="${escape(keyOf({ history, name: one.name }))}" title="${escape(title)}"><span class="hb-row-line"><span class="hb-row-name">${escape(one.name)}</span>${one.retired ? `<span class="tag">${escape(words.retired)}</span>` : ""}${unsaved ? `<span class="tag">${escape(words.unsaved)}</span>` : ""}<span class="hb-row-when">${escape(when)}</span></span><span class="hb-row-about">${escape(one.description)}</span></button></li>`;
   }
 
   /** Shows only the rows the box finds; a history none of whose rows is

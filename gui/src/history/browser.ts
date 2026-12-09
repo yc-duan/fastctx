@@ -8,11 +8,10 @@
 // with it, the same in both.
 
 import { arrive } from "../app/arrive";
-import { layerOpened, type Layer } from "../app/back";
+import { layerOpened, layerStands, type Layer } from "../app/back";
 import type { Confirm } from "../app/confirm";
-import { waiting } from "../app/waiting";
-import { escape } from "../conversation/prose";
 import type { HistoryAuthor, HistoryCatalog, HistoryDocument, HistoryRevision } from "../world/history";
+import { draftsOf, keepDraft, takeDraft } from "./drafts";
 import { HistorySheet } from "./sheet";
 import { HistoryShelf, listed, type Chosen } from "./shelf";
 import type { HistoryWords } from "./words";
@@ -20,7 +19,11 @@ import "./history.css";
 
 /** One history shown, and how it is read and written. */
 export interface HistorySource {
+  /** Which of the histories shown it is. */
   id: string;
+  /** Which history it is, wherever it is shown: what was written and left
+   *  unsaved is kept under it (`./drafts`). */
+  key: string;
   /** What is said over its documents: a project's name, which leads to the
    *  project, or a name alone. */
   title?: { name: string; href?: string } | undefined;
@@ -72,9 +75,9 @@ export class HistoryBrowser {
   private writing: string | null = null;
   private two = false;
   private open = false;
-  /** The row of the document asked for is still to be brought into view:
-   *  once, when the shelf next lists it. */
-  private reveal: boolean;
+  /** The document whose row is still to be brought into the shelf's view,
+   *  once it is the one read and the shelf lists it. */
+  private reveal: Chosen | null;
   /** In a narrow place, back leads from the sheet to the shelf. */
   private readonly layer: Layer = { isOpen: () => this.stepped(), close: () => this.back() };
 
@@ -82,8 +85,6 @@ export class HistoryBrowser {
     const { words, histories } = options;
     const main = histories[0]!;
     const source = (chosen: Chosen) => histories.find((one) => one.id === chosen.history) ?? main;
-    this.chosen = options.asked ?? null;
-    this.reveal = this.chosen !== null;
     this.shelf = new HistoryShelf(words, {
       choose: (chosen) => this.choose(chosen),
       begin: () => this.begin(),
@@ -100,9 +101,10 @@ export class HistoryBrowser {
       remove: (chosen, expected, done) =>
         options.confirm.ask({ title: words.removeTitle(chosen.name), what: words.removeWhat, go: words.remove, act: () => source(chosen).remove(chosen.name, expected).then(() => undefined), done }),
       begin: () => this.begin(),
-      written: (chosen) => {
+      written: (chosen, version) => {
         this.writing = null;
-        this.turn(chosen, false);
+        this.turn(chosen, false, version);
+        this.drawShelf();
       },
       gone: (chosen) => {
         if (same(this.chosen, chosen)) this.turn(this.two ? this.firstListed(chosen) : null, true);
@@ -112,7 +114,14 @@ export class HistoryBrowser {
         this.writing = null;
         this.turn(this.two ? (this.chosen ?? this.firstListed()) : null, this.chosen ? this.first : true);
       },
-      leaving: (then) => this.leaving(then),
+      discard: (done) => options.confirm.ask({ title: words.discardTitle, what: "", go: words.discard, act: async () => {}, done }),
+      freed: () => this.settle(),
+      kept: (target) => {
+        const draft = takeDraft(source(target).key, target.name);
+        if (draft) queueMicrotask(() => this.drawShelf());
+        return draft;
+      },
+      keep: (target, draft) => keepDraft(source(target).key, target.name, draft),
       writer: options.writer,
       ago: options.ago,
     });
@@ -122,9 +131,18 @@ export class HistoryBrowser {
     divide.className = "hb-divide";
     divide.setAttribute("aria-hidden", "true");
     this.element.append(this.shelf.element, divide, this.sheet.element);
+    // It opens on the document asked for; with none asked, on what was
+    // written here and left unsaved as its page was let go.
+    const left = options.asked ? null : this.leftUnsaved();
+    this.chosen = options.asked ?? (left?.name ? left : null);
+    this.reveal = this.chosen;
     if (this.chosen) this.sheet.show(this.chosen);
+    else if (left) {
+      this.writing = left.history;
+      this.sheet.begin(left.history);
+    }
     this.stage(false);
-    this.sized = new ResizeObserver(() => this.panes());
+    this.sized = new ResizeObserver(() => this.inView());
     this.sized.observe(this.element);
     this.stops = histories.map((history) =>
       history.watch((catalog) => {
@@ -138,16 +156,32 @@ export class HistoryBrowser {
   /** Reads a document of the histories shown, in its sheet, its row
    *  brought into the shelf's view. */
   read(chosen: Chosen): void {
+    this.reveal = chosen;
     this.choose(chosen);
-    this.reveal = true;
     this.drawShelf();
   }
 
   /** It came back into view. */
   shown(): void {
-    this.panes();
     this.sheet.seen();
-    if (this.stepped()) layerOpened(this.layer);
+    this.inView();
+  }
+
+  /** In view, or of another size: it stands as its width has room for, a
+   *  row still to be brought into view is, and back knows of a sheet
+   *  standing alone. */
+  private inView(): void {
+    this.panes();
+    if (this.reveal) this.drawShelf();
+    if (this.stepped()) layerStands(this.layer);
+  }
+
+  /** Steps back from a sheet standing alone to the shelf; false where it
+   *  is not on one. For what holds it and answers back itself. */
+  stepBack(): boolean {
+    if (!this.stepped()) return false;
+    this.back();
+    return true;
   }
 
   leave(): void {
@@ -161,6 +195,19 @@ export class HistoryBrowser {
     return this.open && this.element.isConnected && this.element.offsetParent !== null;
   }
 
+  /** A document of the histories shown whose fields were kept as its page
+   *  was let go, a new one of the first history where its name is empty;
+   *  none where nothing was kept. */
+  private leftUnsaved(): Chosen | null {
+    const { histories } = this.options;
+    for (const history of histories) {
+      const name = draftsOf(history.key).find((one) => one !== "");
+      if (name !== undefined) return { history: history.id, name };
+    }
+    const main = histories[0]!;
+    return draftsOf(main.key).includes("") ? { history: main.id, name: "" } : null;
+  }
+
   /** A shelf beside a sheet where the place is wide enough for both. */
   private panes(): void {
     const width = this.element.clientWidth;
@@ -171,8 +218,13 @@ export class HistoryBrowser {
     this.two = two;
     this.element.dataset.panes = two ? "two" : "one";
     if (two && !this.chosen && !this.writing) this.turn(this.firstListed(), true);
-    else if (!two && this.first && !this.writing) this.turn(null, false);
-    else this.stage(false);
+    // The first there was gives the shelf its place back, unless it is
+    // being written on: then it is the user's as one they picked is.
+    else if (!two && this.first && !this.writing && !this.sheet.held()) this.turn(null, false);
+    else {
+      if (!two) this.first = false;
+      this.stage(false);
+    }
     this.drawShelf();
   }
 
@@ -197,8 +249,12 @@ export class HistoryBrowser {
     if (chosen && !this.writing) {
       const catalog = this.catalogs.get(chosen.history);
       const listed = catalog?.documents.find((one) => one.name === chosen.name);
+      const deleted = catalog?.deleted?.[chosen.name];
       if (listed) this.sheet.stands(listed);
-      else if (catalog?.deleted?.[chosen.name] !== undefined && !this.sheet.changed()) this.turn(this.two ? this.firstListed(chosen) : null, true);
+      // Deleted for good and not written anew since: one read after that
+      // version is another life of the name, which its history lists soon.
+      // One being written on stays until its fields close.
+      else if (deleted !== undefined && !this.sheet.after(deleted) && !this.sheet.held()) this.turn(this.two ? this.firstListed(chosen) : null, true);
     }
     if (!this.chosen && !this.writing) {
       if (this.two) this.turn(this.firstListed(), true);
@@ -208,27 +264,31 @@ export class HistoryBrowser {
   }
 
   private drawShelf(): void {
-    const { words, histories } = this.options;
-    const main = histories[0]!;
-    if (!this.catalogs.has(main.id)) return this.shelf.say(waiting({ label: words.reading, shape: "rows", rows: 5 }));
-    if (this.catalogs.get(main.id) === null) return this.shelf.say(`<p class="quiet hb-empty">${escape(words.unreadable)}</p>`);
     this.shelf.draw(
-      histories.map((history) => ({ id: history.id, title: history.title, documents: this.catalogs.get(history.id)?.documents ?? (this.catalogs.has(history.id) ? [] : null) })),
+      this.options.histories.map((history) => {
+        const catalog = this.catalogs.get(history.id);
+        return { id: history.id, title: history.title, documents: catalog?.documents ?? null, unreadable: catalog === null, unsaved: draftsOf(history.key) };
+      }),
     );
-    this.shelf.mark(this.writing ? null : this.chosen, this.reveal);
-    this.reveal = false;
+    const marked = this.writing ? null : this.chosen;
+    // A row is brought into view once it is listed and the shelf is laid
+    // out: until then it is still to be.
+    const reveal = this.reveal !== null && same(this.reveal, marked) && this.shelf.element.offsetParent !== null;
+    if (this.shelf.mark(marked, reveal) && reveal) this.reveal = null;
   }
 
   /** Does `then` once nothing unsaved stands in its way. */
   private leaving(then: () => void): void {
-    if (!this.sheet.changed()) return then();
-    const { words } = this.options;
-    this.options.confirm.ask({ title: words.discardTitle, what: "", go: words.discard, act: async () => {}, done: then });
+    this.sheet.free(then);
   }
 
   /** A row pressed: its document, on the sheet. */
   private choose(chosen: Chosen): void {
-    if (same(this.chosen, chosen) && !this.writing && this.open === !this.two) return;
+    if (same(this.chosen, chosen) && !this.writing) {
+      // Picked now, whoever chose it first.
+      this.first = false;
+      return;
+    }
     this.leaving(() => {
       this.writing = null;
       this.turn(chosen, false);
@@ -254,12 +314,13 @@ export class HistoryBrowser {
   }
 
   /** Turns the sheet to `chosen`, or to nothing: `first`, where it is the
-   *  first there was and no one's choice. */
-  private turn(chosen: Chosen | null, first: boolean): void {
+   *  first there was and no one's choice; `known`, a version it is known
+   *  to have. */
+  private turn(chosen: Chosen | null, first: boolean, known = 0): void {
     const moved = !same(this.chosen, chosen);
     this.chosen = chosen;
     this.first = first && chosen !== null;
-    if (chosen) this.sheet.show(chosen);
+    if (chosen) this.sheet.show(chosen, known);
     else this.sheet.clear(this.any());
     this.stage(moved);
     this.shelf.mark(chosen, false);

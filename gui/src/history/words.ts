@@ -56,6 +56,11 @@ export interface HistoryWords {
   /** Leaving what was written unsaved, and the card that asks first. */
   discardTitle: string;
   discard: string;
+  /** A document written on and left unsaved, marked on its row. */
+  unsaved: string;
+  /** A new document's field still to be filled, said as it is saved. */
+  needAbout: string;
+  needText: string;
   /** Said while a history or a document is read. */
   reading: string;
   /** How many documents a history holds. */
@@ -112,6 +117,9 @@ export const zhHistory: HistoryWords = {
   taken: "已存在同名笔记",
   discardTitle: "放弃未保存的修改？",
   discard: "放弃",
+  unsaved: "未保存",
+  needAbout: "请填写适用范围与检索关键词",
+  needText: "请填写正文",
   reading: "正在读取",
   count: (n) => `${n} 篇`,
   changed: (who, ago) => `${who}　${ago}`,
@@ -159,6 +167,9 @@ export const enHistory: HistoryWords = {
   taken: "One by that name already exists",
   discardTitle: "Discard unsaved changes?",
   discard: "Discard",
+  unsaved: "Unsaved",
+  needAbout: "Say what it covers",
+  needText: "Write its text",
   reading: "Reading",
   count: (n) => (n === 1 ? "1 note" : `${n} notes`),
   changed: (who, ago) => `${who}　${ago}`,
