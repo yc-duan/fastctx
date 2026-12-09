@@ -1,14 +1,16 @@
 // A file on one of the World's machines, read for the user: a decision of a
 // project, the output of a job, a journal's attachment kept where it was
-// written. Markdown is read as prose; an image or a PDF as itself; anything
-// else as its own text, the end of it where it is long and still growing.
-// Bytes that are not UTF-8 are said to be so, never decoded by guess. While
-// a large file comes, its facts say how much has; while the way to it is
-// broken, that it is, the read going on where it broke once it is back.
+// written. An image or a PDF is read as itself; anything else as its lines,
+// as an editor shows them (`../files/text-lines`), the end of it where it
+// is long and still growing. Bytes that are not UTF-8 are said to be so,
+// never decoded by guess. While a large file comes, its facts say how much
+// has; while the way to it is broken, that it is, the read going on where
+// it broke once it is back.
 
-import { drawDiagrams } from "../conversation/diagrams";
 import { glyph } from "../conversation/glyphs";
-import { escape, render } from "../conversation/prose";
+import { escape } from "../conversation/prose";
+import { TextLines, linesOf } from "../files/text-lines";
+import { MemoryLines } from "../longview";
 import type { FileRange, FileReadInfo } from "../world/file-read";
 import { HeldRead, shareOf, type ReadProgress } from "../world/reads";
 import type { PdfView, PdfViewState } from "../pdf";
@@ -89,6 +91,7 @@ export class ReaderPage implements Page {
   private body: HTMLElement;
   private asked = 0;
   private pdf: PdfView | null = null;
+  private lines: TextLines | null = null;
   /** The read under way, let go of when another starts or the page goes. */
   private held: HeldRead | null = null;
   /** Since when, and why, the read is broken off, while it is. */
@@ -116,6 +119,7 @@ export class ReaderPage implements Page {
     this.asked += 1;
     this.letGo();
     this.closePdf();
+    this.closeLines();
   }
 
   private letGo(): void {
@@ -162,6 +166,12 @@ export class ReaderPage implements Page {
     this.body.classList.remove("reader-pdf");
   }
 
+  private closeLines(): void {
+    this.lines?.destroy();
+    this.lines = null;
+    this.body.classList.remove("reader-lines");
+  }
+
   private async read(): Promise<void> {
     const { words, machine, path, tail } = this.options;
     const asked = ++this.asked;
@@ -203,6 +213,7 @@ export class ReaderPage implements Page {
       this.held = null;
       this.broken = null;
       this.closePdf();
+      this.closeLines();
       this.drawFacts(bytes.info);
       read = true;
       const view = new PdfView({ label: this.title, pageLabel: (page, count) => words.page(page, count) });
@@ -267,6 +278,7 @@ export class ReaderPage implements Page {
     const info = read.info;
     const size = words.bytes(info.file.size);
     this.drawFacts(info);
+    this.closeLines();
     if ("image" in read) {
       this.body.innerHTML = `<figure class="reader-image"><img alt="${escape(info.path)}" src="data:${read.image};base64,${read.base64}"></figure>`;
       return;
@@ -276,14 +288,20 @@ export class ReaderPage implements Page {
       this.body.innerHTML = `<p class="quiet">${escape(words.notText(size))}</p>`;
       return;
     }
-    // The end of a file begins inside a line; that broken line is left out.
-    if (info.offset > 0) text = text.slice(text.indexOf("\n") + 1);
-    const markdown = /\.(md|markdown)$/i.test(info.path) && info.offset === 0;
-    this.body.innerHTML = markdown
-      ? `<article class="prose reader-prose">${render(text)}</article>`
-      : `<pre class="reader-text"><code>${escape(text)}</code></pre>`;
-    if (markdown) void drawDiagrams(this.body);
-    // What keeps growing is read from its newest end.
-    else if (info.offset > 0) this.body.scrollTop = this.body.scrollHeight;
+    // The end of a file begins inside a line; that broken line is left out,
+    // and the rest go unnumbered, read from the newest.
+    const end = info.offset > 0;
+    if (end) text = text.slice(text.indexOf("\n") + 1);
+    this.lines = new TextLines(new MemoryLines(linesOf(text)), {
+      path: info.path,
+      label: this.title,
+      held: true,
+      numbered: !end,
+      end,
+      reading: words.reading,
+      failed: (error) => words.failed(String(error)),
+    });
+    this.body.classList.add("reader-lines");
+    this.body.replaceChildren(this.lines.element);
   }
 }

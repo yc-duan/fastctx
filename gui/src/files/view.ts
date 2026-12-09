@@ -1,27 +1,25 @@
 // A file opened (`gui-files`): where it is, quiet on the first line beside
 // what can be done with it; its name; then the file itself, or its
 // changes, whichever the switch under the name chooses. What it holds is
-// drawn as its kind asks: Markdown as prose, other text as its lines,
-// numbered and coloured for their language, read from the machine a screen
-// at a time and followed as it changes; a picture as the picture, made
-// small by the machine holding it; anything else is said to be opened with
-// this device's program. Its changes stand the latest first, each under who
-// made it and when, its lines a row to a line; a change is read only when
-// it is opened.
+// drawn as its kind asks: text as its lines, as an editor shows them
+// (`./text-lines`), read from the machine holding it and followed as it
+// changes; a picture as the picture, made small by the machine holding it;
+// anything else is said to be opened with this device's program. Its
+// changes stand the latest first, each under who made it and when, its
+// lines a row to a line; a change is read only when it is opened.
 //
 // One view serves everywhere a file is opened: beside a machine's folders,
 // and in a conversation's side over its parts.
 
-import hljs from "highlight.js/lib/common";
-import { drawDiagrams } from "../conversation/diagrams";
-import { language, type DiffRow } from "../conversation/diff";
-import { fileKind, isMarkdown, leafOf } from "../conversation/file-kind";
+import type { DiffRow } from "../conversation/diff";
+import { fileKind, leafOf } from "../conversation/file-kind";
 import { glyph } from "../conversation/glyphs";
-import { escape, filePathOf, render } from "../conversation/prose";
-import { LineViewport, type LineInterruption, type LinePaint, type LineSource } from "../longview";
+import { escape } from "../conversation/prose";
+import type { LineSource } from "../longview";
 import { waiting } from "../app/waiting";
 import { changeLine, diffLines, figures, type Named } from "./changed";
 import { split, type FileChange } from "./model";
+import { TextLines } from "./text-lines";
 import type { FilesWords } from "./words";
 
 /** A file's lines as the machine holding it gives them, let go when done. */
@@ -63,11 +61,6 @@ export interface FileViewOptions {
   tabbed?: boolean | undefined;
 }
 
-/** Markdown up to this many lines is set as prose; a longer one is shown
- *  as its lines, as any other text. */
-const PROSE_LINES = 4000;
-/** How long the prose waits after a change before it is set again. */
-const SETTLE = 300;
 /** Pixels on the longer side of a picture: twice the widest it is drawn. */
 const PICTURE = 1600;
 /** The changes open as the list is first shown; the rest open when pressed. */
@@ -80,14 +73,9 @@ export class FileView {
   private readonly body: HTMLElement;
   private readonly request = new AbortController();
   private source: FileLines | null = null;
-  private viewport: LineViewport | null = null;
+  private text: TextLines | null = null;
   private stops: (() => void)[] = [];
-  private settling = 0;
-  private parked = false;
   private interrupted = false;
-  private redrawProse: (() => void) | null = null;
-  private proseScroll: HTMLDivElement | null = null;
-  private proseTop = 0;
   private tab: ViewTab;
   private changes: FileChange[];
   /** The changes opened, and those whose lines were read. */
@@ -139,31 +127,21 @@ export class FileView {
   }
 
   get reusable(): boolean {
-    return !this.request.signal.aborted && !this.interrupted && !!(this.viewport || this.proseScroll);
+    return !this.request.signal.aborted && !this.interrupted && !!this.text;
   }
 
-  park(): void {
-    this.parked = true;
-  }
+  park(): void {}
 
   shown(): void {
-    this.parked = false;
-    this.viewport?.shown();
-    if (this.proseScroll?.clientHeight) this.proseScroll.scrollTop = this.proseTop;
-    const redraw = this.redrawProse;
-    this.redrawProse = null;
-    redraw?.();
+    this.text?.shown();
   }
 
   leave(): void {
     this.request.abort();
-    clearTimeout(this.settling);
-    this.redrawProse = null;
-    this.proseScroll = null;
     for (const stop of this.stops) stop();
     this.stops = [];
-    this.viewport?.destroy();
-    this.viewport = null;
+    this.text?.destroy();
+    this.text = null;
     const source = this.source;
     this.source = null;
     if (source) void source.close().catch((error: unknown) => console.warn("a file's lines could not be let go", error));
@@ -239,7 +217,6 @@ export class FileView {
       section.classList.toggle("open", open);
       return;
     }
-    if (this.content.contains(target)) this.link(event);
   }
 
   // The changes.
@@ -323,8 +300,7 @@ export class FileView {
     this.source = source;
     const watch = source.interruptions?.((broken) => { this.interrupted = broken !== null; });
     if (watch) this.stops.push(watch);
-    if (isMarkdown(path) && source.extent.length <= PROSE_LINES) await this.prose(source);
-    else this.showLines(source);
+    this.showLines(source);
   }
 
   private say(text: string, title = ""): void {
@@ -367,180 +343,19 @@ export class FileView {
     this.content.innerHTML = `<div class="fx-outside">${glyph("file", 28)}<p>${escape(words.view.notShown)}</p>${seams.outside ? `<button class="quiet-button" type="button" data-act="outside">${escape(words.view.openWith)}</button>` : ""}</div>`;
   }
 
-  /** The file as prose, set again a moment after it changes there, where
-   *  the reader was left. */
-  private async prose(source: FileLines): Promise<void> {
-    const { signal } = this.request;
-    const { words } = this.options;
-    const scroll = document.createElement("div");
-    scroll.className = "fx-scroll scroller";
-    const article = document.createElement("article");
-    article.className = "prose fx-prose";
-    scroll.append(article);
-    const status = document.createElement("p");
-    status.className = "fx-status";
-    status.hidden = true;
-    const set = async (): Promise<boolean> => {
-      if (this.viewport) return false;
-      const length = source.extent.length;
-      // Grown past what prose is set for, it is shown as its lines.
-      if (length > PROSE_LINES) {
-        this.proseScroll = null;
-        this.content.replaceChildren();
-        this.showLines(source);
-        return false;
-      }
-      const lines = length ? await source.read(0, length, signal) : [];
-      if (signal.aborted) return false;
-      article.innerHTML = render(lines.join("\n"));
-      this.placePictures(article);
-      void drawDiagrams(article);
-      scroll.scrollTop = this.proseTop;
-      return true;
-    };
-    try {
-      if (!(await set())) return;
-    } catch (error) {
-      if (!signal.aborted) this.fail(error);
-      return;
-    }
-    this.content.replaceChildren(status, scroll);
-    this.proseScroll = scroll;
-    scroll.addEventListener("scroll", () => {
-      if (scroll.clientHeight) this.proseTop = scroll.scrollTop;
-    });
-    const redraw = () => {
-      if (this.parked) {
-        this.redrawProse = redraw;
-        return;
-      }
-      void set().catch((error: unknown) => {
-        if (signal.aborted) return;
-        status.hidden = false;
-        status.textContent = words.view.failed;
-        status.title = this.options.seams.detail(error);
-      });
-    };
-    this.stops.push(source.subscribe(() => {
-      clearTimeout(this.settling);
-      this.settling = window.setTimeout(redraw, SETTLE);
-    }));
-    const heard = source.interruptions?.((broken: LineInterruption | null) => {
-      status.hidden = !broken;
-      status.textContent = broken ? words.view.interrupted : "";
-      status.title = broken?.why ?? "";
-    });
-    if (heard) this.stops.push(heard);
-  }
-
-  /** The file as its lines, numbered, in its language's colours. */
+  /** The file as its lines, as an editor shows them. */
   private showLines(source: FileLines): void {
     const { words, path, seams } = this.options;
-    const viewport = new LineViewport(source, {
+    const text = new TextLines(source, {
+      path,
       label: leafOf(path),
-      paint: linePaint(path),
+      reading: words.view.reading,
       failed: (error) => (seams.gone(error) ? words.view.missing : words.view.failed),
+      detail: (error) => seams.detail(error),
       interrupted: words.view.interrupted,
     });
-    viewport.element.classList.add("fx-lines");
-    const digits = () => viewport.element.style.setProperty("--line-digits", String(Math.max(2, String(source.extent.length).length)));
-    digits();
-    this.stops.push(source.subscribe(digits));
-    this.viewport = viewport;
-    this.content.replaceChildren(viewport.element);
+    text.element.classList.add("fx-lines");
+    this.text = text;
+    this.content.replaceChildren(text.element);
   }
-
-  /** The pictures the prose names by a path, drawn small by the machine
-   *  holding them; a path of its own is read from the file's folder. */
-  private placePictures(article: HTMLElement): void {
-    const picture = this.options.seams.picture;
-    for (const image of article.querySelectorAll<HTMLImageElement>("img")) {
-      const named = image.dataset.path ?? relative(image.getAttribute("src") ?? "");
-      if (!named) continue;
-      const path = image.dataset.path ? named : join(this.folder, named);
-      image.removeAttribute("data-picture");
-      image.removeAttribute("src");
-      image.dataset.filePath = path;
-      if (!picture) continue;
-      void picture(this.options.machine, path, PICTURE).then(
-        (address) => {
-          if (!this.request.signal.aborted) image.src = address;
-        },
-        (error: unknown) => {
-          image.title = this.options.seams.detail(error);
-        },
-      );
-    }
-  }
-
-  /** A link in the prose: a file it names opens as this one did, one named
-   *  from the file's folder too; a link within the page goes nowhere, as
-   *  the window's own address is the interface's. */
-  private link(event: MouseEvent): void {
-    const target = event.target as Element;
-    const { machine, seams } = this.options;
-    const image = target.closest<HTMLImageElement>("img[data-file-path]");
-    if (image) {
-      event.preventDefault();
-      seams.open(machine, image.dataset.filePath!);
-      return;
-    }
-    const link = target.closest<HTMLAnchorElement>("a[href]");
-    if (!link) return;
-    const named = link.dataset.file ?? relative(link.getAttribute("href") ?? "");
-    if (named) {
-      event.preventDefault();
-      seams.open(machine, link.dataset.file ? named : join(this.folder, named));
-      return;
-    }
-    if ((link.getAttribute("href") ?? "").startsWith("#")) event.preventDefault();
-  }
-
-  private get folder(): string {
-    return split(this.options.path).folder;
-  }
-}
-
-/** A path a link names from the file's own folder; null for an address
- *  of the web, a path from the root, or a place within the page. */
-function relative(href: string): string | null {
-  if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href) || filePathOf(href)) return null;
-  try {
-    return decodeURI(href.replace(/[?#].*$/, ""));
-  } catch {
-    return href.replace(/[?#].*$/, "");
-  }
-}
-
-/** `name` read from `folder`, its `.` and `..` walked. */
-function join(folder: string, name: string): string {
-  const slash = /^[A-Za-z]:/.test(folder) || folder.includes("\\") ? (folder.includes("/") ? "/" : "\\") : "/";
-  const parts = `${folder}${name}`.split(/[\\/]/);
-  const walked: string[] = [];
-  for (const part of parts) {
-    if (part === "." || (part === "" && walked.length > 0)) continue;
-    if (part === ".." && walked.length > 1) walked.pop();
-    else walked.push(part);
-  }
-  return walked.join(slash);
-}
-
-/** Draws a line numbered, in its language's colours where it has one. */
-function linePaint(path: string): LinePaint {
-  const lang = language(path);
-  return (row, line, index, match) => {
-    const number = document.createElement("span");
-    number.className = "lv-number";
-    number.textContent = String(index + 1);
-    number.setAttribute("aria-hidden", "true");
-    const text = document.createElement("span");
-    text.className = "lv-text";
-    if (match) {
-      const mark = document.createElement("mark");
-      mark.textContent = line.slice(match.start, match.end);
-      text.append(line.slice(0, match.start), mark, line.slice(match.end));
-    } else if (lang && line) text.innerHTML = hljs.highlight(line, { language: lang, ignoreIllegals: true }).value;
-    else text.textContent = line;
-    row.append(number, text);
-  };
 }

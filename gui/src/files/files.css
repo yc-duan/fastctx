@@ -656,39 +656,10 @@ a.fx-place:hover {
   display: none;
 }
 
-/* The prose scrolls in its own place, the head standing over it. */
-.fx-scroll {
-  grid-row: 2;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.fx-prose {
-  max-width: calc(var(--body-size) * 46);
-  padding-bottom: var(--space-8);
-}
-
-.fx-prose img[data-file-path] {
-  cursor: zoom-in;
-}
-
-/* The lines fill what is left, on the code's own surface. */
+/* The lines (`text-lines.ts`) fill what is left. */
 .fx-content > .fx-lines {
   grid-row: 1 / -1;
   height: 100%;
-  padding: var(--space-2) 0;
-  box-sizing: border-box;
-  border-radius: var(--radius-m);
-}
-
-.fx-lines .lv-line {
-  padding-left: var(--space-2);
-}
-
-.fx-lines .lv-number {
-  padding-right: 1.6ch;
-  opacity: 0.7;
 }
 
 .fx-picture {

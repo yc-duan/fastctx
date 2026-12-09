@@ -1,0 +1,77 @@
+/* A text file's lines (`text-lines.ts`): on the code's surface, in its
+   face, each under its number, as a change's rows stand without their
+   tints. */
+.tx-lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-m);
+  background: var(--surface-code);
+  overflow: hidden;
+}
+
+.tx-lines > .wait-block,
+.tx-note {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.tx-note {
+  flex: none;
+  color: var(--text-3);
+}
+
+/* Lines drawn whole: the box scrolls where its holder bounds it, and
+   stands as tall as its lines where it does not. */
+.tx-whole {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: var(--space-2) 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  font-family: var(--font-code);
+  font-variation-settings: var(--code-axes);
+  font-size: var(--size-code);
+  line-height: var(--leading-code);
+}
+
+.tx-whole > .lv-line {
+  position: static;
+  min-height: 1lh;
+}
+
+/* Markdown goes on to the next row, its number beside its first. */
+.tx-wrapped > .lv-line {
+  width: auto;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.tx-wrapped .lv-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tx-lines > .lv-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2) 0;
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+.tx-lines .lv-line {
+  padding-left: var(--space-2);
+}
+
+.tx-lines .lv-number {
+  padding-right: 1.6ch;
+  opacity: 0.7;
+}
+
+/* Unnumbered, the lines stand in from the edge as text in a card does. */
+.tx-bare .lv-line {
+  padding-left: var(--space-4);
+}

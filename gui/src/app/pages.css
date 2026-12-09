@@ -813,22 +813,21 @@
   margin-right: auto;
 }
 
-.reader-prose {
-  padding-bottom: var(--space-12);
+/* Text is its lines (`../files/text-lines`), which scroll in their own
+   box: the body holds still around them. */
+.reader-body.reader-lines {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.reader-text {
-  margin-top: 0;
-  margin-bottom: var(--space-12);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-m);
-  background: var(--surface-code);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-text);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.reader-lines > .tx-lines {
+  flex: 0 1 auto;
+  margin-bottom: var(--space-5);
+}
+
+.reader-lines::after {
+  flex: none;
 }
 
 /* A decision of a project, opened to be read. */

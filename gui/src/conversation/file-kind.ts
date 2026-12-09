@@ -31,7 +31,8 @@ export function fileKind(path: string): FileKind {
   return "text";
 }
 
-/** Whether a text file is Markdown, set as prose rather than as lines. */
+/** Whether a text file is Markdown, whose lines go on to the next row
+ *  where they are shown rather than run off sideways. */
 export function isMarkdown(path: string): boolean {
   const ending = endingOf(path);
   return ending === "md" || ending === "markdown";
