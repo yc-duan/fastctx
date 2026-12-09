@@ -7,6 +7,8 @@ mod asks;
 mod browse;
 mod menu;
 mod model;
+mod queue;
+mod shared;
 mod slash;
 mod words;
 
@@ -101,6 +103,14 @@ pub struct TalkPage {
     slash: slash::Slash,
     /// What its host asks the user, oldest first, until each is answered.
     asks: Vec<asks::Asked>,
+    /// Its input as its node keeps it for every device.
+    shared: shared::Shared,
+    /// The queued message being changed in the place to type.
+    editing: Option<queue::Editing>,
+    /// The thing chosen in the line of what waits, while it has the keys.
+    queue_at: Option<usize>,
+    /// The commands asked of it, by their ids, as last told.
+    controls: std::collections::HashMap<String, fastctx_types::session::control::PendingControl>,
 }
 
 enum Watching {
@@ -193,6 +203,10 @@ impl TalkPage {
             offers_asked: None,
             slash: slash::Slash::default(),
             asks: Vec::new(),
+            shared: shared::Shared::default(),
+            editing: None,
+            queue_at: None,
+            controls: std::collections::HashMap::new(),
         }
     }
 
@@ -287,8 +301,16 @@ impl TalkPage {
                     Ok(came) => return self.slash_came(ctx, *came),
                     Err(got) => got,
                 };
-                return match got.downcast::<asks::Answered>() {
-                    Ok(answered) => self.answered(ctx, *answered),
+                let got = match got.downcast::<asks::Answered>() {
+                    Ok(answered) => return self.answered(ctx, *answered),
+                    Err(got) => got,
+                };
+                let got = match got.downcast::<shared::Came>() {
+                    Ok(came) => return self.shared_came(ctx, *came),
+                    Err(got) => got,
+                };
+                return match got.downcast::<queue::Came>() {
+                    Ok(came) => self.queue_came(ctx, *came),
                     Err(_) => Act::Stay,
                 };
             }
@@ -325,14 +347,17 @@ impl TalkPage {
                 }
                 // A compaction asked for is done: its line is in the host's
                 // record, read again where it did not come by itself.
-                let compacted = match &event.happened {
+                let told = match &event.happened {
                     Happened::Changed { change: SessionChange::Metadata { metadata }, .. } => {
-                        crate::transcript::commands::told(metadata).filter(|row| {
-                            matches!(row.control, Control::Compact) && row.state == ControlState::Completed
-                        })
+                        crate::transcript::commands::told(metadata)
                     }
                     _ => None,
                 };
+                if let Some(control) = &told {
+                    self.control_told(control.clone());
+                }
+                let compacted =
+                    told.filter(|row| matches!(row.control, Control::Compact) && row.state == ControlState::Completed);
                 self.transcript.event(event);
                 if compacted.is_some_and(|row| self.transcript.compaction_unshown(&row.id)) {
                     self.round += 1;
@@ -494,6 +519,23 @@ impl TalkPage {
         if self.cursor.is_some() && !global {
             return self.browse_key(ctx, &key);
         }
+        // The line of what waits has the keys while a thing in it is chosen.
+        if self.queue_at.is_some() && !control {
+            return self.queue_key(ctx, &key);
+        }
+        // A queued message being changed is saved by Enter, left by Esc.
+        if self.editing.is_some() {
+            match key.code {
+                KeyCode::Esc => return self.queue_edit_end(ctx, false),
+                KeyCode::Enter if key.modifiers.is_empty() && !self.editor.text().ends_with('\\') => {
+                    return self.queue_edit_end(ctx, true);
+                }
+                _ => {
+                    self.editor.key(&key);
+                    return Act::Stay;
+                }
+            }
+        }
         // The list under `/` has the keys that choose from it.
         if !control
             && let Some(listed) = self.listed(ctx)
@@ -502,15 +544,24 @@ impl TalkPage {
             return act;
         }
         match key.code {
-            KeyCode::Esc => return Act::Back,
+            // What was typed is written to the shared draft on the way out.
+            KeyCode::Esc => {
+                return match self.leave_draft() {
+                    Some(ask) => Act::All(vec![Act::Ask(ask), Act::Back]),
+                    None => Act::Back,
+                };
+            }
             // What the host asks comes before anything else Tab leads to.
             KeyCode::Tab if !self.asks.is_empty() => {
                 self.open_first_ask(ctx);
                 return Act::Stay;
             }
-            // Tab goes to the colleagues only from an empty place to type,
-            // so that while typing it stays what it always was.
-            KeyCode::Tab if self.editor.is_empty() && !self.colleagues().is_empty() => {
+            // Then what waits in its line, then the colleagues it asked.
+            KeyCode::Tab if !self.waiting().is_empty() => {
+                self.queue_at = Some(0);
+                return Act::Stay;
+            }
+            KeyCode::Tab if !self.colleagues().is_empty() => {
                 self.picked = self.colleagues().first().map(fastctx_client::town::address);
                 return Act::Stay;
             }
@@ -566,6 +617,10 @@ impl TalkPage {
                 Some(ask) => Act::Ask(ask),
                 None => Act::Stay,
             },
+            Edit::Changed => {
+                self.typed();
+                Act::Stay
+            }
             Edit::Unhandled => {
                 match key.code {
                     // With nothing being typed above, the up arrow reads
@@ -581,7 +636,12 @@ impl TalkPage {
     }
 
     /// Says `text` to the conversation: shown as on its way at once.
+    /// Through its node's line where that is followed, so that words said
+    /// while it works wait their turn there.
     fn say(&mut self, text: String) -> Act {
+        if self.sends_shared(&text) {
+            return self.send_shared(text);
+        }
         self.top = None;
         let local = self.transcript.sending(text.clone(), self.here.clone());
         self.pending.push_back(local);
@@ -806,9 +866,19 @@ impl TalkPage {
 
         // Its colleagues and what it started that still runs, above that,
         // in at most half the room left for the conversation.
-        let mut around = self.around_rows(ctx);
+        // What waits in its line comes first, then those it works with.
+        let mut around = self.queue_rows(ctx);
+        let waits = self.waiting().len();
+        let mut picked = self.queue_at.map(|at| at.min(waits.saturating_sub(1)));
+        let colleagues = self.around_rows(ctx);
+        if picked.is_none() {
+            picked = self.picked_index().map(|index| waits + index);
+        }
+        around.extend(colleagues.into_iter().map(|mut row| {
+            row.item = row.item.map(|item| waits + item);
+            row
+        }));
         let room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
-        let mut picked = self.picked_index();
         // The commands under `/` take that room while they are listed.
         if let Some(listed) = self.listed(ctx) {
             (around, picked) = self.slash_rows(ctx, &listed);
@@ -881,7 +951,11 @@ impl TalkPage {
         }
 
         // The keys.
-        let keys = if self.picked.is_some() {
+        let keys = if self.queue_at.is_some() {
+            self.queue_keys(ctx)
+        } else if self.editing.is_some() {
+            vec![("Enter", words.kit_save()), ("Ctrl+J", words.key_newline()), ("Esc", words.kit_cancel())]
+        } else if self.picked.is_some() {
             vec![("Enter", words.key_open_colleague()), ("↑↓", words.key_choose()), ("Esc", words.key_back_to_typing())]
         } else if self.cursor.is_some() {
             self.browse_keys(ctx)

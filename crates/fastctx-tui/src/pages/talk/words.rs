@@ -491,4 +491,55 @@ impl Words {
     pub fn key_fork_here(&self) -> &'static str {
         self.pick("从这里分叉", "fork from here")
     }
+
+    pub fn queue_waits(&self) -> &'static str {
+        self.pick("排队中", "waiting")
+    }
+
+    pub fn queue_going(&self) -> &'static str {
+        self.pick("发送中", "going")
+    }
+
+    /// Another device is changing a queued message.
+    pub fn queue_editing(&self) -> &'static str {
+        self.pick("编辑中", "being edited")
+    }
+
+    pub fn queue_unobserved(&self) -> &'static str {
+        self.pick("送达状态未知", "outcome unknown")
+    }
+
+    pub fn queue_attached(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("（{count} 个附件）"),
+            Lang::En if count == 1 => "(1 attachment)".to_string(),
+            Lang::En => format!("({count} attachments)"),
+        }
+    }
+
+    /// The words that wait no longer go by themselves.
+    pub fn queue_held(&self) -> &'static str {
+        self.pick("排队已停下，等你放行：", "The line stands still until you let it go:")
+    }
+
+    /// A queued message is being changed in the place to type.
+    pub fn queue_editing_here(&self) -> &'static str {
+        self.pick("正在修改排队的话：Enter 保存，Esc 放弃", "Changing a queued message: Enter saves, Esc leaves it")
+    }
+
+    pub fn queue_key_steer(&self) -> &'static str {
+        self.pick("引导（立即发）", "steer in now")
+    }
+
+    pub fn queue_key_remove(&self) -> &'static str {
+        self.pick("移除", "remove")
+    }
+
+    pub fn queue_key_withdraw(&self) -> &'static str {
+        self.pick("撤回", "withdraw")
+    }
+
+    pub fn queue_key_move(&self) -> &'static str {
+        self.pick("上移 下移", "move up, down")
+    }
 }

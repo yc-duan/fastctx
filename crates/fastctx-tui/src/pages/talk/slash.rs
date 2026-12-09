@@ -340,6 +340,10 @@ impl TalkPage {
                 if offers.model.is_some() {
                     self.model = offers.model.clone();
                 }
+                // The commands that wait, as the node holds them now.
+                for control in offers.pending_controls.iter().chain(&offers.pending_newer) {
+                    self.control_told(control.clone());
+                }
                 self.offers = Some(*offers);
             }
             // The commands are asked for again when next needed.

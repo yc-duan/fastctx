@@ -112,6 +112,7 @@ impl Page {
     /// What a page of the newer kind follows.
     pub fn subs(&self, ctx: &Ctx, top: bool) -> Vec<Sub> {
         match self {
+            Page::Talk(page) => page.subs(ctx, top),
             Page::View(page) => page.subs(ctx, top),
             _ => Vec::new(),
         }

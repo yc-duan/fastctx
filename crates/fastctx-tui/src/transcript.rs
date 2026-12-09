@@ -782,6 +782,16 @@ impl Transcript {
 
     /// Words that did not go; why is the kernel's, not the interface's to
     /// show (`AGENTS.md`, 文案).
+    /// The words shown sending as `local` are shown no more: they wait in
+    /// the conversation's line, or never went.
+    pub fn unsend(&mut self, local: u64) {
+        let before = self.items.len();
+        self.items.retain(|item| !matches!(item, Item::Heard { sending: Some(sending), .. } if sending.local == local));
+        if self.items.len() != before {
+            self.taken_out();
+        }
+    }
+
     pub fn failed(&mut self, local: u64) {
         self.changed();
         if let Some(sending) = self.sending_mut(local) {
