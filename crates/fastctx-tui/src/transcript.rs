@@ -36,6 +36,9 @@ pub struct Transcript {
     title: Option<String>,
     /// Every tool's input and output shown under its row.
     details: bool,
+    /// Only what was said is shown: the words that went in, the answers
+    /// and the plans, and how a turn ended where it did not complete.
+    said_only: bool,
     /// The tools shown so one by one, by their turn and item.
     open: HashSet<(String, String)>,
     /// Each item's lines as last laid out, beside it in `items`: an item
@@ -235,6 +238,7 @@ impl Transcript {
             context: None,
             title: None,
             details: false,
+            said_only: false,
             open: HashSet::new(),
             laid: RefCell::new(Vec::new()),
             laid_for: Cell::new((0, 0)),
@@ -331,6 +335,16 @@ impl Transcript {
 
     pub fn details(&self) -> bool {
         self.details
+    }
+
+    /// Shows only what was said, or every step again.
+    pub fn set_said_only(&mut self, only: bool) {
+        self.changed();
+        self.said_only = only;
+    }
+
+    pub fn said_only(&self) -> bool {
+        self.said_only
     }
 
     /// Whether any tool was used, so there are details to show.
@@ -790,6 +804,17 @@ impl Transcript {
     fn content(&self, ctx: &Ctx, item: &Item, width: usize, name_width: usize) -> Vec<Line<'static>> {
         let look = &ctx.look;
         let mut out: Vec<Line<'static>> = Vec::new();
+        let step = matches!(
+            item,
+            Item::Prose { kind: Prose::Thinking, .. }
+                | Item::Tool { .. }
+                | Item::Steps { .. }
+                | Item::Other { .. }
+                | Item::Activity { .. }
+        );
+        if self.said_only && step {
+            return out;
+        }
         match item {
             Item::Heard { from, text, sending, .. } => {
                 if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {

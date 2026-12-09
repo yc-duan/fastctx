@@ -57,10 +57,11 @@ impl Over {
         if let Some(world) = ctx.world.as_ref().filter(|_| ctx.conversations) {
             let name_of =
                 |town: &TownName| world.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone());
+            let mut archived = Vec::new();
             for machine in &world.who.machines {
                 let MachineWho::Answered { reply, .. } = machine else { continue };
                 for resident in &reply.residents {
-                    if resident.removed.is_some() || resident.benched {
+                    if resident.benched {
                         continue;
                     }
                     let project = resident.town.as_ref().and_then(name_of);
@@ -74,11 +75,16 @@ impl Over {
                     if let Some(project) = &project {
                         about = format!("{about} · {project}");
                     }
-                    items.push(
+                    let item =
                         Item::new(crate::text::first_line(&title), Go::Talk(Box::new(resident.clone()), project))
                             .about(about)
-                            .group(words.palette_talks()),
-                    );
+                            .also(resident.about.id.as_str());
+                    // The archived ones come after everything else.
+                    if resident.removed.is_some() {
+                        archived.push(item.group(words.palette_archived()));
+                    } else {
+                        items.push(item.group(words.palette_talks()));
+                    }
                 }
             }
             for town in &world.towns {
@@ -88,6 +94,7 @@ impl Over {
                         .group(words.projects()),
                 );
             }
+            items.append(&mut archived);
         }
         Over::Palette(Menu::new("", items).finding())
     }

@@ -6,15 +6,11 @@
 //! said at the foot. Esc, or the down arrow past the last item, leads back
 //! to the place to type.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use fastctx_types::session::{Content, Does};
-use ratatui::text::{Line, Span};
-
 use super::TalkPage;
 use crate::app::{Act, Ctx};
-use crate::design::Role;
-use crate::kit::copy::{Copied, copy};
 use crate::transcript::Seen;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::session::{Content, Does};
 
 impl TalkPage {
     /// The rows the item at `index` takes, its blank line aside: the first
@@ -102,7 +98,6 @@ impl TalkPage {
 
     /// A key while the caret is on an item.
     pub(super) fn browse_key(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
-        let words = &ctx.words;
         let Some(at) = self.cursor else { return Act::Stay };
         // The item may have gone, or show nothing now: the nearest that
         // does takes the caret.
@@ -189,14 +184,10 @@ impl TalkPage {
             }
             KeyCode::Char('y') => {
                 if let Some(text) = self.copyable(at) {
-                    let (said, role) = match copy(&text) {
-                        Copied::Here => (words.copied_here().to_string(), Role::Faint),
-                        Copied::Terminal => (words.copied_terminal().to_string(), Role::Faint),
-                        Copied::Not(why) => (format!("{}：{why}", words.not_copied()), Role::Wrong),
-                    };
-                    self.note = Some(Line::from(Span::styled(said, ctx.look.text(role))));
+                    self.copied(ctx, &text);
                 }
             }
+            KeyCode::Char('.') => self.open_menu(ctx),
             _ => {}
         }
         Act::Stay
@@ -215,6 +206,7 @@ impl TalkPage {
             }
         }
         keys.push(("[ ]", words.key_turns()));
+        keys.push((".", words.key_menu()));
         keys.push(("Esc", words.key_back_to_typing()));
         keys
     }

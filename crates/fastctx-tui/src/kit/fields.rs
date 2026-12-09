@@ -213,11 +213,13 @@ impl Form {
         self.note = Some((text::first_line(&why.into()), true));
     }
 
-    /// Says what is wrong with the answer in `id`, and puts the keys on it.
+    /// Says what is wrong with the answer in `id`, and puts the keys on it;
+    /// the form stands to be sent again.
     pub fn wrong(&mut self, id: &str, why: impl Into<String>) {
         if let Some(at) = self.fields.iter().position(|field| field.id == id) {
             self.focus = at;
         }
+        self.working = false;
         self.note = Some((why.into(), true));
     }
 

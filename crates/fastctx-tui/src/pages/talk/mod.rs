@@ -4,11 +4,13 @@
 //! user's; the agent can be told to stop its turn.
 
 mod browse;
+mod menu;
 mod words;
 
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::logins::idle::IdleChoice;
 use fastctx_types::residents::{Activity, Landed, Origin};
 use fastctx_types::session::{Happened, SessionChange};
 use fastctx_types::town::ResidentNow;
@@ -75,6 +77,18 @@ pub struct TalkPage {
     /// A turn that ended while watched, to tell the user of when the
     /// terminal is not in front: a title and a line.
     notice: Option<(String, String)>,
+    /// What lies over the page: its menu, or what a choice of it asks.
+    over: Option<menu::Over>,
+    /// Out of the list, everything of it kept.
+    archived: bool,
+    /// How it is compacted once idle, as set for it alone.
+    idle: IdleChoice,
+    /// A thread of its host's own that the user brought in.
+    native: bool,
+    /// It was deleted from here: what is said where words were typed.
+    gone: Option<String>,
+    /// The telling of the World last taken (`follow_world`).
+    world_seen: usize,
 }
 
 enum Watching {
@@ -97,6 +111,9 @@ impl TalkPage {
         page.state = state;
         page.waiting_for_user = resident.now.as_ref().is_some_and(|now| now.waiting_for_user);
         page.held_by_world = resident.about.world_started;
+        page.native = resident.about.native_resumed;
+        page.archived = resident.removed.is_some();
+        page.idle = resident.about.idle_compaction;
         page
     }
 
@@ -154,6 +171,33 @@ impl TalkPage {
             laid: Vec::new(),
             cursor: None,
             notice: None,
+            over: None,
+            archived: false,
+            idle: IdleChoice::default(),
+            native: false,
+            gone: None,
+            world_seen: 0,
+        }
+    }
+
+    /// Takes what the World last told of the conversation, once for each
+    /// telling: its project, whether it is archived, how it compacts once
+    /// idle. What was just done here stands until the World tells again.
+    fn follow_world(&mut self, ctx: &Ctx) {
+        let Some(world) = &ctx.world else { return };
+        let told = std::sync::Arc::as_ptr(world) as usize;
+        if std::mem::replace(&mut self.world_seen, told) == told {
+            return;
+        }
+        let Some(resident) = who::standing(ctx, &self.address) else { return };
+        if resident.town != self.town {
+            self.town = resident.town.clone();
+            self.project = self.town.as_ref().and_then(|town| menu::project_name(ctx, town));
+        }
+        self.archived = resident.removed.is_some();
+        self.idle = resident.about.idle_compaction;
+        if resident.about.model.is_some() {
+            self.model = resident.about.model.clone();
         }
     }
 
@@ -179,6 +223,13 @@ impl TalkPage {
     }
 
     pub fn paste(&mut self, text: String) -> Act {
+        if self.over.is_some() {
+            self.over_paste(&text);
+            return Act::Stay;
+        }
+        if self.gone.is_some() || self.cursor.is_some() {
+            return Act::Stay;
+        }
         self.picked = None;
         self.editor.insert(&text);
         Act::Stay
@@ -191,6 +242,12 @@ impl TalkPage {
 
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         match data {
+            Data::Got(got) => {
+                return match got.downcast::<menu::Came>() {
+                    Ok(came) => self.came(ctx, *came),
+                    Err(_) => Act::Stay,
+                };
+            }
             Data::History(events) => {
                 self.watching = Watching::Live;
                 for event in &events {
@@ -343,7 +400,20 @@ impl TalkPage {
     }
 
     pub fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        self.follow_world(ctx);
+        if self.over.is_some() {
+            return self.over_key(ctx, &key);
+        }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Deleted, it is read back and left: nothing more is said to it.
+        if self.gone.is_some() && self.cursor.is_none() {
+            match key.code {
+                KeyCode::Esc => return Act::Back,
+                KeyCode::Up | KeyCode::PageUp => self.browse_from_end(),
+                _ => {}
+            }
+            return Act::Stay;
+        }
         if self.picked.is_some()
             && let Some(act) = self.pick_key(&key)
         {
@@ -375,14 +445,7 @@ impl TalkPage {
                 self.transcript.toggle_details();
                 return Act::Stay;
             }
-            KeyCode::Char('t') if control => {
-                // Its host's own interface is reached on the machine it lives on.
-                if self.here.as_ref() != Some(&self.address.machine) {
-                    self.note = Some(quiet(ctx, ctx.words.attach_elsewhere(self.address.machine.as_str())));
-                    return Act::Stay;
-                }
-                return Act::Do(Job::Attach { resident: self.address.resident.clone() });
-            }
+            KeyCode::Char('t') if control => return self.attach(ctx),
             KeyCode::Char('r') if control => {
                 if matches!(self.watching, Watching::Ended(_)) {
                     self.round += 1;
@@ -409,6 +472,10 @@ impl TalkPage {
             _ => {}
         }
         match self.editor.key(&key) {
+            Edit::Enter if !self.editor.is_empty() && self.archived => {
+                self.note = Some(quiet(ctx, ctx.words.talk_archived_note()));
+                Act::Stay
+            }
             Edit::Enter if !self.editor.is_empty() => {
                 let text = self.editor.text().to_string();
                 self.editor.clear();
@@ -435,6 +502,16 @@ impl TalkPage {
             }
             _ => Act::Stay,
         }
+    }
+
+    /// Hands the terminal to its host's own interface, which is reached on
+    /// the machine it lives on.
+    fn attach(&mut self, ctx: &Ctx) -> Act {
+        if self.here.as_ref() != Some(&self.address.machine) {
+            self.note = Some(quiet(ctx, ctx.words.attach_elsewhere(self.address.machine.as_str())));
+            return Act::Stay;
+        }
+        Act::Do(Job::Attach { resident: self.address.resident.clone() })
     }
 
     /// Pages of scrolling; a page here is the last body height drawn.
@@ -499,6 +576,7 @@ impl TalkPage {
     }
 
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect, pasting: Option<usize>) {
+        self.follow_world(ctx);
         let words = &ctx.words;
         let look = &ctx.look;
         let column = paint::column(area);
@@ -521,6 +599,9 @@ impl TalkPage {
             }
             None => Line::default(),
         };
+        if self.archived && self.gone.is_none() {
+            state = Line::from(Span::styled(format!("◌ {}", words.talk_archived()), look.text(Role::Faint)));
+        }
         // How full its context is, beside how it stands.
         if let Some((used, window)) = self.transcript.context() {
             if !state.spans.is_empty() {
@@ -563,7 +644,7 @@ impl TalkPage {
         let typing_width = (outer as usize).saturating_sub(6);
         let (mut lines, caret) = self.editor.layout(typing_width, look.text(Role::Text));
         let empty = self.editor.text().is_empty();
-        if empty {
+        if empty && self.gone.is_none() {
             lines = vec![Line::from(Span::styled(words.say_to(&words.agent(&self.agent)), look.text(Role::Faint)))];
         }
         let most = (column.height / EDITOR_SHARE).max(1) as usize;
@@ -601,8 +682,10 @@ impl TalkPage {
 
         // Above the box, what is going on: a note, or the turn at work.
         let status = at(box_top.saturating_sub(column.y + 1));
-        let status_line = if let Some(count) = pasting {
+        let status_line = if let Some(count) = pasting.filter(|_| self.over.is_none()) {
             Some(quiet(ctx, words.pasting(count)))
+        } else if let Some(gone) = &self.gone {
+            Some(quiet(ctx, gone.clone()))
         } else if let Watching::Ended(why) = &self.watching {
             Some(match why {
                 Some(why) => wrong(ctx, words.watch_broke(&text::first_line(why))),
@@ -613,6 +696,8 @@ impl TalkPage {
             Some(wrong(ctx, words.watch_interrupted(&words.duration(lasted), &text::first_line(why))))
         } else if self.note.is_some() {
             self.note.clone()
+        } else if self.archived {
+            Some(quiet(ctx, words.talk_archived_note()))
         } else if self.waiting_for_user {
             Some(quiet(ctx, words.waiting_for_user()))
         } else if let Some((Activity::Busy, since)) = self.state {
@@ -648,8 +733,8 @@ impl TalkPage {
             around.push(paint::Row::new(quiet(ctx, words.more_rows(hidden))));
         }
         let around_top = status.y.saturating_sub(around.len() as u16);
-        let area = Rect { y: around_top, height: around.len() as u16, ..column };
-        paint::rows(buffer, area, &around, 0, picked, look);
+        let around_area = Rect { y: around_top, height: around.len() as u16, ..column };
+        paint::rows(buffer, around_area, &around, 0, picked, look);
         let above = around_top;
 
         // The conversation, above that.
@@ -710,6 +795,8 @@ impl TalkPage {
             vec![("Enter", words.key_open_colleague()), ("↑↓", words.key_choose()), ("Esc", words.key_back_to_typing())]
         } else if self.cursor.is_some() {
             self.browse_keys(ctx)
+        } else if self.gone.is_some() {
+            vec![("↑", words.key_read_back()), ("Ctrl+K", words.key_more()), ("Esc", words.key_back())]
         } else {
             let mut keys =
                 vec![("Enter", words.key_send()), ("Ctrl+J", words.key_newline()), ("↑", words.key_read_back())];
@@ -725,12 +812,15 @@ impl TalkPage {
             if self.here.as_ref() == Some(&self.address.machine) {
                 keys.push(("Ctrl+T", words.key_attach()));
             }
+            keys.push(("Ctrl+K", words.key_more()));
             keys.push(("Esc", words.key_back()));
             keys
         };
         paint::footer(buffer, footer, look, &keys);
 
-        if !empty && self.picked.is_none() && self.cursor.is_none() {
+        if self.over.is_some() {
+            self.draw_over(ctx, frame, area, pasting);
+        } else if !empty && self.picked.is_none() && self.cursor.is_none() && self.gone.is_none() {
             let row = caret.0.saturating_sub(first_shown) as u16;
             frame.set_cursor_position(Position::new(left + 4 + caret.1 as u16, box_top + 1 + row));
         }

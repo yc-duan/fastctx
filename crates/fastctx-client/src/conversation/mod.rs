@@ -11,6 +11,7 @@
 //! Whether the conversation itself is gone is for the World's listing to
 //! say, not for a broken line.
 
+pub mod export;
 mod kept;
 
 use fastctx_types::access::Written;

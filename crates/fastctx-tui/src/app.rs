@@ -444,6 +444,12 @@ impl App {
 
     fn key(&mut self, key: KeyEvent) -> Vec<(u64, Work)> {
         let ctx = self.ctx.clone();
+        // Ctrl+C leaves from under the palette too; asked a second time
+        // over the question it raised, it is the answer.
+        if is_quit(&key) && matches!(self.over.take(), Some(Over::Leaving(_))) {
+            self.quit = true;
+            return Vec::new();
+        }
         // What lies over the page has the keys.
         if let Some(over) = &mut self.over {
             let went = over.key(&ctx, &key);

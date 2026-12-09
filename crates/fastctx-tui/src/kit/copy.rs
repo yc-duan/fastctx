@@ -16,8 +16,30 @@ pub enum Copied {
     Not(String),
 }
 
+/// What a script copied, kept here in place of the user's clipboard.
+#[cfg(feature = "preview")]
+static HELD: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// From now on what is copied is kept by this program and reaches no
+/// clipboard: a script driving the interface leaves the user's alone.
+#[cfg(feature = "preview")]
+pub fn hold() {
+    *HELD.lock().expect("the words copied") = Some(String::new());
+}
+
+/// What was last copied since `hold`.
+#[cfg(feature = "preview")]
+pub fn held() -> Option<String> {
+    HELD.lock().expect("the words copied").clone()
+}
+
 /// Puts `text` on the clipboard.
 pub fn copy(text: &str) -> Copied {
+    #[cfg(feature = "preview")]
+    if let Some(held) = HELD.lock().expect("the words copied").as_mut() {
+        *held = text.to_string();
+        return Copied::Here;
+    }
     let remote = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|name| std::env::var_os(name).is_some());
     let mut why = None;
     if !remote {

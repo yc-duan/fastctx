@@ -19,7 +19,11 @@
 //!                     many milliseconds (3000 unless said); the script
 //!                     fails where they never come
 //! shot world          writes the screen as world.txt and world.json
+//! clip id             writes what was last copied as id.clip.txt
 //! ```
+//!
+//! What the interface copies while a script drives it stays in the program:
+//! the user's clipboard is left alone.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -120,6 +124,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     let steps =
         std::fs::read_to_string(&options.script).with_context(|| format!("reading {}", options.script.display()))?;
     std::fs::create_dir_all(&options.out)?;
+    crate::kit::copy::hold();
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
@@ -140,8 +145,9 @@ async fn play(
     drawn: Arc<Mutex<Drawn>>,
     out: PathBuf,
 ) -> anyhow::Result<()> {
+    // Left whatever the screen holds, unsaved words too.
     let leave = || {
-        let _ = input.send(Input::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+        let _ = input.send(Input::Failed("the script ended".into()));
     };
     let screen = || drawn.lock().expect("the drawn screen").lines.join("\n");
     // The first screen is drawn before the first step.
@@ -198,6 +204,9 @@ async fn play(
                 };
                 std::fs::write(out.join(format!("{rest}.txt")), lines)?;
                 std::fs::write(out.join(format!("{rest}.json")), cells)?;
+            }
+            "clip" => {
+                std::fs::write(out.join(format!("{rest}.clip.txt")), crate::kit::copy::held().unwrap_or_default())?;
             }
             other => {
                 leave();

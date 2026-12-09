@@ -146,6 +146,7 @@ impl Page {
     /// What can be done here, for the palette.
     pub fn menu(&self, ctx: &Ctx) -> Vec<Offer> {
         match self {
+            Page::Talk(page) => page.menu(ctx),
             Page::View(page) => page.menu(ctx),
             _ => Vec::new(),
         }
@@ -154,6 +155,7 @@ impl Page {
     /// One of the things it offered was chosen.
     pub fn chosen(&mut self, ctx: &Ctx, id: &str) -> Act {
         match self {
+            Page::Talk(page) => page.chosen(ctx, id),
             Page::View(page) => page.chosen(ctx, id),
             _ => Act::Stay,
         }

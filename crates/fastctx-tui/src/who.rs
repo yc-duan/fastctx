@@ -4,7 +4,7 @@
 
 use fastctx_client::town::busy;
 use fastctx_types::residents::{Activity, Origin};
-use fastctx_types::town::{ResidentNow, RunningJob};
+use fastctx_types::town::{MachineWho, ResidentNow, RunningJob};
 use fastctx_types::{Address, MachineName};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -26,6 +26,18 @@ pub fn resident_name(ctx: &Ctx, resident: &ResidentNow) -> String {
 pub fn address_name(ctx: &Ctx, address: &Address) -> String {
     let agent = address.resident.as_str().split('-').next().unwrap_or_default();
     name(ctx, agent, &address.machine)
+}
+
+/// The conversation at `address` as the World last told it.
+pub fn standing<'a>(ctx: &'a Ctx, address: &Address) -> Option<&'a ResidentNow> {
+    let world = ctx.world.as_ref()?;
+    world.who.machines.iter().find_map(|machine| match machine {
+        MachineWho::Answered { reply, .. } => reply
+            .residents
+            .iter()
+            .find(|resident| resident.about.id == address.resident && resident.about.machine == address.machine),
+        _ => None,
+    })
 }
 
 /// The mark before an agent: busy breathes, idle is open, asleep is faint.

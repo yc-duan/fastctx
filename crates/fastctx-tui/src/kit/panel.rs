@@ -30,11 +30,22 @@ pub struct Item<T> {
     pub grave: bool,
     /// The group it opens, said over it.
     pub group: Option<String>,
+    /// What else finds it, not shown: an id, another name.
+    pub also: String,
 }
 
 impl<T> Item<T> {
     pub fn new(name: impl Into<String>, value: T) -> Self {
-        Self { name: name.into(), about: String::new(), key: None, value, off: None, grave: false, group: None }
+        Self {
+            name: name.into(),
+            about: String::new(),
+            key: None,
+            value,
+            off: None,
+            grave: false,
+            group: None,
+            also: String::new(),
+        }
     }
 
     pub fn about(mut self, about: impl Into<String>) -> Self {
@@ -59,6 +70,11 @@ impl<T> Item<T> {
 
     pub fn group(mut self, group: impl Into<String>) -> Self {
         self.group = Some(group.into());
+        self
+    }
+
+    pub fn also(mut self, also: impl Into<String>) -> Self {
+        self.also = also.into();
         self
     }
 }
@@ -121,7 +137,8 @@ impl<T: Clone> Menu<T> {
 
     fn narrow(&mut self) {
         let query = self.find.as_ref().map(|find| find.text().to_string()).unwrap_or_default();
-        let texts: Vec<String> = self.items.iter().map(|item| format!("{} {}", item.name, item.about)).collect();
+        let texts: Vec<String> =
+            self.items.iter().map(|item| format!("{} {} {}", item.name, item.about, item.also)).collect();
         self.shown = find::among(&query, texts.iter().map(String::as_str));
         self.selected = self.selected.min(self.shown.len().saturating_sub(1));
     }

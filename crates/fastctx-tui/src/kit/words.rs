@@ -151,6 +151,10 @@ impl Words {
         self.pick("对话", "Conversations")
     }
 
+    pub fn palette_archived(&self) -> &'static str {
+        self.pick("已归档的对话", "Archived conversations")
+    }
+
     /// What leaving the interface now would drop.
     pub fn leaving_what(&self) -> &'static str {
         self.pick(
