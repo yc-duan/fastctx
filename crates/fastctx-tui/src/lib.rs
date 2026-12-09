@@ -12,17 +12,23 @@ pub mod design;
 pub mod editor;
 pub mod feed;
 pub mod input;
+pub mod kit;
 pub mod language;
 pub mod managed;
 pub mod markdown;
+pub mod over;
 pub mod pages;
 pub mod paint;
+pub mod places;
 #[cfg(feature = "preview")]
 pub mod preview;
+#[cfg(feature = "preview")]
+pub mod script;
 pub mod sessions;
 pub mod terminal;
 pub mod text;
 pub mod transcript;
+pub mod view;
 pub mod who;
 pub mod words;
 
@@ -30,15 +36,14 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use fastctx_client::World;
+use fastctx_types::calls::HostCommand;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
-use crate::app::App;
+use crate::app::{App, Work};
 use crate::design::Look;
-use crate::feed::Feeds;
+use crate::feed::{Feeds, Subs};
 use crate::input::Input;
-use crate::pages::Page;
-use crate::pages::world::WorldPage;
 use crate::terminal::Screen;
 use crate::words::{Lang, Words};
 
@@ -85,11 +90,70 @@ async fn live(world: World) -> anyhow::Result<()> {
     {
         return Ok(());
     }
+    let app = App::new(look, words);
+    let failed = attend(world, app, &mut screen, input_sender, inputs).await?;
+    drop(screen);
+    match failed {
+        Some(why) => anyhow::bail!("the terminal's input could not be read: {why}"),
+        None => Ok(()),
+    }
+}
+
+/// What the interface is drawn on and gives over to another program: the
+/// terminal, or a screen kept in memory that a script reads
+/// (`crate::script`).
+pub(crate) trait Surface {
+    fn draw(&mut self, app: &mut App) -> std::io::Result<()>;
+
+    /// Gives the terminal to `command` until it exits: its exit code when
+    /// it had one, or why it could not be started.
+    fn hand_over(
+        &mut self,
+        input: &mpsc::UnboundedSender<Input>,
+        command: &HostCommand,
+    ) -> std::io::Result<Result<Option<i32>, String>>;
+
+    /// Tells the user of something that ended while the terminal was not
+    /// in front.
+    fn notify(&mut self, title: &str, body: &str) -> std::io::Result<()>;
+}
+
+impl Surface for Screen {
+    fn draw(&mut self, app: &mut App) -> std::io::Result<()> {
+        self.terminal.draw(|frame| app.draw(frame)).map(|_| ())
+    }
+
+    fn hand_over(
+        &mut self,
+        input: &mpsc::UnboundedSender<Input>,
+        command: &HostCommand,
+    ) -> std::io::Result<Result<Option<i32>, String>> {
+        let returned = Screen::hand_over(self, input, || fastctx_client::host::run(command))?;
+        Ok(returned.map(|status| status.code()).map_err(|error| error.to_string()))
+    }
+
+    fn notify(&mut self, title: &str, body: &str) -> std::io::Result<()> {
+        Screen::notify(self, title, body).map(|_| ())
+    }
+}
+
+/// Shows the interface on `surface` and answers what comes in on `inputs`
+/// until the user leaves it. Gives why the input could not be read, where
+/// that is how it ended.
+pub(crate) async fn attend<S: Surface>(
+    world: World,
+    mut app: App,
+    surface: &mut S,
+    input_sender: mpsc::UnboundedSender<Input>,
+    mut inputs: mpsc::UnboundedReceiver<Input>,
+) -> anyhow::Result<Option<String>> {
     let (answer_sender, mut answers) = mpsc::unbounded_channel();
-    let mut app = App::new(look, words, Page::World(Box::new(WorldPage::new())));
     let mut feeds = Feeds::new(world.clone(), answer_sender.clone());
+    let mut subs = Subs::new(world.clone(), answer_sender.clone());
     let (features_sender, mut features) = mpsc::unbounded_channel();
     let following = tokio::spawn(feed::features(world.clone(), features_sender));
+    let (world_sender, mut worlds) = mpsc::unbounded_channel();
+    let watching = tokio::spawn(feed::world(world.clone(), world_sender));
     let mut breath = tokio::time::interval(BREATH);
     breath.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Times on the screen are read to the minute and counted in seconds.
@@ -98,9 +162,10 @@ async fn live(world: World) -> anyhow::Result<()> {
     let mut failed = None;
     loop {
         feeds.follow(app.feed());
+        subs.follow(app.subs());
         app.tick();
-        screen.terminal.draw(|frame| app.draw(frame))?;
-        let jobs = tokio::select! {
+        surface.draw(&mut app)?;
+        let works = tokio::select! {
             input = inputs.recv() => match input {
                 Some(Input::Failed(why)) => {
                     failed = Some(why);
@@ -114,35 +179,40 @@ async fn live(world: World) -> anyhow::Result<()> {
                 app.features(changed);
                 Vec::new()
             }
+            Some(now) = worlds.recv() => {
+                app.world(now);
+                Vec::new()
+            }
             _ = breath.tick(), if app.animating() => Vec::new(),
             _ = clock.tick() => Vec::new(),
         };
-        for (page, job) in jobs {
-            feed::run(world.clone(), answer_sender.clone(), page, job);
-        }
+        let run = |works: Vec<(u64, Work)>| {
+            for (page, work) in works {
+                match work {
+                    Work::Job(job) => feed::run(world.clone(), answer_sender.clone(), page, *job),
+                    Work::Ask(ask) => ask.run(world.clone(), answer_sender.clone(), page),
+                }
+            }
+        };
+        run(works);
         // The terminal goes to an agent's own program; the World goes on
         // meanwhile, and what it says waits to be drawn.
         if let Some((page, command)) = app.take_handed() {
-            let returned = screen.hand_over(&input_sender, || fastctx_client::host::run(&command))?;
-            let returned = returned.map(|status| status.code()).map_err(|error| error.to_string());
-            for (page, job) in app.data(page, app::Data::Returned(returned)) {
-                feed::run(world.clone(), answer_sender.clone(), page, job);
-            }
+            let returned = surface.hand_over(&input_sender, &command)?;
+            run(app.data(page, app::Data::Returned(returned)));
         }
         // A turn that ended is told of only when the terminal is not in
         // front; a terminal that cannot be told is told nothing.
         for (title, body) in app.notices() {
-            screen.notify(&title, &body)?;
+            surface.notify(&title, &body)?;
         }
         if app.quit {
             break;
         }
     }
     drop(feeds);
+    drop(subs);
     following.abort();
-    drop(screen);
-    match failed {
-        Some(why) => anyhow::bail!("the terminal's input could not be read: {why}"),
-        None => Ok(()),
-    }
+    watching.abort();
+    Ok(failed)
 }

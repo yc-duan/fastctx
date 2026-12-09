@@ -232,6 +232,7 @@ impl ProjectPage {
             (None, Some(_)) => None,
         };
         let page = Sheet {
+            place: None,
             crumbs: vec![words.world().to_string(), self.name()],
             right: Line::default(),
             rows,

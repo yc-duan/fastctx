@@ -3,6 +3,7 @@
 //! beside the screen, and its answer comes back to the page that asked,
 //! wherever that page is in the stack by then.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -11,19 +12,22 @@ use fastctx_types::calls::HostCommand;
 use fastctx_types::project::{JournalView, MapView, RecordFields, TownSummary};
 use fastctx_types::session::SessionEvent;
 use fastctx_types::town::{ResidentNow, RunningJob};
-use fastctx_types::world::NodesReply;
+use fastctx_types::world::{NodesReply, WorldNow};
 use fastctx_types::{AccountName, AgentName, EntryId, HubName, JournalName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 use ratatui::Frame;
 
 use crate::design::Look;
 use crate::input::Input;
+use crate::over::Over;
 use crate::pages::Page;
+use crate::places::Place;
 use crate::sessions::{Report, Status};
+use crate::view::{Ask, Got, Sub};
 use crate::words::Words;
 
 /// What every page draws with.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Ctx {
     pub look: Look,
     pub words: Words,
@@ -36,6 +40,9 @@ pub struct Ctx {
     /// Whether this computer's interfaces talk to agents, shared with its
     /// graphical interface: off until the node says otherwise.
     pub conversations: bool,
+    /// The World as this computer's node holds it, told again as it
+    /// changes: none until it first answers.
+    pub world: Option<Arc<WorldNow>>,
 }
 
 /// What a page wants after a key or an answer.
@@ -50,6 +57,21 @@ pub enum Act {
     /// This terminal goes to an agent's own program until it exits; the
     /// page hears how it went (`Data::Returned`).
     HandOver(HostCommand),
+    /// Work for the World, whose answer comes back to this page
+    /// (`Data::Got`).
+    Ask(Ask),
+    /// Several of these, in order.
+    All(Vec<Act>),
+    /// Another of the places at the top of the interface takes the screen:
+    /// the pages opened from the one shown close.
+    Place(Place),
+}
+
+/// Something done beside the screen for a page.
+#[derive(Debug)]
+pub enum Work {
+    Job(Box<Job>),
+    Ask(Ask),
 }
 
 /// Something to ask of the World for a page.
@@ -289,6 +311,8 @@ pub enum Data {
     /// An agent's own program had the terminal and exited, with its exit
     /// code when it had one, or could not be started.
     Returned(Result<Option<i32>, String>),
+    /// What a page of the newer kind asked for or follows (`crate::view`).
+    Got(Got),
 }
 
 /// What an agent has going on besides its turns, wherever it is.
@@ -310,11 +334,18 @@ pub struct App {
     started: Instant,
     /// A paste is arriving: this many characters so far.
     pasting: Option<usize>,
+    /// Which of the places at the top the first page is.
+    place: Place,
+    /// What lies over the page shown: the palette, or a question the whole
+    /// interface asks.
+    over: Option<Over>,
 }
 
 impl App {
-    pub fn new(look: Look, words: Words, root: Page) -> Self {
-        let ctx = Ctx { look, words, now: Timestamp::now(), breath: 0.0, frame: 0, conversations: false };
+    pub fn new(look: Look, words: Words) -> Self {
+        let ctx = Ctx { look, words, now: Timestamp::now(), breath: 0.0, frame: 0, conversations: false, world: None };
+        let place = Place::World;
+        let root = place.page(&ctx);
         Self {
             ctx,
             pages: vec![(0, root)],
@@ -323,6 +354,8 @@ impl App {
             handed: None,
             started: Instant::now(),
             pasting: None,
+            place,
+            over: None,
         }
     }
 
@@ -336,7 +369,7 @@ impl App {
     }
 
     fn top(&mut self) -> (u64, &mut Page) {
-        let (id, page) = self.pages.last_mut().expect("the World page is never left");
+        let (id, page) = self.pages.last_mut().expect("the first page is never left");
         (*id, page)
     }
 
@@ -351,38 +384,49 @@ impl App {
         }
     }
 
+    /// The World was told, at first or again as it changed.
+    pub fn world(&mut self, world: Arc<WorldNow>) {
+        self.ctx.world = Some(world);
+    }
+
     /// What the page on top keeps up to date with.
     pub fn feed(&self) -> Option<(u64, Feed)> {
-        let (id, page) = self.pages.last().expect("the World page is never left");
+        let (id, page) = self.pages.last().expect("the first page is never left");
         page.feed().map(|feed| (*id, feed))
     }
 
-    /// Whether anything on the screen is happening now, so it breathes.
+    /// What the pages of the newer kind follow, each with its page.
+    pub fn subs(&self) -> Vec<(u64, Sub)> {
+        let last = self.pages.len().saturating_sub(1);
+        self.pages
+            .iter()
+            .enumerate()
+            .flat_map(|(at, (id, page))| page.subs(&self.ctx, at == last).into_iter().map(|sub| (*id, sub)))
+            .collect()
+    }
+
     /// Turns that ended in the conversations open, to tell the user of.
     pub fn notices(&mut self) -> Vec<(String, String)> {
         self.pages.iter_mut().filter_map(|(_, page)| page.take_notice()).collect()
     }
 
+    /// Whether anything on the screen is happening now, so it breathes.
     pub fn animating(&self) -> bool {
         self.pages.last().is_some_and(|(_, page)| page.animating()) || self.pasting.is_some()
     }
 
-    pub fn input(&mut self, input: Input) -> Vec<(u64, Job)> {
+    pub fn input(&mut self, input: Input) -> Vec<(u64, Work)> {
         match input {
-            Input::Key(key) if is_quit(&key) => {
-                self.quit = true;
-                Vec::new()
-            }
-            Input::Key(key) => {
-                let ctx = self.ctx;
-                let (id, page) = self.top();
-                let act = page.key(&ctx, key);
-                self.apply(id, act)
-            }
+            Input::Key(key) => self.key(key),
             Input::Paste(text) => {
                 self.pasting = None;
+                if let Some(over) = &mut self.over {
+                    over.paste(&text);
+                    return Vec::new();
+                }
+                let ctx = self.ctx.clone();
                 let (id, page) = self.top();
-                let act = page.paste(text);
+                let act = page.paste(&ctx, text);
                 self.apply(id, act)
             }
             Input::Pasting(count) => {
@@ -398,9 +442,90 @@ impl App {
         }
     }
 
+    fn key(&mut self, key: KeyEvent) -> Vec<(u64, Work)> {
+        let ctx = self.ctx.clone();
+        // What lies over the page has the keys.
+        if let Some(over) = &mut self.over {
+            let went = over.key(&ctx, &key);
+            return self.went(went);
+        }
+        if is_quit(&key) {
+            // Words written and not saved are not dropped by one key.
+            if self.pages.iter().any(|(_, page)| page.unsaved()) {
+                self.over = Some(Over::leaving(&ctx));
+            } else {
+                self.quit = true;
+            }
+            return Vec::new();
+        }
+        if key.code == KeyCode::Char('k') && key.modifiers == KeyModifiers::CONTROL {
+            let here = self.pages.last().map(|(_, page)| page.menu(&ctx)).unwrap_or_default();
+            self.over = Some(Over::palette(&ctx, self.place, here));
+            return Vec::new();
+        }
+        // On the first page, where no words are being typed, Tab and the
+        // digits lead to the other places.
+        if self.pages.len() == 1
+            && !self.pages[0].1.typing()
+            && let Some(place) = Place::by_key(&ctx, self.place, &key)
+        {
+            return self.go(place);
+        }
+        let (id, page) = self.top();
+        let act = page.key(&ctx, key);
+        self.apply(id, act)
+    }
+
+    /// What came of a key given to what lies over the page.
+    fn went(&mut self, went: crate::over::Went) -> Vec<(u64, Work)> {
+        use crate::over::Went;
+        match went {
+            Went::Stay => Vec::new(),
+            Went::Close => {
+                self.over = None;
+                Vec::new()
+            }
+            Went::Quit => {
+                self.quit = true;
+                Vec::new()
+            }
+            Went::Place(place) => {
+                self.over = None;
+                self.go(place)
+            }
+            Went::Open(page) => {
+                self.over = None;
+                let id = self.pages.last().map(|(id, _)| *id).unwrap_or(0);
+                self.apply(id, Act::Push(*page))
+            }
+            Went::Here(chosen) => {
+                self.over = None;
+                let ctx = self.ctx.clone();
+                let (id, page) = self.top();
+                let act = page.chosen(&ctx, &chosen);
+                self.apply(id, act)
+            }
+        }
+    }
+
+    /// Another place takes the screen: the first page becomes it, and what
+    /// was opened from the one before closes.
+    fn go(&mut self, place: Place) -> Vec<(u64, Work)> {
+        if place == self.place && self.pages.len() == 1 {
+            return Vec::new();
+        }
+        self.place = place;
+        let mut page = place.page(&self.ctx);
+        let id = self.next_id;
+        self.next_id += 1;
+        let works = page.starts(&self.ctx).into_iter().map(|work| (id, work)).collect();
+        self.pages = vec![(id, page)];
+        works
+    }
+
     /// An answer for the page `id`; dropped when that page is gone.
-    pub fn data(&mut self, id: u64, data: Data) -> Vec<(u64, Job)> {
-        let ctx = self.ctx;
+    pub fn data(&mut self, id: u64, data: Data) -> Vec<(u64, Work)> {
+        let ctx = self.ctx.clone();
         let Some(page) = self.pages.iter_mut().find(|(page_id, _)| *page_id == id).map(|(_, page)| page) else {
             return Vec::new();
         };
@@ -408,15 +533,15 @@ impl App {
         self.apply(id, act)
     }
 
-    fn apply(&mut self, id: u64, act: Act) -> Vec<(u64, Job)> {
+    fn apply(&mut self, id: u64, act: Act) -> Vec<(u64, Work)> {
         match act {
             Act::Stay => Vec::new(),
             Act::Push(mut page) => {
                 let new = self.next_id;
                 self.next_id += 1;
-                let start = page.start();
+                let works = page.starts(&self.ctx);
                 self.pages.push((new, page));
-                start.map(|job| vec![(new, job)]).unwrap_or_default()
+                works.into_iter().map(|work| (new, work)).collect()
             }
             Act::Replace(mut page) => {
                 let Some(at) = self.pages.iter().position(|(page_id, _)| *page_id == id).filter(|at| *at > 0) else {
@@ -424,13 +549,18 @@ impl App {
                 };
                 let new = self.next_id;
                 self.next_id += 1;
-                let start = page.start();
+                let works = page.starts(&self.ctx);
                 self.pages[at] = (new, page);
-                start.map(|job| vec![(new, job)]).unwrap_or_default()
+                works.into_iter().map(|work| (new, work)).collect()
             }
             Act::Back => {
                 if self.pages.len() > 1 && self.pages.last().is_some_and(|(page_id, _)| *page_id == id) {
                     self.pages.pop();
+                    // The page under it is on the screen again, and may
+                    // read anew what was changed above it.
+                    let ctx = self.ctx.clone();
+                    let (under, page) = self.top();
+                    return page.shown(&ctx).into_iter().map(|ask| (under, Work::Ask(ask))).collect();
                 }
                 Vec::new()
             }
@@ -438,7 +568,10 @@ impl App {
                 self.quit = true;
                 Vec::new()
             }
-            Act::Do(job) => vec![(id, job)],
+            Act::Do(job) => vec![(id, Work::Job(Box::new(job)))],
+            Act::Ask(ask) => vec![(id, Work::Ask(ask))],
+            Act::All(acts) => acts.into_iter().flat_map(|act| self.apply(id, act)).collect(),
+            Act::Place(place) => self.go(place),
             Act::HandOver(command) => {
                 self.handed = Some((id, command));
                 Vec::new()
@@ -452,11 +585,14 @@ impl App {
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {
-        let ctx = self.ctx;
+        let ctx = self.ctx.clone();
         let area = frame.area();
         let pasting = self.pasting;
         let (_, page) = self.top();
         page.draw(&ctx, frame, area, pasting);
+        if let Some(over) = &mut self.over {
+            over.draw(&ctx, frame, area);
+        }
     }
 }
 

@@ -271,7 +271,8 @@ impl MachinesPage {
                 self.outcome = Some(Outcome::Unapplying);
                 Act::Do(Job::Unapply)
             }
-            KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => Act::Back,
+            KeyCode::Esc | KeyCode::Backspace => Act::Place(crate::places::Place::World),
+            KeyCode::Char('q') => Act::Quit,
             _ => Act::Stay,
         }
     }
@@ -502,8 +503,10 @@ impl MachinesPage {
         if self.any_in() && !self.busy() && self.selected_home().is_none() {
             keys.push(("x", words.key_unapply()));
         }
-        keys.push(("Esc", words.key_back()));
+        keys.push(("Tab", words.key_places()));
+        keys.push(("Ctrl+K", words.key_palette()));
         let page = Sheet {
+            place: Some(crate::places::Place::Machines),
             crumbs: vec![words.world().to_string(), words.machines().to_string()],
             right: Line::default(),
             rows,

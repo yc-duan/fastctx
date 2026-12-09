@@ -40,6 +40,7 @@ fn main() -> anyhow::Result<()> {
                 breath: 0.25,
                 frame: 0,
                 conversations: true,
+                world: None,
             };
             // The first screen, asking the language, before any page.
             let mut scenes: Vec<(String, Option<fastctx_tui::pages::Page>)> = vec![("language".into(), None)];

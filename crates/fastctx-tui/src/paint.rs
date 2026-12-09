@@ -81,6 +81,28 @@ pub fn ground(buffer: &mut Buffer, area: Rect, look: &Look) {
     }
 }
 
+/// Lets what is drawn in `area` step back a shade, as a page does under
+/// what rose over it: its colours half way to the ground, or dimmed where
+/// there are no colours to mix.
+pub fn dim(buffer: &mut Buffer, area: Rect, look: &Look) {
+    use crate::design::{Depth, token};
+    use ratatui::style::Color;
+    let ground = token(look.theme, Role::Ground);
+    let area = area.intersection(buffer.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            match (look.depth, cell.fg) {
+                (Depth::TrueColor, Color::Rgb(r, g, b)) => {
+                    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+                    cell.fg = Color::Rgb(mix(r, ground.0), mix(g, ground.1), mix(b, ground.2));
+                }
+                _ => cell.modifier.insert(Modifier::DIM),
+            }
+        }
+    }
+}
+
 /// Paints rows from `top` into `area` (a column), the selected item raised.
 pub fn rows(buffer: &mut Buffer, area: Rect, rows: &[Row], top: usize, selected: Option<usize>, look: &Look) {
     for (offset, row) in rows.iter().skip(top).take(area.height as usize).enumerate() {

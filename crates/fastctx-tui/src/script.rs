@@ -1,0 +1,257 @@
+//! The interface driven by a script against this computer's World, with no
+//! terminal: the same pages, answers and following as on a terminal, drawn
+//! on a screen kept in memory; the keys come from the script, and what the
+//! screen shows is written out where the script asks. For looking at the
+//! interface as it is with a real World, and for checking what it shows
+//! against what the World says elsewhere.
+//!
+//! A script is lines, one step each; `#` begins a line that is said to the
+//! reader only:
+//!
+//! ```text
+//! key down            a key: enter esc tab backtab up down left right pgup
+//!                     pgdn home end backspace delete space f1..f12, or one
+//!                     character; ctrl+ alt+ shift+ before it
+//! type some words     each character as a key
+//! paste some words    the words as one paste
+//! wait 300            milliseconds
+//! until 3 台机器 5000  waits until the screen holds the words, at most so
+//!                     many milliseconds (3000 unless said); the script
+//!                     fails where they never come
+//! shot world          writes the screen as world.txt and world.json
+//! ```
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context as _, bail};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_client::World;
+use fastctx_types::calls::HostCommand;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::style::Modifier;
+use tokio::sync::mpsc;
+
+use crate::app::App;
+use crate::design::Look;
+use crate::input::Input;
+use crate::words::{Lang, Words};
+
+pub struct Options {
+    pub script: PathBuf,
+    /// Where the screens asked for are written.
+    pub out: PathBuf,
+    pub width: u16,
+    pub height: u16,
+    pub lang: Lang,
+    pub look: Look,
+}
+
+/// The screen as it was last drawn: its text line by line, and its cells.
+#[derive(Default)]
+struct Drawn {
+    lines: Vec<String>,
+    cells: serde_json::Value,
+}
+
+struct Grid {
+    terminal: Terminal<TestBackend>,
+    drawn: Arc<Mutex<Drawn>>,
+}
+
+impl crate::Surface for Grid {
+    fn draw(&mut self, app: &mut App) -> std::io::Result<()> {
+        self.terminal.draw(|frame| app.draw(frame)).map_err(|error| std::io::Error::other(error.to_string()))?;
+        let cursor = self.terminal.get_cursor_position().ok();
+        let shown = self.terminal.backend().cursor_visible();
+        let buffer = self.terminal.backend().buffer();
+        let width = buffer.area.width;
+        let mut lines = Vec::new();
+        let mut cells = Vec::new();
+        // The cells a wider character covers hold nothing of the screen.
+        let mut covered = 0;
+        for (index, cell) in buffer.content.iter().enumerate() {
+            let (x, y) = ((index as u16) % width, (index as u16) / width);
+            if x == 0 {
+                lines.push(String::new());
+                covered = 0;
+            }
+            if covered > 0 {
+                covered -= 1;
+            } else {
+                lines.last_mut().expect("a line was begun").push_str(cell.symbol());
+                covered = crate::text::width(cell.symbol()).saturating_sub(1);
+            }
+            let caret = shown && cursor.is_some_and(|at| at.x == x && at.y == y);
+            cells.push(serde_json::json!({
+                "text": cell.symbol(),
+                "fg": format!("{:?}", cell.fg),
+                "bg": format!("{:?}", cell.bg),
+                "reverse": cell.modifier.contains(Modifier::REVERSED) || caret,
+                "bold": cell.modifier.contains(Modifier::BOLD),
+                "underline": cell.modifier.contains(Modifier::UNDERLINED),
+                "dim": cell.modifier.contains(Modifier::DIM),
+            }));
+        }
+        let lines = lines.into_iter().map(|line| line.trim_end().to_string()).collect();
+        let cells = serde_json::json!({ "width": width, "height": buffer.area.height, "cells": cells });
+        *self.drawn.lock().expect("the drawn screen") = Drawn { lines, cells };
+        Ok(())
+    }
+
+    fn hand_over(
+        &mut self,
+        _input: &mpsc::UnboundedSender<Input>,
+        _command: &HostCommand,
+    ) -> std::io::Result<Result<Option<i32>, String>> {
+        Ok(Err("a script has no terminal to give".into()))
+    }
+
+    fn notify(&mut self, _title: &str, _body: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Plays the script against this computer's World; fails where a step
+/// could not be read or what it waited for never came.
+pub fn run(options: Options) -> anyhow::Result<()> {
+    let steps =
+        std::fs::read_to_string(&options.script).with_context(|| format!("reading {}", options.script.display()))?;
+    std::fs::create_dir_all(&options.out)?;
+    let world = World::here_keeping().context("finding this user's World")?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    runtime.block_on(async move {
+        let (input_sender, inputs) = mpsc::unbounded_channel();
+        let app = App::new(options.look, Words::new(options.lang));
+        let drawn = Arc::new(Mutex::new(Drawn::default()));
+        let mut grid =
+            Grid { terminal: Terminal::new(TestBackend::new(options.width, options.height))?, drawn: drawn.clone() };
+        let playing = tokio::spawn(play(steps, input_sender.clone(), drawn, options.out.clone()));
+        crate::attend(world, app, &mut grid, input_sender, inputs).await?;
+        playing.await?
+    })
+}
+
+async fn play(
+    steps: String,
+    input: mpsc::UnboundedSender<Input>,
+    drawn: Arc<Mutex<Drawn>>,
+    out: PathBuf,
+) -> anyhow::Result<()> {
+    let leave = || {
+        let _ = input.send(Input::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    };
+    let screen = || drawn.lock().expect("the drawn screen").lines.join("\n");
+    // The first screen is drawn before the first step.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    for (number, line) in steps.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (step, rest) = line.split_once(' ').map_or((line, ""), |(step, rest)| (step, rest.trim()));
+        let failed = |why: String| format!("line {}: {why}", number + 1);
+        match step {
+            "key" => match key(rest) {
+                Some(key) => {
+                    let _ = input.send(Input::Key(key));
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
+                None => {
+                    leave();
+                    bail!(failed(format!("no key is named {rest}")));
+                }
+            },
+            "type" => {
+                for c in rest.chars() {
+                    let _ = input.send(Input::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)));
+                }
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+            "paste" => {
+                let _ = input.send(Input::Paste(rest.replace("\\n", "\n")));
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+            "wait" => tokio::time::sleep(Duration::from_millis(rest.parse().unwrap_or(300))).await,
+            "until" => {
+                // The last word, where it is a number, is how long to wait.
+                let (words, within) = match rest.rsplit_once(' ') {
+                    Some((words, last)) if last.parse::<u64>().is_ok() => (words, last.parse().unwrap_or(3000)),
+                    _ => (rest, 3000),
+                };
+                let began = tokio::time::Instant::now();
+                while !screen().contains(words) {
+                    if began.elapsed() > Duration::from_millis(within) {
+                        let seen = screen();
+                        leave();
+                        bail!(failed(format!("「{words}」 never came; the screen was:\n{seen}")));
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            }
+            "shot" => {
+                let (lines, cells) = {
+                    let drawn = drawn.lock().expect("the drawn screen");
+                    (drawn.lines.join("\n"), drawn.cells.to_string())
+                };
+                std::fs::write(out.join(format!("{rest}.txt")), lines)?;
+                std::fs::write(out.join(format!("{rest}.json")), cells)?;
+            }
+            other => {
+                leave();
+                bail!(failed(format!("no step is named {other}")));
+            }
+        }
+    }
+    leave();
+    Ok(())
+}
+
+/// The key a script names.
+fn key(named: &str) -> Option<KeyEvent> {
+    let mut modifiers = KeyModifiers::NONE;
+    let mut name = named;
+    loop {
+        let (with, rest) = match name.split_once('+') {
+            Some((with, rest)) if !rest.is_empty() => (with, rest),
+            _ => break,
+        };
+        modifiers |= match with {
+            "ctrl" => KeyModifiers::CONTROL,
+            "alt" => KeyModifiers::ALT,
+            "shift" => KeyModifiers::SHIFT,
+            _ => return None,
+        };
+        name = rest;
+    }
+    let code = match name {
+        "enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "pgup" => KeyCode::PageUp,
+        "pgdn" => KeyCode::PageDown,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "space" => KeyCode::Char(' '),
+        other => match other.strip_prefix('f').and_then(|number| number.parse::<u8>().ok()) {
+            Some(number @ 1..=12) => KeyCode::F(number),
+            _ => {
+                let mut chars = other.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => KeyCode::Char(c),
+                    _ => return None,
+                }
+            }
+        },
+    };
+    Some(KeyEvent::new(code, modifiers))
+}

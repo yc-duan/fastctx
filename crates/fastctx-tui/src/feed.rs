@@ -268,6 +268,63 @@ async fn keep_connected(world: &World) -> Result<fastctx_install::service::Kept,
     }
 }
 
+/// What the pages of the newer kind follow (`crate::view`): each a task by
+/// a name, begun when its page first names it and ended once it does not.
+pub struct Subs {
+    world: World,
+    sender: Sender,
+    running: std::collections::HashMap<(u64, String), JoinHandle<()>>,
+}
+
+impl Subs {
+    pub fn new(world: World, sender: Sender) -> Self {
+        Self { world, sender, running: std::collections::HashMap::new() }
+    }
+
+    /// Follows what is `wanted`, each for its page, and nothing else.
+    pub fn follow(&mut self, wanted: Vec<(u64, crate::view::Sub)>) {
+        let named: std::collections::HashSet<(u64, String)> =
+            wanted.iter().map(|(page, sub)| (*page, sub.name.clone())).collect();
+        self.running.retain(|key, task| {
+            let kept = named.contains(key);
+            if !kept {
+                task.abort();
+            }
+            kept
+        });
+        for (page, sub) in wanted {
+            let key = (page, sub.name.clone());
+            if !self.running.contains_key(&key) {
+                self.running.insert(key, sub.start(self.world.clone(), self.sender.clone(), page));
+            }
+        }
+    }
+}
+
+impl Drop for Subs {
+    fn drop(&mut self) {
+        for task in self.running.values() {
+            task.abort();
+        }
+    }
+}
+
+/// Follows the World as this computer's node holds it, told whole at first
+/// and again after each change. A watch the node ended, as when it
+/// restarts, is taken up again.
+pub async fn world(world: World, sender: UnboundedSender<std::sync::Arc<fastctx_types::world::WorldNow>>) {
+    loop {
+        if let Ok(mut watch) = world.watch_world_known(Vec::new()).await {
+            while let Ok(now) = watch.next().await {
+                if sender.send(std::sync::Arc::new(now)).is_err() {
+                    return;
+                }
+            }
+        }
+        tokio::time::sleep(EVERY).await;
+    }
+}
+
 /// Follows the interface's optional parts this computer shows, which its
 /// graphical interface may change too. A watch the node ended, as when it
 /// restarts, is taken up again as pages ask again, every `EVERY`.

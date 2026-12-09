@@ -56,5 +56,9 @@ windows-sys = { version = "0.61", features = [
 name = "scenes"
 required-features = ["preview"]
 
+[[example]]
+name = "drive"
+required-features = ["preview"]
+
 [lints]
 workspace = true

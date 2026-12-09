@@ -81,6 +81,8 @@ fn resident(
             model: Some(model.to_string()),
             acting: Default::default(),
             focus: Default::default(),
+            mcp_off: Default::default(),
+            idle_compaction: Default::default(),
             home: None,
             login: None,
             born_as: None,
@@ -106,6 +108,7 @@ fn state(now: Timestamp, activity: Activity, since: i64) -> Now {
         activity,
         since: ago(now, since),
         turn: None,
+        last_turn: None,
         owed: BTreeMap::new(),
         answering: Vec::new(),
         trouble: None,
@@ -117,7 +120,10 @@ fn state(now: Timestamp, activity: Activity, since: i64) -> Now {
         last_tool_at: None,
         first_words: None,
         last_said: None,
+        last_compacted: false,
+        last_heard_user: None,
         asked: None,
+        told: None,
     }
 }
 
@@ -155,7 +161,7 @@ fn record(now: Timestamp, name: &str, what: &str, machines: &[&str], version: u3
         ],
         canon: Some(Location { machine: machine("desktop"), path: "D:/work/mark50/specs".into() }),
         by: Writer::User,
-        on: machine("desktop"),
+        on: Some(machine("desktop")),
         at: ago(now, 60 * 24 * 2),
     }
 }
@@ -322,6 +328,7 @@ fn agents(now: Timestamp) -> fastctx_types::agents::AgentsReply {
         minutes: Some(minutes),
         used_tenths,
         resets_at: Some(now + SignedDuration::from_hours(hours)),
+        since: None,
     };
     let base = |agent: &str, dir: &str, found: HomeFound| AgentFacts {
         agent: agent.parse().unwrap(),
@@ -341,6 +348,7 @@ fn agents(now: Timestamp) -> fastctx_types::agents::AgentsReply {
         unattended: Fact::known(true),
         timings: Vec::new(),
         drift: None,
+        workbench: false,
     };
     let account = |email: &str, plan: &str| {
         Fact::known(AgentAccount { email: Some(email.into()), organization: None, plan: Some(plan.into()) })
@@ -424,6 +432,12 @@ fn nodes(now: Timestamp) -> NodesReply {
         hooks_skipped: None,
         stats: false,
         checks: false,
+        job_fact_deltas: false,
+        plan_copies: false,
+        replicated_records: false,
+        described: false,
+        collaboration_watch: false,
+        topics: false,
     };
     let node = |name: &str, online: bool, since: i64, facts: Result<MachineFacts, String>| Node {
         name: machine(name),
@@ -431,6 +445,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         online: Some(online),
         since: Some(ago(now, since)),
         through: None,
+        strain: None,
         allows_direct: false,
         path: None,
         facts,
@@ -488,7 +503,7 @@ fn map(now: Timestamp) -> MapView {
         town: town("mark50"),
         ledger: "~/.fastctx/world/towns/mark50/ledger".into(),
         record: towns(now).remove(0).record,
-        opened: Stamp { by: Writer::User, on: machine("desktop"), at: ago(now, 60 * 24 * 9) },
+        opened: Stamp { by: Writer::User, on: Some(machine("desktop")), at: ago(now, 60 * 24 * 9) },
         journals: vec![
             JournalSummary {
                 journal: JournalName::try_from("pid-fixed-point").expect("a journal name"),

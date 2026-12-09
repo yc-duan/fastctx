@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use super::{List, Page, Sheet, quiet, sheet, title, wrong};
 use crate::app::{Act, Ctx, Data, Feed};
 use crate::design::Role;
-use crate::pages::{form, machines, project, talk};
+use crate::pages::{form, project, talk};
 use crate::paint::{self, Row};
 use crate::sessions::Standing;
 use crate::{text, who};
@@ -123,7 +123,7 @@ impl WorldPage {
             },
             KeyCode::Char('n') => Act::Push(Page::Form(Box::new(form::FormPage::open_agent(None)))),
             KeyCode::Char('p') => Act::Push(Page::Form(Box::new(form::FormPage::new_project()))),
-            KeyCode::Char('m') => Act::Push(Page::Machines(Box::new(machines::MachinesPage::new()))),
+            KeyCode::Char('m') => Act::Place(crate::places::Place::Machines),
             KeyCode::Char('a') => {
                 self.all = !self.all;
                 Act::Stay
@@ -241,6 +241,7 @@ impl WorldPage {
             _ => None,
         };
         let page = Sheet {
+            place: Some(crate::places::Place::World),
             crumbs: vec![words.world().to_string()],
             right: link_line(ctx, self.nodes.as_ref()),
             rows,
@@ -249,13 +250,19 @@ impl WorldPage {
                     ("Enter", words.key_open()),
                     ("n", words.key_new_agent()),
                     ("p", words.key_new_project()),
-                    ("m", words.key_machines()),
                     ("a", if self.all { words.key_present_only() } else { words.key_all() }),
                     ("c", words.key_conversations(true)),
+                    ("Tab", words.key_places()),
+                    ("Ctrl+K", words.key_palette()),
                     ("q", words.key_quit()),
                 ]
             } else {
-                vec![("m", words.key_machines()), ("c", words.key_conversations(false)), ("q", words.key_quit())]
+                vec![
+                    ("c", words.key_conversations(false)),
+                    ("Tab", words.key_places()),
+                    ("Ctrl+K", words.key_palette()),
+                    ("q", words.key_quit()),
+                ]
             },
             note,
         };
