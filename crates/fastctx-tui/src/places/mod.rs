@@ -3,6 +3,7 @@
 //! it. Tab and Shift+Tab lead to the next and the one before, a digit to
 //! the one in its place; the palette finds them by name.
 
+pub mod activity;
 pub mod events;
 pub mod lines;
 pub mod new_talk;
@@ -33,6 +34,8 @@ pub enum Place {
     /// The projects and every conversation, where conversations are on.
     Projects,
     Talks,
+    /// What agents changed on the machines.
+    Activity,
     Machines,
 }
 
@@ -43,7 +46,7 @@ impl Place {
         if ctx.conversations {
             places.extend([Place::Projects, Place::Talks]);
         }
-        places.push(Place::Machines);
+        places.extend([Place::Activity, Place::Machines]);
         places
     }
 
@@ -52,6 +55,7 @@ impl Place {
             Place::World => words.world(),
             Place::Projects => words.projects(),
             Place::Talks => words.talks(),
+            Place::Activity => words.activity(),
             Place::Machines => words.machines(),
         }
     }
@@ -62,6 +66,7 @@ impl Place {
             Place::World => Page::View(Box::new(now::NowPage::new())),
             Place::Projects => Page::View(Box::new(projects::ProjectsPage::new())),
             Place::Talks => Page::View(Box::new(talks::TalksPage::new())),
+            Place::Activity => Page::View(Box::new(activity::ActivityPage::new())),
             Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
         }
     }

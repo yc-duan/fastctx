@@ -454,4 +454,56 @@ impl Words {
             "The conversations of those it is shared with are moved out of it.",
         )
     }
+
+    // What agents changed on the machines.
+
+    pub fn activity(&self) -> &'static str {
+        self.pick("活动", "Activity")
+    }
+
+    pub fn activity_span(&self, days: u64) -> String {
+        match (self.lang, days) {
+            (Lang::Zh, 1) => "最近 24 小时".to_string(),
+            (Lang::Zh, days) => format!("最近 {days} 天"),
+            (Lang::En, 1) => "the last day".to_string(),
+            (Lang::En, days) => format!("the last {days} days"),
+        }
+    }
+
+    pub fn activity_key_span(&self) -> &'static str {
+        self.pick("时间范围", "span")
+    }
+
+    pub fn activity_by_talk(&self) -> &'static str {
+        self.pick("按对话", "by conversation")
+    }
+
+    pub fn activity_by_machine(&self) -> &'static str {
+        self.pick("按电脑", "by computer")
+    }
+
+    pub fn activity_quiet(&self) -> &'static str {
+        self.pick("此时段没有文件改动", "No file was changed in this span")
+    }
+
+    /// Beside a session the World does not hold.
+    pub fn activity_not_held(&self) -> &'static str {
+        self.pick("未接入", "not held")
+    }
+
+    pub fn activity_bring_in(&self) -> &'static str {
+        self.pick("接进来", "bring in")
+    }
+
+    pub fn activity_brought(&self) -> &'static str {
+        self.pick("已接成这里的对话，历史保留", "Brought in as a conversation here, its history kept")
+    }
+
+    pub fn activity_open_file(&self) -> &'static str {
+        self.pick("按路径打开文件", "open a file by its path")
+    }
+
+    pub fn activity_path_hint(&self) -> &'static str {
+        self.pick("那台电脑上的绝对路径", "An absolute path on that computer")
+    }
 }
