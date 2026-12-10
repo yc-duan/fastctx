@@ -342,8 +342,8 @@ impl View for FilesPage {
                 }
             })
             .collect();
-        let columns = Columns::of(ctx, &lines);
         let width = crate::paint::frame(area).body.width as usize;
+        let columns = Columns::of(ctx, &lines, 0, width);
         for (item, line) in lines.iter().enumerate() {
             rows.push(file_row::row(ctx, line, &columns, 0, width).item(item));
         }

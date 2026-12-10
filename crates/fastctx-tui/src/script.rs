@@ -126,10 +126,17 @@ impl crate::Surface for Grid {
     fn draw(&mut self, app: &mut App) -> std::io::Result<()> {
         // The look may have changed under the script, as a theme chosen.
         self.cursor = app.ctx.look.color(crate::design::Role::Cursor);
-        self.terminal.draw(|frame| app.draw(frame)).map_err(|error| std::io::Error::other(error.to_string()))?;
+        // The frame as drawn, not the test backend's screen: that one keeps
+        // in the cells a wider character covers whatever an earlier frame
+        // left there, where a terminal shows the wider character.
+        let buffer = self
+            .terminal
+            .draw(|frame| app.draw(frame))
+            .map_err(|error| std::io::Error::other(error.to_string()))?
+            .buffer
+            .clone();
         let cursor = self.terminal.get_cursor_position().ok();
         let shown = self.terminal.backend().cursor_visible();
-        let buffer = self.terminal.backend().buffer();
         let width = buffer.area.width;
         let mut lines = Vec::new();
         let mut on = Vec::new();
@@ -143,9 +150,7 @@ impl crate::Surface for Grid {
                 on.push(false);
                 covered = 0;
             }
-            // A cell a wider character covers keeps whatever ground it had
-            // in an earlier frame on the test backend, so only cells drawn
-            // tell where the keys are.
+            // Only cells drawn tell where the keys are.
             if covered == 0 && self.cursor.is_some_and(|cursor| cell.bg == cursor) {
                 *on.last_mut().expect("a line was begun") = true;
             }

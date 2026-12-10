@@ -584,7 +584,7 @@ impl View for ActivityPage {
                     .collect()
             })
             .collect();
-        let columns = Columns::of(ctx, lines.iter().flatten());
+        let columns = Columns::of(ctx, lines.iter().flatten(), 2, width);
         let mut rows = self.narrow.rows(ctx);
         if groups.is_empty() {
             rows.push(Row::new(match self.read {

@@ -1,7 +1,9 @@
 //! A file's line in a list of files changed: a letter for how it was
 //! changed, its path cut from its start where it does not fit, so that its
 //! name stays, and its line counts, how many times and how long ago, each
-//! in a column of one width down the list.
+//! in a column of one width down the list. Where the paths would keep too
+//! little room, how many times and then how long ago give way, the whole
+//! list alike.
 
 use ratatui::text::{Line, Span};
 
@@ -31,7 +33,11 @@ pub struct FileLine<'a> {
     pub at: jiff::Timestamp,
 }
 
-/// How wide each column is, from all the files of a list.
+/// The fewest cells a path keeps before the columns after it give way.
+const PATH_ROOM: usize = 20;
+
+/// How wide each column is, from all the files of a list; none for a
+/// column that gave way.
 pub struct Columns {
     lines: usize,
     times: usize,
@@ -39,12 +45,28 @@ pub struct Columns {
 }
 
 impl Columns {
-    pub fn of<'a>(ctx: &Ctx, files: impl IntoIterator<Item = &'a FileLine<'a>>) -> Self {
+    /// The columns of `files`, laid `indent` cells in, in a list `width`
+    /// cells wide.
+    pub fn of<'a>(ctx: &Ctx, files: impl IntoIterator<Item = &'a FileLine<'a>>, indent: usize, width: usize) -> Self {
         let mut columns = Columns { lines: 0, times: 0, ago: 0 };
+        let mut beside = 0;
         for file in files {
             columns.lines = columns.lines.max(text::width(&counts(file)));
             columns.times = columns.times.max(text::width(&times(ctx, file)));
             columns.ago = columns.ago.max(text::width(&ctx.words.ago(file.at, ctx.now)));
+            beside = beside.max(file.beside.as_ref().map_or(0, |said| text::width(said) + 3));
+        }
+        // What a path keeps: the row less its letter, the gap before the
+        // right, the columns with their gaps, and what is said beside it.
+        let room = |columns: &Columns| {
+            let gap = |cells: usize| if cells > 0 { cells + 3 } else { 0 };
+            width.saturating_sub(indent + 3 + 2 + columns.lines + gap(columns.times) + gap(columns.ago) + beside)
+        };
+        if room(&columns) < PATH_ROOM {
+            columns.times = 0;
+        }
+        if room(&columns) < PATH_ROOM {
+            columns.ago = 0;
         }
         columns
     }
@@ -72,8 +94,10 @@ pub fn row(ctx: &Ctx, file: &FileLine<'_>, columns: &Columns, indent: usize, wid
             look.text(Role::Faint),
         ));
     }
-    let ago = text::flush(&ctx.words.ago(file.at, ctx.now), columns.ago);
-    right.push(Span::styled(format!("   {ago}"), look.text(Role::Faint)));
+    if columns.ago > 0 {
+        let ago = text::flush(&ctx.words.ago(file.at, ctx.now), columns.ago);
+        right.push(Span::styled(format!("   {ago}"), look.text(Role::Faint)));
+    }
     let right = Line::from(right);
     let (letter, role) = match file.mark {
         Mark::Added => ("A", Role::Alive),
