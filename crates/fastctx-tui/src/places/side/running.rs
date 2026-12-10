@@ -292,7 +292,7 @@ impl View for RunningPage {
         }
         for (item, job) in jobs.iter().enumerate() {
             let left = Line::from(vec![
-                Span::styled("◌  ", look.faded(Role::Alive, ctx.breath)),
+                Span::styled("◦  ", look.faded(Role::Alive, ctx.breath)),
                 Span::styled(text::first_line(&job.command), look.text(Role::Text)),
             ]);
             let right = format!("{}  ·  {}", job.machine, words.since(job.started_at, ctx.now));
@@ -310,9 +310,9 @@ impl View for RunningPage {
             let item = jobs.len() + at;
             let what = waits_for(ctx, summary);
             let mark = match summary.phase {
-                Phase::Starting | Phase::Watching => Span::styled("◉  ", look.faded(Role::Alive, ctx.breath)),
-                Phase::Satisfied => Span::styled("✓  ", look.text(Role::Muted)),
-                _ => Span::styled("▲  ", look.text(Role::Caution)),
+                Phase::Starting | Phase::Watching => Span::styled("•  ", look.faded(Role::Alive, ctx.breath)),
+                Phase::Satisfied => Span::styled("•  ", look.text(Role::Muted)),
+                _ => Span::styled("!  ", look.text(Role::Caution)),
             };
             let left = Line::from(vec![mark, Span::styled(text::first_line(&what), look.text(Role::Text))]);
             let mut right = words.watch_phase(&summary.phase).to_string();

@@ -88,18 +88,6 @@ impl Default for NowPage {
     }
 }
 
-/// The name a conversation goes by: its host's, else its first words, else
-/// its id.
-fn name(resident: &ResidentNow) -> String {
-    resident
-        .now
-        .as_ref()
-        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
-        .map(|name| text::first_line(&name))
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| resident.about.id.to_string())
-}
-
 /// The conversation something that happened is of, where it is of one.
 fn of(event: &SinceEvent) -> Option<&Address> {
     match &event.what {
@@ -208,7 +196,7 @@ impl NowPage {
     /// The name a conversation goes by among the things that happened.
     fn who(ctx: &Ctx, address: &Address) -> String {
         match who::standing(ctx, address) {
-            Some(resident) => name(resident),
+            Some(resident) => who::talk_name(resident),
             None => who::address_name(ctx, address),
         }
     }
@@ -466,21 +454,26 @@ impl View for NowPage {
             ctx.world.as_ref()?.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone())
         };
         let (waiting, working) = if ctx.conversations { Self::waiting_and_working(ctx) } else { Default::default() };
-        // A conversation's line: its name, then where it is and since when
-        // it stands as it does.
+        // A conversation's line: its name and project, then its agent and
+        // since when it stands as it does, in columns of one width.
+        let listed: Vec<&ResidentNow> = waiting.iter().chain(&working).copied().collect();
+        let sinces: Vec<String> = listed
+            .iter()
+            .map(|resident| resident.now.as_ref().map(|now| words.since(now.since, ctx.now)).unwrap_or_default())
+            .collect();
+        let since_cells = sinces.iter().map(|since| text::width(since)).max().unwrap_or(0);
+        let abouts = who::agent_column(ctx, &listed, width.saturating_sub(3 + 2 + since_cells));
         let talk_row = |resident: &ResidentNow, item: usize, waits: bool| {
-            let mark = if waits { Span::styled("●", look.text(Role::Caution)) } else { who::mark(ctx, resident) };
-            let left = Line::from(vec![mark, Span::raw("  "), Span::styled(name(resident), look.text(Role::Text))]);
-            let mut about = who::resident_name(ctx, resident);
+            let mark = if waits { Span::styled("•", look.text(Role::Caution)) } else { who::mark(ctx, resident) };
+            let mut left = vec![mark, Span::raw("  "), Span::styled(who::talk_name(resident), look.text(Role::Text))];
             if let Some(project) = project(resident) {
-                about = format!("{about} · {project}");
+                left.push(Span::styled(format!("  {project}"), look.text(Role::Faint)));
             }
-            let since = resident.now.as_ref().map(|now| words.since(now.since, ctx.now)).unwrap_or_default();
             let right = Line::from(vec![
-                Span::styled(about, look.text(Role::Muted)),
-                Span::styled(format!("   {since}"), look.text(Role::Faint)),
+                Span::styled(abouts[item].clone(), look.text(Role::Muted)),
+                Span::styled(text::flush(&sinces[item], since_cells), look.text(Role::Faint)),
             ]);
-            Row::new(left).right(right).item(item)
+            Row::new(Line::from(left)).right(right).item(item)
         };
         if !waiting.is_empty() {
             paint::open_section(&mut rows, paint::section(words.now_waiting(), look));
@@ -509,7 +502,7 @@ impl View for NowPage {
             paint::open_section(&mut rows, paint::section(words.running_jobs(), look));
             for job in &jobs {
                 let left = Line::from(vec![
-                    Span::styled("◌  ", look.faded(Role::Alive, ctx.breath)),
+                    Span::styled("◦  ", look.faded(Role::Alive, ctx.breath)),
                     Span::styled(text::first_line(&job.command), look.text(Role::Text)),
                 ]);
                 let by = job.owner.resident().map(|owner| who::address_name(ctx, owner)).unwrap_or_default();

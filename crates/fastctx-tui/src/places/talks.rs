@@ -21,7 +21,7 @@ use crate::design::Role;
 use crate::kit::find;
 use crate::kit::narrow::Narrow;
 use crate::kit::panel::{Answer, Confirm};
-use crate::pages::{List, Page, Sheet, quiet, sheet, talk, wrong};
+use crate::pages::{List, Page, Sheet, quiet, talk, wrong};
 use crate::paint::Row;
 use crate::view::{Ask, Got, View};
 use crate::{text, who};
@@ -57,16 +57,57 @@ fn latest(resident: &ResidentNow) -> Timestamp {
     acted.into_iter().chain(stood).max().unwrap_or(resident.about.born_at)
 }
 
-/// The name a conversation goes by: its host's, else its first words, else
-/// its id.
-fn name(resident: &ResidentNow) -> String {
-    resident
-        .now
-        .as_ref()
-        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
-        .map(|name| text::first_line(&name))
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| resident.about.id.to_string())
+/// What the sheet beside the list says of a conversation: its name, whose
+/// agent and where, its project, how it stands and what it did last.
+fn side(ctx: &Ctx, resident: &ResidentNow, project: Option<String>, width: usize) -> Vec<Row> {
+    let look = &ctx.look;
+    let words = &ctx.words;
+    let muted = |said: String| vec![Span::styled(said, look.text(Role::Muted))];
+    let mut rows: Vec<Row> = text::wrap_plain(
+        &who::talk_name(resident),
+        look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD),
+        width,
+    )
+    .into_iter()
+    .map(Row::new)
+    .collect();
+    rows.push(Row::new(quiet(ctx, who::resident_name(ctx, resident))));
+    rows.push(Row::blank());
+    if let Some(project) = project {
+        rows.push(crate::pages::field(ctx, words.data_project(), muted(project)));
+    }
+    let origin = match &resident.about.origin {
+        Origin::User => words.opened_by_you().to_string(),
+        Origin::Colleague { asked_by, label } => {
+            format!("{}{}", words.asked_by(&who::address_name(ctx, asked_by)), words.quoted(label))
+        }
+    };
+    rows.push(crate::pages::field(ctx, words.talks_side_origin(), muted(origin)));
+    if let Some(source) = &resident.about.forked_from {
+        rows.push(crate::pages::field(ctx, words.talks_side_forked(), muted(source.resident.to_string())));
+    }
+    rows.push(crate::pages::field(ctx, words.talks_side_born(), muted(words.ago(resident.about.born_at, ctx.now))));
+    if let Some(model) = resident.about.model.as_ref().filter(|model| !model.is_empty()) {
+        rows.push(crate::pages::field(ctx, words.model_title(), muted(model.clone())));
+    }
+    rows.push(crate::pages::field(ctx, words.talks_side_id(), muted(resident.about.id.to_string())));
+    if let Some(now) = &resident.now {
+        let since = words.since(now.since, ctx.now);
+        let state = match now.activity {
+            Activity::Busy if now.waiting_for_user => words.waiting_for_user().to_string(),
+            Activity::Busy => format!("{} {since}", words.busy()),
+            Activity::Idle => format!("{} {since}", words.idle()),
+            Activity::Asleep => format!("{} {since}", words.asleep()),
+        };
+        rows.push(crate::pages::field(ctx, words.talks_side_state(), muted(state)));
+    }
+    if let Some(action) = &resident.last_action {
+        rows.push(Row::blank());
+        rows.push(Row::new(quiet(ctx, format!("{}  {}", words.talks_side_last(), words.ago(action.at, ctx.now)))));
+        let said = format!("{} {} → {}", action.hand, text::first_line(&action.what), action.result);
+        rows.extend(text::wrap_plain(&said, look.text(Role::Text), width).into_iter().map(Row::new));
+    }
+    rows
 }
 
 impl TalksPage {
@@ -104,7 +145,7 @@ impl TalksPage {
             .filter(|resident| {
                 let said = format!(
                     "{} {} {} {} {}",
-                    name(resident),
+                    who::talk_name(resident),
                     resident.about.id,
                     resident.about.host.agent,
                     resident.about.machine,
@@ -252,7 +293,8 @@ impl View for TalksPage {
                         what = format!("{what}\n{}", words.talk_delete_working());
                     }
                     let confirm =
-                        Confirm::new(words.talk_delete_title(&name(resident)), what, words.talk_delete()).grave();
+                        Confirm::new(words.talk_delete_title(&who::talk_name(resident)), what, words.talk_delete())
+                            .grave();
                     self.over = Some(Over::Delete(confirm, fastctx_client::town::address(resident)));
                 }
                 Act::Stay
@@ -292,21 +334,33 @@ impl View for TalksPage {
             };
             rows.push(Row::new(quiet(ctx, said)));
         }
+        // The agent (with its machine where they are on more than one) and
+        // how long ago go in columns of one width, so that the names line
+        // up. The project is on the sheet beside, or after the name where
+        // there is no sheet.
+        let room = crate::pages::sheet_width(area);
+        let agos: Vec<String> = talks.iter().map(|resident| words.ago(latest(resident), ctx.now)).collect();
+        let ago_cells = agos.iter().map(|ago| text::width(ago)).max().unwrap_or(0);
+        // What a name and the agents' column share: the row less its mark,
+        // the gap before the right and the time.
+        let shared = crate::pages::width_beside(area).saturating_sub(3 + 2 + ago_cells);
+        let abouts = who::agent_column(ctx, &talks, shared);
         for (item, resident) in talks.iter().enumerate() {
-            let left = Line::from(vec![
+            let mut left = vec![
                 who::mark(ctx, resident),
                 Span::raw("  "),
-                Span::styled(name(resident), look.text(Role::Text)),
-            ]);
-            let mut about = who::resident_name(ctx, resident);
-            if let Some(project) = Self::project(ctx, resident.town.as_ref()) {
-                about = format!("{about} · {project}");
+                Span::styled(who::talk_name(resident), look.text(Role::Text)),
+            ];
+            if room.is_none()
+                && let Some(project) = Self::project(ctx, resident.town.as_ref())
+            {
+                left.push(Span::styled(format!("  {project}"), look.text(Role::Faint)));
             }
             let right = Line::from(vec![
-                Span::styled(about, look.text(Role::Muted)),
-                Span::styled(format!("   {}", words.ago(latest(resident), ctx.now)), look.text(Role::Faint)),
+                Span::styled(abouts[item].clone(), look.text(Role::Muted)),
+                Span::styled(text::flush(&agos[item], ago_cells), look.text(Role::Faint)),
             ]);
-            rows.push(Row::new(left).right(right).item(item));
+            rows.push(Row::new(Line::from(left)).right(right).item(item));
         }
         self.list.clamp(talks.len());
         let count = Line::from(Span::styled(
@@ -332,8 +386,13 @@ impl View for TalksPage {
             .said
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        // The one the keys are on, beside the list where there is room.
+        let beside = match (talks.get(self.list.selected), room) {
+            (Some(resident), Some(room)) => side(ctx, resident, Self::project(ctx, resident.town.as_ref()), room),
+            _ => Vec::new(),
+        };
         let page = Sheet { place: Some(Place::Talks), crumbs: Vec::new(), right: count, rows, keys, note };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
         match &mut self.over {
             Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => confirm.draw(ctx, frame, area),

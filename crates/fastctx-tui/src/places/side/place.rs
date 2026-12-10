@@ -322,7 +322,7 @@ impl View for WherePage {
             Some(servers) => {
                 for server in servers {
                     let on = !self.mcp_off.contains(&server.name);
-                    let (mark, role) = if on { ("●", Role::Alive) } else { ("○", Role::Faint) };
+                    let (mark, role) = if on { ("•", Role::Alive) } else { ("◦", Role::Faint) };
                     let left = Line::from(vec![
                         Span::styled(format!("{mark}  "), look.text(role)),
                         Span::styled(server.name.clone(), look.text(if on { Role::Text } else { Role::Muted })),

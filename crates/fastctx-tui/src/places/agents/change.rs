@@ -202,8 +202,8 @@ impl ChangePage {
             for step in &change.steps {
                 let (mark, role) = match &step.state {
                     StepState::Running => ("…", Role::Muted),
-                    StepState::Done => ("✓", Role::Alive),
-                    StepState::Failed { .. } => ("✕", Role::Wrong),
+                    StepState::Done => ("•", Role::Alive),
+                    StepState::Failed { .. } => ("•", Role::Wrong),
                 };
                 let what = match &step.step {
                     Step::Program => words.change_step_program().to_string(),

@@ -24,6 +24,44 @@ pub fn resident_name(ctx: &Ctx, resident: &ResidentNow) -> String {
     name(ctx, resident.about.host.agent.as_str(), &resident.about.machine)
 }
 
+/// The name a conversation goes by: its host's title, else its first
+/// words, else its id.
+pub fn talk_name(resident: &ResidentNow) -> String {
+    resident
+        .now
+        .as_ref()
+        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
+        .map(|name| text::first_line(&name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| resident.about.id.to_string())
+}
+
+/// The fewest cells a conversation's name keeps in a list before the
+/// column of its agent gives way.
+const NAME_ROOM: usize = 24;
+
+/// Each conversation's agent, with its machine where they are on more than
+/// one, filled out to one width with the gap after it, so that what
+/// follows lines up. `room` is what a name and this column share: where
+/// the names would keep fewer than [`NAME_ROOM`] cells, the column gives
+/// way and each is empty.
+pub fn agent_column(ctx: &Ctx, residents: &[&ResidentNow], room: usize) -> Vec<String> {
+    let machines: std::collections::HashSet<&MachineName> =
+        residents.iter().map(|resident| &resident.about.machine).collect();
+    let said: Vec<String> = residents
+        .iter()
+        .map(|resident| {
+            let agent = ctx.words.agent(resident.about.host.agent.as_str());
+            if machines.len() > 1 { format!("{agent} · {}", resident.about.machine) } else { agent }
+        })
+        .collect();
+    let cells = said.iter().map(|one| text::width(one)).max().unwrap_or(0);
+    if room.saturating_sub(cells + 3) < NAME_ROOM {
+        return vec![String::new(); residents.len()];
+    }
+    said.iter().map(|one| format!("{}   ", text::padded(one, cells))).collect()
+}
+
 /// A resident known only by its address: its agent is the start of its id.
 pub fn address_name(ctx: &Ctx, address: &Address) -> String {
     let agent = address.resident.as_str().split('-').next().unwrap_or_default();
@@ -67,11 +105,11 @@ pub fn account_of(ctx: &Ctx, address: &Address) -> Option<(HubName, AccountName)
 pub fn mark(ctx: &Ctx, resident: &ResidentNow) -> Span<'static> {
     let activity = resident.now.as_ref().map(|now| now.activity);
     if busy(resident) {
-        Span::styled("●", ctx.look.faded(Role::Alive, ctx.breath))
+        Span::styled("•", ctx.look.faded(Role::Alive, ctx.breath))
     } else if resident.moved.is_some() || !resident.here || activity == Some(Activity::Asleep) {
-        Span::styled("◌", ctx.look.text(Role::Faint))
+        Span::styled("◦", ctx.look.text(Role::Faint))
     } else {
-        Span::styled("○", ctx.look.text(Role::Muted))
+        Span::styled("◦", ctx.look.text(Role::Muted))
     }
 }
 
@@ -149,7 +187,7 @@ pub fn second_line(ctx: &Ctx, resident: &ResidentNow, job: Option<&RunningJob>) 
     }
     if let Some(trouble) = resident.now.as_ref().and_then(|now| now.trouble.as_ref()) {
         spans.push(Span::styled(
-            format!("    ▲ {}{}", words.troubled(), words.aside(&words.ago(trouble.at, ctx.now))),
+            format!("    ! {}{}", words.troubled(), words.aside(&words.ago(trouble.at, ctx.now))),
             look.text(Role::Caution),
         ));
     }
@@ -166,11 +204,11 @@ pub fn machines_line(ctx: &Ctx, machines: &[MachineState]) -> Line<'static> {
         }
         match state {
             MachineState::Answered(machine) => {
-                spans.push(Span::styled("● ", ctx.look.text(Role::Alive)));
+                spans.push(Span::styled("• ", ctx.look.text(Role::Alive)));
                 spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Text)));
             }
             MachineState::Offline { machine, since } => {
-                spans.push(Span::styled("○ ", ctx.look.text(Role::Faint)));
+                spans.push(Span::styled("◦ ", ctx.look.text(Role::Faint)));
                 spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Muted)));
                 let offline = match since {
                     Some(since) => words.offline_since(&crate::words::clock(*since, ctx.now)),
@@ -179,7 +217,7 @@ pub fn machines_line(ctx: &Ctx, machines: &[MachineState]) -> Line<'static> {
                 spans.push(Span::styled(format!("  {offline}"), ctx.look.text(Role::Faint)));
             }
             MachineState::NoAnswer { machine, .. } => {
-                spans.push(Span::styled("▲ ", ctx.look.text(Role::Caution)));
+                spans.push(Span::styled("! ", ctx.look.text(Role::Caution)));
                 spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Muted)));
                 spans.push(Span::styled(format!("  {}", words.no_answer()), ctx.look.text(Role::Caution)));
             }

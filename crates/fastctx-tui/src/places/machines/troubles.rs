@@ -173,14 +173,9 @@ fn ruler(ctx: &Ctx) -> Vec<Span<'static>> {
         let date = first.checked_add(jiff::Span::new().days(day as i64)).unwrap_or(first);
         let name =
             if day + 1 == DAYS { words.troubles_today().to_string() } else { words.troubles_weekday(date.weekday()) };
-        said.push_str(&pad(&name, DAY));
+        said.push_str(&text::padded(&name, DAY));
     }
     vec![Span::styled(said, ctx.look.text(Role::Faint))]
-}
-
-/// `said` followed by spaces to fill `cells`.
-fn pad(said: &str, cells: usize) -> String {
-    format!("{said}{}", " ".repeat(cells.saturating_sub(text::width(said))))
 }
 
 /// What each of `line`'s alerts was, newest first, as rows.
@@ -274,7 +269,10 @@ impl View for TroublesPage {
                 let mut spans = vec![
                     Span::styled(crate::transcript::DOT, look.text(role(worst))),
                     Span::raw(" "),
-                    Span::styled(pad(&text::fit(&line.label, name_width - 1), name_width), look.text(Role::Text)),
+                    Span::styled(
+                        text::padded(&text::fit(&line.label, name_width - 1), name_width),
+                        look.text(Role::Text),
+                    ),
                 ];
                 if strip_fits {
                     spans.extend(strip(ctx, &line.troubles));

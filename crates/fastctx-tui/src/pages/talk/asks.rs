@@ -199,7 +199,7 @@ impl TalkPage {
         let asked = self.asks.first()?;
         let ask = asks::read(&asked.request, &asked.params, words);
         let mut spans = vec![
-            Span::styled("● ", look.text(Role::Accent)),
+            Span::styled("• ", look.text(Role::Accent)),
             Span::styled(format!("{}{}", words.ask_waiting(), words.colon()), look.text(Role::Muted)),
             Span::styled(self.ask_title(ctx, asked, &ask), look.text(Role::Text)),
             Span::styled(format!("   Tab {}", words.ask_key_answer()), look.text(Role::Faint)),

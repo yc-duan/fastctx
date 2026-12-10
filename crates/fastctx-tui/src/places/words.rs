@@ -3,6 +3,30 @@
 use crate::words::{Lang, Words};
 
 impl Words {
+    pub(crate) fn talks_side_origin(&self) -> &'static str {
+        self.pick("来由", "Opened")
+    }
+
+    pub(crate) fn talks_side_born(&self) -> &'static str {
+        self.pick("开始", "Began")
+    }
+
+    pub(crate) fn talks_side_forked(&self) -> &'static str {
+        self.pick("分叉自", "Forked from")
+    }
+
+    pub(crate) fn talks_side_id(&self) -> &'static str {
+        self.pick("编号", "Id")
+    }
+
+    pub(crate) fn talks_side_state(&self) -> &'static str {
+        self.pick("状态", "State")
+    }
+
+    pub(crate) fn talks_side_last(&self) -> &'static str {
+        self.pick("上一步", "Last step")
+    }
+
     pub(crate) fn talks(&self) -> &'static str {
         self.pick("对话", "Conversations")
     }
@@ -360,6 +384,14 @@ impl Words {
         }
     }
 
+    pub(crate) fn projects_side_talks(&self) -> &'static str {
+        self.pick("对话", "Conversations")
+    }
+
+    pub(crate) fn projects_side_rules(&self) -> &'static str {
+        self.pick("须知", "Instructions")
+    }
+
     pub(crate) fn projects_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("{count} 个项目"),
@@ -501,6 +533,34 @@ impl Words {
 
     pub(crate) fn activity_brought(&self) -> &'static str {
         self.pick("已接成这里的对话，历史保留", "Brought in as a conversation here, its history kept")
+    }
+
+    pub(crate) fn activity_copied(&self) -> &'static str {
+        self.pick("复制", "Copied")
+    }
+
+    pub(crate) fn activity_side_how(&self) -> &'static str {
+        self.pick("改动", "Change")
+    }
+
+    pub(crate) fn activity_side_lines(&self) -> &'static str {
+        self.pick("行数", "Lines")
+    }
+
+    pub(crate) fn activity_side_last(&self) -> &'static str {
+        self.pick("最近", "Last")
+    }
+
+    pub(crate) fn activity_side_files(&self) -> &'static str {
+        self.pick("文件", "Files")
+    }
+
+    pub(crate) fn activity_side_deeds(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("相关命令 · 共 {count} 条"),
+            Lang::En if count == 1 => "1 command".to_string(),
+            Lang::En => format!("{count} commands"),
+        }
     }
 
     pub(crate) fn activity_open_file(&self) -> &'static str {

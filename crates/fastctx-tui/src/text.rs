@@ -493,6 +493,42 @@ pub fn fit(text: &str, max: usize) -> String {
     Layout::default().fit(text, max)
 }
 
+/// `text` cut or filled out with spaces to `cells`.
+pub fn padded(text: &str, cells: usize) -> String {
+    let fitted = fit(text, cells);
+    let fill = cells.saturating_sub(width(&fitted));
+    format!("{fitted}{}", " ".repeat(fill))
+}
+
+/// `text` cut from its start to `max` cells, with `…` where it was cut: a
+/// path keeps its end, which says most.
+pub fn fit_tail(text: &str, max: usize) -> String {
+    if width(text) <= max {
+        return text.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut used = 1;
+    let mut start = text.len();
+    for (at, character) in text.char_indices().rev() {
+        let cells = width(&text[at..at + character.len_utf8()]);
+        if used + cells > max {
+            break;
+        }
+        used += cells;
+        start = at;
+    }
+    format!("…{}", &text[start..])
+}
+
+/// `text` cut to `cells` and set against their right edge.
+pub fn flush(text: &str, cells: usize) -> String {
+    let fitted = fit(text, cells);
+    let fill = cells.saturating_sub(width(&fitted));
+    format!("{}{fitted}", " ".repeat(fill))
+}
+
 /// The first line of `text`, with `…` when more follows.
 pub fn first_line(text: &str) -> String {
     let mut lines = text.trim().lines();

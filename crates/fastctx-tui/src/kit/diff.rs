@@ -126,7 +126,7 @@ pub fn lines(ctx: &Ctx, rows: &[DiffRow], width: usize) -> Vec<Line<'static>> {
     rows.iter()
         .map(|row| {
             if row.kind == Kind::Hunk {
-                return Line::from(Span::styled(format!("{}⋯", " ".repeat(gutter)), look.text(Role::Faint)));
+                return Line::from(Span::styled(format!("{}…", " ".repeat(gutter)), look.text(Role::Faint)));
             }
             let (mark, role) = match row.kind {
                 Kind::Added => ("+", Role::Alive),

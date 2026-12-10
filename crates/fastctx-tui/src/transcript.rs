@@ -1052,7 +1052,7 @@ impl Transcript {
                 // Its kind in plain words: what it said is often the
                 // kernel's, not the interface's to show (`AGENTS.md`, 文案).
                 let line = Line::from(vec![Span::styled(
-                    format!("▲ {}", ctx.words.health(health.kind)),
+                    format!("! {}", ctx.words.health(health.kind)),
                     look.text(Role::Caution),
                 )]);
                 out.push(paint::fit_line(&line, inner));

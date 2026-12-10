@@ -26,6 +26,7 @@ use super::changes::ChangesPage;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::copy;
+use crate::kit::file_row::{self, Columns, FileLine, Mark};
 use crate::kit::find;
 use crate::kit::narrow::Narrow;
 use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
@@ -319,35 +320,32 @@ impl View for FilesPage {
         // Where the conversation lives, the machine goes without saying.
         let home = &self.of.address.machine;
         let (mut added, mut removed) = (0, 0);
-        for (item, file) in files.iter().enumerate() {
-            let last = file.last();
-            let (mark, role) = match last.how {
-                How::Added => ("A", Role::Alive),
-                How::Changed => ("M", Role::Accent),
-                How::Removed => ("D", Role::Wrong),
-            };
-            let mut left = vec![
-                Span::styled(format!("{mark}  "), look.text(role)),
-                Span::styled(file.path.clone(), look.text(Role::Text)),
-            ];
-            if file.machine != *home {
-                left.push(Span::styled(format!("  {}", file.machine), look.text(Role::Muted)));
-            }
-            let (plus, minus) = file.counted();
-            added += plus;
-            removed += minus;
-            let mut right = vec![
-                Span::styled(format!("+{plus}"), look.text(Role::Alive)),
-                Span::styled(format!(" −{minus}"), look.text(Role::Wrong)),
-            ];
-            if file.changes.len() > 1 {
-                right.push(Span::styled(
-                    format!("   {}", words.files_times(file.changes.len())),
-                    look.text(Role::Faint),
-                ));
-            }
-            right.push(Span::styled(format!("   {}", words.ago(last.at, ctx.now)), look.text(Role::Faint)));
-            rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
+        let lines: Vec<FileLine<'_>> = files
+            .iter()
+            .map(|file| {
+                let last = file.last();
+                let (plus, minus) = file.counted();
+                added += plus;
+                removed += minus;
+                FileLine {
+                    mark: match last.how {
+                        How::Added => Mark::Added,
+                        How::Changed => Mark::Changed,
+                        How::Removed => Mark::Removed,
+                    },
+                    path: &file.path,
+                    beside: (file.machine != *home).then(|| file.machine.to_string()),
+                    added: plus,
+                    removed: minus,
+                    times: file.changes.len(),
+                    at: last.at,
+                }
+            })
+            .collect();
+        let columns = Columns::of(ctx, &lines);
+        let width = crate::paint::frame(area).body.width as usize;
+        for (item, line) in lines.iter().enumerate() {
+            rows.push(file_row::row(ctx, line, &columns, 0, width).item(item));
         }
         self.list.clamp(files.len());
         let mut crumbs = self.of.crumbs.clone();

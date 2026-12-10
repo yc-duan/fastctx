@@ -69,13 +69,13 @@ pub fn lines(ctx: &Ctx, row: &PendingControl, open: bool, width: usize) -> Vec<L
         }
         paint::fit_line(&Line::from(spans), width)
     };
-    let done = || Span::styled("✓", look.text(Role::Muted));
-    let cross = || Span::styled("✕", look.text(Role::Wrong));
+    let done = || Span::styled("•", look.text(Role::Muted));
+    let cross = || Span::styled("•", look.text(Role::Wrong));
     let error = row.error.as_deref();
     match row.state {
         ControlState::Waiting | ControlState::Cancelled => Vec::new(),
         ControlState::Running => {
-            let mark = Span::styled("●", look.faded(Role::Alive, ctx.breath));
+            let mark = Span::styled("•", look.faded(Role::Alive, ctx.breath));
             vec![one(mark, words.command_running(&name), Role::Muted, None)]
         }
         ControlState::Failed => vec![one(cross(), words.command_failed(&name), Role::Wrong, error)],
@@ -124,7 +124,7 @@ pub fn lines(ctx: &Ctx, row: &PendingControl, open: bool, width: usize) -> Vec<L
                 if !opens(row) {
                     return vec![one(done(), words.command_ran(&name), Role::Muted, said)];
                 }
-                let mark = if open { " ▾" } else { " ▸" };
+                let mark = if open { "" } else { " ›" };
                 let mut head = one(done(), words.command_ran(&name), Role::Muted, None);
                 head.spans.push(Span::styled(mark, look.text(Role::Faint)));
                 let mut lines = vec![head];

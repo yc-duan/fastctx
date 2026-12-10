@@ -7,6 +7,7 @@ pub mod copy;
 pub mod diff;
 pub mod doc;
 pub mod fields;
+pub mod file_row;
 pub mod find;
 pub mod folders;
 pub mod narrow;

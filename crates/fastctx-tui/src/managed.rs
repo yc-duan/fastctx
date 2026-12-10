@@ -54,12 +54,12 @@ impl Managed {
         frame.render_widget(Block::default().style(look.ground()), area);
         let now = Timestamp::now();
         let (mark, state, role) = match &self.link {
-            LinkState::Online { ms, .. } => ("●", words.managed_online(*ms), Role::Alive),
+            LinkState::Online { ms, .. } => ("•", words.managed_online(*ms), Role::Alive),
             LinkState::Connecting { since, .. } => {
-                ("○", words.managed_away(&crate::words::clock(*since, now)), Role::Caution)
+                ("◦", words.managed_away(&crate::words::clock(*since, now)), Role::Caution)
             }
-            LinkState::Stopped { .. } => ("○", words.managed_removed().to_string(), Role::Wrong),
-            LinkState::Alone => ("○", String::new(), Role::Faint),
+            LinkState::Stopped { .. } => ("◦", words.managed_removed().to_string(), Role::Wrong),
+            LinkState::Alone => ("◦", String::new(), Role::Faint),
         };
         let lines = vec![
             Line::styled(words.managed_title(), look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD)),

@@ -584,9 +584,9 @@ impl FormPage {
                                 spans.push(Span::raw("    "));
                             }
                             let mark = if *on {
-                                Span::styled("● ", look.text(Role::Accent))
+                                Span::styled("• ", look.text(Role::Accent))
                             } else {
-                                Span::styled("○ ", look.text(Role::Faint))
+                                Span::styled("◦ ", look.text(Role::Faint))
                             };
                             spans.push(mark);
                             let mut style = if *on { look.text(Role::Text) } else { look.text(Role::Muted) };

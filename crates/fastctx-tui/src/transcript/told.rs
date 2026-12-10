@@ -214,7 +214,7 @@ pub fn lines(ctx: &Ctx, world: bool, said: &str, width: usize, more: bool) -> Op
             if fact == GoalFact::Opened && detail.is_empty() {
                 return Some(Vec::new());
             }
-            let mut out = vec![quiet(format!("◎ {}", words.told_goal(fact, &category)))];
+            let mut out = vec![quiet(format!("• {}", words.told_goal(fact, &category)))];
             under(&mut out, &detail);
             out
         }

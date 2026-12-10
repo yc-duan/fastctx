@@ -18,10 +18,10 @@ pub fn chosen() -> bool {
 /// The plain letter for a drawing character; none for any other.
 fn letter(symbol: &str) -> Option<&'static str> {
     Some(match symbol {
-        "•" => "*",
-        "◦" => "o",
+        "•" | "●" => "*",
+        "◦" | "○" | "◌" => "o",
         "└" | "├" | "│" | "▍" | "▌" | "▏" => "|",
-        "─" | "━" | "╸" | "—" | "–" => "-",
+        "─" | "━" | "╸" | "—" | "–" | "−" => "-",
         "▄" | "▀" => " ",
         "█" => "#",
         "▁" | "▂" | "▃" => "_",
@@ -32,7 +32,6 @@ fn letter(symbol: &str) -> Option<&'static str> {
         "↓" => "v",
         "…" | "·" => ".",
         "×" => "x",
-        "✓" => "v",
         "≈" => "~",
         "“" | "”" => "\"",
         "‘" | "’" => "'",

@@ -322,10 +322,10 @@ impl GoalPage {
         match (self.goal(), self.status()) {
             (Some(goal), Some(status)) => {
                 let (mark, role) = match status {
-                    Status::Active => ("●", Role::Alive),
-                    Status::Paused => ("◌", Role::Caution),
-                    Status::Blocked => ("▲", Role::Caution),
-                    Status::Complete => ("✓", Role::Muted),
+                    Status::Active => ("•", Role::Alive),
+                    Status::Paused => ("◦", Role::Caution),
+                    Status::Blocked => ("!", Role::Caution),
+                    Status::Complete => ("•", Role::Muted),
                 };
                 let mut left = vec![
                     Span::styled(format!("{mark} "), look.text(role)),

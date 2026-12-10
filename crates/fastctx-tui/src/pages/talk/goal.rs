@@ -59,9 +59,9 @@ impl TalkPage {
         let goal = view.goal.as_ref()?;
         let status = status(view).filter(|status| *status != Status::Complete)?;
         let (mark, role) = match status {
-            Status::Active => (Span::styled("◎  ", look.faded(Role::Alive, ctx.breath)), Role::Text),
-            Status::Blocked => (Span::styled("▲  ", look.text(Role::Caution)), Role::Muted),
-            _ => (Span::styled("◌  ", look.text(Role::Caution)), Role::Muted),
+            Status::Active => (Span::styled("•  ", look.faded(Role::Alive, ctx.breath)), Role::Text),
+            Status::Blocked => (Span::styled("!  ", look.text(Role::Caution)), Role::Muted),
+            _ => (Span::styled("◦  ", look.text(Role::Caution)), Role::Muted),
         };
         let left = Line::from(vec![
             mark,

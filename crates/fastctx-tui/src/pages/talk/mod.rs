@@ -779,7 +779,7 @@ impl TalkPage {
         }
         for job in &around.jobs {
             let left = Line::from(vec![
-                Span::styled("◌  ", look.faded(Role::Alive, ctx.breath)),
+                Span::styled("◦  ", look.faded(Role::Alive, ctx.breath)),
                 Span::styled(text::first_line(&job.command), look.text(Role::Muted)),
             ]);
             let right = Line::from(Span::styled(

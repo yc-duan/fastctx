@@ -208,12 +208,12 @@ impl View for TeamPage {
         let members = members(&self.tree, ctx.now);
         let mut rows = Vec::new();
         let mark = |standing: Standing| match standing {
-            Standing::Working => Span::styled("●  ", look.faded(Role::Alive, ctx.breath)),
-            Standing::Waiting => Span::styled("●  ", look.text(Role::Caution)),
-            Standing::Done => Span::styled("○  ", look.text(Role::Muted)),
-            Standing::Failed => Span::styled("✕  ", look.text(Role::Wrong)),
-            Standing::Stopped => Span::styled("◌  ", look.text(Role::Muted)),
-            Standing::Unknown => Span::styled("◌  ", look.text(Role::Faint)),
+            Standing::Working => Span::styled("•  ", look.faded(Role::Alive, ctx.breath)),
+            Standing::Waiting => Span::styled("•  ", look.text(Role::Caution)),
+            Standing::Done => Span::styled("◦  ", look.text(Role::Muted)),
+            Standing::Failed => Span::styled("•  ", look.text(Role::Wrong)),
+            Standing::Stopped => Span::styled("◦  ", look.text(Role::Muted)),
+            Standing::Unknown => Span::styled("◦  ", look.text(Role::Faint)),
         };
         let mut sectioned = (false, false);
         for (item, member) in members.iter().enumerate() {

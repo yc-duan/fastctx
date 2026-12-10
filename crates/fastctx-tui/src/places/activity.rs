@@ -22,10 +22,11 @@ use super::Place;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::fields::{Field, Form, Formed};
+use crate::kit::file_row::{self, Columns, FileLine, Mark};
 use crate::kit::find;
 use crate::kit::narrow::Narrow;
 use crate::kit::panel::{Chose, Item, Menu};
-use crate::pages::{List, Page, Sheet, quiet, sheet, talk, wrong};
+use crate::pages::{List, Page, Sheet, field, quiet, talk, wrong};
 use crate::paint::Row;
 use crate::view::{Ask, Got, Sub, View};
 use crate::{text, who};
@@ -56,6 +57,8 @@ struct File {
     at: Timestamp,
     /// Who touched it last, where the files are listed by machine.
     by: String,
+    /// The deeds that touched it, as places in the page's deeds.
+    deeds: Vec<usize>,
 }
 
 /// The files of one conversation, or of one machine.
@@ -68,6 +71,34 @@ struct Group {
     name: String,
     about: String,
     files: Vec<File>,
+    /// The deeds of the group, as places in the page's deeds.
+    deeds: Vec<usize>,
+}
+
+/// How many deeds the sheet beside the list tells.
+const DEEDS_SHOWN: usize = 10;
+
+/// Who did a deed: the conversation as the World tells it now, else the
+/// session as the book names it, else its agent.
+struct Doer {
+    address: Option<Address>,
+    named: String,
+    agent: String,
+}
+
+fn doer(ctx: &Ctx, deed: &Deed) -> Doer {
+    let address = deed.session.as_deref().and_then(|session| {
+        let (resident, on) = session.rsplit_once('@')?;
+        Some(Address { resident: resident.parse().ok()?, machine: on.parse().ok()? })
+    });
+    let standing = address.as_ref().and_then(|address| who::standing(ctx, address));
+    let agent = deed.agent.as_ref().map(|agent| ctx.words.agent(agent.as_str())).unwrap_or_default();
+    let named = match (standing, &deed.session) {
+        (Some(resident), _) => who::talk_name(resident),
+        (None, Some(session)) => session.clone(),
+        (None, None) => agent.clone(),
+    };
+    Doer { address, named, agent }
 }
 
 /// The thing the keys are on.
@@ -158,26 +189,9 @@ impl ActivityPage {
         let here = ctx.world.as_ref().map(|world| world.here.clone());
         let query = self.narrow.query();
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
-        for (machine, deed) in &self.deeds {
+        for (index, (machine, deed)) in self.deeds.iter().enumerate() {
             let at = deed.ended.unwrap_or(deed.began);
-            // Who did it: the conversation as the World tells it now, else
-            // the session as the book names it.
-            let address = deed.session.as_deref().and_then(|session| {
-                let (resident, on) = session.rsplit_once('@')?;
-                Some(Address { resident: resident.parse().ok()?, machine: on.parse().ok()? })
-            });
-            let standing = address.as_ref().and_then(|address| who::standing(ctx, address));
-            let agent = deed.agent.as_ref().map(|agent| words.agent(agent.as_str())).unwrap_or_default();
-            let named = match (standing, &deed.session) {
-                (Some(resident), _) => resident
-                    .now
-                    .as_ref()
-                    .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
-                    .map(|name| text::first_line(&name))
-                    .unwrap_or_else(|| resident.about.id.to_string()),
-                (None, Some(session)) => session.clone(),
-                (None, None) => agent.clone(),
-            };
+            let Doer { address, named, agent } = doer(ctx, deed);
             for touched in &deed.touched {
                 if find::score(query, &touched.path).is_none() {
                     continue;
@@ -191,6 +205,7 @@ impl ActivityPage {
                             name: machine.to_string(),
                             about: String::new(),
                             files: Vec::new(),
+                            deeds: Vec::new(),
                         }
                     } else {
                         let on = address.as_ref().map(|address| address.machine.to_string()).unwrap_or_default();
@@ -212,6 +227,7 @@ impl ActivityPage {
                             name: named.clone(),
                             about: about.join(" · "),
                             files: Vec::new(),
+                            deeds: Vec::new(),
                         }
                     }
                 });
@@ -228,6 +244,7 @@ impl ActivityPage {
                                 times: 0,
                                 at,
                                 by: named.clone(),
+                                deeds: Vec::new(),
                             });
                             group.files.last_mut().expect("just pushed")
                         }
@@ -235,10 +252,14 @@ impl ActivityPage {
                 file.added += u64::from(touched.added.unwrap_or(0));
                 file.removed += u64::from(touched.removed.unwrap_or(0));
                 file.times += 1;
+                file.deeds.push(index);
                 if at >= file.at {
                     file.at = at;
                     file.how = touched.how;
                     file.by = named.clone();
+                }
+                if group.deeds.last() != Some(&index) {
+                    group.deeds.push(index);
                 }
             }
         }
@@ -264,6 +285,94 @@ impl ActivityPage {
         }
         None
     }
+
+    /// What the sheet beside the list says of what the keys are on: a
+    /// file's changes, or a group's files, and the commands that did them,
+    /// the latest first.
+    fn side(&self, ctx: &Ctx, under: &Under<'_>, width: usize) -> Vec<Row> {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let plain = |said: String| vec![Span::styled(said, look.text(Role::Text))];
+        let mut rows = Vec::new();
+        let places = match under {
+            Under::File(file) => {
+                rows.extend(text::wrap_plain(&file.path, look.text(Role::Link), width).into_iter().map(Row::new));
+                rows.push(Row::new(quiet(ctx, file.machine.to_string())));
+                rows.push(Row::blank());
+                let how = match file.how {
+                    TouchHow::Added => words.changes_added(),
+                    TouchHow::Changed => words.changes_changed(),
+                    TouchHow::Removed => words.changes_removed(),
+                    TouchHow::Copied => words.activity_copied(),
+                };
+                rows.push(field(ctx, words.activity_side_how(), plain(how.to_string())));
+                rows.push(field(ctx, words.activity_side_lines(), counted(ctx, file.added, file.removed)));
+                let last = format!("{} · {}", words.ago(file.at, ctx.now), file.by);
+                rows.push(field(ctx, words.activity_side_last(), plain(last)));
+                &file.deeds
+            }
+            Under::Group(group) => {
+                let bold = look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD);
+                rows.extend(text::wrap_plain(&group.name, bold, width).into_iter().map(Row::new));
+                if !group.about.is_empty() {
+                    rows.push(Row::new(quiet(ctx, group.about.clone())));
+                }
+                rows.push(Row::blank());
+                let (added, removed) = group
+                    .files
+                    .iter()
+                    .fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed));
+                let mut files = plain(format!("{}   ", words.files_count(group.files.len())));
+                files.extend(counted(ctx, added, removed));
+                rows.push(field(ctx, words.activity_side_files(), files));
+                let machines: std::collections::BTreeSet<&str> =
+                    group.files.iter().map(|file| file.machine.as_str()).collect();
+                rows.push(field(ctx, words.machines(), plain(machines.into_iter().collect::<Vec<_>>().join(" · "))));
+                &group.deeds
+            }
+        };
+        let mut deeds: Vec<&Deed> =
+            places.iter().filter_map(|place| self.deeds.get(*place)).map(|(_, deed)| deed).collect();
+        deeds.sort_by_key(|deed| std::cmp::Reverse(deed.began));
+        rows.push(Row::blank());
+        rows.push(Row::new(quiet(ctx, words.activity_side_deeds(deeds.len()))));
+        for deed in deeds.iter().take(DEEDS_SHOWN) {
+            let head = Line::from(vec![
+                Span::styled(crate::words::clock(deed.began, ctx.now), look.text(Role::Faint)),
+                Span::raw("  "),
+                Span::styled(doer(ctx, deed).named, look.text(Role::Muted)),
+            ]);
+            // A file's own lines in that command; a group's, how many files.
+            let right = match under {
+                Under::File(file) => deed
+                    .touched
+                    .iter()
+                    .find(|touched| touched.path == file.path)
+                    .map(|touched| {
+                        counted(ctx, u64::from(touched.added.unwrap_or(0)), u64::from(touched.removed.unwrap_or(0)))
+                    })
+                    .unwrap_or_default(),
+                Under::Group(_) => {
+                    vec![Span::styled(words.files_count(deed.touched.len()), look.text(Role::Faint))]
+                }
+            };
+            rows.push(Row::new(head).right(Line::from(right)));
+            let script = format!("  {}", text::first_line(&deed.script));
+            rows.push(Row::new(Line::from(Span::styled(script, look.text(Role::Text)))));
+        }
+        if deeds.len() > DEEDS_SHOWN {
+            rows.push(Row::new(quiet(ctx, words.more_rows(deeds.len() - DEEDS_SHOWN))));
+        }
+        rows
+    }
+}
+
+/// `+added −removed`, each in its colour.
+fn counted(ctx: &Ctx, added: u64, removed: u64) -> Vec<Span<'static>> {
+    vec![
+        Span::styled(format!("+{added}"), ctx.look.text(Role::Alive)),
+        Span::styled(format!(" −{removed}"), ctx.look.text(Role::Wrong)),
+    ]
 }
 
 impl View for ActivityPage {
@@ -446,6 +555,36 @@ impl View for ActivityPage {
         let look = &ctx.look;
         let words = &ctx.words;
         let groups = self.groups(ctx);
+        let room = crate::pages::sheet_width(area);
+        let width = crate::pages::width_beside(area);
+        // By conversation, the machine goes with a file; by machine, who
+        // touched it last. With a sheet beside, that is said there.
+        let lines: Vec<Vec<FileLine<'_>>> = groups
+            .iter()
+            .map(|group| {
+                group
+                    .files
+                    .iter()
+                    .map(|file| FileLine {
+                        mark: match file.how {
+                            TouchHow::Added => Mark::Added,
+                            TouchHow::Changed => Mark::Changed,
+                            TouchHow::Removed => Mark::Removed,
+                            TouchHow::Copied => Mark::Copied,
+                        },
+                        path: &file.path,
+                        beside: room
+                            .is_none()
+                            .then(|| if self.by_machine { file.by.clone() } else { file.machine.to_string() }),
+                        added: file.added,
+                        removed: file.removed,
+                        times: file.times,
+                        at: file.at,
+                    })
+                    .collect()
+            })
+            .collect();
+        let columns = Columns::of(ctx, lines.iter().flatten());
         let mut rows = self.narrow.rows(ctx);
         if groups.is_empty() {
             rows.push(Row::new(match self.read {
@@ -455,7 +594,7 @@ impl View for ActivityPage {
             }));
         }
         let mut item = 0;
-        for group in &groups {
+        for (group, files) in groups.iter().zip(&lines) {
             if item > 0 {
                 rows.push(Row::blank());
             }
@@ -465,37 +604,13 @@ impl View for ActivityPage {
                 Span::styled(group.name.clone(), look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD)),
                 Span::styled(format!("   {}", group.about), look.text(Role::Muted)),
             ]);
-            let right = Line::from(vec![
-                Span::styled(format!("{}   ", words.files_count(group.files.len())), look.text(Role::Faint)),
-                Span::styled(format!("+{added}"), look.text(Role::Alive)),
-                Span::styled(format!(" −{removed}"), look.text(Role::Wrong)),
-            ]);
-            rows.push(Row::new(left).right(right).item(item));
+            let mut right =
+                vec![Span::styled(format!("{}   ", words.files_count(group.files.len())), look.text(Role::Faint))];
+            right.extend(counted(ctx, added, removed));
+            rows.push(Row::new(left).right(Line::from(right)).item(item));
             item += 1;
-            for file in &group.files {
-                let (mark, role) = match file.how {
-                    TouchHow::Added => ("A", Role::Alive),
-                    TouchHow::Changed => ("M", Role::Accent),
-                    TouchHow::Removed => ("D", Role::Wrong),
-                    TouchHow::Copied => ("C", Role::Muted),
-                };
-                let mut left = vec![
-                    Span::styled(format!("  {mark}  "), look.text(role)),
-                    Span::styled(file.path.clone(), look.text(Role::Text)),
-                ];
-                // By conversation, the machine goes with the file; by
-                // machine, who touched it last.
-                let beside = if self.by_machine { file.by.clone() } else { file.machine.to_string() };
-                left.push(Span::styled(format!("   {beside}"), look.text(Role::Faint)));
-                let mut right = vec![
-                    Span::styled(format!("+{}", file.added), look.text(Role::Alive)),
-                    Span::styled(format!(" −{}", file.removed), look.text(Role::Wrong)),
-                ];
-                if file.times > 1 {
-                    right.push(Span::styled(format!("   {}", words.files_times(file.times)), look.text(Role::Faint)));
-                }
-                right.push(Span::styled(format!("   {}", words.ago(file.at, ctx.now)), look.text(Role::Faint)));
-                rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
+            for file in files {
+                rows.push(file_row::row(ctx, file, &columns, 2, width).item(item));
                 item += 1;
             }
         }
@@ -535,8 +650,12 @@ impl View for ActivityPage {
             .said
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        let beside = match (Self::under(&groups, self.list.selected), room) {
+            (Some(under), Some(room)) => self.side(ctx, &under, room),
+            _ => Vec::new(),
+        };
         let page = Sheet { place: Some(Place::Activity), crumbs: Vec::new(), right, rows, keys, note };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
         match &mut self.over {
             Some(Over::Machine(menu)) => menu.draw(ctx, frame, area),

@@ -65,20 +65,15 @@ impl Over {
                         continue;
                     }
                     let project = resident.town.as_ref().and_then(name_of);
-                    let title = resident
-                        .now
-                        .as_ref()
-                        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
-                        .unwrap_or_else(|| resident.about.id.to_string());
+                    let title = crate::who::talk_name(resident);
                     let mut about =
                         format!("{} · {}", words.agent(resident.about.host.agent.as_str()), resident.about.machine);
                     if let Some(project) = &project {
                         about = format!("{about} · {project}");
                     }
-                    let item =
-                        Item::new(crate::text::first_line(&title), Go::Talk(Box::new(resident.clone()), project))
-                            .about(about)
-                            .also(resident.about.id.as_str());
+                    let item = Item::new(title, Go::Talk(Box::new(resident.clone()), project))
+                        .about(about)
+                        .also(resident.about.id.as_str());
                     // The archived ones come after everything else.
                     if resident.removed.is_some() {
                         archived.push(item.group(words.palette_archived()));

@@ -1,11 +1,13 @@
 //! Every project of the World: its name, what it is for, the machines it is
 //! on, and how many conversations are in it and at work. `/` narrows them
 //! by their names and what they are for. One is opened, and a new one made.
+//! On a wide screen the list is one line a project, and the one the keys
+//! are on is told of on a sheet beside it.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::TownName;
 use fastctx_types::project::TownSummary;
-use fastctx_types::town::MachineWho;
+use fastctx_types::town::{MachineWho, ResidentNow};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -15,10 +17,90 @@ use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::find;
 use crate::kit::narrow::Narrow;
-use crate::pages::{List, Page, Sheet, form, project, quiet, sheet, title};
+use crate::pages::{List, Page, Sheet, field, form, project, quiet, title};
 use crate::paint::{self, Row};
-use crate::text;
 use crate::view::View;
+use crate::{text, who};
+
+/// How many lines of a project's instructions the sheet shows.
+const RULES_SHOWN: usize = 12;
+
+/// The conversations in `town`, those at work first.
+fn residents<'a>(ctx: &'a Ctx, town: &TownName) -> Vec<&'a ResidentNow> {
+    let Some(world) = &ctx.world else { return Vec::new() };
+    let mut found: Vec<&ResidentNow> = world
+        .who
+        .machines
+        .iter()
+        .filter_map(|machine| match machine {
+            MachineWho::Answered { reply, .. } => Some(reply.residents.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|resident| resident.town.as_ref() == Some(town) && resident.removed.is_none() && !resident.benched)
+        .collect();
+    found.sort_by_key(|resident| !fastctx_client::town::busy(resident));
+    found
+}
+
+/// What the sheet beside the list says of a project: who wrote it last,
+/// its machines and locations, the conversations at work in it, and the
+/// start of its instructions.
+fn side(ctx: &Ctx, town: &TownSummary, width: usize) -> Vec<Row> {
+    let look = &ctx.look;
+    let words = &ctx.words;
+    let record = &town.record;
+    let mut rows: Vec<Row> =
+        text::wrap_plain(&record.name, look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD), width)
+            .into_iter()
+            .map(Row::new)
+            .collect();
+    let written =
+        words.opened(&project::writer_name(ctx, &record.by), &crate::words::clock(record.at, ctx.now), record.version);
+    let named = if record.name == town.town.as_str() { written } else { format!("{}  ·  {written}", town.town) };
+    rows.push(Row::new(quiet(ctx, named)));
+    rows.push(Row::blank());
+    let machines: Vec<&str> = record.machines.iter().map(|machine| machine.as_str()).collect();
+    rows.push(field(ctx, words.machines(), vec![Span::styled(machines.join(" · "), look.text(Role::Text))]));
+    for (at, place) in record.places.iter().enumerate() {
+        let name = if at == 0 { words.places() } else { "" };
+        rows.push(field(
+            ctx,
+            name,
+            vec![
+                Span::styled(format!("{}  ", place.what), look.text(Role::Text)),
+                Span::styled(format!("{}  ", place.location.machine), look.text(Role::Muted)),
+                Span::styled(place.location.path.clone(), look.text(Role::Link)),
+            ],
+        ));
+    }
+    let residents = residents(ctx, &town.town);
+    let busy = residents.iter().filter(|resident| fastctx_client::town::busy(resident)).count();
+    let count = if residents.is_empty() { words.nobody_here() } else { words.here_busy(residents.len(), busy) };
+    rows.push(field(ctx, words.projects_side_talks(), vec![Span::styled(count, look.text(Role::Text))]));
+    for resident in residents.iter().take_while(|resident| fastctx_client::town::busy(resident)) {
+        rows.push(field(
+            ctx,
+            "",
+            vec![
+                who::mark(ctx, resident),
+                Span::raw("  "),
+                Span::styled(who::talk_name(resident), look.text(Role::Text)),
+            ],
+        ));
+    }
+    if !record.what.trim().is_empty() {
+        rows.push(Row::blank());
+        rows.push(Row::new(quiet(ctx, words.projects_side_rules())));
+        let lines = text::wrap_plain(record.what.trim(), look.text(Role::Text), width);
+        let more = lines.len() > RULES_SHOWN;
+        rows.extend(lines.into_iter().take(RULES_SHOWN).map(Row::new));
+        if more {
+            rows.push(Row::new(quiet(ctx, "…")));
+        }
+    }
+    rows
+}
 
 #[derive(Default)]
 pub struct ProjectsPage {
@@ -38,18 +120,9 @@ impl ProjectsPage {
         let query = self.narrow.query();
         // How many conversations are in a project, and how many at work.
         let counted = |town: &TownName| {
-            let mut here = 0;
-            let mut busy = 0;
-            for machine in &world.who.machines {
-                let MachineWho::Answered { reply, .. } = machine else { continue };
-                for resident in &reply.residents {
-                    if resident.town.as_ref() == Some(town) && resident.removed.is_none() && !resident.benched {
-                        here += 1;
-                        busy += usize::from(fastctx_client::town::busy(resident));
-                    }
-                }
-            }
-            (here, busy)
+            let here = residents(ctx, town);
+            let busy = here.iter().filter(|resident| fastctx_client::town::busy(resident)).count();
+            (here.len(), busy)
         };
         let mut projects: Vec<(&TownSummary, usize, usize)> = world
             .towns
@@ -111,6 +184,7 @@ impl View for ProjectsPage {
         let look = &ctx.look;
         let words = &ctx.words;
         let width = paint::column(area).width as usize;
+        let room = crate::pages::sheet_width(area);
         let projects = self.projects(ctx);
         let mut rows = self.narrow.rows(ctx);
         if ctx.world.is_none() {
@@ -132,6 +206,9 @@ impl View for ProjectsPage {
                 Span::styled(words.here_busy(*here, 0), look.text(Role::Muted))
             };
             rows.push(Row::new(Line::from(left)).right(count).item(item));
+            if room.is_some() {
+                continue;
+            }
             let what = text::wrap_plain(&town.record.what, look.text(Role::Muted), width.saturating_sub(4));
             rows.extend(paint::indented(what.into_iter().take(2).collect(), 2, Some(item)));
             let machines: Vec<&str> = town.record.machines.iter().map(|machine| machine.as_str()).collect();
@@ -151,8 +228,12 @@ impl View for ProjectsPage {
             keys.push(("Tab", words.key_places()));
             keys.push(("q", words.key_quit()));
         }
+        let beside = match (projects.get(self.list.selected), room) {
+            (Some((town, ..)), Some(room)) => side(ctx, town, room),
+            _ => Vec::new(),
+        };
         let page = Sheet { place: Some(Place::Projects), crumbs: Vec::new(), right: count, rows, keys, note: None };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
     }
 }

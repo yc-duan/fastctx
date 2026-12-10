@@ -383,7 +383,7 @@ impl View for RiskPage {
         }
         for pause in &held {
             let left = Line::from(vec![
-                Span::styled("◌  ", look.text(Role::Caution)),
+                Span::styled("◦  ", look.text(Role::Caution)),
                 Span::styled(subject(ctx, &pause.subject), look.text(Role::Text)),
                 Span::styled(format!("   {}", cause(ctx, pause)), muted),
             ]);

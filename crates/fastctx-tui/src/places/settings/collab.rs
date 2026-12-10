@@ -697,9 +697,9 @@ impl View for CollabPage {
                     let callee = &preset.callee;
                     let kind = words.collab_kind(callee.kind());
                     let mark = if preset.on {
-                        Span::styled("●  ", look.text(Role::Alive))
+                        Span::styled("•  ", look.text(Role::Alive))
                     } else {
-                        Span::styled("○  ", faint)
+                        Span::styled("◦  ", faint)
                     };
                     let login = match self.logins.iter().find(|one| one.login == callee.login) {
                         Some(known) => known.label(ctx),
@@ -889,7 +889,7 @@ impl View for CallersPage {
                 for (item, (login, known)) in lines.iter().enumerate() {
                     let ticked = view.collab.callers.contains(login);
                     let mark = if ticked {
-                        Span::styled("✓  ", look.text(Role::Alive))
+                        Span::styled("•  ", look.text(Role::Alive))
                     } else {
                         Span::styled("·  ", faint)
                     };

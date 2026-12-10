@@ -157,13 +157,6 @@ fn strip(ctx: &Ctx, points: &[&LagPoint], from: i64, to: i64, cells: usize) -> V
     marks.into_iter().map(|(said, role)| Span::styled(said, look.text(role))).collect()
 }
 
-/// `said` cut or filled out to `cells`.
-fn padded(said: &str, cells: usize) -> String {
-    let fitted = text::fit(said, cells);
-    let pad = cells.saturating_sub(text::width(&fitted));
-    format!("{fitted}{}", " ".repeat(pad))
-}
-
 /// The widths of a device row's columns: its name, two figures, the strip.
 struct Columns {
     name: usize,
@@ -515,9 +508,9 @@ impl SyncPage {
                 }
                 let name = format!("{}  {count}", words.sync_standing(index));
                 let left = Line::from(vec![
-                    Span::styled(padded(&name, columns.name), look.text(Role::Muted)),
-                    Span::styled(padded(first, columns.first), look.text(Role::Faint)),
-                    Span::styled(padded(second, columns.second), look.text(Role::Faint)),
+                    Span::styled(text::padded(&name, columns.name), look.text(Role::Muted)),
+                    Span::styled(text::padded(first, columns.first), look.text(Role::Faint)),
+                    Span::styled(text::padded(second, columns.second), look.text(Role::Faint)),
                 ]);
                 let right = if columns.cells > 0 && standing != Standing::Silent {
                     Line::from(Span::styled(words.sync_head_recent(read.hours), look.text(Role::Faint)))
@@ -544,8 +537,8 @@ impl SyncPage {
                 name.push(Span::styled(tag, look.text(Role::Faint)));
             }
             name.push(Span::raw(" ".repeat(columns.name.saturating_sub(used))));
-            name.push(Span::styled(padded(&first, columns.first), look.text(Role::Muted)));
-            name.push(Span::styled(padded(&second, columns.second), look.text(Role::Muted)));
+            name.push(Span::styled(text::padded(&first, columns.first), look.text(Role::Muted)));
+            name.push(Span::styled(text::padded(&second, columns.second), look.text(Role::Muted)));
             let right = if columns.cells > 0 && standing != Standing::Silent {
                 let points: Vec<&LagPoint> =
                     status.points.iter().filter(|point| point.machine == device.machine).collect();

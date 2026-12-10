@@ -227,9 +227,9 @@ impl View for WatchedPage {
                     }
                     let summary = &one.summary;
                     let mark = if watching(&summary.phase) {
-                        Span::styled("●  ", look.text(Role::Alive))
+                        Span::styled("•  ", look.text(Role::Alive))
                     } else {
-                        Span::styled("○  ", faint)
+                        Span::styled("◦  ", faint)
                     };
                     let (wakes, tokens) = took(one, from);
                     let mut right = vec![

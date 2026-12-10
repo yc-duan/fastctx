@@ -140,7 +140,7 @@ impl TalkPage {
                     };
                     (
                         Line::from(vec![
-                            Span::styled("⋯  ", look.text(Role::Faint)),
+                            Span::styled("◦  ", look.text(Role::Faint)),
                             Span::styled(said, look.text(Role::Muted)),
                         ]),
                         Line::from(state),
@@ -148,7 +148,7 @@ impl TalkPage {
                 }
                 Waiting::Command { name, .. } => (
                     Line::from(vec![
-                        Span::styled("⋯  ", look.text(Role::Faint)),
+                        Span::styled("◦  ", look.text(Role::Faint)),
                         Span::styled(format!("/{name}"), look.text(Role::Muted)),
                     ]),
                     Line::from(Span::styled(words.queue_waits(), look.text(Role::Faint))),

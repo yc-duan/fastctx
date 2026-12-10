@@ -323,10 +323,7 @@ pub(super) fn title(
         Span::raw(" "),
         Span::styled(name, look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD)),
     ];
-    if let Some(object) = head.object.filter(|object| !object.is_empty()) {
-        let role = if head.file { Role::Link } else { Role::Text };
-        spans.push(Span::styled(format!("  {object}"), look.text(role)));
-    }
+    let object = head.object.filter(|object| !object.is_empty());
     let mut tail = Vec::new();
     // The lines it added and took out, right after what it was done to.
     let (added, removed) = (head.added.filter(|added| *added > 0), head.removed.filter(|removed| *removed > 0));
@@ -344,8 +341,16 @@ pub(super) fn title(
         let role = if tense == Tense::Failed { Role::Wrong } else { Role::Faint };
         tail.push(Span::styled(format!("  {said}"), look.text(role)));
     }
-    // What it was done to gives way; what came after it is kept whole.
+    // What it was done to gives way; what came after it is kept whole. A
+    // path gives way from its start, so that its file's name stays.
     let kept: usize = tail.iter().map(|span| text::width(&span.content)).sum();
+    if let Some(object) = object {
+        let role = if head.file { Role::Link } else { Role::Text };
+        let before: usize = spans.iter().map(|span| text::width(&span.content)).sum();
+        let room = width.saturating_sub(kept + before + 2).max(8);
+        let object = if head.file { text::fit_tail(&object, room) } else { object };
+        spans.push(Span::styled(format!("  {object}"), look.text(role)));
+    }
     let mut line = paint::fit_line(&Line::from(spans), width.saturating_sub(kept));
     line.spans.extend(tail);
     line
