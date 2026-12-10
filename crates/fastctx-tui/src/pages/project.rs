@@ -73,6 +73,11 @@ impl ProjectPage {
         self.map.as_ref().map(|map| map.record.name.clone()).unwrap_or_else(|| self.town.to_string())
     }
 
+    /// Whether the project's agents have told it in a description yet.
+    fn described(&self) -> bool {
+        self.map.as_ref().is_some_and(|map| !map.record.description.trim().is_empty())
+    }
+
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         let data = match data {
             Data::Got(got) => {
@@ -144,6 +149,16 @@ impl ProjectPage {
                 self.all = !self.all;
                 Act::Stay
             }
+            // The project as its agents keep it told, read whole.
+            KeyCode::Char('d') => match self.map.as_ref().filter(|map| !map.record.description.trim().is_empty()) {
+                Some(map) => {
+                    let crumbs =
+                        vec![ctx.words.world().to_string(), self.name(), ctx.words.project_description().to_string()];
+                    let page = crate::places::reading::ReadPage::new(crumbs, "description.md", &map.record.description);
+                    Act::Push(Page::View(Box::new(page)))
+                }
+                None => Act::Stay,
+            },
             // The project's notes, where this release keeps them.
             KeyCode::Char('b') if crate::places::notes::offered(ctx) => {
                 let shelf = crate::places::notes::Shelf {
@@ -290,6 +305,7 @@ impl ProjectPage {
                 ("Enter", words.key_talk()),
                 ("n", words.key_new_agent_here()),
                 ("e", words.key_edit_project()),
+                ("d", if self.described() { words.project_description() } else { "" }),
                 ("b", if crate::places::notes::offered(ctx) { words.notes() } else { "" }),
                 ("a", if self.all { words.key_present_only() } else { words.key_all() }),
                 (".", if self.acts(ctx).is_empty() { "" } else { words.key_menu() }),

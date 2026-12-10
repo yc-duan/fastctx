@@ -990,6 +990,10 @@ impl Words {
         self.pick("编辑项目", "edit project")
     }
 
+    pub(crate) fn project_description(&self) -> &'static str {
+        self.pick("项目说明", "description")
+    }
+
     pub(crate) fn key_send(&self) -> &'static str {
         self.pick("发送", "send")
     }

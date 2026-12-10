@@ -1,8 +1,9 @@
 //! What this computer's terminal interface keeps of its own choices, beside
 //! the World, as the graphical interface keeps its theme in its own storage:
-//! the theme chosen and whether only plain letters are drawn, in `tui.json`
-//! in fastctx's folder. None chosen, the theme follows the system and the
-//! drawing characters are used.
+//! the theme chosen, whether only plain letters are drawn, and the model and
+//! effort last chosen for each agent, in `tui.json` in fastctx's folder.
+//! None chosen, the theme follows the system and the drawing characters are
+//! used.
 
 use std::path::PathBuf;
 
@@ -57,4 +58,15 @@ pub fn plain() -> bool {
 
 pub fn set_plain(plain: bool) -> std::io::Result<()> {
     keep("plain", plain.then_some(serde_json::json!(true)))
+}
+
+/// What was last chosen on this computer for `agent`'s `what` (`model`,
+/// `effort`), on the new conversation page or in any conversation.
+pub fn last(agent: &str, what: &str) -> Option<String> {
+    kept().get(&format!("{what}.{agent}"))?.as_str().map(str::to_string)
+}
+
+pub fn set_last(agent: &str, what: &str, value: &str) {
+    // Not kept, the next new conversation starts as it would have.
+    let _ = keep(&format!("{what}.{agent}"), Some(serde_json::json!(value)));
 }

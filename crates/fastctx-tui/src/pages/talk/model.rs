@@ -151,6 +151,7 @@ impl TalkPage {
             }
             _ => {
                 self.over = None;
+                crate::chosen::set_last(&self.agent, "model", &model);
                 self.control(Control::Model { model: Some(model), effort: None }, After::Nothing)
             }
         }
@@ -158,6 +159,10 @@ impl TalkPage {
 
     pub(super) fn effort_taken(&mut self, model: Option<String>, effort: String) -> Act {
         self.over = None;
+        if let Some(model) = &model {
+            crate::chosen::set_last(&self.agent, "model", model);
+        }
+        crate::chosen::set_last(&self.agent, "effort", &effort);
         self.control(Control::Model { model, effort: Some(effort) }, After::Nothing)
     }
 

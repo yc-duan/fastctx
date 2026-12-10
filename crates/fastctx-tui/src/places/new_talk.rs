@@ -17,7 +17,7 @@ use fastctx_types::agents::{
 };
 use fastctx_types::attachments::{Attachment, UploadTarget};
 use fastctx_types::focus::{Focus, FocusedMachine};
-use fastctx_types::mcp::{Listed, McpCall, McpReply};
+use fastctx_types::mcp::{Listed, McpCall, McpReply, ProfileView};
 use fastctx_types::{AccountName, AgentName, HubName, TownName};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -119,6 +119,9 @@ enum Came {
     Servers(Vec<Listed>),
     /// Leave was given; the conversation is opened next.
     Consented(Result<(), String>),
+    /// The profile of the account it works for: its own choice of model
+    /// and effort for each agent.
+    Profile(Result<Box<ProfileView>, String>),
     Opened(Result<(Said, String), String>),
 }
 
@@ -151,6 +154,8 @@ pub struct NewTalkPage {
     focus: Focus,
     model: Option<String>,
     effort: Option<String>,
+    /// The profile of the account it works for, once read.
+    profile: Option<Box<ProfileView>>,
     servers: Vec<Listed>,
     mcp_off: BTreeSet<String>,
     files: Vec<PathBuf>,
@@ -206,6 +211,7 @@ impl NewTalkPage {
             focus: Focus::default(),
             model: None,
             effort: None,
+            profile: None,
             servers: Vec::new(),
             mcp_off: BTreeSet::new(),
             files: Vec::new(),
@@ -289,14 +295,71 @@ impl NewTalkPage {
             .collect()
     }
 
-    /// The model chosen, or the login's usual one.
+    /// The account a conversation opened now works for: the one a login
+    /// lent was lent to, else the one chosen among those this computer is
+    /// logged in to; with its hub's name.
+    fn works_for(&self, ctx: &Ctx) -> Option<(HubName, AccountName)> {
+        let account = match self.login.as_ref().and_then(|login| login.assists.as_ref()) {
+            Some((to, _)) => to.clone(),
+            None => Self::accounts(ctx).into_iter().nth(self.account).map(|(account, ..)| account)?,
+        };
+        let hub = ctx.world.as_ref()?.accounts.hubs.iter().find(|hub| hub.hub == account.hub)?.name.clone();
+        Some((hub, account.account))
+    }
+
+    /// Reads the profile of the account it works for, as that is first known
+    /// or changes; what was read of another is let go at once.
+    fn ask_profile(&mut self, ctx: &Ctx) -> Option<Ask> {
+        self.profile = None;
+        let (hub, account) = self.works_for(ctx)?;
+        Some(Ask::new(move |world| async move {
+            Came::Profile(
+                world.profile_read(Some(hub), Some(account)).await.map(Box::new).map_err(|error| error.to_string()),
+            )
+        }))
+    }
+
+    /// The account's own choice of `key` for the login's agent.
+    fn preferred(&self, login: &Login, key: &str) -> Option<String> {
+        let profile = &self.profile.as_ref()?.profile;
+        let table = match login.facts.agent.as_str() {
+            "claude" => &profile.claude,
+            "codex" => &profile.codex,
+            _ => return None,
+        };
+        table.get(key)?.as_str().map(str::to_string)
+    }
+
+    /// The model chosen here, else the account's own, else the one last
+    /// chosen for the agent on this computer, else the login's usual one.
     fn model_of<'a>(&self, login: &'a Login) -> Option<&'a AgentModel> {
         let models = login.models();
+        let named = |name: String| models.iter().find(|model| model.model == name);
         self.model
-            .as_ref()
-            .and_then(|chosen| models.iter().find(|model| model.model == *chosen))
+            .clone()
+            .and_then(named)
+            .or_else(|| self.preferred(login, "model").and_then(named))
+            .or_else(|| crate::chosen::last(login.facts.agent.as_str(), "model").and_then(named))
             .or_else(|| models.iter().find(|model| model.is_default))
             .or(models.first())
+    }
+
+    /// The effort chosen here, else the account's own, else the one last
+    /// chosen for the agent on this computer, where `model` takes it; else
+    /// the model's usual one.
+    fn effort_of(&self, login: &Login, model: &AgentModel) -> String {
+        let agent = login.facts.agent.as_str();
+        let key = match agent {
+            "claude" => "effortLevel",
+            _ => "model_reasoning_effort",
+        };
+        let takes = |effort: &String| model.reasoning_efforts.iter().any(|one| one.effort == *effort);
+        self.effort
+            .clone()
+            .filter(takes)
+            .or_else(|| self.preferred(login, key).filter(takes))
+            .or_else(|| crate::chosen::last(agent, "effort").filter(takes))
+            .unwrap_or_else(|| model.default_reasoning_effort.clone())
     }
 
     /// The lines shown: an account only where there are several, a model
@@ -439,8 +502,9 @@ impl NewTalkPage {
                 Some(Over::Model(Menu::new(words.model_title(), items).on(move |model| Some(model) == chosen.as_ref())))
             }
             Setting::Effort => {
-                let Some(model) = self.login.as_ref().and_then(|login| self.model_of(login)) else { return };
-                let chosen = self.effort.clone().unwrap_or_else(|| model.default_reasoning_effort.clone());
+                let Some(login) = self.login.as_ref() else { return };
+                let Some(model) = self.model_of(login) else { return };
+                let chosen = self.effort_of(login, model);
                 let items = model
                     .reasoning_efforts
                     .iter()
@@ -504,7 +568,7 @@ impl NewTalkPage {
         let options = SessionOptions {
             model: model.map(|model| model.model.clone()),
             reasoning_effort: model.and_then(|model| {
-                let chosen = self.effort.clone().unwrap_or_else(|| model.default_reasoning_effort.clone());
+                let chosen = self.effort_of(&login, model);
                 model.reasoning_efforts.iter().any(|effort| effort.effort == chosen).then_some(chosen)
             }),
             ..Default::default()
@@ -562,6 +626,8 @@ impl NewTalkPage {
                             self.effort = None;
                         }
                         self.login = Some(login);
+                        // A login lent works for the account it was lent to.
+                        return self.ask_profile(ctx).map_or(Act::Stay, Act::Ask);
                     }
                 }
             },
@@ -572,7 +638,9 @@ impl NewTalkPage {
                     self.over = None;
                     self.account = index;
                     self.mcp_off.clear();
-                    return Act::Ask(self.ask_servers(ctx));
+                    let mut acts = vec![Act::Ask(self.ask_servers(ctx))];
+                    acts.extend(self.ask_profile(ctx).map(Act::Ask));
+                    return Act::All(acts);
                 }
             },
             Over::Project(menu) => match menu.key(key) {
@@ -646,6 +714,9 @@ impl NewTalkPage {
                     if self.model.as_ref() != Some(&model) {
                         self.effort = None;
                     }
+                    if let Some(login) = &self.login {
+                        crate::chosen::set_last(login.facts.agent.as_str(), "model", &model);
+                    }
                     self.model = Some(model);
                 }
             },
@@ -654,6 +725,9 @@ impl NewTalkPage {
                 Chose::Left => self.over = None,
                 Chose::Took(effort) => {
                     self.over = None;
+                    if let Some(login) = &self.login {
+                        crate::chosen::set_last(login.facts.agent.as_str(), "effort", &effort);
+                    }
                     self.effort = Some(effort);
                 }
             },
@@ -804,9 +878,16 @@ impl View for NewTalkPage {
                         .find(|login| Some(&login.machine) == here.as_ref())
                         .or_else(|| logins.iter().find(open))
                         .cloned();
+                    if let Some(ask) = self.ask_profile(ctx) {
+                        return Act::Ask(ask);
+                    }
                 }
             }
             Came::Agents(Err(why)) => self.agents_failed = Some(why),
+            Came::Profile(Ok(profile)) => self.profile = Some(profile),
+            // An older hub keeps no profile: the conversation starts as the
+            // login and this computer would have it.
+            Came::Profile(Err(_)) => {}
             Came::Servers(servers) => self.servers = servers,
             Came::Consented(Ok(())) => {
                 self.over = None;
@@ -1063,8 +1144,10 @@ impl NewTalkPage {
                 (model.map(|model| model.display_name.clone()).unwrap_or_default(), String::new())
             }
             Setting::Effort => {
-                let model = self.login.as_ref().and_then(|login| self.model_of(login));
-                let effort = self.effort.clone().or_else(|| model.map(|model| model.default_reasoning_effort.clone()));
+                let effort = self
+                    .login
+                    .as_ref()
+                    .and_then(|login| self.model_of(login).map(|model| self.effort_of(login, model)));
                 (effort.map(|effort| words.effort(&effort)).unwrap_or_default(), String::new())
             }
             Setting::Mcp => {
