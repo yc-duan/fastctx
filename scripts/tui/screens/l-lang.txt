@@ -1,0 +1,17 @@
+# A computer whose interfaces have no language yet: the first screen asks
+# for one, the system's first; 中文 is chosen.
+until English 15000
+wait 500
+shot 0-language
+key enter
+until 活动 15000
+wait 2000
+shot 0-world
+# This computer shows conversations once its workbench switch is on.
+key 5
+wait 3000
+seek 工作台
+key enter
+until 项目  对话 15000
+wait 1500
+shot 0-workbench-on

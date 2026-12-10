@@ -1,0 +1,63 @@
+# Every place and a page under most, as they stand, for the matrix of
+# themes, depths, sizes and languages: nothing is changed. Leaving the
+# conversation is checked before any key a page could take as typing.
+until 活动 8000
+wait 2500
+shot 1-world
+key 2
+wait 2500
+shot 2-projects
+key enter
+wait 3000
+shot 2b-project
+key esc
+wait 800
+key 3
+wait 3000
+shot 3-talks
+key enter
+until Ctrl+J 8000
+wait 3500
+shot 3b-talk
+key up
+wait 400
+shot 3c-talk-reading
+key esc
+wait 400
+key esc
+until 看已归档 8000
+wait 800
+key 4
+wait 4000
+shot 4-agents
+key enter
+wait 3000
+shot 4b-login
+key esc
+wait 800
+key 5
+wait 4000
+shot 5-activity
+key 6
+wait 3000
+shot 6-machines
+key enter
+wait 3500
+shot 6b-machine
+key esc
+wait 800
+key 7
+wait 3500
+shot 7-settings
+key enter
+wait 3000
+shot 7b-prefs
+key esc
+wait 800
+key 8
+wait 3000
+shot 8-me
+key f1
+wait 1000
+shot 9-help
+key esc
