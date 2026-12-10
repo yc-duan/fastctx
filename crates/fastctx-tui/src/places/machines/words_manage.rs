@@ -635,4 +635,43 @@ impl Words {
             Lang::En => format!("{free} free of {total}"),
         }
     }
+
+    pub(crate) fn machines_group_rename(&self, group: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("给「{group}」改名"),
+            Lang::En => format!("Rename “{group}”"),
+        }
+    }
+
+    pub(crate) fn machines_group_end(&self, group: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("解散「{group}」"),
+            Lang::En => format!("Ungroup “{group}”"),
+        }
+    }
+
+    pub(crate) fn machines_group_end_what(&self) -> &'static str {
+        self.pick(
+            "组里的机器都不再分组，机器本身不受影响。",
+            "Its machines are no longer grouped; nothing else of them changes.",
+        )
+    }
+
+    pub(crate) fn machines_group_end_go(&self) -> &'static str {
+        self.pick("解散分组", "Ungroup")
+    }
+
+    pub(crate) fn machines_group_renamed(&self, from: &str, to: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("「{from}」已改名为「{to}」"),
+            Lang::En => format!("“{from}” is now “{to}”"),
+        }
+    }
+
+    pub(crate) fn machines_group_ended(&self, group: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("「{group}」已解散"),
+            Lang::En => format!("“{group}” is ungrouped"),
+        }
+    }
 }

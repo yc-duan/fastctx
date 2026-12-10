@@ -149,4 +149,62 @@ impl Words {
     pub(crate) fn machines_key_walk(&self) -> &'static str {
         self.pick("走", "Move")
     }
+
+    pub(crate) fn machines_key_more(&self) -> &'static str {
+        self.pick("更多", "More")
+    }
+
+    pub(crate) fn machine_health_state(&self) -> &'static str {
+        self.pick("状态", "State")
+    }
+
+    pub(crate) fn machine_health_busy(&self, held_up_ms: u64) -> String {
+        let seconds = held_up_ms as f64 / 1000.0;
+        match self.lang {
+            Lang::Zh => format!("繁忙：近一分钟内，任务最长等待 {seconds:.1} 秒"),
+            Lang::En => format!("Busy: work waited up to {seconds:.1} s in the last minute"),
+        }
+    }
+
+    pub(crate) fn machine_health_stuck(&self, count: u32) -> String {
+        match self.lang {
+            Lang::Zh => format!("卡住 {count} 件：超过 30 秒无进展"),
+            Lang::En => format!("{count} stuck: no progress for over 30 seconds"),
+        }
+    }
+
+    pub(crate) fn machine_health_near(&self) -> &'static str {
+        self.pick("接近上限", "Near a limit")
+    }
+
+    pub(crate) fn machine_health_scenes(&self) -> &'static str {
+        self.pick("现场", "Scenes")
+    }
+
+    pub(crate) fn machine_health_scenes_count(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("{count} 份，报告问题时附上"),
+            Lang::En => format!("{count}, to attach when reporting a problem"),
+        }
+    }
+
+    pub(crate) fn machine_limits(&self) -> &'static str {
+        self.pick("上限", "Limits")
+    }
+
+    pub(crate) fn machine_limits_span(&self) -> &'static str {
+        self.pick("近 24 小时", "Last 24 hours")
+    }
+
+    /// A system limit by its plain name; none for one a newer node tells.
+    pub(crate) fn machine_limit(&self, kind: fastctx_types::stats::LimitKind) -> Option<&'static str> {
+        use fastctx_types::stats::LimitKind;
+        Some(match kind {
+            LimitKind::InotifyInstances => self.pick("inotify 实例", "inotify instances"),
+            LimitKind::InotifyWatches => self.pick("inotify 监视", "inotify watches"),
+            LimitKind::OpenFiles => self.pick("打开的文件", "Open files"),
+            LimitKind::Tasks => self.pick("线程", "Threads"),
+            LimitKind::Other => return None,
+        })
+    }
 }

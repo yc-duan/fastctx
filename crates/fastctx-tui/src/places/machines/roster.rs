@@ -199,7 +199,7 @@ fn sections(seats: &[Seat], mine: &str, assisting: &str) -> Vec<Section> {
 }
 
 /// Names in the order people count them: `A2` before `A10`.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+pub(super) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let split = |text: &str| -> Vec<(String, u64)> {
         let mut parts = Vec::new();
         let mut word = String::new();

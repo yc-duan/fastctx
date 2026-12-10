@@ -141,7 +141,10 @@ impl crate::Surface for Grid {
                 on.push(false);
                 covered = 0;
             }
-            if self.cursor.is_some_and(|cursor| cell.bg == cursor) {
+            // A cell a wider character covers keeps whatever ground it had
+            // in an earlier frame on the test backend, so only cells drawn
+            // tell where the keys are.
+            if covered == 0 && self.cursor.is_some_and(|cursor| cell.bg == cursor) {
                 *on.last_mut().expect("a line was begun") = true;
             }
             if covered > 0 {

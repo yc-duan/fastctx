@@ -5,33 +5,46 @@
 //! keys are on stands, its processor, memory and disk read from it while
 //! it is chosen.
 
+mod log;
 mod machine;
 mod manage;
 mod roster;
+mod troubles;
+mod updates;
+mod updates_acts;
 mod words;
 mod words_manage;
+mod words_updates;
+mod words_watch;
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::accounts::{AccountChange, group_name};
 use fastctx_types::stats::MachineStats;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
+use self::log::LogPage;
 use self::machine::MachinePage;
 use self::roster::{Hold, Roster, Seat};
+use self::troubles::TroublesPage;
+use self::updates::UpdatesPage;
 use super::Place;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::bar::bar;
+use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::find;
 use crate::kit::narrow::Narrow;
-use crate::pages::{List, Page, Sheet, field, quiet, title};
+use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
+use crate::pages::{List, Page, Sheet, field, quiet, title, wrong};
 use crate::paint::{self, Row};
+use crate::reach;
 use crate::text;
-use crate::view::{Got, Sub, View};
+use crate::view::{Ask, Got, Offer, Sub, View};
 use crate::words::Words;
 
 /// The dot of a machine away.
@@ -56,6 +69,18 @@ struct Came(String, Result<Box<MachineStats>, String>);
 /// The roster, and the sections shown of it with the machines of each.
 type Listing = (Roster, Vec<(usize, Vec<usize>)>);
 
+/// A group changed: what to say of it, or why it was not.
+struct Grouped(Result<String, String>);
+
+/// What rises over the list.
+enum Over {
+    Menu(Menu<String>),
+    /// A new name for the group of the machine chosen.
+    Rename(Seat, Form),
+    /// Ending the group of the machine chosen.
+    End(Seat, Confirm),
+}
+
 #[derive(Default)]
 pub struct MachinesPage {
     narrow: Narrow,
@@ -65,6 +90,8 @@ pub struct MachinesPage {
     /// How many cells each section's grid had a line as last drawn.
     columns: Vec<usize>,
     read: HashMap<String, Read>,
+    over: Option<Over>,
+    said: Option<(String, bool)>,
 }
 
 /// The dot a machine is drawn with, and its colour: working, online, wanting
@@ -144,6 +171,167 @@ impl MachinesPage {
         let (roster, shown) = self.listing(ctx)?;
         let seat = shown.iter().flat_map(|(_, seats)| seats.iter()).nth(self.at)?;
         roster.seats.get(*seat).cloned()
+    }
+
+    /// The account here that may rename or end `seat`'s group: its holder,
+    /// or its network's super administrator.
+    fn grouper(ctx: &Ctx, seat: &Seat) -> Option<fastctx_types::access::HubAccount> {
+        let world = ctx.world.as_ref()?;
+        let hub = world.accounts.hubs.iter().find(|hub| hub.hub == seat.hub_id)?;
+        if !hub.groups || seat.group.is_none() {
+            return None;
+        }
+        reach::holder(world, &seat.name).or_else(|| {
+            reach::logins(world).into_iter().find(|login| login.hub == seat.hub_id && reach::is_super(world, login))
+        })
+    }
+
+    /// What can be done from the list, beyond a machine's own page: its
+    /// alerts, the record of changes, the networks' updates, and the group
+    /// of the machine chosen.
+    fn offers(&self, ctx: &Ctx) -> Vec<Offer> {
+        let words = &ctx.words;
+        let mut offers = Vec::new();
+        if troubles::told_at_all(ctx) {
+            let open = troubles::open(ctx);
+            let about = if open > 0 { words.troubles_count(open) } else { String::new() };
+            offers.push(Offer::new("troubles", words.troubles_title()).about(about));
+        }
+        if let Some(world) = &ctx.world {
+            let hubs: Vec<_> = world.accounts.hubs.iter().filter(|hub| !hub.logins.is_empty()).collect();
+            for (at, hub) in hubs.iter().enumerate() {
+                let name = if hubs.len() > 1 {
+                    words.updates_of(hub.name.as_str())
+                } else {
+                    words.updates_title().to_string()
+                };
+                offers.push(Offer::new(format!("updates:{at}"), name));
+            }
+            if !hubs.is_empty() {
+                offers.push(Offer::new("log", words.log_title()));
+            }
+        }
+        if let Some(seat) = self.under(ctx)
+            && let (Some(group), Some(_)) = (&seat.group, Self::grouper(ctx, &seat))
+        {
+            offers.push(Offer::new("group-rename", words.machines_group_rename(group)));
+            offers.push(Offer::new("group-end", words.machines_group_end(group)));
+        }
+        offers
+    }
+
+    /// Does what `id` names among the offers.
+    fn take(&mut self, ctx: &Ctx, id: &str) -> Act {
+        let words = &ctx.words;
+        match id {
+            "troubles" => Act::Push(Page::View(Box::new(TroublesPage::new()))),
+            "log" => Act::Push(Page::View(Box::new(LogPage::new(ctx)))),
+            updates if updates.starts_with("updates:") => {
+                let Some(world) = &ctx.world else { return Act::Stay };
+                let at: usize = updates["updates:".len()..].parse().unwrap_or(0);
+                let hub = world.accounts.hubs.iter().filter(|hub| !hub.logins.is_empty()).nth(at);
+                // The view is read as the network's super administrator where
+                // this computer is logged in as one, so its policy shows.
+                let login = hub.and_then(|hub| {
+                    let by = |account: &&fastctx_types::AccountName| {
+                        hub.accounts
+                            .iter()
+                            .any(|seen| seen.name == **account && seen.level == fastctx_types::accounts::Level::Super)
+                    };
+                    hub.logins.iter().find(by).or(hub.logins.first()).map(|account| (hub.name.clone(), account.clone()))
+                });
+                match login {
+                    Some((hub, account)) => Act::Push(Page::View(Box::new(UpdatesPage::new(hub, account)))),
+                    None => Act::Stay,
+                }
+            }
+            "group-rename" | "group-end" => {
+                let Some(seat) = self.under(ctx) else { return Act::Stay };
+                let Some(group) = seat.group.clone() else { return Act::Stay };
+                if id == "group-rename" {
+                    let field = Field::text("group", words.machine_group_name(), &group)
+                        .hint(words.machine_group_rule())
+                        .needed();
+                    let form = Form::new(words.machines_group_rename(&group), words.kit_save(), vec![field]);
+                    self.over = Some(Over::Rename(seat, form));
+                } else {
+                    let confirm = Confirm::new(
+                        words.machines_group_end(&group),
+                        words.machines_group_end_what(),
+                        words.machines_group_end_go(),
+                    );
+                    self.over = Some(Over::End(seat, confirm));
+                }
+                Act::Stay
+            }
+            _ => Act::Stay,
+        }
+    }
+
+    /// Renames `seat`'s group to `to`, or ends it with none.
+    fn regroup(ctx: &Ctx, seat: &Seat, to: Option<String>) -> Act {
+        let words = &ctx.words;
+        let (Some(by), Some(owner), Some(from)) = (Self::grouper(ctx, seat), seat.owner.clone(), seat.group.clone())
+        else {
+            return Act::Stay;
+        };
+        let said = match &to {
+            Some(to) => words.machines_group_renamed(&from, to),
+            None => words.machines_group_ended(&from),
+        };
+        let hub = seat.hub.clone();
+        Act::Ask(Ask::new(move |world| async move {
+            let change = AccountChange::RenameGroup { owner, from, to };
+            Grouped(world.account(Some(hub), by.account, change).await.map(|_| said).map_err(|error| error.to_string()))
+        }))
+    }
+
+    fn key_over(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
+        let words = &ctx.words;
+        let Some(over) = &mut self.over else { return Act::Stay };
+        match over {
+            Over::Menu(menu) => match menu.key(key) {
+                Chose::Nothing => Act::Stay,
+                Chose::Left => {
+                    self.over = None;
+                    Act::Stay
+                }
+                Chose::Took(id) => {
+                    self.over = None;
+                    self.take(ctx, &id)
+                }
+            },
+            Over::Rename(seat, form) => match form.key(ctx, key) {
+                Formed::Nothing => Act::Stay,
+                Formed::Left => {
+                    self.over = None;
+                    Act::Stay
+                }
+                Formed::Send => match group_name(&form.raw("group")) {
+                    Ok(Some(to)) => {
+                        form.working(ctx);
+                        let seat = seat.clone();
+                        Self::regroup(ctx, &seat, Some(to))
+                    }
+                    _ => {
+                        form.wrong("group", words.machine_group_rule());
+                        Act::Stay
+                    }
+                },
+            },
+            Over::End(seat, confirm) => match confirm.key(key) {
+                Answer::Nothing => Act::Stay,
+                Answer::Left => {
+                    self.over = None;
+                    Act::Stay
+                }
+                Answer::Go => {
+                    confirm.working();
+                    let seat = seat.clone();
+                    Self::regroup(ctx, &seat, None)
+                }
+            },
+        }
     }
 
     /// Moves the keys for an arrow: across a grid's cells and lines, along
@@ -314,15 +502,45 @@ impl View for MachinesPage {
     }
 
     fn typing(&self) -> bool {
-        self.narrow.typing()
+        self.narrow.typing() || matches!(self.over, Some(Over::Rename(..)))
     }
 
     fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
-        self.narrow.paste(&pasted);
+        match &mut self.over {
+            Some(Over::Rename(_, form)) => form.paste(&pasted),
+            _ => {
+                self.narrow.paste(&pasted);
+            }
+        }
         Act::Stay
     }
 
+    fn menu(&self, ctx: &Ctx) -> Vec<Offer> {
+        self.offers(ctx)
+    }
+
+    fn chosen(&mut self, ctx: &Ctx, id: &str) -> Act {
+        self.take(ctx, id)
+    }
+
     fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+        let got = match got.downcast::<Grouped>() {
+            Ok(grouped) => {
+                match grouped.0 {
+                    Ok(said) => {
+                        self.over = None;
+                        self.said = Some((said, false));
+                    }
+                    Err(why) => match &mut self.over {
+                        Some(Over::Rename(_, form)) => form.failed(why),
+                        Some(Over::End(_, confirm)) => confirm.failed(why),
+                        _ => self.said = Some((why, true)),
+                    },
+                }
+                return Act::Stay;
+            }
+            Err(got) => got,
+        };
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         let Came(key, read) = *came;
         let read = match read {
@@ -334,6 +552,9 @@ impl View for MachinesPage {
     }
 
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        if self.over.is_some() {
+            return self.key_over(ctx, &key);
+        }
         if self.narrow.key(&key) {
             self.at = 0;
             return Act::Stay;
@@ -341,7 +562,22 @@ impl View for MachinesPage {
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return Act::Stay;
         }
+        self.said = None;
         match key.code {
+            KeyCode::Char('.') => {
+                let items: Vec<Item<String>> = self
+                    .offers(ctx)
+                    .into_iter()
+                    .map(|offer| {
+                        let item = Item::new(offer.name, offer.id);
+                        if offer.about.is_empty() { item } else { item.about(offer.about) }
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    self.over = Some(Over::Menu(Menu::new(ctx.words.machines(), items)));
+                }
+                Act::Stay
+            }
             KeyCode::Enter => match self.under(ctx) {
                 Some(seat) => {
                     let crumbs = vec![ctx.words.machines().to_string()];
@@ -470,14 +706,25 @@ impl View for MachinesPage {
             }
             keys.push(("←↑↓→", words.machines_key_walk()));
             keys.push(("/", words.key_narrow()));
+            keys.push((".", words.machines_key_more()));
             keys.push(("Tab", words.key_places()));
             keys.push(("q", words.key_quit()));
         }
-        let right = Line::from(Span::styled(
-            if total > 0 { format!("{} / {total}", self.at + 1) } else { String::new() },
-            look.text(Role::Faint),
-        ));
-        let page = Sheet { place: Some(Place::Machines), crumbs: Vec::new(), right, rows, keys, note: None };
+        let mut right = Vec::new();
+        let open = troubles::open(ctx);
+        if open > 0 {
+            right.push(Span::styled(words.troubles_count(open), look.text(Role::Caution)));
+            right.push(Span::styled("   ", look.text(Role::Faint)));
+        }
+        if total > 0 {
+            right.push(Span::styled(format!("{} / {total}", self.at + 1), look.text(Role::Faint)));
+        }
+        let note = self
+            .said
+            .as_ref()
+            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        let page =
+            Sheet { place: Some(Place::Machines), crumbs: Vec::new(), right: Line::from(right), rows, keys, note };
         crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         // In a grid only the cell the keys are on keeps the chosen ground.
         if let Some((_, at)) = cell {
@@ -485,6 +732,12 @@ impl View for MachinesPage {
             unband(frame.buffer_mut(), body, &ctx.look, body.x + 2 * at as u16);
         }
         self.narrow.caret(ctx, frame, area);
+        match &mut self.over {
+            Some(Over::Menu(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Rename(_, form)) => form.draw_panel(ctx, frame, area, None),
+            Some(Over::End(_, confirm)) => confirm.draw(ctx, frame, area),
+            None => {}
+        }
     }
 }
 

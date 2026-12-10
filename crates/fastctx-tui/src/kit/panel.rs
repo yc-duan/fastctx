@@ -182,6 +182,8 @@ impl<T: Clone> Menu<T> {
             KeyCode::Down => self.selected = (self.selected + 1).min(last),
             KeyCode::PageUp => self.selected = self.selected.saturating_sub(8),
             KeyCode::PageDown => self.selected = (self.selected + 8).min(last),
+            KeyCode::Home => self.selected = 0,
+            KeyCode::End => self.selected = last,
             KeyCode::Enter => return self.take(self.selected),
             KeyCode::Char(c)
                 if self.find.is_none() && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>

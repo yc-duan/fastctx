@@ -77,6 +77,8 @@ pub(super) enum Came {
     /// A while after the machine came online or took a new name: what could
     /// not be read is read again.
     Again,
+    /// How this computer's node is doing, and the scenes it kept.
+    Health(Result<Box<(fastctx_types::health::Health, Vec<String>)>, String>),
 }
 
 /// Whether the machine updates by itself as its holder sees it: what was
@@ -98,6 +100,8 @@ pub struct MachinePage {
     pub(super) copies: Option<Result<Vec<CopiesOf>, String>>,
     pub(super) update: Option<Result<Box<State>, String>>,
     pub(super) logins: Option<Result<Box<MachineLogins>, String>>,
+    /// This computer's own: how its node is doing.
+    pub(super) health: Option<Box<(fastctx_types::health::Health, Vec<String>)>>,
     pub(super) list: List,
     pub(super) over: Option<Over>,
     pub(super) said: Option<(String, bool)>,
@@ -117,6 +121,7 @@ impl MachinePage {
             copies: None,
             update: None,
             logins: None,
+            health: None,
             list: List::default(),
             over: None,
             said: None,
@@ -169,7 +174,67 @@ impl MachinePage {
                 Came::Logins(crate::places::agents::login::machine_logins(&world, machine).await)
             }));
         }
+        if self.seat.here {
+            asks.push(Ask::new(|world| async move {
+                Came::Health(match world.call(Call::DoctorReadings).await {
+                    Ok((Reply::DoctorReadings { health, scenes, .. }, _)) => Ok(Box::new((health, scenes))),
+                    Ok((other, _)) => Err(format!("{other:?}")),
+                    Err(error) => Err(error.to_string()),
+                })
+            }));
+        }
         asks
+    }
+
+    /// How this computer's node is doing, only where there is something to
+    /// say: held up or stuck, a bound near its limit, the scenes it kept.
+    /// The rules it broke are its developers' reading, not shown here.
+    fn health_rows(&self, ctx: &Ctx) -> Vec<Row> {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let Some(read) = &self.health else { return Vec::new() };
+        let (health, scenes) = &**read;
+        let mut rows = Vec::new();
+        if health.stuck > 0 {
+            rows.push(field(
+                ctx,
+                words.machine_health_state(),
+                vec![Span::styled(words.machine_health_stuck(health.stuck), look.text(Role::Wrong))],
+            ));
+        } else if health.busy {
+            let said = words.machine_health_busy(health.held_up_ms);
+            rows.push(field(ctx, words.machine_health_state(), vec![Span::styled(said, look.text(Role::Caution))]));
+        }
+        if let Some(near) = &health.near {
+            let said = format!("{} {}%", words.troubles_bound(&near.bound), near.used);
+            rows.push(field(ctx, words.machine_health_near(), vec![Span::styled(said, look.text(Role::Caution))]));
+        }
+        if let Some(last) = scenes.last() {
+            let folder =
+                std::path::Path::new(last).parent().map(|folder| folder.display().to_string()).unwrap_or_default();
+            let said = format!("{}  {folder}", words.machine_health_scenes_count(scenes.len()));
+            rows.push(field(ctx, words.machine_health_scenes(), vec![Span::styled(said, look.text(Role::Muted))]));
+        }
+        rows
+    }
+
+    /// How far the machine is toward its system's limits, as last read.
+    fn limit_rows(&self, ctx: &Ctx, width: usize) -> Vec<Row> {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let Some(Ok(stats)) = &self.stats else { return Vec::new() };
+        let Some(last) = stats.limits.last() else { return Vec::new() };
+        let cells = width.saturating_sub(11 + 24).clamp(8, 30);
+        last.uses
+            .iter()
+            .filter_map(|limit| {
+                let name = words.machine_limit(limit.kind)?;
+                let share = if limit.limit > 0 { limit.used as f64 / limit.limit as f64 } else { 0.0 };
+                let mut spans = bar(ctx, share, cells);
+                spans.push(Span::styled(format!("  {} / {}", limit.used, limit.limit), look.text(Role::Text)));
+                Some(field(ctx, name, spans))
+            })
+            .collect()
     }
 
     /// Whether something the page shows failed to be read, or was never read
@@ -577,6 +642,8 @@ impl View for MachinePage {
             Came::Copies(copies) => self.copies = Some(copies),
             Came::Update(update) => self.update = Some(update),
             Came::Logins(logins) => self.logins = Some(logins),
+            // A node too old to say has nothing to say here.
+            Came::Health(health) => self.health = health.ok(),
             Came::Again if self.missed() => return Act::All(self.read(ctx).into_iter().map(Act::Ask).collect()),
             Came::Again => {}
             came => return self.came(ctx, came),
@@ -647,6 +714,19 @@ impl View for MachinePage {
         if !self.gone {
             paint::open_section(&mut rows, paint::section(words.machine_overview(), look));
             rows.extend(self.overview(ctx, width));
+        }
+        if !self.gone {
+            let health = self.health_rows(ctx);
+            if !health.is_empty() {
+                paint::open_section(&mut rows, paint::section("Fastctx", look));
+                rows.extend(health);
+            }
+            let limits = self.limit_rows(ctx, width);
+            if !limits.is_empty() {
+                let span = Line::from(Span::styled(words.machine_limits_span(), look.text(Role::Faint)));
+                paint::open_section(&mut rows, paint::section(words.machine_limits(), look).right(span));
+                rows.extend(limits);
+            }
         }
         if !self.gone && matches!(&self.stats, Some(Ok(_))) {
             let range = words.machine_ranges()[self.range];
