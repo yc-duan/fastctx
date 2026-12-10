@@ -28,7 +28,7 @@ pub enum Page {
 
 impl Page {
     /// Whether the page belongs to talking with agents, which shows only
-    /// while conversations are on (`world-gui.md`, 功能).
+    /// while conversations are on.
     pub fn of_conversations(&self) -> bool {
         match self {
             Page::View(page) => page.of_conversations(),

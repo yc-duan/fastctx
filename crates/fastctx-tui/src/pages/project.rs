@@ -1,6 +1,5 @@
-//! One project (`world-gui.md`: a town is a project; its home is the
-//! overview): what it is for, the agents in it and what each is doing, and
-//! where things are.
+//! One project, its overview: what it is for, the agents in it and what
+//! each is doing, and where things are.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use fastctx_client::TownView;

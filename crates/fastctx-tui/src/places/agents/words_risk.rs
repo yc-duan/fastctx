@@ -12,44 +12,44 @@ fn gap(name: &str) -> &'static str {
 }
 
 impl Words {
-    pub fn risk_title(&self) -> &'static str {
+    pub(crate) fn risk_title(&self) -> &'static str {
         self.pick("风控", "Pauses")
     }
 
     /// The machine's own use of a login, by whoever uses the machine.
-    pub fn risk_here(&self) -> &'static str {
+    pub(crate) fn risk_here(&self) -> &'static str {
         self.pick("本机直接使用", "the computer's own use")
     }
 
     /// An account that is one of this computer's.
-    pub fn risk_me(&self, account: &str) -> String {
+    pub(crate) fn risk_me(&self, account: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{account}（我）"),
             Lang::En => format!("{account} (me)"),
         }
     }
 
-    pub fn risk_by_holder(&self, account: &str) -> String {
+    pub(crate) fn risk_by_holder(&self, account: &str) -> String {
         match self.lang {
             Lang::Zh => format!("由 {account} 暂停"),
             Lang::En => format!("paused by {account}"),
         }
     }
 
-    pub fn risk_by_event(&self) -> &'static str {
+    pub(crate) fn risk_by_event(&self) -> &'static str {
         self.pick("安全分类器触发", "Claude's safety classifier")
     }
 
-    pub fn risk_paused_mark(&self) -> &'static str {
+    pub(crate) fn risk_paused_mark(&self) -> &'static str {
         self.pick("已暂停", "paused")
     }
 
-    pub fn risk_paused_already(&self) -> &'static str {
+    pub(crate) fn risk_paused_already(&self) -> &'static str {
         self.pick("已暂停", "already paused")
     }
 
     /// Why a pause stands, to the one it holds.
-    pub fn risk_paused_said(&self, by_checks: bool, at: &str) -> String {
+    pub(crate) fn risk_paused_said(&self, by_checks: bool, at: &str) -> String {
         match (self.lang, by_checks) {
             (Lang::Zh, true) => format!("已暂停：因触发 Claude 的安全分类器，于 {at} 暂停，待机器持有者解除"),
             (Lang::Zh, false) => format!("已暂停：由机器持有者于 {at} 暂停，待其解除"),
@@ -60,61 +60,61 @@ impl Words {
         }
     }
 
-    pub fn risk_auto(&self) -> &'static str {
+    pub(crate) fn risk_auto(&self) -> &'static str {
         self.pick("风控自动暂停", "Pause automatically")
     }
 
-    pub fn risk_auto_on_about(&self) -> &'static str {
+    pub(crate) fn risk_auto_on_about(&self) -> &'static str {
         self.pick(
             "触发 Claude 的安全分类器时，自动暂停该账号在此登录上的使用，并封存触发的对话",
             "When Claude's safety classifier is triggered, the account's use of this login is paused and the conversation that triggered it is sealed.",
         )
     }
 
-    pub fn risk_auto_off_about(&self) -> &'static str {
+    pub(crate) fn risk_auto_off_about(&self) -> &'static str {
         self.pick(
             "已关闭：触发 Claude 的安全分类器时，不自动暂停账号，不封存对话",
             "Off: when Claude's safety classifier is triggered, no account is paused and no conversation is sealed.",
         )
     }
 
-    pub fn risk_auto_off_title(&self) -> &'static str {
+    pub(crate) fn risk_auto_off_title(&self) -> &'static str {
         self.pick("关闭风控自动暂停", "Turn automatic pausing off")
     }
 
-    pub fn risk_auto_off_what(&self) -> &'static str {
+    pub(crate) fn risk_auto_off_what(&self) -> &'static str {
         self.pick(
             "关闭后，此登录上触发 Claude 的安全分类器时，不再自动暂停账号，也不封存对话；已有的暂停与封存不受影响，仍可在本页手动暂停。",
             "Once off, triggering Claude's safety classifier on this login no longer pauses an account or seals a conversation. Pauses and seals that stand are not changed, and a use can still be paused by hand on this page.",
         )
     }
 
-    pub fn risk_turn_off(&self) -> &'static str {
+    pub(crate) fn risk_turn_off(&self) -> &'static str {
         self.pick("关闭", "turn off")
     }
 
-    pub fn risk_paused(&self) -> &'static str {
+    pub(crate) fn risk_paused(&self) -> &'static str {
         self.pick("暂停中", "Paused now")
     }
 
-    pub fn risk_none_paused(&self) -> &'static str {
+    pub(crate) fn risk_none_paused(&self) -> &'static str {
         self.pick("没有暂停中的使用", "No use of this login is paused.")
     }
 
-    pub fn risk_key_pause(&self) -> &'static str {
+    pub(crate) fn risk_key_pause(&self) -> &'static str {
         self.pick("暂停使用", "pause a use")
     }
 
-    pub fn risk_pause_whose(&self) -> &'static str {
+    pub(crate) fn risk_pause_whose(&self) -> &'static str {
         self.pick("暂停谁的使用", "Whose use to pause")
     }
 
-    pub fn risk_pause_title(&self) -> &'static str {
+    pub(crate) fn risk_pause_title(&self) -> &'static str {
         self.pick("暂停使用", "Pause this use")
     }
 
     /// What pausing a use does; `who` is none for the machine's own use.
-    pub fn risk_pause_what(&self, who: Option<&str>) -> String {
+    pub(crate) fn risk_pause_what(&self, who: Option<&str>) -> String {
         match (self.lang, who) {
             (Lang::Zh, Some(who)) => format!(
                 "{who}{}在此登录上的对话将停止向模型发出请求，进行中的轮次随即停止；消息保留至解除暂停。",
@@ -132,17 +132,17 @@ impl Words {
         }
     }
 
-    pub fn risk_let_go(&self) -> &'static str {
+    pub(crate) fn risk_let_go(&self) -> &'static str {
         self.pick("解除", "let go")
     }
 
-    pub fn risk_let_go_title(&self) -> &'static str {
+    pub(crate) fn risk_let_go_title(&self) -> &'static str {
         self.pick("解除暂停", "Let the pause go")
     }
 
     /// What letting a pause go does; `who` is none for the machine's own
     /// use.
-    pub fn risk_let_go_what(&self, who: Option<&str>) -> String {
+    pub(crate) fn risk_let_go_what(&self, who: Option<&str>) -> String {
         match (self.lang, who) {
             (Lang::Zh, Some(who)) => {
                 format!("{who}{}在此登录上的使用将恢复，保留的消息随后发送；已封存的对话保持封存。", gap(who))
@@ -158,26 +158,26 @@ impl Words {
         }
     }
 
-    pub fn risk_events(&self) -> &'static str {
+    pub(crate) fn risk_events(&self) -> &'static str {
         self.pick("安全分类器的暂停事件", "Pauses set by Claude's safety classifier")
     }
 
-    pub fn risk_no_events(&self) -> &'static str {
+    pub(crate) fn risk_no_events(&self) -> &'static str {
         self.pick("暂无暂停事件", "None so far.")
     }
 
-    pub fn risk_stands(&self) -> &'static str {
+    pub(crate) fn risk_stands(&self) -> &'static str {
         self.pick("暂停中", "stands")
     }
 
-    pub fn risk_let_go_at(&self, at: &str) -> String {
+    pub(crate) fn risk_let_go_at(&self, at: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{at} 解除"),
             Lang::En => format!("let go {at}"),
         }
     }
 
-    pub fn risk_sealed_count(&self, count: usize) -> String {
+    pub(crate) fn risk_sealed_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("封存 {count} 段对话"),
             Lang::En if count == 1 => "1 conversation sealed".to_string(),
@@ -185,30 +185,30 @@ impl Words {
         }
     }
 
-    pub fn risk_sealed_gone(&self) -> &'static str {
+    pub(crate) fn risk_sealed_gone(&self) -> &'static str {
         self.pick("原对话已删除", "original deleted")
     }
 
-    pub fn risk_key_archive(&self) -> &'static str {
+    pub(crate) fn risk_key_archive(&self) -> &'static str {
         self.pick("查看留档", "read the archive")
     }
 
-    pub fn risk_archive_short(&self) -> &'static str {
+    pub(crate) fn risk_archive_short(&self) -> &'static str {
         self.pick("留档制作中", "archive being made")
     }
 
-    pub fn risk_archive_making(&self) -> &'static str {
+    pub(crate) fn risk_archive_making(&self) -> &'static str {
         self.pick("留档制作中，完成后可查看", "The archive is being made; it can be read once it is ready.")
     }
 
-    pub fn risk_sealed_at(&self, at: &str) -> String {
+    pub(crate) fn risk_sealed_at(&self, at: &str) -> String {
         match self.lang {
             Lang::Zh => format!("封存于 {at}"),
             Lang::En => format!("sealed {at}"),
         }
     }
 
-    pub fn risk_archive_being_made(&self) -> &'static str {
+    pub(crate) fn risk_archive_being_made(&self) -> &'static str {
         self.pick(
             "留档正在生成，生成后将在此处显示。",
             "The archive is being made. It will be shown here once it is ready.",
@@ -217,7 +217,7 @@ impl Words {
 
     /// What is shown of an archive: the turns about the event, and how many
     /// turns were left out before and after.
-    pub fn risk_shown(&self, earlier: u32, later: u32) -> String {
+    pub(crate) fn risk_shown(&self, earlier: u32, later: u32) -> String {
         match self.lang {
             Lang::Zh => {
                 let mut left = Vec::new();
@@ -247,14 +247,14 @@ impl Words {
         }
     }
 
-    pub fn risk_not_found(&self) -> &'static str {
+    pub(crate) fn risk_not_found(&self) -> &'static str {
         self.pick(
             "留档中未找到触发记录，因此不显示内容。",
             "The triggering record was not found in the archive, so nothing is shown.",
         )
     }
 
-    pub fn risk_cut(&self) -> &'static str {
+    pub(crate) fn risk_cut(&self) -> &'static str {
         self.pick(
             "触发所在的一轮超出单次读取的上限，仅显示触发记录附近的部分。",
             "The turn that triggered it exceeds what one reading carries; only the part around the triggering record is shown.",
@@ -262,7 +262,7 @@ impl Words {
     }
 
     /// Why an archive does not hold every record whole, each said once.
-    pub fn risk_short(&self, short: &ArchiveShort) -> String {
+    pub(crate) fn risk_short(&self, short: &ArchiveShort) -> String {
         let some = |missing: u32, of: u32| of > 0 && missing < of;
         match (self.lang, short) {
             (Lang::Zh, ArchiveShort::Making) => "留档尚在生成".to_string(),
@@ -300,7 +300,7 @@ impl Words {
         }
     }
 
-    pub fn risk_short_all(&self, reasons: &[String]) -> String {
+    pub(crate) fn risk_short_all(&self, reasons: &[String]) -> String {
         match self.lang {
             Lang::Zh => format!("留档不完整：{}。", reasons.join("；")),
             Lang::En => format!("The archive is incomplete: {}.", reasons.join("; ")),
@@ -309,7 +309,7 @@ impl Words {
 
     // A login's lines for its pauses.
 
-    pub fn login_risk_count(&self, paused: usize) -> String {
+    pub(crate) fn login_risk_count(&self, paused: usize) -> String {
         match (self.lang, paused) {
             (Lang::Zh, 0) => "无暂停".to_string(),
             (Lang::Zh, paused) => format!("{paused} 个暂停中"),
@@ -318,7 +318,7 @@ impl Words {
         }
     }
 
-    pub fn login_risk_auto_off(&self) -> &'static str {
+    pub(crate) fn login_risk_auto_off(&self) -> &'static str {
         self.pick("自动暂停已关闭", "automatic pausing is off")
     }
 }

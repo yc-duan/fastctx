@@ -1,6 +1,6 @@
-//! What the accounts logged in on this computer are to a machine
-//! (`world-network.md`, 共享机器与智能体协助): whose it is, which of them it
-//! is in the hands of, and which of them a login of an agent there assists.
+//! What the accounts logged in on this computer are to a machine: whose it
+//! is, which of them it is in the hands of, and which of them a login of an
+//! agent there assists.
 
 use std::path::Path;
 

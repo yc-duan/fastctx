@@ -1,10 +1,9 @@
-//! The World's design language as the terminal speaks it (`world-gui.md`,
-//! 审美): literary rather than a cold console. Its three themes are the
-//! user's own, value for value: warm black, a warm near-black
-//! ground with greys in steps of brightness and a terracotta accent shown
-//! sparingly; ink black, its colourless sibling, whose accent is a grey and
-//! whose user's words sit on an inverted, near-white ground; and warm
-//! white, the light one. The graphical interface takes the same tokens.
+//! The World's design language as the terminal speaks it: literary rather
+//! than a cold console. Its three themes are the user's own, value for
+//! value: warm black, a warm near-black ground with greys in steps of
+//! brightness and a terracotta accent shown sparingly; ink black, its
+//! colourless sibling, whose accent is a grey and whose user's words sit on
+//! an inverted, near-white ground; and warm white, the light one. The graphical interface takes the same tokens.
 //!
 //! Colour is a role, never a value written where it is used. Each role has
 //! a value for each of the two themes, ink (dark) and paper (light), in

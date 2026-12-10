@@ -13,7 +13,7 @@ use fastctx_types::project::{MapView, RecordFields, TownSummary};
 use fastctx_types::session::SessionEvent;
 use fastctx_types::town::{ResidentNow, RunningJob};
 use fastctx_types::world::{NodesReply, WorldNow};
-use fastctx_types::{AccountName, AgentName, HubName, MachineName, ResidentId, TownName};
+use fastctx_types::{AccountName, AgentName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 use ratatui::Frame;
 
@@ -22,7 +22,6 @@ use crate::input::Input;
 use crate::over::Over;
 use crate::pages::Page;
 use crate::places::Place;
-use crate::sessions::{Report, Status};
 use crate::view::{Ask, Got, Sub};
 use crate::words::Words;
 
@@ -114,70 +113,9 @@ pub enum Job {
         town: TownName,
         fields: RecordFields,
     },
-    /// Logs this computer in to an account, at the hub `hub` as the user
-    /// wrote it.
-    Login {
-        hub: String,
-        account: AccountName,
-        password: String,
-        register: bool,
-        name: Option<MachineName>,
-    },
-    /// The line that installs a Linux server and registers it as a machine
-    /// of `account`, valid for `hours`.
-    ServerLine {
-        hub: HubName,
-        account: AccountName,
-        hours: u32,
-    },
-    /// What another computer logs in with: the hub's addresses and the
-    /// account; it brings its own password.
-    Device {
-        hub: HubName,
-        account: AccountName,
-    },
-    Logout {
-        hub: HubName,
-        account: AccountName,
-    },
-    /// Takes `name` out of `account`; `seen` also marks it shown, for
-    /// 「不是我」.
-    Remove {
-        hub: HubName,
-        account: AccountName,
-        name: MachineName,
-        reason: String,
-        seen: bool,
-    },
-    /// The user saw that `name` came into `account`.
-    Seen {
-        hub: HubName,
-        account: AccountName,
-        name: MachineName,
-    },
-    /// The user saw that the networks said dissolved were.
-    SeenDissolved,
-    /// Put the World's tools into the user's own sessions on this machine;
-    /// `raise` agrees to raising Codex's shared output limit.
-    Apply {
-        raise: bool,
-    },
-    /// Take them out again.
-    Unapply,
     /// Turns the conversations in this computer's interfaces on or off.
     Conversations {
         on: bool,
-    },
-    /// Put the World's tools into one login of an agent on this machine,
-    /// `machine`, or take them out.
-    ApplyHome {
-        host: crate::sessions::Host,
-        home: std::path::PathBuf,
-        into: bool,
-        raise: bool,
-        /// What the user changed of the World's tools is rewritten.
-        take_back: bool,
-        machine: MachineName,
     },
 }
 
@@ -185,42 +123,17 @@ pub enum Job {
 #[derive(Debug)]
 pub enum Done {
     /// Words said, and those that went: the line beside their attachment
-    /// where they went as one (design §28.49).
+    /// where they went as one.
     Said(Said, String),
     /// Words the node refused for certain, why: not sent, to be sent again.
     Refused(String),
     Stopped(bool),
     Attachable(HostCommand),
     /// A session opened, and its first words as they went: the line beside
-    /// their attachment where they went as one (design §28.49).
+    /// their attachment where they went as one.
     Opened(Said, String),
     Record(Box<TownRecord>),
-    /// The line that installs a server, and until when it works.
-    ServerLine {
-        text: String,
-        expires: Timestamp,
-    },
-    /// Where another computer logs in, and as which account.
-    Device {
-        addresses: Vec<String>,
-        account: AccountName,
-    },
-    LoggedIn {
-        hub: HubName,
-        name: MachineName,
-        account: AccountName,
-        /// What came of keeping this machine connected afterwards.
-        kept: Result<fastctx_install::service::Kept, String>,
-    },
     Changed,
-    Applied(Report),
-    Unapplied(Report),
-    /// Codex's shared output limit is lower than the World needs, and
-    /// raising it was not yet agreed to.
-    NeedsRaise {
-        current: i64,
-        requested: u64,
-    },
 }
 
 /// What a page keeps up to date with while it is on top.
@@ -230,7 +143,6 @@ pub enum Feed {
         town: TownName,
         all: bool,
     },
-    Nodes,
     /// The machines and projects to choose from when opening a session.
     Choices,
     /// A watch of a session; `round` counts the times it was started, so
@@ -246,8 +158,7 @@ pub enum Feed {
 }
 
 /// One login of an agent of another account assisting one of this
-/// computer's, on a machine of that account's (`world-network.md`,
-/// 共享机器与智能体协助).
+/// computer's, on a machine of that account's.
 #[derive(Clone, Debug)]
 pub struct Assisting {
     pub machine: MachineName,
@@ -267,11 +178,6 @@ pub enum Data {
         view: Result<TownView, String>,
         map: Result<Box<MapView>, String>,
     },
-    Nodes(Result<NodesReply, String>),
-    /// What this computer's accounts see of each hub: who came in and was
-    /// not shown yet, and each account's level; and the networks it was on
-    /// that were dissolved, not yet seen.
-    Accounts(Vec<fastctx_types::accounts::HubAccounts>, Vec<fastctx_types::accounts::Dissolution>),
     Choices {
         nodes: Result<NodesReply, String>,
         towns: Result<Vec<TownSummary>, String>,
@@ -292,11 +198,6 @@ pub enum Data {
     Current,
     /// What the agent being watched has going on besides its turns.
     Around(Result<Around, String>),
-    /// Whether the user's own sessions here have the World's tools.
-    Sessions(Result<Status, String>),
-    Program(Result<fastctx_types::renewal::Status, String>),
-    /// This computer's agents, a line for each of their logins.
-    Agents(Result<fastctx_types::agents::AgentsReply, String>),
     /// What the World answered a job the page asked for.
     Done {
         job: Job,

@@ -1,4 +1,4 @@
-//! A managed machine's one screen (`world-gui.md`, 受管机器上的界面): whose
+//! A managed machine's one screen: whose
 //! machine this computer is, on which network, and whether it is connected;
 //! nothing of the World serves anyone sitting at it. The TUI shows it in
 //! place of the World while this computer is a managed machine, and goes on

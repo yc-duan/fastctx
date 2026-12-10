@@ -1,4 +1,4 @@
-//! A session as a conversation (`world-gui.md`, 对话): words said to the
+//! A session as a conversation: words said to the
 //! agent, what it writes and what it shows of its thinking, the steps it
 //! set out, each tool it uses with where and how it ended, how each turn
 //! ended, and what its host said about the session. It reads the session's

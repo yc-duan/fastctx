@@ -1,7 +1,6 @@
-//! Talking to one agent on any machine (`world-colleagues.md`, 用户在任何
-//! 地方和居民说话): what came before in its session, then everything as it
-//! happens, and a place to type below it. Words typed here go in as the
-//! user's; the agent can be told to stop its turn.
+//! Talking to one agent on any machine: what came before in its session,
+//! then everything as it happens, and a place to type below it. Words typed
+//! here go in as the user's; the agent can be told to stop its turn.
 
 mod asks;
 mod attach;
@@ -62,7 +61,7 @@ pub struct TalkPage {
     state: Option<(Activity, Timestamp)>,
     waiting_for_user: bool,
     /// The World started it, and brings its host back itself: words to it
-    /// never wait for its next call of a World tool (`world-lifecycle.md`).
+    /// never wait for its next call of a World tool.
     held_by_world: bool,
     transcript: Transcript,
     editor: Editor,

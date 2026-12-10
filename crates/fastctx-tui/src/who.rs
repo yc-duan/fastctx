@@ -1,4 +1,4 @@
-//! An agent as the user sees it (`world-gui.md`, 用词): named by who it is,
+//! An agent as the user sees it: named by who it is,
 //! "Codex · laptop", with how it came and what it is doing, in the same
 //! facts `fastctx w` gives and nothing more.
 

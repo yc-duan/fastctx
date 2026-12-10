@@ -7,26 +7,26 @@ use super::subagent::Part;
 use crate::words::{Lang, Words};
 
 impl Words {
-    pub fn settings(&self) -> &'static str {
+    pub(crate) fn settings(&self) -> &'static str {
         self.pick("设置", "Settings")
     }
 
-    pub fn settings_account(&self) -> &'static str {
+    pub(crate) fn settings_account(&self) -> &'static str {
         self.pick("账号", "Account")
     }
 
-    pub fn settings_alone(&self) -> &'static str {
+    pub(crate) fn settings_alone(&self) -> &'static str {
         self.pick(
             "本机未加入网络：账号的设置在加入网络后可用",
             "This computer is on no network: what is set for an account is there once it joins one.",
         )
     }
 
-    pub fn settings_talks(&self) -> &'static str {
+    pub(crate) fn settings_talks(&self) -> &'static str {
         self.pick("对话", "Conversations")
     }
 
-    pub fn settings_section(&self, section: Section) -> String {
+    pub(crate) fn settings_section(&self, section: Section) -> String {
         match (self.lang, section) {
             (Lang::Zh, Section::Claude) => "Claude 的模型与偏好".into(),
             (Lang::En, Section::Claude) => "Claude's model and preferences".into(),
@@ -46,7 +46,7 @@ impl Words {
         }
     }
 
-    pub fn settings_about(&self, section: Section) -> &'static str {
+    pub(crate) fn settings_about(&self, section: Section) -> &'static str {
         match section {
             Section::Claude | Section::Codex => {
                 self.pick("新对话的默认模型、强度、上下文与其他偏好", "what a new conversation starts with")
@@ -70,12 +70,12 @@ impl Words {
         }
     }
 
-    pub fn settings_older_hub(&self) -> &'static str {
+    pub(crate) fn settings_older_hub(&self) -> &'static str {
         self.pick("本网络的中枢服务器需先升级", "The network's hub must be brought up to date first.")
     }
 
     /// How many keys of a host's table are set.
-    pub fn settings_set_count(&self, count: usize) -> String {
+    pub(crate) fn settings_set_count(&self, count: usize) -> String {
         match (self.lang, count) {
             (Lang::Zh, 0) => "均为默认".to_string(),
             (Lang::Zh, count) => format!("已设 {count} 项"),
@@ -84,7 +84,7 @@ impl Words {
         }
     }
 
-    pub fn settings_prompt_size(&self, bytes: usize) -> String {
+    pub(crate) fn settings_prompt_size(&self, bytes: usize) -> String {
         match (self.lang, bytes) {
             (Lang::Zh, 0) => "未写".to_string(),
             (Lang::Zh, bytes) => format!("{bytes} 字节"),
@@ -95,47 +95,47 @@ impl Words {
 
     // Notes, on or off for the account.
 
-    pub fn notes_off_title(&self) -> &'static str {
+    pub(crate) fn notes_off_title(&self) -> &'static str {
         self.pick("关闭笔记？", "Turn notes off?")
     }
 
-    pub fn notes_off_what(&self) -> &'static str {
+    pub(crate) fn notes_off_what(&self) -> &'static str {
         self.pick(
             "对话中的模型不再读取笔记，界面入口收起；已写的笔记全部保留，重新开启后恢复。",
             "Models in conversations read no notes, and the ways to them close. The notes written are all kept, and are there again once notes are turned on.",
         )
     }
 
-    pub fn notes_on_said(&self) -> &'static str {
+    pub(crate) fn notes_on_said(&self) -> &'static str {
         self.pick(
             "笔记已开启：模型自下一轮起获取笔记列表",
             "Notes are on: models are given their list from the next turn.",
         )
     }
 
-    pub fn notes_off_said(&self) -> &'static str {
+    pub(crate) fn notes_off_said(&self) -> &'static str {
         self.pick("笔记已关闭", "Notes are off.")
     }
 
     // A host's model and preferences.
 
-    pub fn prefs_standard(&self) -> &'static str {
+    pub(crate) fn prefs_standard(&self) -> &'static str {
         self.pick("默认", "as the login has it")
     }
 
-    pub fn prefs_standard_tip(&self) -> &'static str {
+    pub(crate) fn prefs_standard_tip(&self) -> &'static str {
         self.pick("显示为「默认」的项使用此登录自身的设置", "A line not set here follows the login's own settings.")
     }
 
-    pub fn prefs_context(&self) -> &'static str {
+    pub(crate) fn prefs_context(&self) -> &'static str {
         self.pick("上下文", "Context")
     }
 
-    pub fn prefs_other(&self) -> &'static str {
+    pub(crate) fn prefs_other(&self) -> &'static str {
         self.pick("其他", "Other")
     }
 
-    pub fn prefs_line(&self, line: Line) -> &'static str {
+    pub(crate) fn prefs_line(&self, line: Line) -> &'static str {
         match line {
             Line::Model => self.pick("默认模型", "Model"),
             Line::Effort => self.pick("推理强度", "Reasoning"),
@@ -154,7 +154,7 @@ impl Words {
     }
 
     /// A count of tokens as a window is sized.
-    pub fn prefs_size(&self, tokens: u64) -> String {
+    pub(crate) fn prefs_size(&self, tokens: u64) -> String {
         let trim = |value: f64| {
             let rounded = (value * 10.0).round() / 10.0;
             if rounded.fract() == 0.0 { format!("{rounded:.0}") } else { format!("{rounded:.1}") }
@@ -166,41 +166,41 @@ impl Words {
         }
     }
 
-    pub fn prefs_window_tip(&self, size: &str) -> String {
+    pub(crate) fn prefs_window_tip(&self, size: &str) -> String {
         match self.lang {
             Lang::Zh => format!("对话上限 {size} token"),
             Lang::En => format!("a conversation holds {size} tokens at most"),
         }
     }
 
-    pub fn prefs_compact_tip(&self, size: &str) -> String {
+    pub(crate) fn prefs_compact_tip(&self, size: &str) -> String {
         match self.lang {
             Lang::Zh => format!("达到 {size} token 时压缩"),
             Lang::En => format!("compacted at {size} tokens"),
         }
     }
 
-    pub fn prefs_never(&self) -> &'static str {
+    pub(crate) fn prefs_never(&self) -> &'static str {
         self.pick("不压缩", "Never")
     }
 
-    pub fn prefs_never_tip(&self) -> &'static str {
+    pub(crate) fn prefs_never_tip(&self) -> &'static str {
         self.pick("不自动压缩", "not compacted by itself")
     }
 
-    pub fn prefs_style_explanatory(&self) -> &'static str {
+    pub(crate) fn prefs_style_explanatory(&self) -> &'static str {
         self.pick("解释型", "Explanatory")
     }
 
-    pub fn prefs_style_learning(&self) -> &'static str {
+    pub(crate) fn prefs_style_learning(&self) -> &'static str {
         self.pick("学习型", "Learning")
     }
 
-    pub fn prefs_unsigned(&self) -> &'static str {
+    pub(crate) fn prefs_unsigned(&self) -> &'static str {
         self.pick("不署名", "Not signed")
     }
 
-    pub fn prefs_summary_kind(&self, kind: &str) -> &'static str {
+    pub(crate) fn prefs_summary_kind(&self, kind: &str) -> &'static str {
         match kind {
             "auto" => self.pick("自动", "Automatic"),
             "concise" => self.pick("简短", "Concise"),
@@ -209,7 +209,7 @@ impl Words {
         }
     }
 
-    pub fn prefs_verbosity_kind(&self, kind: &str) -> &'static str {
+    pub(crate) fn prefs_verbosity_kind(&self, kind: &str) -> &'static str {
         match kind {
             "low" => self.pick("简", "Low"),
             "medium" => self.pick("中", "Medium"),
@@ -217,28 +217,28 @@ impl Words {
         }
     }
 
-    pub fn prefs_language_hint(&self) -> &'static str {
+    pub(crate) fn prefs_language_hint(&self) -> &'static str {
         self.pick("留空为默认", "Nothing written follows the login's own setting.")
     }
 
-    pub fn prefs_no_models(&self) -> &'static str {
+    pub(crate) fn prefs_no_models(&self) -> &'static str {
         self.pick("尚无电脑报告可用模型", "No computer has told the models there are yet.")
     }
 
-    pub fn prefs_saved(&self) -> &'static str {
+    pub(crate) fn prefs_saved(&self) -> &'static str {
         self.pick(
             "已保存。新对话立即生效；已打开的对话在下次唤醒时生效",
             "Saved. A new conversation starts with it; one already open takes it the next time it wakes.",
         )
     }
 
-    pub fn prefs_save_failed(&self) -> &'static str {
+    pub(crate) fn prefs_save_failed(&self) -> &'static str {
         self.pick("保存失败", "It could not be saved")
     }
 
     // The prompt every agent of a family reads.
 
-    pub fn prompt_reaches(&self, family: Family) -> &'static str {
+    pub(crate) fn prompt_reaches(&self, family: Family) -> &'static str {
         match family {
             Family::Claude => self.pick(
                 "为你工作的 Claude 均会读取；运行中的对话在下次调用 Fastctx 工具时生效",
@@ -251,35 +251,35 @@ impl Words {
         }
     }
 
-    pub fn prompt_saved(&self, family: Family) -> &'static str {
+    pub(crate) fn prompt_saved(&self, family: Family) -> &'static str {
         match family {
             Family::Claude => self.pick("已保存 CLAUDE.md", "CLAUDE.md is saved."),
             Family::Codex => self.pick("已保存 AGENTS.md", "AGENTS.md is saved."),
         }
     }
 
-    pub fn prompt_older_hub(&self) -> &'static str {
+    pub(crate) fn prompt_older_hub(&self) -> &'static str {
         self.pick(
             "本网络的中枢服务器需先升级，才能分别设置 CLAUDE.md 与 AGENTS.md",
             "The network's hub must be brought up to date before CLAUDE.md and AGENTS.md are set apart.",
         )
     }
 
-    pub fn prompt_none(&self) -> &'static str {
+    pub(crate) fn prompt_none(&self) -> &'static str {
         self.pick("尚未写下内容：按 e 开始写", "Nothing is written yet: e begins.")
     }
 
     // Claude's subagents.
 
-    pub fn subagents(&self) -> &'static str {
+    pub(crate) fn subagents(&self) -> &'static str {
         self.pick("子代理", "Subagents")
     }
 
-    pub fn subagents_about(&self) -> &'static str {
+    pub(crate) fn subagents_about(&self) -> &'static str {
         self.pick("Claude 对话可派发的子代理，与写给主代理的须知", "the agents a Claude conversation hands work to")
     }
 
-    pub fn subagents_count(&self, count: usize, own: bool) -> String {
+    pub(crate) fn subagents_count(&self, count: usize, own: bool) -> String {
         match (self.lang, own) {
             (Lang::Zh, true) => format!("{count} 个"),
             (Lang::Zh, false) => format!("{count} 个 · 默认"),
@@ -288,108 +288,108 @@ impl Words {
         }
     }
 
-    pub fn subagents_defaults(&self) -> &'static str {
+    pub(crate) fn subagents_defaults(&self) -> &'static str {
         self.pick(
             "默认：Fastctx 内置的一套，随版本更新；任一处修改后即成为自定义设置",
             "As Fastctx carries them: the set follows its releases, and the first change makes it your own.",
         )
     }
 
-    pub fn subagents_none(&self) -> &'static str {
+    pub(crate) fn subagents_none(&self) -> &'static str {
         self.pick("暂无子代理", "There are no subagents.")
     }
 
-    pub fn subagents_older_hub(&self) -> &'static str {
+    pub(crate) fn subagents_older_hub(&self) -> &'static str {
         self.pick(
             "本网络的中枢服务器需先升级，才能设置子代理",
             "The network's hub must be brought up to date before subagents are set.",
         )
     }
 
-    pub fn subagents_takes_effect(&self) -> &'static str {
+    pub(crate) fn subagents_takes_effect(&self) -> &'static str {
         self.pick(
             "已保存。自下一轮起生效；运行中的子代理不受影响",
             "Saved. It holds from the next turn; subagents at work are not changed.",
         )
     }
 
-    pub fn subagents_instructions(&self) -> &'static str {
+    pub(crate) fn subagents_instructions(&self) -> &'static str {
         self.pick("须知", "Instructions")
     }
 
-    pub fn subagents_instructions_about(&self) -> &'static str {
+    pub(crate) fn subagents_instructions_about(&self) -> &'static str {
         self.pick("写给主代理：何时派发子代理、如何分工", "written to the main agent: when to hand work out, and how")
     }
 
-    pub fn subagents_reset(&self) -> &'static str {
+    pub(crate) fn subagents_reset(&self) -> &'static str {
         self.pick("恢复默认", "as Fastctx carries them")
     }
 
-    pub fn subagents_reset_title(&self) -> &'static str {
+    pub(crate) fn subagents_reset_title(&self) -> &'static str {
         self.pick("恢复默认？", "Set them as Fastctx carries them?")
     }
 
-    pub fn subagents_reset_what(&self) -> &'static str {
+    pub(crate) fn subagents_reset_what(&self) -> &'static str {
         self.pick(
             "子代理与须知将恢复为 Fastctx 内置版本，已有修改不再保留。",
             "The subagents and the instructions become the ones Fastctx carries; what was changed is not kept.",
         )
     }
 
-    pub fn subagent_new(&self) -> &'static str {
+    pub(crate) fn subagent_new(&self) -> &'static str {
         self.pick("新的子代理", "a new subagent")
     }
 
-    pub fn subagent_remove(&self) -> &'static str {
+    pub(crate) fn subagent_remove(&self) -> &'static str {
         self.pick("删除", "delete")
     }
 
-    pub fn subagent_remove_title(&self, name: &str) -> String {
+    pub(crate) fn subagent_remove_title(&self, name: &str) -> String {
         match self.lang {
             Lang::Zh => format!("删除 {name}？"),
             Lang::En => format!("Delete {name}?"),
         }
     }
 
-    pub fn subagent_remove_what(&self) -> &'static str {
+    pub(crate) fn subagent_remove_what(&self) -> &'static str {
         self.pick(
             "此后的对话不再派发；运行中的将继续完成。",
             "Conversations hand it no more work; one at work goes on to its end.",
         )
     }
 
-    pub fn subagent_gone(&self) -> &'static str {
+    pub(crate) fn subagent_gone(&self) -> &'static str {
         self.pick("这个子代理已不存在", "That subagent is no more.")
     }
 
-    pub fn subagent_inherit(&self) -> &'static str {
+    pub(crate) fn subagent_inherit(&self) -> &'static str {
         self.pick("跟随对话", "as the conversation")
     }
 
-    pub fn subagent_taken(&self) -> &'static str {
+    pub(crate) fn subagent_taken(&self) -> &'static str {
         self.pick("名称已存在", "A subagent has that name already.")
     }
 
-    pub fn subagent_name_rule(&self) -> &'static str {
+    pub(crate) fn subagent_name_rule(&self) -> &'static str {
         self.pick(
             "只用英文字母、数字、下划线和连字符，最多 64 个，不以连字符开头",
             "Letters, digits, underscores and hyphens, 64 at most, not beginning with a hyphen.",
         )
     }
 
-    pub fn subagent_description_hint(&self) -> &'static str {
+    pub(crate) fn subagent_description_hint(&self) -> &'static str {
         self.pick("主代理凭它判断何时派发", "The main agent goes by it to tell when to hand work to this one.")
     }
 
-    pub fn subagent_description_needed(&self) -> &'static str {
+    pub(crate) fn subagent_description_needed(&self) -> &'static str {
         self.pick("请说明派发时机", "Say when work is handed to it.")
     }
 
-    pub fn subagent_turns_rule(&self) -> &'static str {
+    pub(crate) fn subagent_turns_rule(&self) -> &'static str {
         self.pick("填一个正整数；留空为不限", "A whole number above zero; nothing is no limit.")
     }
 
-    pub fn subagent_tools_hint(&self) -> &'static str {
+    pub(crate) fn subagent_tools_hint(&self) -> &'static str {
         self.pick(
             "用逗号分开，如 Read, Grep, Bash；留空为不限定",
             "With commas between, as Read, Grep, Bash; nothing names none.",
@@ -398,15 +398,15 @@ impl Words {
 
     /// What a list of tools comes to with none named: every tool, or none
     /// held back.
-    pub fn subagent_tools_all(&self, allowed: bool) -> &'static str {
+    pub(crate) fn subagent_tools_all(&self, allowed: bool) -> &'static str {
         if allowed { self.pick("全部工具", "every tool") } else { self.pick("无", "none") }
     }
 
-    pub fn subagent_prompt_about(&self) -> &'static str {
+    pub(crate) fn subagent_prompt_about(&self) -> &'static str {
         self.pick("这个子代理每次被派发时读到的提示词", "what this subagent is told each time work is handed to it")
     }
 
-    pub fn subagent_line(&self, part: Part) -> &'static str {
+    pub(crate) fn subagent_line(&self, part: Part) -> &'static str {
         match part {
             Part::Name => self.pick("名字", "Name"),
             Part::Description => self.pick("用途", "What it is for"),

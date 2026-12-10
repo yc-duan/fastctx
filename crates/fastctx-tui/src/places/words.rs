@@ -3,11 +3,11 @@
 use crate::words::{Lang, Words};
 
 impl Words {
-    pub fn talks(&self) -> &'static str {
+    pub(crate) fn talks(&self) -> &'static str {
         self.pick("对话", "Conversations")
     }
 
-    pub fn talks_count(&self, count: usize) -> String {
+    pub(crate) fn talks_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("{count} 段对话"),
             Lang::En if count == 1 => "1 conversation".to_string(),
@@ -15,52 +15,52 @@ impl Words {
         }
     }
 
-    pub fn talks_archived(&self, count: usize) -> String {
+    pub(crate) fn talks_archived(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("已归档 {count} 段"),
             Lang::En => format!("{count} archived"),
         }
     }
 
-    pub fn talks_reading(&self) -> &'static str {
+    pub(crate) fn talks_reading(&self) -> &'static str {
         self.pick("正在读取对话…", "Reading the conversations…")
     }
 
-    pub fn talks_none(&self) -> &'static str {
+    pub(crate) fn talks_none(&self) -> &'static str {
         self.pick("还没有对话：在「世界」页按 n 开一段", "No conversations yet: n on the World page opens one")
     }
 
-    pub fn talks_none_archived(&self) -> &'static str {
+    pub(crate) fn talks_none_archived(&self) -> &'static str {
         self.pick("没有已归档的对话", "No conversation is archived")
     }
 
-    pub fn talks_key_archived(&self) -> &'static str {
+    pub(crate) fn talks_key_archived(&self) -> &'static str {
         self.pick("看已归档", "the archived")
     }
 
-    pub fn talks_key_going(&self) -> &'static str {
+    pub(crate) fn talks_key_going(&self) -> &'static str {
         self.pick("看全部对话", "those that go on")
     }
 
-    pub fn talks_key_delete_all(&self) -> &'static str {
+    pub(crate) fn talks_key_delete_all(&self) -> &'static str {
         self.pick("全部删除", "delete all")
     }
 
-    pub fn talks_delete_all_title(&self, count: usize) -> String {
+    pub(crate) fn talks_delete_all_title(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("删除列出的 {count} 段已归档对话？"),
             Lang::En => format!("Delete the {count} archived conversations listed?"),
         }
     }
 
-    pub fn talks_delete_all_what(&self) -> &'static str {
+    pub(crate) fn talks_delete_all_what(&self) -> &'static str {
         self.pick(
             "每一段都将从所有机器与设备中删除，无法恢复：对话与附件、各台机器上的命令与输出、智能体自己的记录、各设备上的副本。",
             "Each goes from every machine and device, for good: its messages and attachments, its commands and their output on every machine, its agent's own record, the copies on devices.",
         )
     }
 
-    pub fn talks_deleted(&self, count: usize) -> String {
+    pub(crate) fn talks_deleted(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("已删除 {count} 段对话"),
             Lang::En if count == 1 => "1 conversation deleted".to_string(),
@@ -70,24 +70,24 @@ impl Words {
 
     // A text read by its lines where it is.
 
-    pub fn lines_reading(&self) -> &'static str {
+    pub(crate) fn lines_reading(&self) -> &'static str {
         self.pick("正在读取…", "Reading…")
     }
 
-    pub fn lines_unreadable(&self) -> &'static str {
+    pub(crate) fn lines_unreadable(&self) -> &'static str {
         self.pick("无法读取", "It could not be read")
     }
 
     /// A command's output while the command still runs.
-    pub fn lines_running(&self) -> &'static str {
+    pub(crate) fn lines_running(&self) -> &'static str {
         self.pick("运行中", "running")
     }
 
-    pub fn lines_over(&self) -> &'static str {
+    pub(crate) fn lines_over(&self) -> &'static str {
         self.pick("已结束", "ended")
     }
 
-    pub fn lines_count(&self, lines: u64) -> String {
+    pub(crate) fn lines_count(&self, lines: u64) -> String {
         match self.lang {
             Lang::Zh => format!("{lines} 行"),
             Lang::En if lines == 1 => "1 line".to_string(),
@@ -95,42 +95,42 @@ impl Words {
         }
     }
 
-    pub fn lines_earlier(&self) -> &'static str {
+    pub(crate) fn lines_earlier(&self) -> &'static str {
         self.pick("更早的行", "earlier lines")
     }
 
     // A conversation begun.
 
-    pub fn new_title(&self) -> &'static str {
+    pub(crate) fn new_title(&self) -> &'static str {
         self.pick("新对话", "New conversation")
     }
 
-    pub fn new_agent(&self) -> &'static str {
+    pub(crate) fn new_agent(&self) -> &'static str {
         self.pick("智能体", "Agent")
     }
 
-    pub fn new_account(&self) -> &'static str {
+    pub(crate) fn new_account(&self) -> &'static str {
         self.pick("账号", "Account")
     }
 
-    pub fn new_project(&self) -> &'static str {
+    pub(crate) fn new_project(&self) -> &'static str {
         self.pick("项目", "Project")
     }
 
-    pub fn new_places(&self) -> &'static str {
+    pub(crate) fn new_places(&self) -> &'static str {
         self.pick("电脑与文件夹", "Computers and folders")
     }
 
-    pub fn new_places_none(&self) -> &'static str {
+    pub(crate) fn new_places_none(&self) -> &'static str {
         self.pick("未指定", "none")
     }
 
-    pub fn new_place_add(&self) -> &'static str {
+    pub(crate) fn new_place_add(&self) -> &'static str {
         self.pick("添加电脑或文件夹…", "Add a computer or a folder…")
     }
 
     /// The line that takes `what` away.
-    pub fn new_place_remove(&self, what: &str) -> String {
+    pub(crate) fn new_place_remove(&self, what: &str) -> String {
         match self.lang {
             Lang::Zh => format!("移除 {what}"),
             Lang::En => format!("Remove {what}"),
@@ -138,15 +138,15 @@ impl Words {
     }
 
     /// Beside the model a login uses where none is chosen.
-    pub fn new_usual(&self) -> &'static str {
+    pub(crate) fn new_usual(&self) -> &'static str {
         self.pick("默认", "its usual")
     }
 
-    pub fn new_mcp(&self) -> &'static str {
+    pub(crate) fn new_mcp(&self) -> &'static str {
         self.pick("此对话启用的 MCP 服务器", "The MCP servers this conversation runs with")
     }
 
-    pub fn new_mcp_on(&self, on: usize, all: usize) -> String {
+    pub(crate) fn new_mcp_on(&self, on: usize, all: usize) -> String {
         match self.lang {
             Lang::Zh if on == all => format!("全部启用（{all}）"),
             Lang::Zh => format!("启用 {on} / {all}"),
@@ -155,97 +155,97 @@ impl Words {
         }
     }
 
-    pub fn new_files(&self) -> &'static str {
+    pub(crate) fn new_files(&self) -> &'static str {
         self.pick("附件", "Files")
     }
 
-    pub fn new_files_none(&self) -> &'static str {
+    pub(crate) fn new_files_none(&self) -> &'static str {
         self.pick("无", "none")
     }
 
-    pub fn new_no_agent(&self) -> &'static str {
+    pub(crate) fn new_no_agent(&self) -> &'static str {
         self.pick("没有可开启对话的智能体登录", "No agent login a conversation can be opened on")
     }
 
     /// Why no conversation opens on a login the World is not applied to.
-    pub fn new_not_applied(&self) -> &'static str {
+    pub(crate) fn new_not_applied(&self) -> &'static str {
         self.pick("未接入", "not applied")
     }
 
-    pub fn new_workbench_off(&self) -> &'static str {
+    pub(crate) fn new_workbench_off(&self) -> &'static str {
         self.pick("工作台未开启", "workbench off")
     }
 
-    pub fn new_words_long(&self) -> &'static str {
+    pub(crate) fn new_words_long(&self) -> &'static str {
         self.pick(
             "第一句话过长：带附件时不超过三万字，请缩短或将其存为文件后作为附件",
             "The first words are too long to go with files: shorten them, or attach them as a file",
         )
     }
 
-    pub fn new_consent_title(&self) -> &'static str {
+    pub(crate) fn new_consent_title(&self) -> &'static str {
         self.pick("需要授权", "Leave is needed")
     }
 
-    pub fn new_consent_what(&self) -> &'static str {
+    pub(crate) fn new_consent_what(&self) -> &'static str {
         self.pick(
             "Claude 将直接运行命令、修改文件、访问网络，不再逐项确认，等同于 Claude Code 的「Bypass permissions」。可随时在智能体页撤销。",
             "Claude will run commands, change files and reach the network without asking each time, as Claude Code's \"Bypass permissions\" does. It can be withdrawn at any time on the agent's page.",
         )
     }
 
-    pub fn new_consent(&self) -> &'static str {
+    pub(crate) fn new_consent(&self) -> &'static str {
         self.pick("授权并开始", "Give leave and begin")
     }
 
-    pub fn new_starting(&self) -> &'static str {
+    pub(crate) fn new_starting(&self) -> &'static str {
         self.pick("正在开启对话…", "Opening the conversation…")
     }
 
-    pub fn new_failed(&self) -> &'static str {
+    pub(crate) fn new_failed(&self) -> &'static str {
         self.pick("未能开启对话", "The conversation could not be opened")
     }
 
-    pub fn new_first_words(&self) -> &'static str {
+    pub(crate) fn new_first_words(&self) -> &'static str {
         self.pick("第一句话…", "The first words…")
     }
 
-    pub fn new_agents_reading(&self) -> &'static str {
+    pub(crate) fn new_agents_reading(&self) -> &'static str {
         self.pick("正在读取各台电脑上的智能体登录…", "Reading the agent logins on each computer…")
     }
 
-    pub fn new_agents_unread(&self) -> &'static str {
+    pub(crate) fn new_agents_unread(&self) -> &'static str {
         self.pick("未能读取智能体登录", "The agent logins could not be read")
     }
 
-    pub fn new_key_begin(&self) -> &'static str {
+    pub(crate) fn new_key_begin(&self) -> &'static str {
         self.pick("开始", "begin")
     }
 
-    pub fn new_key_settings(&self) -> &'static str {
+    pub(crate) fn new_key_settings(&self) -> &'static str {
         self.pick("设置", "settings")
     }
 
     // The World as it is now.
 
-    pub fn now_waiting(&self) -> &'static str {
+    pub(crate) fn now_waiting(&self) -> &'static str {
         self.pick("待处理", "Waiting for you")
     }
 
-    pub fn now_working(&self) -> &'static str {
+    pub(crate) fn now_working(&self) -> &'static str {
         self.pick("工作中", "At work")
     }
 
-    pub fn now_nobody(&self) -> &'static str {
+    pub(crate) fn now_nobody(&self) -> &'static str {
         self.pick("没有对话在工作", "No conversation is at work")
     }
 
-    pub fn now_lately(&self) -> &'static str {
+    pub(crate) fn now_lately(&self) -> &'static str {
         self.pick("近况", "Lately")
     }
 
     /// How far back what happened is told.
-    pub fn now_span(&self, hours: u64) -> String {
+    pub(crate) fn now_span(&self, hours: u64) -> String {
         match (self.lang, hours) {
             (Lang::Zh, 0..48) => format!("最近 {hours} 小时"),
             (Lang::Zh, _) => format!("最近 {} 天", hours / 24),
@@ -255,27 +255,27 @@ impl Words {
         }
     }
 
-    pub fn now_key_span(&self) -> &'static str {
+    pub(crate) fn now_key_span(&self) -> &'static str {
         self.pick("近况的时间范围", "how far back")
     }
 
-    pub fn now_key_across(&self) -> &'static str {
+    pub(crate) fn now_key_across(&self) -> &'static str {
         self.pick("到近况 / 回来", "to what happened / back")
     }
 
-    pub fn now_nothing(&self) -> &'static str {
+    pub(crate) fn now_nothing(&self) -> &'static str {
         self.pick("没有新动态", "Nothing new")
     }
 
     /// The machines that could not tell what happened on them.
-    pub fn now_untold(&self, machines: &str) -> String {
+    pub(crate) fn now_untold(&self, machines: &str) -> String {
         match self.lang {
             Lang::Zh => format!("未获取：{machines}"),
             Lang::En => format!("Not told by: {machines}"),
         }
     }
 
-    pub fn now_turn_done(&self, who: &str, said: Option<&str>) -> String {
+    pub(crate) fn now_turn_done(&self, who: &str, said: Option<&str>) -> String {
         match (self.lang, said) {
             (Lang::Zh, Some(said)) => format!("{who} 一轮完成：{said}"),
             (Lang::Zh, None) => format!("{who} 一轮完成"),
@@ -284,7 +284,7 @@ impl Words {
         }
     }
 
-    pub fn now_turn_failed(&self, who: &str, reason: Option<&str>) -> String {
+    pub(crate) fn now_turn_failed(&self, who: &str, reason: Option<&str>) -> String {
         match (self.lang, reason) {
             (Lang::Zh, Some(reason)) => format!("{who} 一轮失败：{reason}"),
             (Lang::Zh, None) => format!("{who} 一轮失败"),
@@ -293,35 +293,35 @@ impl Words {
         }
     }
 
-    pub fn now_turn_stopped(&self, who: &str) -> String {
+    pub(crate) fn now_turn_stopped(&self, who: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{who} 一轮已中断"),
             Lang::En => format!("{who}: a turn was stopped"),
         }
     }
 
-    pub fn now_job_ended(&self, machine: &str, how: &str, script: &str) -> String {
+    pub(crate) fn now_job_ended(&self, machine: &str, how: &str, script: &str) -> String {
         match self.lang {
             Lang::Zh => format!("后台命令在 {machine} 上结束（{how}）：{script}"),
             Lang::En => format!("Background command on {machine} ended ({how}): {script}"),
         }
     }
 
-    pub fn now_asked(&self, who: &str, label: &str) -> String {
+    pub(crate) fn now_asked(&self, who: &str, label: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{who} 请了同事「{label}」"),
             Lang::En => format!("{who} asked a colleague: \"{label}\""),
         }
     }
 
-    pub fn now_begun(&self, who: &str) -> String {
+    pub(crate) fn now_begun(&self, who: &str) -> String {
         match self.lang {
             Lang::Zh => format!("新对话：{who}"),
             Lang::En => format!("New conversation: {who}"),
         }
     }
 
-    pub fn now_moved(&self, who: &str, town: Option<&str>) -> String {
+    pub(crate) fn now_moved(&self, who: &str, town: Option<&str>) -> String {
         match (self.lang, town) {
             (Lang::Zh, Some(town)) => format!("{who} 移到项目 {town}"),
             (Lang::Zh, None) => format!("{who} 移出项目"),
@@ -330,28 +330,28 @@ impl Words {
         }
     }
 
-    pub fn now_project(&self, name: &str, version: u32) -> String {
+    pub(crate) fn now_project(&self, name: &str, version: u32) -> String {
         match self.lang {
             Lang::Zh => format!("项目 {name} 更新为第 {version} 版"),
             Lang::En => format!("Project {name} is at version {version}"),
         }
     }
 
-    pub fn now_uncertain(&self, who: &str) -> String {
+    pub(crate) fn now_uncertain(&self, who: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{who}：送达状态未知"),
             Lang::En => format!("{who}: not known whether the words arrived"),
         }
     }
 
-    pub fn now_undelivered(&self, colleague: &str, to: &str) -> String {
+    pub(crate) fn now_undelivered(&self, colleague: &str, to: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{colleague} 的答复未能交给 {to}"),
             Lang::En => format!("{colleague}'s answer could not be handed to {to}"),
         }
     }
 
-    pub fn now_machine(&self, machine: &str, online: bool) -> String {
+    pub(crate) fn now_machine(&self, machine: &str, online: bool) -> String {
         match (self.lang, online) {
             (Lang::Zh, true) => format!("{machine} 上线"),
             (Lang::Zh, false) => format!("{machine} 离线"),
@@ -360,7 +360,7 @@ impl Words {
         }
     }
 
-    pub fn projects_count(&self, count: usize) -> String {
+    pub(crate) fn projects_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("{count} 个项目"),
             Lang::En if count == 1 => "1 project".to_string(),
@@ -370,26 +370,26 @@ impl Words {
 
     // What its owner does to a project.
 
-    pub fn project_share(&self) -> &'static str {
+    pub(crate) fn project_share(&self) -> &'static str {
         self.pick("共享…", "Share…")
     }
 
-    pub fn project_transfer(&self) -> &'static str {
+    pub(crate) fn project_transfer(&self) -> &'static str {
         self.pick("转交…", "Hand over…")
     }
 
-    pub fn project_delete(&self) -> &'static str {
+    pub(crate) fn project_delete(&self) -> &'static str {
         self.pick("删除项目…", "Delete the project…")
     }
 
-    pub fn project_share_title(&self, project: &str) -> String {
+    pub(crate) fn project_share_title(&self, project: &str) -> String {
         match self.lang {
             Lang::Zh => format!("共享「{project}」"),
             Lang::En => format!("Share \"{project}\""),
         }
     }
 
-    pub fn project_share_what(&self) -> &'static str {
+    pub(crate) fn project_share_what(&self) -> &'static str {
         self.pick(
             "对方可读写此项目的记录，并可在其中新建对话。选中一个账号即共享给它，再选一次撤回。",
             "They can read and write the project's records and start conversations in it. Choosing an account shares it; choosing it again takes that back.",
@@ -397,51 +397,51 @@ impl Words {
     }
 
     /// Beside an account a project is shared with.
-    pub fn project_shared(&self) -> &'static str {
+    pub(crate) fn project_shared(&self) -> &'static str {
         self.pick("已共享", "shared")
     }
 
-    pub fn project_share_done(&self) -> &'static str {
+    pub(crate) fn project_share_done(&self) -> &'static str {
         self.pick("共享已更改", "Sharing changed")
     }
 
-    pub fn project_shared_by(&self, owner: &str) -> String {
+    pub(crate) fn project_shared_by(&self, owner: &str) -> String {
         match self.lang {
             Lang::Zh => format!("{owner} 共享给你"),
             Lang::En => format!("shared with you by {owner}"),
         }
     }
 
-    pub fn project_transfer_title(&self, project: &str) -> String {
+    pub(crate) fn project_transfer_title(&self, project: &str) -> String {
         match self.lang {
             Lang::Zh => format!("转交「{project}」"),
             Lang::En => format!("Hand over \"{project}\""),
         }
     }
 
-    pub fn project_transfer_what(&self, to: &str) -> String {
+    pub(crate) fn project_transfer_what(&self, to: &str) -> String {
         match self.lang {
             Lang::Zh => format!("项目及其记录将归 {to} 所有。"),
             Lang::En => format!("The project and its records will be {to}'s."),
         }
     }
 
-    pub fn project_transfer_go(&self) -> &'static str {
+    pub(crate) fn project_transfer_go(&self) -> &'static str {
         self.pick("转交", "Hand over")
     }
 
-    pub fn project_transfer_done(&self) -> &'static str {
+    pub(crate) fn project_transfer_done(&self) -> &'static str {
         self.pick("已转交", "Handed over")
     }
 
-    pub fn project_delete_title(&self, project: &str) -> String {
+    pub(crate) fn project_delete_title(&self, project: &str) -> String {
         match self.lang {
             Lang::Zh => format!("删除「{project}」"),
             Lang::En => format!("Delete \"{project}\""),
         }
     }
 
-    pub fn project_delete_what(&self, conversations: usize) -> String {
+    pub(crate) fn project_delete_what(&self, conversations: usize) -> String {
         match (self.lang, conversations) {
             (Lang::Zh, 0) => "将删除项目及其记录，无法恢复。".to_string(),
             (Lang::Zh, count) => format!("将删除项目、其记录及其中的 {count} 段对话，无法恢复。"),
@@ -452,7 +452,7 @@ impl Words {
         }
     }
 
-    pub fn project_delete_shared(&self) -> &'static str {
+    pub(crate) fn project_delete_shared(&self) -> &'static str {
         self.pick(
             "被共享者在其中的对话将移出项目。",
             "The conversations of those it is shared with are moved out of it.",
@@ -461,11 +461,11 @@ impl Words {
 
     // What agents changed on the machines.
 
-    pub fn activity(&self) -> &'static str {
+    pub(crate) fn activity(&self) -> &'static str {
         self.pick("活动", "Activity")
     }
 
-    pub fn activity_span(&self, days: u64) -> String {
+    pub(crate) fn activity_span(&self, days: u64) -> String {
         match (self.lang, days) {
             (Lang::Zh, 1) => "最近 24 小时".to_string(),
             (Lang::Zh, days) => format!("最近 {days} 天"),
@@ -474,40 +474,40 @@ impl Words {
         }
     }
 
-    pub fn activity_key_span(&self) -> &'static str {
+    pub(crate) fn activity_key_span(&self) -> &'static str {
         self.pick("时间范围", "span")
     }
 
-    pub fn activity_by_talk(&self) -> &'static str {
+    pub(crate) fn activity_by_talk(&self) -> &'static str {
         self.pick("按对话", "by conversation")
     }
 
-    pub fn activity_by_machine(&self) -> &'static str {
+    pub(crate) fn activity_by_machine(&self) -> &'static str {
         self.pick("按电脑", "by computer")
     }
 
-    pub fn activity_quiet(&self) -> &'static str {
+    pub(crate) fn activity_quiet(&self) -> &'static str {
         self.pick("此时段没有文件改动", "No file was changed in this span")
     }
 
     /// Beside a session the World does not hold.
-    pub fn activity_not_held(&self) -> &'static str {
+    pub(crate) fn activity_not_held(&self) -> &'static str {
         self.pick("未接入", "not held")
     }
 
-    pub fn activity_bring_in(&self) -> &'static str {
+    pub(crate) fn activity_bring_in(&self) -> &'static str {
         self.pick("接进来", "bring in")
     }
 
-    pub fn activity_brought(&self) -> &'static str {
+    pub(crate) fn activity_brought(&self) -> &'static str {
         self.pick("已接成这里的对话，历史保留", "Brought in as a conversation here, its history kept")
     }
 
-    pub fn activity_open_file(&self) -> &'static str {
+    pub(crate) fn activity_open_file(&self) -> &'static str {
         self.pick("按路径打开文件", "open a file by its path")
     }
 
-    pub fn activity_path_hint(&self) -> &'static str {
+    pub(crate) fn activity_path_hint(&self) -> &'static str {
         self.pick("那台电脑上的绝对路径", "An absolute path on that computer")
     }
 }

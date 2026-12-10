@@ -1,4 +1,4 @@
-//! What stands beside a conversation (`world-gui.md`, 侧面板): its plan,
+//! What stands beside a conversation: its plan,
 //! its goal, the files it changed, those it works with, what it started
 //! that still runs, and where it is. Each is a page of its own, opened over
 //! the conversation's.

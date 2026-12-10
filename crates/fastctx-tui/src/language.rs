@@ -1,6 +1,5 @@
-//! The first screen of a computer whose interfaces have no language yet
-//! (`world-gui.md`, 第一次打开): the languages they speak, each in its own
-//! words, the system's first. The one chosen is kept by the node, so the
+//! The first screen of a computer whose interfaces have no language yet:
+//! the languages they speak, each in its own words, the system's first. The one chosen is kept by the node, so the
 //! graphical interface speaks it too.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
