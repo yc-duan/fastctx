@@ -69,9 +69,6 @@ fn codex(node: &Node) -> Vec<(Found, Server)> {
         let source = Source::Codex { home: home.to_string_lossy().into_owned() };
         for (name, entry) in servers {
             let Some(entry) = entry.as_table() else { continue };
-            if name.eq_ignore_ascii_case(fastctx_types::profile::RESERVED) {
-                continue;
-            }
             let Some(written) = codex_entry(entry) else { continue };
             if let Some(one) = candidate(&source, name, &written) {
                 found.push(one);
@@ -159,8 +156,12 @@ fn rooted(value: &Value, root: &str) -> Value {
 }
 
 /// One candidate of `source`, as its `mcpServers` entry reads; none where it
-/// does not.
+/// does not, nor for the World's own tools, which every source that took
+/// them in from Fastctx names.
 fn candidate(source: &Source, name: &str, entry: &Value) -> Option<(Found, Server)> {
+    if name.eq_ignore_ascii_case(fastctx_types::profile::RESERVED) {
+        return None;
+    }
     let wrapped = json!({"candidate": entry});
     let (_, server) = parse_servers(&wrapped.to_string()).ok()?.pop()?;
     let shown = match &server {
@@ -216,9 +217,6 @@ fn read_files(files: Vec<(Source, PathBuf)>) -> Result<Vec<(Found, Server)>, Str
         };
         let servers = servers.as_object().ok_or("mcpServers is not an object")?;
         for (name, entry) in servers {
-            if name.eq_ignore_ascii_case(fastctx_types::profile::RESERVED) {
-                continue;
-            }
             if let Some(one) = candidate(&source, name, entry) {
                 result.push(one);
             }

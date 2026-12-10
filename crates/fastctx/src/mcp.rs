@@ -269,6 +269,9 @@ pub(crate) fn run(args: McpArgs) -> anyhow::Result<()> {
 fn show(reply: McpReply) -> anyhow::Result<()> {
     match reply {
         McpReply::Listed { servers } => {
+            if servers.is_empty() {
+                println!("no MCP servers");
+            }
             for server in servers {
                 match server.server {
                     ListedServer::Remote(remote) => {

@@ -107,7 +107,8 @@ pub(crate) async fn supports(
 
 /// The machine a server is kept on: `machine`, or where none is named the
 /// one the account holds, or the asking session's where it is among them;
-/// a bridged one, `own`, among the account's own computers alone.
+/// a bridged one, `own`, among the account's own computers alone, and on
+/// the computer asking where none is named and it is one of them.
 fn target(
     node: &Node,
     link: &Link,
@@ -125,17 +126,21 @@ fn target(
             machine.name
         }
         None => {
+            let bridged = own;
             let own: Vec<_> = view
                 .machines()
                 .filter(|m| {
-                    if own {
+                    if bridged {
                         view.member(&m.name).and_then(|member| member.home.as_ref()) == Some(account)
                     } else {
                         view.holds(account, &m.name)
                     }
                 })
                 .collect();
-            if session && own.iter().any(|m| view.is_me(&m.name)) {
+            // An address the user gave by itself can turn out to want an
+            // authorization kept on one of their computers: the one they
+            // added it from, where it is one of theirs.
+            if (session || bridged) && own.iter().any(|m| view.is_me(&m.name)) {
                 view.me.clone()
             } else if own.len() == 1 {
                 own[0].name.clone()

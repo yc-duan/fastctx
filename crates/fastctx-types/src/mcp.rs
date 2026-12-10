@@ -18,7 +18,9 @@ pub enum McpCall {
     /// Adds the server `name`, or replaces the one of that name: a remote
     /// one on the account; a command one on `machine`, or where none is
     /// named, on the account's one machine, or on the machine the asking
-    /// session runs on when it is the account's own.
+    /// session runs on when it is the account's own; one reached through a
+    /// machine likewise among the account's own computers, the one asking
+    /// first.
     Keep {
         name: String,
         server: Server,
