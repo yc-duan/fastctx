@@ -493,13 +493,11 @@ impl Form {
         (rows, caret)
     }
 
-    fn note(&self, ctx: &Ctx, pasting: Option<usize>) -> Option<Line<'static>> {
+    /// What is said under the fields, and how.
+    fn note(&self, ctx: &Ctx, pasting: Option<usize>) -> Option<(String, Role)> {
         match (pasting, &self.note) {
-            (Some(count), _) => Some(Line::from(Span::styled(ctx.words.pasting(count), ctx.look.text(Role::Faint)))),
-            (None, Some((said, wrong))) => {
-                let role = if *wrong { Role::Wrong } else { Role::Faint };
-                Some(Line::from(Span::styled(said.clone(), ctx.look.text(role))))
-            }
+            (Some(count), _) => Some((ctx.words.pasting(count), Role::Faint)),
+            (None, Some((said, wrong))) => Some((said.clone(), if *wrong { Role::Wrong } else { Role::Faint })),
             _ => None,
         }
     }
@@ -544,7 +542,8 @@ impl Form {
         self.top = self.top.min(rows.len().saturating_sub(height));
         let selected = (!self.working && self.fields.get(self.focus).is_some_and(Field::asked)).then_some(self.focus);
         paint::rows(buffer, parts.body, &rows, self.top, selected, look);
-        if let Some(note) = self.note(ctx, pasting) {
+        if let Some((said, role)) = self.note(ctx, pasting) {
+            let note = Line::from(Span::styled(said, look.text(role)));
             paint::line(buffer, parts.note.x, parts.note.y, parts.note.width, &note, &Line::default(), false, look);
         }
         paint::footer(buffer, parts.footer, look, &self.keys(ctx));
@@ -564,9 +563,10 @@ impl Form {
         let look = &ctx.look;
         let width = paint::column(area).width as usize;
         let (mut rows, caret) = self.rows(ctx, width);
-        if let Some(note) = self.note(ctx, pasting) {
+        // A long answer, a hub's reason among them, is folded, not cut.
+        if let Some((said, role)) = self.note(ctx, pasting) {
             rows.push(Row::blank());
-            rows.push(Row::new(note));
+            rows.extend(text::wrap_plain(&said, look.text(role), width).into_iter().map(Row::new));
         }
         let shape = panel::shape(area, 1, rows.len() as u16);
         panel::rise(ctx, frame, area, &shape);

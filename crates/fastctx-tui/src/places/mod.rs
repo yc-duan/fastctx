@@ -7,6 +7,7 @@ pub mod activity;
 pub mod agents;
 pub mod events;
 pub mod lines;
+pub mod machines;
 pub mod new_talk;
 pub mod notes;
 pub mod now;
@@ -25,7 +26,7 @@ use ratatui::text::{Line, Span};
 
 use crate::app::Ctx;
 use crate::design::Role;
-use crate::pages::{Page, machines};
+use crate::pages::Page;
 use crate::paint;
 use crate::words::Words;
 
@@ -76,7 +77,7 @@ impl Place {
             Place::Talks => Page::View(Box::new(talks::TalksPage::new())),
             Place::Agents => Page::View(Box::new(agents::AgentsPage::new())),
             Place::Activity => Page::View(Box::new(activity::ActivityPage::new())),
-            Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
+            Place::Machines => Page::View(Box::new(machines::MachinesPage::new())),
             Place::Settings => Page::View(Box::new(settings::SettingsPage::new())),
         }
     }

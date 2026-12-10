@@ -671,7 +671,7 @@ impl LoginPage {
 }
 
 /// One machine's logins, as it tells them now.
-pub(super) async fn machine_logins(
+pub(crate) async fn machine_logins(
     world: &fastctx_client::World,
     machine: fastctx_types::access::Written,
 ) -> Result<Box<MachineLogins>, String> {
