@@ -6,26 +6,9 @@ use crate::app::Ctx;
 use crate::design::Role;
 use crate::paint::Row;
 
-pub fn rows(ctx: &Ctx, status: &Result<Status, String>, width: usize) -> Vec<Row> {
-    let notes: Vec<String> = match status {
-        Err(error) => vec![error.clone()],
-        Ok(status) => status
-            .commands
-            .iter()
-            .filter(|command| command.is_world != Some(true))
-            .flat_map(|command| ctx.words.program_path(command))
-            .collect(),
-    };
-    notes
-        .into_iter()
-        .flat_map(|note| crate::text::wrap_plain(&note, ctx.look.text(Role::Caution), width))
-        .map(Row::new)
-        .collect()
-}
-
-/// The same in short, for a page that is not about this machine: who finds
-/// another fastctx than the World's, in one line, with where the rest is
-/// said; what must not be run is still said whole.
+/// For a page that is not about this machine: who finds another fastctx
+/// than the World's, in one line, with where the rest is said; what must not
+/// be run is still said whole.
 pub fn brief(ctx: &Ctx, status: &Result<Status, String>, width: usize) -> Vec<Row> {
     let words = &ctx.words;
     let notes: Vec<String> = match status {

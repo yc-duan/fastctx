@@ -9,7 +9,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::project::{Listing, Location, Record, RecordFields, TownSummary};
 use fastctx_types::world::NodesReply;
-use fastctx_types::{AccountName, AgentName, HubName, MachineName, TownName};
+use fastctx_types::{AgentName, MachineName, TownName};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -48,10 +48,6 @@ enum Kind {
     OpenAgent { preset: Option<TownName> },
     NewProject,
     EditProject { town: TownName, machines: Vec<MachineName> },
-    Login,
-    Device,
-    Logout,
-    Remove { hub: HubName, account: AccountName, name: MachineName },
 }
 
 struct Field {
@@ -78,10 +74,6 @@ enum Value {
 impl Field {
     fn text(key: Key, editor: Editor) -> Self {
         Self { key, value: Value::Text(editor), secret: false }
-    }
-
-    fn secret(key: Key) -> Self {
-        Self { key, value: Value::Text(Editor::single()), secret: true }
     }
 
     fn choice(key: Key, options: Vec<(String, String)>) -> Self {
@@ -164,51 +156,6 @@ impl FormPage {
         )
     }
 
-    /// Logs this computer in with the hub's address and an account's
-    /// password, which joins it as one of the account's machines; `first`
-    /// asks what it is called, as it is on no hub yet.
-    pub fn login(_ctx: &Ctx, first: bool) -> Self {
-        let mut fields = vec![
-            Field::text(Key::HubAddress, Editor::single()),
-            Field::text(Key::Account, Editor::single()),
-            Field::secret(Key::Password),
-        ];
-        if first {
-            fields.push(Field::text(Key::LoginName, Editor::single()));
-        }
-        Self::new(Kind::Login, fields)
-    }
-
-    /// Adds another device to one of `logins`, the accounts this computer
-    /// is logged in to: a computer is given the hub's address and the
-    /// account, a Linux server the line that installs it. A phone scans the
-    /// code the graphical interface shows.
-    pub fn device(ctx: &Ctx, logins: &[(HubName, AccountName)], preset: Option<&(HubName, AccountName)>) -> Self {
-        let words = &ctx.words;
-        let mut kinds = vec![(words.device_computer().to_string(), "computer".to_string())];
-        kinds.extend([1u32, 24, 72].iter().map(|hours| (words.device_server(*hours), format!("server:{hours}"))));
-        let mut accounts = Field::choice(Key::HubAccount, account_options(logins));
-        if let (Some(preset), Value::Choice { index, .. }) = (preset, &mut accounts.value) {
-            *index = logins.iter().position(|login| login == preset).unwrap_or(0);
-        }
-        Self::new(Kind::Device, vec![accounts, Field::choice(Key::DeviceKind, kinds)])
-    }
-
-    /// Logs this computer out of one of `logins`.
-    pub fn logout(logins: &[(HubName, AccountName)], preset: Option<&(HubName, AccountName)>) -> Self {
-        let mut accounts = Field::choice(Key::HubAccount, account_options(logins));
-        if let (Some(preset), Value::Choice { index, .. }) = (preset, &mut accounts.value) {
-            *index = logins.iter().position(|login| login == preset).unwrap_or(0);
-        }
-        Self::new(Kind::Logout, vec![accounts])
-    }
-
-    /// Takes `name` out of `account`: a device's login of it, or one of its
-    /// machines.
-    pub fn remove(hub: HubName, account: AccountName, name: MachineName) -> Self {
-        Self::new(Kind::Remove { hub, account, name }, vec![Field::text(Key::Reason, Editor::single())])
-    }
-
     pub fn feed(&self) -> Option<Feed> {
         match self.kind {
             Kind::OpenAgent { .. } | Kind::NewProject | Kind::EditProject { .. } if self.result.is_none() => {
@@ -224,14 +171,6 @@ impl FormPage {
 
     fn value(&self, key: Key) -> String {
         self.fields.iter().find(|field| field.key == key).map(Field::text_value).unwrap_or_default()
-    }
-
-    /// What was typed, untrimmed: a password is what it is.
-    fn raw(&self, key: Key) -> String {
-        match self.fields.iter().find(|field| field.key == key).map(|field| &field.value) {
-            Some(Value::Text(editor)) => editor.text().to_string(),
-            _ => String::new(),
-        }
     }
 
     pub fn paste(&mut self, text: String) -> Act {
@@ -353,8 +292,7 @@ impl FormPage {
         }
     }
 
-    fn done(&mut self, ctx: &Ctx, done: Done) -> Act {
-        let words = &ctx.words;
+    fn done(&mut self, _ctx: &Ctx, done: Done) -> Act {
         match (&self.kind, done) {
             (Kind::OpenAgent { .. }, Done::Opened(said, first)) => {
                 let here =
@@ -367,51 +305,7 @@ impl FormPage {
             (Kind::NewProject, Done::Record(record)) => {
                 Act::Replace(Page::Project(Box::new(project::ProjectPage::new(record.town))))
             }
-            (Kind::EditProject { .. } | Kind::Logout | Kind::Remove { .. }, _) => Act::Back,
-            (Kind::Device, Done::ServerLine { text, expires }) => {
-                let look = &ctx.look;
-                self.result = Some(vec![
-                    Line::from(Span::styled(words.server_how(), look.text(Role::Muted))),
-                    Line::default(),
-                    Line::from(Span::styled(text, look.text(Role::Accent).add_modifier(Modifier::BOLD))),
-                    Line::default(),
-                    Line::from(Span::styled(
-                        words.server_until(&crate::words::clock(expires, ctx.now)),
-                        look.text(Role::Muted),
-                    )),
-                ]);
-                Act::Stay
-            }
-            (Kind::Device, Done::Device { addresses, account }) => {
-                let look = &ctx.look;
-                let fact = |name: &str, value: String| {
-                    Line::from(vec![
-                        Span::styled(format!("{name}  "), look.text(Role::Muted)),
-                        Span::styled(value, look.text(Role::Accent).add_modifier(Modifier::BOLD)),
-                    ])
-                };
-                self.result = Some(vec![
-                    fact(words.field(Key::HubAddress), addresses.join("  ")),
-                    fact(words.field(Key::Account), account.to_string()),
-                    Line::default(),
-                    Line::from(Span::styled(words.computer_how(), look.text(Role::Muted))),
-                ]);
-                Act::Stay
-            }
-            (Kind::Login, Done::LoggedIn { hub, name, account, kept }) => {
-                let (said, role) = match &kept {
-                    Ok(kept) => (words.kept(kept), Role::Muted),
-                    Err(why) => (words.not_kept(why), Role::Caution),
-                };
-                self.result = Some(vec![
-                    Line::from(Span::styled(
-                        words.logged_in(hub.as_str(), name.as_str(), account.as_str()),
-                        ctx.look.text(Role::Text),
-                    )),
-                    Line::from(Span::styled(said, ctx.look.text(role))),
-                ]);
-                Act::Stay
-            }
+            (Kind::EditProject { .. }, _) => Act::Back,
             _ => Act::Stay,
         }
     }
@@ -423,10 +317,6 @@ impl FormPage {
             Kind::OpenAgent { .. } => Finish::Open,
             Kind::NewProject => Finish::Create,
             Kind::EditProject { .. } => Finish::Save,
-            Kind::Login => Finish::Login,
-            Kind::Device => Finish::Device,
-            Kind::Logout => Finish::Logout,
-            Kind::Remove { .. } => Finish::Remove,
         }
     }
 
@@ -583,40 +473,6 @@ impl FormPage {
                 Job::OpenTown { town, fields: self.record_fields(ctx)? }
             }
             Kind::EditProject { town, .. } => Job::EditTown { town: town.clone(), fields: self.record_fields(ctx)? },
-            Kind::Login => {
-                let hub = self.value(Key::HubAddress);
-                let account = self.value(Key::Account);
-                let password = self.raw(Key::Password);
-                if hub.is_empty() || account.is_empty() || password.is_empty() {
-                    return Err(words.login_needs().to_string());
-                }
-                let account = AccountName::try_from(account).map_err(|error| error.to_string())?;
-                Job::Login {
-                    hub,
-                    account,
-                    password,
-                    register: true,
-                    name: optional_machine(self.value(Key::LoginName))?,
-                }
-            }
-            Kind::Device => {
-                let (hub, account) = hub_account(&self.value(Key::HubAccount))?;
-                match self.value(Key::DeviceKind).strip_prefix("server:") {
-                    Some(hours) => Job::ServerLine { hub, account, hours: hours.parse().unwrap_or(24) },
-                    None => Job::Device { hub, account },
-                }
-            }
-            Kind::Logout => {
-                let (hub, account) = hub_account(&self.value(Key::HubAccount))?;
-                Job::Logout { hub, account }
-            }
-            Kind::Remove { hub, account, name } => Job::Remove {
-                hub: hub.clone(),
-                account: account.clone(),
-                name: name.clone(),
-                reason: self.value(Key::Reason),
-                seen: false,
-            },
         })
     }
 
@@ -663,32 +519,12 @@ impl FormPage {
             Kind::OpenAgent { .. } => words.form_open_agent().to_string(),
             Kind::NewProject => words.form_new_project().to_string(),
             Kind::EditProject { town, .. } => words.form_edit_project(town.as_str()),
-            Kind::Login => words.form_login().to_string(),
-            Kind::Device => words.form_device().to_string(),
-            Kind::Logout => words.form_logout().to_string(),
-            Kind::Remove { name, account, .. } => words.form_remove(name.as_str(), account.as_str()),
         };
         let mut rows: Vec<Row> = Vec::new();
         let mut caret: Option<(usize, usize)> = None;
         if let Some(result) = &self.result {
             rows.extend(result.iter().cloned().map(Row::new));
         } else {
-            match &self.kind {
-                Kind::Remove { name, account, .. } => {
-                    let warning = words.remove_warning(name.as_str(), account.as_str());
-                    for line in text::wrap_plain(&warning, look.text(Role::Caution), width) {
-                        rows.push(Row::new(line));
-                    }
-                    rows.push(Row::blank());
-                }
-                Kind::Logout => {
-                    for line in text::wrap_plain(words.logout_warning(), look.text(Role::Caution), width) {
-                        rows.push(Row::new(line));
-                    }
-                    rows.push(Row::blank());
-                }
-                _ => {}
-            }
             let label_width =
                 self.fields.iter().map(|field| text::width(words.field(field.key))).max().unwrap_or(0) + 3;
             let value_width = width.saturating_sub(label_width).max(8);
@@ -838,18 +674,6 @@ fn machine_named(ctx: &Ctx, text: &str) -> Result<MachineName, String> {
         Some(problem) => ctx.words.name_problem(problem),
         None => error.to_string(),
     })
-}
-
-/// The accounts to choose from, each shown as `account · hub`.
-fn account_options(logins: &[(HubName, AccountName)]) -> Vec<(String, String)> {
-    logins.iter().map(|(hub, account)| (format!("{account} · {hub}"), format!("{hub}/{account}"))).collect()
-}
-
-fn hub_account(value: &str) -> Result<(HubName, AccountName), String> {
-    let (hub, account) = value.split_once('/').ok_or_else(|| "choose an account".to_string())?;
-    let hub = HubName::try_from(hub).map_err(|error| error.to_string())?;
-    let account = AccountName::try_from(account).map_err(|error| error.to_string())?;
-    Ok((hub, account))
 }
 
 /// A new project's short name, which commands and each machine's folders

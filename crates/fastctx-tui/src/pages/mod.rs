@@ -1,8 +1,6 @@
 //! The pages of the TUI and what they share.
 
 pub mod form;
-mod logins;
-pub mod machines;
 pub(crate) mod program;
 pub mod project;
 mod project_acts;
@@ -23,7 +21,6 @@ use crate::view::{Ask, Offer, Sub, View};
 pub enum Page {
     Project(Box<project::ProjectPage>),
     Talk(Box<talk::TalkPage>),
-    Machines(Box<machines::MachinesPage>),
     Form(Box<form::FormPage>),
     /// A page of the newer kind (`crate::view`).
     View(Box<dyn View>),
@@ -52,7 +49,6 @@ impl Page {
         match self {
             Page::Project(page) => page.key(ctx, key),
             Page::Talk(page) => page.key(ctx, key),
-            Page::Machines(page) => page.key(ctx, key),
             Page::Form(page) => page.key(ctx, key),
             Page::View(page) => page.key(ctx, key),
         }
@@ -76,7 +72,6 @@ impl Page {
                 page.acts_paste(&text);
                 Act::Stay
             }
-            _ => Act::Stay,
         }
     }
 
@@ -84,7 +79,6 @@ impl Page {
         match self {
             Page::Project(page) => page.data(ctx, data),
             Page::Talk(page) => page.data(ctx, data),
-            Page::Machines(page) => page.data(data),
             Page::Form(page) => page.data(ctx, data),
             Page::View(page) => match data {
                 Data::Got(got) => page.got(ctx, got),
@@ -99,7 +93,6 @@ impl Page {
             Page::Project(page) => Some(page.feed()),
             Page::Talk(page) => page.feed(),
             Page::View(_) => None,
-            Page::Machines(_) => Some(Feed::Nodes),
             Page::Form(page) => page.feed(),
         }
     }
@@ -117,7 +110,7 @@ impl Page {
         match self {
             Page::Project(page) => page.animating(),
             Page::Talk(page) => page.animating(),
-            Page::Machines(_) | Page::Form(_) => false,
+            Page::Form(_) => false,
             Page::View(page) => page.animating(),
         }
     }
@@ -179,7 +172,6 @@ impl Page {
         match self {
             Page::Project(page) => page.draw(ctx, frame, area),
             Page::Talk(page) => page.draw(ctx, frame, area, pasting),
-            Page::Machines(page) => page.draw(ctx, frame, area),
             Page::Form(page) => page.draw(ctx, frame, area, pasting),
             Page::View(page) => page.draw(ctx, frame, area),
         }

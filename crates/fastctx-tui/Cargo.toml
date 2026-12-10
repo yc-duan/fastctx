@@ -22,6 +22,8 @@ fastctx-types = { path = "../fastctx-types" }
 jiff.workspace = true
 serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
+# The sign-in code a phone scans, drawn in the terminal.
+qrcodegen = "1.8"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 # Grammars for code in fenced blocks, without C dependencies; colours are
 # our own roles, not syntect's themes.

@@ -8,6 +8,7 @@ pub mod agents;
 pub mod events;
 pub mod lines;
 pub mod machines;
+pub mod me;
 pub mod new_talk;
 pub mod notes;
 pub mod now;
@@ -44,6 +45,8 @@ pub enum Place {
     Machines,
     /// What is set for the account, and for this computer.
     Settings,
+    /// The accounts this computer is logged in to, on each network.
+    Me,
 }
 
 impl Place {
@@ -53,7 +56,7 @@ impl Place {
         if ctx.conversations {
             places.extend([Place::Projects, Place::Talks]);
         }
-        places.extend([Place::Agents, Place::Activity, Place::Machines, Place::Settings]);
+        places.extend([Place::Agents, Place::Activity, Place::Machines, Place::Settings, Place::Me]);
         places
     }
 
@@ -66,6 +69,7 @@ impl Place {
             Place::Activity => words.activity(),
             Place::Machines => words.machines(),
             Place::Settings => words.settings(),
+            Place::Me => words.me(),
         }
     }
 
@@ -79,6 +83,7 @@ impl Place {
             Place::Activity => Page::View(Box::new(activity::ActivityPage::new())),
             Place::Machines => Page::View(Box::new(machines::MachinesPage::new())),
             Place::Settings => Page::View(Box::new(settings::SettingsPage::new())),
+            Place::Me => Page::View(Box::new(me::MePage::new())),
         }
     }
 

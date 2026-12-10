@@ -244,7 +244,7 @@ async fn around(world: World, sender: Sender, page: u64, owner: Address, town: O
 
 /// A computer logged in to a hub is kept connected by a system service;
 /// the node that served until now hands the World over to it.
-async fn keep_connected(world: &World) -> Result<fastctx_install::service::Kept, String> {
+pub(crate) async fn keep_connected(world: &World) -> Result<fastctx_install::service::Kept, String> {
     let kept = tokio::task::spawn_blocking(|| {
         let places = fastctx_install::apply::Places::here().map_err(|error| error.to_string())?;
         fastctx_install::service::keep_connected(&places).map(|(kept, _)| kept).map_err(|error| error.to_string())

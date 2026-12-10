@@ -217,6 +217,18 @@ impl Form {
         self.working
     }
 
+    /// Says `said` under the fields, quietly: what came of a step before the
+    /// form is sent again.
+    pub fn say(&mut self, said: impl Into<String>) {
+        self.working = false;
+        self.note = Some((said.into(), false));
+    }
+
+    /// What sending the form does is now `finish`.
+    pub fn finish_as(&mut self, finish: impl Into<String>) {
+        self.finish = finish.into();
+    }
+
     /// What was asked could not be done, and why; the form stands to be
     /// sent again.
     pub fn failed(&mut self, why: impl Into<String>) {
@@ -530,7 +542,14 @@ impl Form {
     pub fn draw_page(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect, crumbs: &[String], pasting: Option<usize>) {
         let look = &ctx.look;
         let parts = paint::frame(area);
-        let (rows, caret) = self.rows(ctx, parts.body.width as usize);
+        let (mut rows, caret) = self.rows(ctx, parts.body.width as usize);
+        // A note longer than its line is folded under the fields instead.
+        let note = self.note(ctx, pasting);
+        let folded = note.as_ref().is_some_and(|(said, _)| text::width(said) > parts.note.width as usize);
+        if let (true, Some((said, role))) = (folded, &note) {
+            rows.push(Row::blank());
+            rows.extend(text::wrap_plain(said, look.text(*role), parts.body.width as usize).into_iter().map(Row::new));
+        }
         let buffer = frame.buffer_mut();
         let mut crumbs = crumbs.to_vec();
         crumbs.push(self.title.clone());
@@ -542,7 +561,7 @@ impl Form {
         self.top = self.top.min(rows.len().saturating_sub(height));
         let selected = (!self.working && self.fields.get(self.focus).is_some_and(Field::asked)).then_some(self.focus);
         paint::rows(buffer, parts.body, &rows, self.top, selected, look);
-        if let Some((said, role)) = self.note(ctx, pasting) {
+        if let (false, Some((said, role))) = (folded, note) {
             let note = Line::from(Span::styled(said, look.text(role)));
             paint::line(buffer, parts.note.x, parts.note.y, parts.note.width, &note, &Line::default(), false, look);
         }

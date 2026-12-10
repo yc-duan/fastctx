@@ -47,6 +47,20 @@ use crate::text;
 use crate::view::{Ask, Got, Offer, Sub, View};
 use crate::words::Words;
 
+/// The page of the machine `name` of the network `hub`, under `crumbs`,
+/// where the accounts here reach it.
+pub(crate) fn machine_page(
+    ctx: &Ctx,
+    name: &fastctx_types::MachineName,
+    hub: &fastctx_types::access::HubId,
+    crumbs: Vec<String>,
+) -> Option<Page> {
+    let world = ctx.world.as_ref()?;
+    let roster = Roster::of(world, ctx.words.machines_mine(), ctx.words.machines_assisting());
+    let seat = roster.seats.into_iter().find(|seat| seat.name == *name && seat.hub_id == *hub)?;
+    Some(Page::View(Box::new(MachinePage::new(crumbs, seat))))
+}
+
 /// The dot of a machine away.
 const AWAY: &str = "◦";
 /// How long a machine is chosen before it is read: walking past it reads

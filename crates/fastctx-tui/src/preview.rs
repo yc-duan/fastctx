@@ -20,7 +20,6 @@ use jiff::{SignedDuration, Timestamp};
 use crate::app::{Ctx, Data};
 use crate::pages::Page;
 use crate::pages::form::FormPage;
-use crate::pages::machines::MachinesPage;
 use crate::pages::project::ProjectPage;
 use crate::pages::talk::TalkPage;
 
@@ -311,75 +310,6 @@ fn who(now: Timestamp, scope: WhoScope) -> WorldWho {
                 last: None,
             },
         ],
-    }
-}
-
-/// This computer's agents: two Codex logins, the second nearly spent; a
-/// Claude Code login read a while ago, and one nobody is logged in to.
-fn agents(now: Timestamp) -> fastctx_types::agents::AgentsReply {
-    use fastctx_types::agents::*;
-    let window = |name: &str, minutes: u32, used_tenths: u32, hours: i64| LimitWindow {
-        name: name.into(),
-        minutes: Some(minutes),
-        used_tenths,
-        resets_at: Some(now + SignedDuration::from_hours(hours)),
-        since: None,
-    };
-    let base = |agent: &str, dir: &str, found: HomeFound| AgentFacts {
-        agent: agent.parse().unwrap(),
-        home: Some(AgentHome { dir: dir.into(), found }),
-        account: Fact::unavailable("not logged in"),
-        limits: Fact::unavailable("not read"),
-        program: Fact::known(Some(AgentProgram {
-            path: "C:/Users/me/bin/agent.exe".into(),
-            source: ProgramSource::Path,
-            exists: true,
-        })),
-        version: Fact::known("1.0.0".into()),
-        launch: Fact::unavailable("not checked"),
-        login: Fact::known(LoginStatus::LoggedIn { method: None }),
-        models: Fact::unavailable("not listed"),
-        integration: Fact::known(Integration::In),
-        unattended: Fact::known(true),
-        timings: Vec::new(),
-        drift: None,
-        workbench: false,
-    };
-    let account = |email: &str, plan: &str| {
-        Fact::known(AgentAccount { email: Some(email.into()), organization: None, plan: Some(plan.into()) })
-    };
-    let mut codex = base("codex", "C:/Users/me/.codex", HomeFound::Default);
-    codex.account = account("me@example.com", "plus");
-    codex.limits = Fact::known(AgentLimits {
-        observed_at: now - SignedDuration::from_mins(2),
-        windows: vec![window("codex", 300, 423, 2), window("codex", 10_080, 182, 80)],
-        credits: None,
-    });
-    let mut work = base("codex", "C:/Users/me/.codex-work", HomeFound::Found);
-    work.account = account("me@acme.example", "team");
-    work.integration = Fact::known(Integration::Out);
-    work.limits = Fact::known(AgentLimits {
-        observed_at: now - SignedDuration::from_mins(1),
-        windows: vec![window("codex", 300, 1000, 1), window("codex", 10_080, 655, 50)],
-        credits: Some(AgentCredits { balance: Some("52230.1460550000".into()), unlimited: false }),
-    });
-    let mut claude = base("claude", "C:/Users/me/.claude", HomeFound::Default);
-    claude.account = account("me@example.com", "max");
-    claude.limits = Fact::known(AgentLimits {
-        observed_at: now - SignedDuration::from_mins(26),
-        windows: vec![window("five_hour", 300, 618, 3), window("seven_day", 10_080, 341, 100)],
-        credits: None,
-    });
-    let mut personal = base("claude", "D:/agents/claude-personal", HomeFound::Added);
-    personal.login = Fact::known(LoginStatus::LoggedOut);
-    personal.integration = Fact::known(Integration::Out);
-    personal.unattended = Fact::known(false);
-    AgentsReply {
-        machine: "desktop".parse().unwrap(),
-        checked_at: now,
-        elapsed_ms: 900,
-        agents: vec![codex, claude, work, personal],
-        by_login: true,
     }
 }
 
@@ -805,38 +735,6 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     new_project.key(ctx, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     new_project.paste("深空探测器".into());
 
-    let mut machines = MachinesPage::with(nodes(now));
-    machines.data(Data::Sessions(Ok(crate::sessions::Status {
-        codex: crate::sessions::Standing::In,
-        claude: crate::sessions::Standing::Out,
-        codex_tools: Some(Box::new(fastctx_install::apply::ToolCheck {
-            host: "Codex",
-            scope: "effective Codex features in this directory".into(),
-            result: Ok(()),
-        })),
-        claude_tools: None,
-        legacy: Some(fastctx_install::upgrade::Summary {
-            record: "C:/Users/me/.fastctx/upgrade-clean.json".into(),
-            archives: vec!["C:/Users/me/.fastctx/legacy-archive-2026-10-04".into()],
-            archived: 14,
-            tidied: 6,
-            waiting: 1,
-        }),
-    })));
-
-    machines.data(Data::Agents(Ok(agents(now))));
-
-    // This computer just after the network it was on was dissolved.
-    let mut alone = nodes(now);
-    alone.hubs.clear();
-    let mut dissolved = MachinesPage::with(alone);
-    dissolved.data(Data::Agents(Ok(agents(now))));
-    let lab = fastctx_types::accounts::Dissolution {
-        hub: "lab".parse().expect("a name"),
-        at: now.checked_sub(jiff::SignedDuration::from_mins(3)).expect("in range"),
-    };
-    dissolved.data(Data::Accounts(Vec::new(), vec![lab]));
-
     vec![
         ("project", Page::Project(Box::new(ProjectPage::with(town("mark50"), town_view, map(now))))),
         ("talk", Page::Talk(Box::new(talk))),
@@ -846,8 +744,6 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
         ("colleagues", Page::Talk(Box::new(asking))),
         ("colleague-picked", Page::Talk(Box::new(picking))),
         ("typing", Page::Talk(Box::new(typing))),
-        ("machines", Page::Machines(Box::new(machines))),
-        ("machines-dissolved", Page::Machines(Box::new(dissolved))),
         ("open-agent", Page::Form(Box::new(open))),
         ("new-project", Page::Form(Box::new(new_project))),
     ]
