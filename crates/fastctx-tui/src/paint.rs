@@ -150,12 +150,35 @@ pub fn rows(buffer: &mut Buffer, area: Rect, rows: &[Row], top: usize, selected:
     for (offset, row) in rows.iter().skip(top).take(area.height as usize).enumerate() {
         let y = area.y + offset as u16;
         let on = row.item.is_some() && row.item == selected;
+        // The ground reaches a little past the text on both sides.
+        let band = Rect { x: area.x.saturating_sub(2), y, width: area.width + 3, height: 1 }.intersection(buffer.area);
         if on && look.color(Role::Cursor).is_some() {
-            // The ground reaches a little past the text on both sides.
-            let band = Rect { x: area.x.saturating_sub(2), y, width: area.width + 3, height: 1 };
-            buffer.set_style(band.intersection(buffer.area), look.cursor(Role::Text));
+            buffer.set_style(band, look.cursor(Role::Text));
         }
         line(buffer, area.x, y, area.width, &row.left, &row.right, on, look);
+        if on {
+            lift_rules(buffer, band, look);
+        }
+    }
+}
+
+/// Rules, leaders and the empty part of bars in `area` step up half way to
+/// the faint ink: on a raised ground or the selection's, in some themes
+/// their own ink is all but the ground's.
+pub fn lift_rules(buffer: &mut Buffer, area: Rect, look: &Look) {
+    let area = area.intersection(buffer.area);
+    let (Some(rule), Some(_), Some(lifted)) =
+        (look.color(Role::Rule), look.color(Role::Cursor), look.faded(Role::Faint, 0.5).fg)
+    else {
+        return;
+    };
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            if cell.fg == rule {
+                cell.set_fg(lifted);
+            }
+        }
     }
 }
 
@@ -421,15 +444,6 @@ pub fn reground(buffer: &mut Buffer, area: Rect, look: &Look, ground: Role) {
             }
         }
     }
-}
-
-/// A bar `cells` long with `part` of it filled: one heavy line in two inks.
-pub fn bar(part: f64, cells: usize, look: &Look) -> Vec<Span<'static>> {
-    let filled = ((part.clamp(0.0, 1.0) * cells as f64).round() as usize).min(cells);
-    vec![
-        Span::styled("━".repeat(filled), look.text(Role::Muted)),
-        Span::styled("━".repeat(cells - filled), look.text(Role::Rule)),
-    ]
 }
 
 /// Tells what is drawn in `area` as the item the keys are on: the page's

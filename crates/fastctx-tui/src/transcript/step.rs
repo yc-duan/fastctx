@@ -547,7 +547,7 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
             plain(&mut lines, &words.more_lines_after(output.len() - most_output), Role::Faint);
         }
     }
-    let corner = Span::styled(format!("{CORNER} "), look.text(Role::Rule));
+    let corner = Span::styled(format!("{CORNER} "), look.text(Role::Faint));
     lines
         .into_iter()
         .enumerate()

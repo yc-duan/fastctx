@@ -947,6 +947,7 @@ impl View for NewTalkPage {
             paint::line(buffer, left + 2, y, typing_width as u16, line, &Line::default(), false, look);
         }
         paint::reground(buffer, block, look, Role::Raised);
+        paint::lift_rules(buffer, block, look);
         // Above it, what is going on or went wrong.
         let status = Rect { y: box_top.saturating_sub(1), height: 1, ..column };
         let said = match (&self.said, &self.agents_failed, &self.agents) {

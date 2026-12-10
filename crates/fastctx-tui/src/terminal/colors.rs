@@ -25,25 +25,29 @@ pub(crate) fn depth() -> io::Result<Depth> {
         // A bridge that transports only 16 colours also limits a multiplexer.
         return Ok(Depth::Ansi16);
     }
-    let multiplexed = term.starts_with("screen") || term.starts_with("tmux") || present("TMUX") || present("STY");
-    if !multiplexed {
-        #[cfg(windows)]
-        if let Some(depth) = console {
-            // A remote ConPTY exposes the server's Console API even when
-            // the client terminal has fewer colours.
-            if (term.is_empty() || super::windows::has_visible_window())
-                && !present("SSH_CONNECTION")
-                && !present("SSH_TTY")
-            {
-                return Ok(depth);
-            }
-        }
-        if matches!(variable("COLORTERM").as_str(), "truecolor" | "24bit")
+    // tmux takes 24-bit colour from what runs in it and gives the terminal
+    // outside what that one shows, so what the environment says holds in it
+    // too; screen keeps to the colours its own terminal name says.
+    let tmux = present("TMUX") || term.starts_with("tmux");
+    let screen = !tmux && (term.starts_with("screen") || present("STY"));
+    // A remote ConPTY exposes the server's Console API even when the client
+    // terminal has fewer colours.
+    #[cfg(windows)]
+    if !tmux
+        && !screen
+        && let Some(depth) = console
+        && (term.is_empty() || super::windows::has_visible_window())
+        && !present("SSH_CONNECTION")
+        && !present("SSH_TTY")
+    {
+        return Ok(depth);
+    }
+    if !screen
+        && (matches!(variable("COLORTERM").as_str(), "truecolor" | "24bit")
             || matches!(variable("TERM_PROGRAM").as_str(), "vscode" | "mintty" | "iterm.app" | "wezterm" | "ghostty")
-            || (present("WT_SESSION") && !present("SSH_CONNECTION") && !present("SSH_TTY"))
-        {
-            return Ok(Depth::TrueColor);
-        }
+            || (present("WT_SESSION") && !present("SSH_CONNECTION") && !present("SSH_TTY")))
+    {
+        return Ok(Depth::TrueColor);
     }
 
     #[cfg(unix)]

@@ -254,7 +254,7 @@ fn kind_row(ctx: &Ctx, name: &str, column: usize, bytes: u64, total: u64, cells:
     let look = &ctx.look;
     let pad = column.saturating_sub(text::width(name));
     let mut spans = vec![Span::styled(format!("{name}{}", " ".repeat(pad)), look.text(Role::Text))];
-    spans.extend(paint::bar(bytes as f64 / total.max(1) as f64, cells, look));
+    spans.extend(crate::kit::bar::bar(ctx, bytes as f64 / total.max(1) as f64, cells));
     spans.push(Span::styled(format!("  {}", text::size(bytes)), look.text(Role::Muted)));
     Row::new(Line::from(spans))
 }

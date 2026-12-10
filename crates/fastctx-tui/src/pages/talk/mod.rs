@@ -884,7 +884,7 @@ impl TalkPage {
             Some((used, Some(window))) if window > 0 => {
                 let part = used as f64 / window as f64;
                 let mut spans = vec![Span::styled(format!("{}  ", words.context()), look.text(Role::Faint))];
-                spans.extend(paint::bar(part, 10, look));
+                spans.extend(crate::kit::bar::bar(ctx, part, 10));
                 spans.push(Span::styled(format!("  {}%", used * 100 / window), look.text(Role::Muted)));
                 Line::from(spans)
             }
@@ -893,6 +893,7 @@ impl TalkPage {
         };
         paint::line(buffer, edge, foot, typing_width as u16, &model, &context, false, look);
         paint::reground(buffer, block, look, Role::Raised);
+        paint::lift_rules(buffer, block, look);
 
         // Above the box, what is going on: a note, or the turn at work.
         let status = Rect { x: edge, y: box_top.saturating_sub(1), width: inner, height: 1 };
