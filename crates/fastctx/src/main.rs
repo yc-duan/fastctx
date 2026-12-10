@@ -851,7 +851,10 @@ fn ui() -> anyhow::Result<()> {
     if let Some(result) = program::world(&root)? {
         return result;
     }
-    fastctx_tui::run()
+    match fastctx_tui::run()? {
+        Some(fastctx_tui::then::Then::Uninstall { everything }) => uninstall::after_interface(everything),
+        None => Ok(()),
+    }
 }
 
 /// One per session and mostly waiting on the node, so one thread: a

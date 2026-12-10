@@ -5,5 +5,10 @@
 //!   cargo run -p fastctx-tui --example live
 
 fn main() -> anyhow::Result<()> {
-    fastctx_tui::run()
+    // What the interface leaves to `fastctx ui`, such as uninstalling, is
+    // not done for a development build.
+    if let Some(then) = fastctx_tui::run()? {
+        println!("left undone here: {then:?}");
+    }
+    Ok(())
 }

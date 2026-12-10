@@ -15,7 +15,7 @@ pub mod package;
 mod privileged;
 mod removed;
 mod runtime;
-pub use helper::{read_request, run_outside};
+pub use helper::{read_request, run_outside, run_outside_reading};
 pub use logout::tell_left;
 pub use removed::after_removal;
 

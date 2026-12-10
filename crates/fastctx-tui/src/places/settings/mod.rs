@@ -3,10 +3,13 @@
 //! prompts every agent of a family reads, Claude's subagents, the models
 //! that work together, whether notes are kept, and what watches for its
 //! conversations. Each has a page of its own; the account is chosen where
-//! this computer is logged in to several.
+//! this computer is logged in to several. Under them, this computer's own
+//! settings (`here.rs`).
 
 pub mod collab;
 mod collab_preset;
+mod data;
+mod here;
 mod mcp;
 mod mcp_auth;
 mod mcp_form;
@@ -21,13 +24,21 @@ mod skill_md;
 pub mod skills;
 mod subagent;
 pub mod subagents;
+mod sync;
 pub mod text_page;
+mod uninstall;
+mod update;
 pub mod watched;
 mod words;
 mod words_collab;
+mod words_data;
+mod words_here;
 mod words_mcp;
 mod words_sentinels;
 mod words_skills;
+mod words_sync;
+mod words_uninstall;
+mod words_update;
 
 use std::sync::Mutex;
 
@@ -143,6 +154,8 @@ pub struct SettingsPage {
     whose: Option<Menu<usize>>,
     sure: Option<Confirm>,
     said: Option<(String, bool)>,
+    /// This computer's own settings, under the account's.
+    here: here::Here,
 }
 
 impl SettingsPage {
@@ -159,6 +172,7 @@ impl SettingsPage {
             whose: None,
             sure: None,
             said: None,
+            here: here::Here::default(),
         }
     }
 
@@ -217,6 +231,7 @@ impl SettingsPage {
             let read = world.history_switch_read(hub, account).await;
             Came::Notes(read.map(|switch| switch.on).map_err(|error| error.to_string()))
         }));
+        asks.extend(self.here.read());
         asks
     }
 
@@ -241,7 +256,9 @@ impl SettingsPage {
             (Section::Skills, Some(who)) => {
                 Box::new(skills::SkillsPage::new(crumbs, who, &words.settings_section(Section::Skills)))
             }
-            (Section::Mcp, Some(who)) => Box::new(mcp::McpPage::new(crumbs, who, &words.settings_section(Section::Mcp))),
+            (Section::Mcp, Some(who)) => {
+                Box::new(mcp::McpPage::new(crumbs, who, &words.settings_section(Section::Mcp)))
+            }
             (Section::Sentinels, Some(who)) => Box::new(sentinels::SentinelsPage::new(crumbs, who, words.sentinels())),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
@@ -278,12 +295,27 @@ impl View for SettingsPage {
     }
 
     fn typing(&self) -> bool {
-        self.whose.is_some() || self.sure.is_some()
+        self.whose.is_some() || self.sure.is_some() || self.here.open()
+    }
+
+    fn paste(&mut self, _ctx: &Ctx, text: String) -> Act {
+        if self.here.typing() {
+            self.here.paste(&text);
+        }
+        Act::Stay
     }
 
     fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let words = &ctx.words;
-        let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
+        let came = match got.downcast::<Came>() {
+            Ok(came) => came,
+            Err(got) => {
+                return match got.downcast::<here::HereCame>() {
+                    Ok(came) => self.here.got(ctx, *came),
+                    Err(_) => Act::Stay,
+                };
+            }
+        };
         match *came {
             Came::Profile(profile) => self.profile = Some(profile),
             Came::Notes(notes) => self.notes = Some(notes),
@@ -338,18 +370,26 @@ impl View for SettingsPage {
             }
             return Act::Stay;
         }
+        if self.here.open() {
+            return self.here.key(ctx, &key);
+        }
         let sections = self.sections(ctx);
-        if self.list.key(&key, sections.len()) {
+        let lines = here::Here::lines(ctx);
+        if self.list.key(&key, sections.len() + lines.len()) {
             return Act::Stay;
         }
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return Act::Stay;
         }
         self.said = None;
+        self.here.said = None;
         match key.code {
             KeyCode::Enter => match sections.get(self.list.selected) {
                 Some(section) => self.open(ctx, *section),
-                None => Act::Stay,
+                None => match lines.get(self.list.selected - sections.len()) {
+                    Some(line) => self.here.begin(ctx, *line, vec![words.settings().to_string()]),
+                    None => Act::Stay,
+                },
             },
             KeyCode::Char('u') if accounts(ctx).len() > 1 => {
                 let items = accounts(ctx)
@@ -383,6 +423,7 @@ impl View for SettingsPage {
         }
         paint::open_section(&mut rows, paint::section(words.settings_talks(), look));
         let width = crate::pages::width_beside(area);
+        let room = crate::pages::sheet_width(area).unwrap_or(width);
         let mut beside = Vec::new();
         for (item, section) in sections.iter().enumerate() {
             let name = words.settings_section(*section);
@@ -438,18 +479,32 @@ impl View for SettingsPage {
             // What it is and how it stands, beside the list where the
             // screen has room; in the row itself where it has not.
             let about = words.settings_about(*section);
-            if item == self.list.selected.min(sections.len().saturating_sub(1)) {
-                beside = vec![
-                    Row::new(Line::from(crate::pages::title(ctx, name.clone()))),
-                    Row::new(Line::from(Span::styled(about, faint))),
-                    Row::blank(),
-                    Row::new(Line::from(Span::styled(said.0.clone(), look.text(said.1)))),
-                ];
+            if item == self.list.selected {
+                beside = vec![Row::new(Line::from(crate::pages::title(ctx, name.clone())))];
+                beside.extend(text::wrap_plain(about, faint, room).into_iter().map(Row::new));
+                beside.push(Row::blank());
+                beside.extend(text::wrap_plain(&said.0, look.text(said.1), room).into_iter().map(Row::new));
             }
             let value = Span::styled(said.0, look.text(if said.1 == Role::Text { Role::Muted } else { said.1 }));
             rows.push(crate::pages::led(ctx, vec![Span::styled(name, look.text(Role::Text))], value, width).item(item));
         }
-        self.list.clamp(sections.len());
+        // This computer's own, under the account's.
+        let lines = here::Here::lines(ctx);
+        paint::open_section(&mut rows, paint::section(words.here_title(), look));
+        for (at, line) in lines.iter().enumerate() {
+            let item = sections.len() + at;
+            let name = here::Here::name(words, *line);
+            let said = self.here.said(ctx, *line);
+            if item == self.list.selected.min(sections.len() + lines.len() - 1) {
+                beside = vec![Row::new(Line::from(crate::pages::title(ctx, name)))];
+                beside.extend(text::wrap_plain(here::Here::about(words, *line), faint, room).into_iter().map(Row::new));
+                beside.push(Row::blank());
+                beside.extend(text::wrap_plain(&said.0, look.text(said.1), room).into_iter().map(Row::new));
+            }
+            let value = Span::styled(said.0, look.text(if said.1 == Role::Text { Role::Muted } else { said.1 }));
+            rows.push(crate::pages::led(ctx, vec![Span::styled(name, look.text(Role::Text))], value, width).item(item));
+        }
+        self.list.clamp(sections.len() + lines.len());
         let mut keys = vec![("Enter", words.kit_change())];
         if accounts(ctx).len() > 1 {
             keys.push(("u", words.settings_account()));
@@ -463,6 +518,7 @@ impl View for SettingsPage {
         let note = self
             .said
             .as_ref()
+            .or(self.here.said.as_ref())
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
         let page = Sheet { place: Some(Place::Settings), crumbs: Vec::new(), right, rows, keys, note };
         crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
@@ -472,5 +528,6 @@ impl View for SettingsPage {
         if let Some(confirm) = &mut self.sure {
             confirm.draw(ctx, frame, area);
         }
+        self.here.draw(ctx, frame, area);
     }
 }

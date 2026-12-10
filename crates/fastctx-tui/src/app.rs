@@ -65,6 +65,13 @@ pub enum Act {
     /// Another of the places at the top of the interface takes the screen:
     /// the pages opened from the one shown close.
     Place(Place),
+    /// The interface is drawn in this look from now on, as this computer's
+    /// settings chose it.
+    Look(Look),
+    /// The interface speaks this language from now on.
+    Words(Words),
+    /// The interface closes, and the program that ran it does this.
+    Finish(crate::then::Then),
 }
 
 /// Something done beside the screen for a page.
@@ -326,6 +333,10 @@ pub struct App {
     /// What lies over the page shown: the palette, or a question the whole
     /// interface asks.
     over: Option<Over>,
+    /// The look changed, and the terminal's ground is to follow.
+    relooked: bool,
+    /// What the program that ran the interface does once it closed.
+    pub then: Option<crate::then::Then>,
 }
 
 impl App {
@@ -343,6 +354,8 @@ impl App {
             pasting: None,
             place,
             over: None,
+            relooked: false,
+            then: None,
         }
     }
 
@@ -599,6 +612,20 @@ impl App {
             Act::Ask(ask) => vec![(id, Work::Ask(ask))],
             Act::All(acts) => acts.into_iter().flat_map(|act| self.apply(id, act)).collect(),
             Act::Place(place) => self.go(place),
+            Act::Look(look) => {
+                self.ctx.look = look;
+                self.relooked = true;
+                Vec::new()
+            }
+            Act::Words(words) => {
+                self.ctx.words = words;
+                Vec::new()
+            }
+            Act::Finish(then) => {
+                self.then = Some(then);
+                self.quit = true;
+                Vec::new()
+            }
             Act::HandOver(command) => {
                 self.handed = Some((id, command));
                 Vec::new()
@@ -609,6 +636,12 @@ impl App {
     /// The program to hand the terminal to, and the page that asked.
     pub fn take_handed(&mut self) -> Option<(u64, HostCommand)> {
         self.handed.take()
+    }
+
+    /// The look, where it changed since last asked: the terminal's own
+    /// ground follows it.
+    pub fn take_relooked(&mut self) -> Option<Look> {
+        std::mem::take(&mut self.relooked).then_some(self.ctx.look)
     }
 
     pub fn draw(&mut self, frame: &mut Frame) {

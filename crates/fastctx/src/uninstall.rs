@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand};
 use fastctx_install::uninstall::Installation;
+use fastctx_types::uninstall::{Event, Result as Outcome};
 use std::io::Write as _;
 use std::path::PathBuf;
 
@@ -129,7 +130,8 @@ pub fn run(command: Uninstall) -> anyhow::Result<()> {
             let request = request(&options)?;
             match &options.after_removal {
                 Some(membership) => fastctx_uninstall::after_removal(&request, membership),
-                None => fastctx_uninstall::run_outside(&request),
+                None if options.json => fastctx_uninstall::run_outside(&request),
+                None => run_told(&request),
             }
         }
         Uninstall::Worker { request } => {
@@ -142,6 +144,59 @@ pub fn run(command: Uninstall) -> anyhow::Result<()> {
             }))
         }
     }
+}
+
+/// Takes Fastctx off this computer once its terminal interface closed for
+/// it (`fastctx ui`, 卸载), as `fastctx uninstall run` does: the removal ends
+/// every Fastctx program here, the interface among them.
+pub fn after_interface(everything: bool) -> anyhow::Result<()> {
+    let options = Options {
+        everything,
+        json: false,
+        application_dir: Vec::new(),
+        application: None,
+        application_image: None,
+        application_process: None,
+        application_control: None,
+        graphical: false,
+        after_removal: None,
+    };
+    run_told(&request(&options)?)
+}
+
+/// Runs the removal outside the installation, saying each step as it goes.
+fn run_told(request: &fastctx_uninstall::Request) -> anyhow::Result<()> {
+    let named = |step: &str| match request.plan.steps.iter().find(|item| item.id == step) {
+        Some(item) => match &item.location {
+            Some(location) => format!("{} ({location})", item.what),
+            None => item.what.clone(),
+        },
+        None => step.to_string(),
+    };
+    fastctx_uninstall::run_outside_reading(request, &mut |line| match serde_json::from_str::<Event>(line) {
+        Ok(Event::Step { step, result, why }) => {
+            let how = match result {
+                Outcome::Done => "removed",
+                Outcome::Failed => "failed",
+                Outcome::Skipped => "skipped",
+            };
+            match why {
+                Some(why) => println!("{how:<8} {}: {why}", named(&step)),
+                None => println!("{how:<8} {}", named(&step)),
+            }
+        }
+        Ok(Event::Finished { left }) if left.is_empty() => println!("Fastctx is removed from this computer"),
+        Ok(Event::Finished { left }) => {
+            println!("left in place:");
+            for item in left {
+                match item.location {
+                    Some(location) => println!("  {} ({location}): {}", item.what, item.why),
+                    None => println!("  {}: {}", item.what, item.why),
+                }
+            }
+        }
+        Err(_) => println!("{line}"),
+    })
 }
 
 fn request(options: &Options) -> anyhow::Result<fastctx_uninstall::Request> {

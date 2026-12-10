@@ -9,6 +9,7 @@
 
 pub mod app;
 pub mod asks;
+pub mod chosen;
 pub mod design;
 pub mod editor;
 pub mod feed;
@@ -29,6 +30,7 @@ pub mod script;
 pub mod sessions;
 pub mod terminal;
 pub mod text;
+pub mod then;
 pub mod transcript;
 pub mod view;
 pub mod who;
@@ -53,14 +55,15 @@ use crate::words::{Lang, Words};
 /// frames a second is smooth for a slow fade and quiet for the terminal.
 const BREATH: Duration = Duration::from_millis(100);
 
-/// Runs the TUI until the user leaves it.
-pub fn run() -> anyhow::Result<()> {
+/// Runs the TUI until the user leaves it; says what it leaves its caller to
+/// do, where it leaves anything.
+pub fn run() -> anyhow::Result<Option<then::Then>> {
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(live(world))
 }
 
-async fn live(world: World) -> anyhow::Result<()> {
+async fn live(world: World) -> anyhow::Result<Option<then::Then>> {
     // Read before anything changes the console's modes.
     let depth = design::depth().context("reading what the terminal can show")?;
     let look = Look { depth, theme: design::theme() };
@@ -77,7 +80,7 @@ async fn live(world: World) -> anyhow::Result<()> {
             Some(lang) => lang,
             None => {
                 let Some(chosen) = language::choose(&mut screen, &mut inputs, look, words::system()).await? else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 // A node that cannot keep it asks again next time.
                 let _ = world.set_language(chosen.tag()).await;
@@ -91,15 +94,22 @@ async fn live(world: World) -> anyhow::Result<()> {
         && let Some(managed) = managed::Managed::of(&accounts)
         && managed::show(&world, &mut screen, &mut inputs, look, &words, managed).await?
     {
-        return Ok(());
+        return Ok(None);
     }
     let app = App::new(look, words);
-    let failed = attend(world, app, &mut screen, input_sender, inputs).await?;
+    let ended = attend(world, app, &mut screen, input_sender, inputs).await?;
     drop(screen);
-    match failed {
+    match ended.failed {
         Some(why) => anyhow::bail!("the terminal's input could not be read: {why}"),
-        None => Ok(()),
+        None => Ok(ended.then),
     }
+}
+
+/// How the interface ended: why the input could not be read, where that is
+/// how, and what it leaves its caller to do.
+pub(crate) struct Ended {
+    pub failed: Option<String>,
+    pub then: Option<then::Then>,
 }
 
 /// What the interface is drawn on and gives over to another program: the
@@ -119,11 +129,21 @@ pub(crate) trait Surface {
     /// Tells the user of something that ended while the terminal was not
     /// in front.
     fn notify(&mut self, title: &str, body: &str) -> std::io::Result<()>;
+
+    /// Asks the terminal to take `ground` as its own, around the cells too:
+    /// the look changed.
+    fn reground(&mut self, _ground: Option<(u8, u8, u8)>) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Surface for Screen {
     fn draw(&mut self, app: &mut App) -> std::io::Result<()> {
         self.terminal.draw(|frame| app.draw(frame)).map(|_| ())
+    }
+
+    fn reground(&mut self, ground: Option<(u8, u8, u8)>) -> std::io::Result<()> {
+        self.ground(ground)
     }
 
     fn hand_over(
@@ -141,15 +161,14 @@ impl Surface for Screen {
 }
 
 /// Shows the interface on `surface` and answers what comes in on `inputs`
-/// until the user leaves it. Gives why the input could not be read, where
-/// that is how it ended.
+/// until the user leaves it.
 pub(crate) async fn attend<S: Surface>(
     world: World,
     mut app: App,
     surface: &mut S,
     input_sender: mpsc::UnboundedSender<Input>,
     mut inputs: mpsc::UnboundedReceiver<Input>,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Ended> {
     let (answer_sender, mut answers) = mpsc::unbounded_channel();
     let mut feeds = Feeds::new(world.clone(), answer_sender.clone());
     let mut subs = Subs::new(world.clone(), answer_sender.clone());
@@ -236,6 +255,9 @@ pub(crate) async fn attend<S: Surface>(
         run(works);
         // The terminal goes to an agent's own program; the World goes on
         // meanwhile, and what it says waits to be drawn.
+        if let Some(look) = app.take_relooked() {
+            surface.reground(look.rim())?;
+        }
         if let Some((page, command)) = app.take_handed() {
             let returned = surface.hand_over(&input_sender, &command)?;
             run(app.data(page, app::Data::Returned(returned)));
@@ -262,5 +284,5 @@ pub(crate) async fn attend<S: Surface>(
     drop(subs);
     following.abort();
     watching.abort();
-    Ok(failed)
+    Ok(Ended { failed, then: app.then })
 }

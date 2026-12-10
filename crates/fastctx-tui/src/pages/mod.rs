@@ -329,17 +329,21 @@ fn laid(
         paint::reground(buffer, side, look, Role::Sheet);
     }
     let sheet_rows = &rows;
+    // The marks of more above and below stand just past the rows, clear of
+    // what is set flush right, where the screen has a cell there.
+    let edge =
+        if parts.body.right() < area.right() { parts.body.right() } else { parts.body.right().saturating_sub(1) };
     if list.top > 0 {
         text::Layout::default().write_line(
             buffer,
-            Rect::new(parts.body.right().saturating_sub(1), parts.body.y, 1, 1),
+            Rect::new(edge, parts.body.y, 1, 1),
             &Line::styled("↑", ctx.look.text(Role::Faint)),
         );
     }
     if list.top + height < sheet_rows.len() {
         text::Layout::default().write_line(
             buffer,
-            Rect::new(parts.body.right().saturating_sub(1), parts.body.bottom().saturating_sub(1), 1, 1),
+            Rect::new(edge, parts.body.bottom().saturating_sub(1), 1, 1),
             &Line::styled("↓", ctx.look.text(Role::Faint)),
         );
     }

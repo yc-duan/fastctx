@@ -14,7 +14,7 @@ pub fn run_outside(request: &Request) -> anyhow::Result<()> {
 
 /// As `run_outside`, handing each line of the worker's progress
 /// (`fastctx_types::uninstall::Event`) to `line` instead of showing it.
-pub(crate) fn run_outside_reading(request: &Request, line: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
+pub fn run_outside_reading(request: &Request, line: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
     run_from_copy(request, Some(line))
 }
 

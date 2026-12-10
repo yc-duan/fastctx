@@ -39,6 +39,28 @@ pub enum Theme {
     WarmWhite,
 }
 
+impl Theme {
+    pub const ALL: [Theme; 3] = [Theme::WarmBlack, Theme::InkBlack, Theme::WarmWhite];
+
+    /// How it is written in `FASTCTX_THEME` and kept (`crate::chosen`).
+    pub fn tag(self) -> &'static str {
+        match self {
+            Theme::WarmBlack => "warm-black",
+            Theme::InkBlack => "ink-black",
+            Theme::WarmWhite => "warm-white",
+        }
+    }
+
+    pub fn of(tag: &str) -> Option<Theme> {
+        match tag.to_lowercase().as_str() {
+            "warm-black" | "dark" => Some(Theme::WarmBlack),
+            "ink-black" => Some(Theme::InkBlack),
+            "warm-white" | "light" => Some(Theme::WarmWhite),
+            _ => None,
+        }
+    }
+}
+
 /// A role a colour plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -298,18 +320,21 @@ pub fn depth() -> std::io::Result<Depth> {
 }
 
 /// `FASTCTX_THEME` when set: `warm-black` (or `dark`), `ink-black`, or
-/// `warm-white` (or `light`). Otherwise the native Windows application
+/// `warm-white` (or `light`); else the one chosen on this computer
+/// (`crate::chosen`). Otherwise the native Windows application
 /// preference picks warm white or warm black. On other platforms, or if that
 /// preference is unavailable, `COLORFGBG` is taken as a palette hint, and
 /// finally warm black. A palette hint is not a system preference: terminal
 /// palettes can be customized, and SSH does not carry an OS theme.
 pub fn theme() -> Theme {
-    match std::env::var("FASTCTX_THEME").unwrap_or_default().to_lowercase().as_str() {
-        "warm-black" | "dark" => return Theme::WarmBlack,
-        "ink-black" => return Theme::InkBlack,
-        "warm-white" | "light" => return Theme::WarmWhite,
-        _ => {}
+    if let Some(theme) = Theme::of(&std::env::var("FASTCTX_THEME").unwrap_or_default()).or_else(crate::chosen::theme) {
+        return theme;
     }
+    system_theme()
+}
+
+/// The theme the system asks for, where nothing was chosen.
+pub fn system_theme() -> Theme {
     if let Some(light) = system_light() {
         return if light { Theme::WarmWhite } else { Theme::WarmBlack };
     }

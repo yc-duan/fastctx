@@ -124,6 +124,8 @@ struct Grid {
 
 impl crate::Surface for Grid {
     fn draw(&mut self, app: &mut App) -> std::io::Result<()> {
+        // The look may have changed under the script, as a theme chosen.
+        self.cursor = app.ctx.look.color(crate::design::Role::Cursor);
         self.terminal.draw(|frame| app.draw(frame)).map_err(|error| std::io::Error::other(error.to_string()))?;
         let cursor = self.terminal.get_cursor_position().ok();
         let shown = self.terminal.backend().cursor_visible();
@@ -206,7 +208,11 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             cursor: options.look.color(crate::design::Role::Cursor),
         };
         let playing = tokio::spawn(play(steps, input_sender.clone(), drawn, options.out.clone()));
-        crate::attend(world, app, &mut grid, input_sender, inputs).await?;
+        let ended = crate::attend(world, app, &mut grid, input_sender, inputs).await?;
+        // What the interface left its caller to do is written down, not done.
+        if let Some(then) = ended.then {
+            std::fs::write(options.out.join("then.txt"), format!("{then:?}\n"))?;
+        }
         playing.await?
     })
 }

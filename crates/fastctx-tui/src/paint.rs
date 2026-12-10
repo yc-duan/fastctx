@@ -119,22 +119,26 @@ pub fn fill(buffer: &mut Buffer, area: Rect, style: Style) {
 }
 
 /// Lets what is drawn in `area` step back a shade, as a page does under
-/// what rose over it: its colours half way to the ground, or dimmed where
-/// there are no colours to mix.
+/// what rose over it: its colours half way to the ground, the grounds laid
+/// on it too (the row the keys were on, a sheet), or dimmed where there are
+/// no colours to mix.
 pub fn dim(buffer: &mut Buffer, area: Rect, look: &Look) {
     use crate::design::{Depth, token};
     use ratatui::style::Color;
     let ground = token(look.theme, Role::Ground);
+    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
     let area = area.intersection(buffer.area);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             let cell = &mut buffer[(x, y)];
             match (look.depth, cell.fg) {
                 (Depth::TrueColor, Color::Rgb(r, g, b)) => {
-                    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
                     cell.fg = Color::Rgb(mix(r, ground.0), mix(g, ground.1), mix(b, ground.2));
                 }
                 _ => cell.modifier.insert(Modifier::DIM),
+            }
+            if let (Depth::TrueColor, Color::Rgb(r, g, b)) = (look.depth, cell.bg) {
+                cell.bg = Color::Rgb(mix(r, ground.0), mix(g, ground.1), mix(b, ground.2));
             }
         }
     }
