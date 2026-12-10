@@ -4,6 +4,7 @@
 
 mod asks;
 mod attach;
+mod beside;
 mod browse;
 mod find;
 mod goal;
@@ -123,6 +124,10 @@ pub struct TalkPage {
     mention: mention::Mention,
     /// Its goal as last told, where it is followed.
     goal: Option<Box<fastctx_types::goals::View>>,
+    /// What stands beside the conversation where the screen has room, and
+    /// whether it had room when last drawn.
+    beside: beside::Beside,
+    wide: bool,
     /// The words looked for in it.
     find: find::Finding,
     /// What its host counted of each request it made.
@@ -226,6 +231,8 @@ impl TalkPage {
             controls: std::collections::HashMap::new(),
             mention: mention::Mention::default(),
             goal: None,
+            beside: beside::Beside::default(),
+            wide: false,
             find: find::Finding::default(),
             steps: usage::Steps::default(),
         }
@@ -356,6 +363,13 @@ impl TalkPage {
                 };
                 let got = match got.downcast::<mention::Came>() {
                     Ok(came) => return self.mention_came(*came),
+                    Err(got) => got,
+                };
+                let got = match got.downcast::<beside::Came>() {
+                    Ok(came) => {
+                        self.beside_came(*came);
+                        return Act::Stay;
+                    }
                     Err(got) => got,
                 };
                 if let Ok(told) = got.downcast::<goal::Told>() {
@@ -789,6 +803,11 @@ impl TalkPage {
         let edge = pane.x + 2;
         let inner = pane.width.saturating_sub(2);
         let width = pane.width as usize;
+        let sheet = beside::room(area, pane);
+        self.wide = sheet.is_some();
+        if let Some(sheet) = sheet {
+            self.draw_beside(ctx, frame.buffer_mut(), sheet);
+        }
         let buffer = frame.buffer_mut();
         let layout = text::Layout::default();
         let bottom = pane.y + pane.height.saturating_sub(1);

@@ -59,7 +59,7 @@ pub enum How {
 
 impl Change {
     /// A change as the record's JSON tells it; none where it tells no file.
-    fn read(told: &serde_json::Value, home: &MachineName) -> Option<Self> {
+    pub(crate) fn read(told: &serde_json::Value, home: &MachineName) -> Option<Self> {
         let path = told.get("path")?.as_str().filter(|path| !path.is_empty())?.to_string();
         let how = match told.get("how").and_then(|how| how.as_str()) {
             Some("added") => How::Added,
@@ -129,7 +129,7 @@ pub struct FilesPage {
 
 /// Reads the record from `after` on, to its end: what it told, where to ask
 /// next, and whether it began anew.
-async fn told(
+pub(crate) async fn told(
     world: &World,
     address: &Address,
     mut after: u64,

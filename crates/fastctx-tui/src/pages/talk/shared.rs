@@ -144,6 +144,7 @@ impl TalkPage {
     /// What the page follows while it is in the stack.
     pub fn subs(&self, ctx: &Ctx, top: bool) -> Vec<Sub> {
         let mut subs: Vec<Sub> = self.goal_sub(ctx).into_iter().collect();
+        subs.extend(self.beside_subs(ctx));
         if !self.held_by_world || self.shared.off || self.gone.is_some() {
             return subs;
         }
