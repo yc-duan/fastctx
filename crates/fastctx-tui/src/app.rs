@@ -9,11 +9,11 @@ use std::time::Instant;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_client::{Said, TownRecord, TownView};
 use fastctx_types::calls::HostCommand;
-use fastctx_types::project::{JournalView, MapView, RecordFields, TownSummary};
+use fastctx_types::project::{MapView, RecordFields, TownSummary};
 use fastctx_types::session::SessionEvent;
 use fastctx_types::town::{ResidentNow, RunningJob};
 use fastctx_types::world::{NodesReply, WorldNow};
-use fastctx_types::{AccountName, AgentName, EntryId, HubName, JournalName, MachineName, ResidentId, TownName};
+use fastctx_types::{AccountName, AgentName, HubName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 use ratatui::Frame;
 
@@ -107,11 +107,6 @@ pub enum Job {
         town: TownName,
         fields: RecordFields,
     },
-    Journal {
-        town: TownName,
-        journal: JournalName,
-        before: Option<EntryId>,
-    },
     /// Logs this computer in to an account, at the hub `hub` as the user
     /// wrote it.
     Login {
@@ -193,7 +188,6 @@ pub enum Done {
     /// their attachment where they went as one (design §28.49).
     Opened(Said, String),
     Record(Box<TownRecord>),
-    Journal(Box<JournalView>),
     /// The line that installs a server, and until when it works.
     ServerLine {
         text: String,
@@ -225,9 +219,6 @@ pub enum Done {
 /// What a page keeps up to date with while it is on top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Feed {
-    World {
-        all: bool,
-    },
     Town {
         town: TownName,
         all: bool,
@@ -265,10 +256,6 @@ pub struct Assisting {
 /// Something that came back for a page.
 #[derive(Debug)]
 pub enum Data {
-    World {
-        view: Result<TownView, String>,
-        nodes: Result<NodesReply, String>,
-    },
     Town {
         view: Result<TownView, String>,
         map: Result<Box<MapView>, String>,

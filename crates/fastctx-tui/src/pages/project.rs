@@ -1,7 +1,6 @@
 //! One project (`world-gui.md`: a town is a project; its home is the
 //! overview): what it is for, the agents in it and what each is doing, and
-//! where things are. Journals and decisions are project memory, not shown
-//! until it is finished (`world-journals.md`).
+//! where things are.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use fastctx_client::TownView;
@@ -15,7 +14,7 @@ use ratatui::text::{Line, Span};
 use super::{List, Page, Sheet, quiet, sheet, wrong};
 use crate::app::{Act, Ctx, Data, Feed};
 use crate::design::Role;
-use crate::pages::{form, talk, world};
+use crate::pages::{form, talk};
 use crate::paint::{self, Row};
 use crate::{text, who};
 
@@ -267,7 +266,7 @@ impl ProjectPage {
                 rows.push(Row::blank());
             }
             paint::open_section(&mut rows, paint::section(words.machines(), look));
-            rows.push(Row::new(world::machines_line(ctx, &view.machines)));
+            rows.push(Row::new(who::machines_line(ctx, &view.machines)));
         }
 
         let note = match (&self.failed, self.had_at) {

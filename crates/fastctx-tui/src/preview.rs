@@ -1,15 +1,12 @@
 //! Scenes drawn from made-up data, to look at the pages without a World:
 //! three machines, two projects, a colleague at work, a conversation in the
-//! middle of a turn, a journal with entries that answer each other.
+//! middle of a turn.
 
 use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_client::TownView;
-use fastctx_types::project::{
-    Attachment, AttachmentKind, CanonHead, Description, EntryStamp, EntryView, JournalSummary, JournalView, Kept,
-    Listing, Location, MapView, Model, Record, Stamp, TownSummary, Writer,
-};
+use fastctx_types::project::{Listing, Location, MapView, Record, Stamp, TownSummary, Writer};
 use fastctx_types::residents::{About, Action, Activity, Host, Now, Origin, Trouble};
 use fastctx_types::session::{
     Change, ChangeHow, Does, Happened, Health, HealthKind, Item, Part, SessionEvent, Speaker, Step, StepStatus, Tool,
@@ -17,17 +14,15 @@ use fastctx_types::session::{
 };
 use fastctx_types::town::{MachineWho, ResidentNow, RunningJob, WhoReply, WhoScope, WorldWho};
 use fastctx_types::world::{LinkState, MachineFacts, Node, NodesReply, Route};
-use fastctx_types::{Address, AgentName, EntryId, JobId, JournalName, MachineName, ResidentId, TownName};
+use fastctx_types::{Address, AgentName, JobId, MachineName, ResidentId, TownName};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::app::{Ctx, Data};
 use crate::pages::Page;
 use crate::pages::form::FormPage;
-use crate::pages::journal::JournalPage;
 use crate::pages::machines::MachinesPage;
 use crate::pages::project::ProjectPage;
 use crate::pages::talk::TalkPage;
-use crate::pages::world::WorldPage;
 
 fn machine(name: &str) -> MachineName {
     MachineName::try_from(name).expect("a machine name")
@@ -159,7 +154,7 @@ fn record(now: Timestamp, name: &str, what: &str, machines: &[&str], version: u3
                 location: Location { machine: machine("server"), path: "/srv/mark50-ci".into() },
             },
         ],
-        canon: Some(Location { machine: machine("desktop"), path: "D:/work/mark50/specs".into() }),
+        canon: None,
         by: Writer::User,
         on: Some(machine("desktop")),
         at: ago(now, 60 * 24 * 2),
@@ -484,19 +479,6 @@ fn nodes(now: Timestamp) -> NodesReply {
 }
 
 fn map(now: Timestamp) -> MapView {
-    let stamp = |minutes: i64, by: Writer, on: &str, id: &str| EntryStamp {
-        id: EntryId::try_from(id).expect("an entry id"),
-        at: ago(now, minutes),
-        machine: machine(on),
-        by,
-        agent: None,
-        model: None,
-        session: None,
-        cites: Vec::new(),
-        attachments: Vec::new(),
-    };
-    let claude = Writer::Resident { address: address("claude-2b1c", "desktop") };
-    let codex = Writer::Resident { address: address("codex-7f3a", "laptop") };
     MapView {
         memory: None,
         pages: Default::default(),
@@ -504,92 +486,8 @@ fn map(now: Timestamp) -> MapView {
         ledger: "~/.fastctx/world/towns/mark50/ledger".into(),
         record: towns(now).remove(0).record,
         opened: Stamp { by: Writer::User, on: Some(machine("desktop")), at: ago(now, 60 * 24 * 9) },
-        journals: vec![
-            JournalSummary {
-                journal: JournalName::try_from("pid-fixed-point").expect("a journal name"),
-                description: Some(Description { version: 2, text: "Porting the PID control loop to fixed-point arithmetic: precision, overflow, timing on the real board.".into(), by: claude.clone(), on: machine("desktop"), at: ago(now, 300) }),
-                entries: 7,
-                writers: 2,
-                latest: Some(stamp(30, codex.clone(), "laptop", "20261003T201205Z-laptop")),
-            },
-            JournalSummary {
-                journal: JournalName::try_from("webrtc-weak-network").expect("a journal name"),
-                description: Some(Description { version: 1, text: "WebRTC push streaming over weak and lossy links: loss, freezes, and settings tried.".into(), by: Writer::User, on: machine("desktop"), at: ago(now, 60 * 24 * 4) }),
-                entries: 3,
-                writers: 3,
-                latest: Some(stamp(60 * 26, Writer::User, "desktop", "20261002T183000Z-desktop")),
-            },
-        ],
-        canon: Some(Ok(vec![
-            CanonHead { file: "control-loop.md".into(), title: "控制环".into(), scope: "PID 环的结构、采样周期与定点数格式。".into() },
-            CanonHead { file: "boards.md".into(), title: "真机".into(), scope: "三块验证板各自的接线、供电与刷写方式。".into() },
-        ])),
-    }
-}
-
-fn journal(now: Timestamp) -> JournalView {
-    let entry = |minutes: i64, by: Writer, on: &str, id: &str, model: Option<(&str, bool)>, text: &str| EntryView {
-        stamp: EntryStamp {
-            id: EntryId::try_from(id).expect("an entry id"),
-            at: ago(now, minutes),
-            machine: machine(on),
-            by,
-            agent: None,
-            model: model.map(|(name, self_reported)| Model { name: name.into(), self_reported }),
-            session: None,
-            cites: Vec::new(),
-            attachments: Vec::new(),
-        },
-        text: text.into(),
-        mentioned_by: Vec::new(),
-    };
-    let claude = Writer::Resident { address: address("claude-2b1c", "desktop") };
-    let codex = Writer::Resident { address: address("codex-7f3a", "laptop") };
-    let mut first = entry(
-        180,
-        claude,
-        "desktop",
-        "20261003T171205Z-desktop",
-        Some(("claude-opus-5-5", false)),
-        "To see whether Q16.16 holds the integral term, ran the loop for 10 min on board B with the step profile: the integral saturated at 41 s and the output clamped for 6 s after. Board B, firmware 0.9.3, gain set 2.",
-    );
-    first.stamp.attachments = vec![
-        Attachment {
-            name: "step-profile.log".into(),
-            kind: AttachmentKind::Text,
-            bytes: 43_008,
-            sha256: String::new(),
-            kept: Kept::InEntry,
-        },
-        Attachment {
-            name: "scope.png".into(),
-            kind: AttachmentKind::Image,
-            bytes: 3_250_000,
-            sha256: String::new(),
-            kept: Kept::OnMachine {
-                location: Location { machine: machine("desktop"), path: "D:/scope/run-17.png".into() },
-            },
-        },
-    ];
-    first.mentioned_by = vec![EntryId::try_from("20261003T201205Z-laptop").expect("an entry id")];
-    let mut second = entry(
-        30,
-        codex,
-        "laptop",
-        "20261003T201205Z-laptop",
-        Some(("gpt-6.1-sol", true)),
-        "Same board and profile with Q8.24 and the integral clamped at ±2^7: no saturation over 10 min; the output settled within 0.4 s of each step. 用户原话：「先别动采样周期」。",
-    );
-    second.stamp.cites = vec![EntryId::try_from("20261003T171205Z-desktop").expect("an entry id")];
-    JournalView {
-        town: town("mark50"),
-        journal: JournalName::try_from("pid-fixed-point").expect("a journal name"),
-        directory: "~/.fastctx/world/towns/mark50/ledger/journals/pid-fixed-point".into(),
-        description: map(now).journals[0].description.clone(),
-        first: 6,
-        entries: vec![first, second],
-        total: 7,
-        writers: 2,
+        journals: Vec::new(),
+        canon: None,
     }
 }
 
@@ -840,7 +738,6 @@ fn answered(now: Timestamp, answer: &str) -> Vec<SessionEvent> {
 /// Every scene, by name.
 pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     let now = ctx.now;
-    let world_view = TownView::new(who(now, WhoScope::World { towns: towns(now) }), None);
     let mut in_town =
         who(now, WhoScope::Town { town: town("mark50"), record: Some(Box::new(towns(now).remove(0).record)) });
     for machine in &mut in_town.machines {
@@ -941,7 +838,6 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     dissolved.data(Data::Accounts(Vec::new(), vec![lab]));
 
     vec![
-        ("world", Page::World(Box::new(WorldPage::with(world_view, nodes(now))))),
         ("project", Page::Project(Box::new(ProjectPage::with(town("mark50"), town_view, map(now))))),
         ("talk", Page::Talk(Box::new(talk))),
         ("talk-details", Page::Talk(Box::new(detailed))),
@@ -950,7 +846,6 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
         ("colleagues", Page::Talk(Box::new(asking))),
         ("colleague-picked", Page::Talk(Box::new(picking))),
         ("typing", Page::Talk(Box::new(typing))),
-        ("journal", Page::Journal(Box::new(JournalPage::with("Mark 50 研发".into(), journal(now))))),
         ("machines", Page::Machines(Box::new(machines))),
         ("machines-dissolved", Page::Machines(Box::new(dissolved))),
         ("open-agent", Page::Form(Box::new(open))),

@@ -2,10 +2,11 @@
 //! "Codex · laptop", with how it came and what it is doing, in the same
 //! facts `fastctx w` gives and nothing more.
 
-use fastctx_client::town::busy;
+use fastctx_client::town::{MachineState, busy};
 use fastctx_types::access::{Acting, HubId};
 use fastctx_types::residents::{Activity, Origin};
 use fastctx_types::town::{MachineWho, ResidentNow, RunningJob};
+use fastctx_types::world::{LinkState, NodesReply};
 use fastctx_types::{AccountName, Address, HubName, MachineName};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -152,5 +153,64 @@ pub fn second_line(ctx: &Ctx, resident: &ResidentNow, job: Option<&RunningJob>) 
             look.text(Role::Caution),
         ));
     }
+    Line::from(spans)
+}
+
+/// Each machine asked, and whether it answered.
+pub fn machines_line(ctx: &Ctx, machines: &[MachineState]) -> Line<'static> {
+    let words = &ctx.words;
+    let mut spans = Vec::new();
+    for (index, state) in machines.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw("     "));
+        }
+        match state {
+            MachineState::Answered(machine) => {
+                spans.push(Span::styled("● ", ctx.look.text(Role::Alive)));
+                spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Text)));
+            }
+            MachineState::Offline { machine, since } => {
+                spans.push(Span::styled("○ ", ctx.look.text(Role::Faint)));
+                spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Muted)));
+                let offline = match since {
+                    Some(since) => words.offline_since(&crate::words::clock(*since, ctx.now)),
+                    None => words.offline().to_string(),
+                };
+                spans.push(Span::styled(format!("  {offline}"), ctx.look.text(Role::Faint)));
+            }
+            MachineState::NoAnswer { machine, .. } => {
+                spans.push(Span::styled("▲ ", ctx.look.text(Role::Caution)));
+                spans.push(Span::styled(machine.to_string(), ctx.look.text(Role::Muted)));
+                spans.push(Span::styled(format!("  {}", words.no_answer()), ctx.look.text(Role::Caution)));
+            }
+        }
+    }
+    Line::from(spans)
+}
+
+/// This machine, and how its link to the hub stands.
+pub fn link_line(ctx: &Ctx, nodes: Option<&NodesReply>) -> Line<'static> {
+    let words = &ctx.words;
+    let Some(nodes) = nodes else { return Line::default() };
+    // The hubs taken together: online when one is, and why not otherwise.
+    let links: Vec<&LinkState> = nodes.hubs.iter().map(|hub| &hub.link).collect();
+    let (state, role) = if links.is_empty() {
+        (words.alone().to_string(), Role::Muted)
+    } else if links.iter().any(|link| matches!(link, LinkState::Online { .. })) {
+        (words.hub_online().to_string(), Role::Muted)
+    } else if links.iter().any(|link| matches!(link, LinkState::Connecting { .. })) {
+        (words.connecting().to_string(), Role::Caution)
+    } else {
+        (words.hub_stopped().to_string(), Role::Wrong)
+    };
+    let mut spans = vec![Span::styled(nodes.machine.to_string(), ctx.look.text(Role::Muted))];
+    if !links.is_empty() {
+        let mut machines: Vec<&fastctx_types::MachineName> =
+            nodes.hubs.iter().flat_map(|hub| hub.machines.iter().map(|machine| &machine.name)).collect();
+        machines.sort();
+        machines.dedup();
+        spans.push(Span::styled(format!("  ·  {}", words.machine_count(machines.len())), ctx.look.text(Role::Faint)));
+    }
+    spans.push(Span::styled(format!("  ·  {state}"), ctx.look.text(role)));
     Line::from(spans)
 }

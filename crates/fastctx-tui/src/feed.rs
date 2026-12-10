@@ -71,7 +71,7 @@ async fn feed_page(world: World, sender: Sender, page: u64, feed: Feed) {
     }
     let mut round: u32 = 0;
     loop {
-        if matches!(feed, Feed::Nodes | Feed::World { .. }) {
+        if matches!(feed, Feed::Nodes) {
             let status = fastctx_install::renewal::status(world.dir().path().parent().expect("local World root"))
                 .await
                 .map_err(|error| format!("{error:#}"));
@@ -88,9 +88,7 @@ async fn feed_page(world: World, sender: Sender, page: u64, feed: Feed) {
             return;
         }
         // Beside the machines, how this one's own sessions stand.
-        // The World page tells when an old fastctx's tools are still in
-        // Codex; the machines page says how every host stands.
-        let sessions = matches!(feed, Feed::Nodes | Feed::World { .. });
+        let sessions = matches!(feed, Feed::Nodes);
         if sessions && sender.send((page, Data::Sessions(crate::sessions::status().await))).is_err() {
             return;
         }
@@ -132,10 +130,6 @@ async fn here_agents(world: &World, machine: MachineName) -> Result<fastctx_type
 async fn ask(world: &World, feed: &Feed) -> Data {
     let text = |error: fastctx_client::Error| error.to_string();
     match feed {
-        Feed::World { all } => {
-            let (who, nodes) = tokio::join!(world.who(None, *all), world.nodes());
-            Data::World { view: who.map(|who| TownView::new(who, None)).map_err(text), nodes: nodes.map_err(text) }
-        }
         Feed::Town { town, all } => {
             let (who, map) = tokio::join!(world.who(Some(town.clone()), *all), world.map(Some(town.clone())));
             Data::Town {
@@ -392,9 +386,6 @@ async fn work(world: &World, job: Job) -> Result<Done, fastctx_client::Error> {
         }
         Job::OpenTown { town, fields } => Done::Record(Box::new(world.open_town(town, fields, None, None).await?)),
         Job::EditTown { town, fields } => Done::Record(Box::new(world.edit_town(Some(town), fields).await?)),
-        Job::Journal { town, journal, before } => {
-            Done::Journal(Box::new(world.journal(Some(town), journal, before).await?))
-        }
         Job::Login { hub, account, password, register, name } => {
             let addresses = fastctx_client::hub_addresses(&hub).await.map_err(fastctx_client::Error::Other)?;
             let (hub, name, account) = world.login(addresses, account, password, register, name).await?;

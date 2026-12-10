@@ -40,6 +40,8 @@ const LATELY: usize = 200;
 enum Came {
     Since(u64, Result<Box<WorldSince>, String>),
     Program(Result<Box<fastctx_types::renewal::Status>, String>),
+    /// Whether an old fastctx's tools are still in Codex on this computer.
+    OldTools(bool),
     Stopped(Result<(), String>),
 }
 
@@ -58,6 +60,7 @@ pub struct NowPage {
     lately: Option<Box<WorldSince>>,
     lately_failed: Option<String>,
     program: Option<Result<fastctx_types::renewal::Status, String>>,
+    old_tools: bool,
     list: List,
     over: Option<(Confirm, JobId, fastctx_types::access::Written)>,
     said: Option<(String, bool)>,
@@ -70,6 +73,7 @@ impl Default for NowPage {
             lately: None,
             lately_failed: None,
             program: None,
+            old_tools: false,
             list: List::default(),
             over: None,
             said: None,
@@ -292,6 +296,11 @@ impl View for NowPage {
                     None => Err(String::new()),
                 })
             }),
+            // Read from this computer's own files: no node is asked.
+            Ask::new(|_| async move {
+                let status = crate::sessions::status().await;
+                Came::OldTools(status.is_ok_and(|status| status.codex == crate::sessions::Standing::Old))
+            }),
         ]
     }
 
@@ -332,6 +341,7 @@ impl View for NowPage {
                 self.program =
                     Some(status.map(|status| *status)).filter(|status| !matches!(status, Err(why) if why.is_empty()))
             }
+            Came::OldTools(old) => self.old_tools = old,
             Came::Stopped(Ok(())) => {
                 self.over = None;
                 self.said = Some((words.running_stop_asked().to_string(), false));
@@ -416,6 +426,9 @@ impl View for NowPage {
         let mut rows = Vec::new();
         if let Some(program) = &self.program {
             rows.extend(crate::pages::program::rows(ctx, program, width));
+        }
+        if self.old_tools {
+            rows.push(Row::new(Span::styled(words.old_tools(), look.text(Role::Caution))));
         }
         let mut item = 0;
         let project = |resident: &ResidentNow| {
@@ -531,7 +544,7 @@ impl View for NowPage {
             .said
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
-        let right = crate::pages::world::link_line(ctx, ctx.world.as_ref().map(|world| &world.nodes));
+        let right = who::link_line(ctx, ctx.world.as_ref().map(|world| &world.nodes));
         let page = Sheet { place: Some(Place::World), crumbs: Vec::new(), right, rows, keys, note };
         sheet(ctx, frame, area, &page, &mut self.list);
         if let Some((confirm, ..)) = &mut self.over {

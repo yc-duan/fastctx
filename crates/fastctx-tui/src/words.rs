@@ -1,7 +1,6 @@
 //! What the screens say, in the user's words (`world-gui.md`, 用词): plain
-//! words anyone reads at a glance. Only "World" and "Journal" carry the
-//! product's character; residents are named by who they are, such as
-//! "Claude · desktop"; a town is a project.
+//! words anyone reads at a glance. Residents are named by who they are, such
+//! as "Claude · desktop"; a town is a project.
 //!
 //! Each message keeps its languages side by side, so one is never changed
 //! without the other in view.
@@ -92,7 +91,6 @@ pub enum FieldName {
     What,
     Machines,
     Places,
-    Canon,
     HubAddress,
     Account,
     Password,
@@ -146,20 +144,8 @@ impl Words {
         self.pick("智能体", "Agents")
     }
 
-    pub fn outside(&self) -> &'static str {
-        self.pick("其他对话", "Other conversations")
-    }
-
     pub fn machines(&self) -> &'static str {
         self.pick("机器", "Machines")
-    }
-
-    pub fn journals(&self) -> &'static str {
-        self.pick("手记", "Journals")
-    }
-
-    pub fn decisions(&self) -> &'static str {
-        self.pick("定论", "Decisions")
     }
 
     pub fn places(&self) -> &'static str {
@@ -224,25 +210,6 @@ impl Words {
         }
     }
 
-    pub fn journal_count(&self, count: usize) -> String {
-        match self.lang {
-            Lang::Zh => format!("{count} 份手记"),
-            Lang::En if count == 1 => "1 journal".to_string(),
-            Lang::En => format!("{count} journals"),
-        }
-    }
-
-    pub fn entries(&self, entries: usize, writers: usize) -> String {
-        match self.lang {
-            Lang::Zh => format!("{entries} 条 · {writers} 位作者"),
-            Lang::En => format!(
-                "{entries} {} · {writers} {}",
-                if entries == 1 { "entry" } else { "entries" },
-                if writers == 1 { "writer" } else { "writers" }
-            ),
-        }
-    }
-
     pub fn machine_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("{count} 台机器"),
@@ -303,10 +270,6 @@ impl Words {
         }
     }
 
-    pub fn online(&self) -> &'static str {
-        self.pick("在线", "online")
-    }
-
     pub fn offline(&self) -> &'static str {
         self.pick("离线", "offline")
     }
@@ -352,34 +315,8 @@ impl Words {
         }
     }
 
-    pub fn last_entry(&self, by: &str, at: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("最近 {by} · {at}"),
-            Lang::En => format!("latest by {by}, {at}"),
-        }
-    }
-
-    pub fn decisions_unread(&self, machine: &str, why: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("无法读取（{machine}）：{why}"),
-            Lang::En => format!("couldn't read ({machine}): {why}"),
-        }
-    }
-
-    pub fn no_decisions(&self) -> &'static str {
-        self.pick("未设置定论位置", "no decisions folder set")
-    }
-
-    pub fn nothing_yet(&self) -> &'static str {
-        self.pick("暂无", "none yet")
-    }
-
     pub fn no_projects(&self) -> &'static str {
         self.pick("暂无项目 · p 新建", "No projects · p to create")
-    }
-
-    pub fn nobody_outside(&self) -> &'static str {
-        self.pick("暂无", "none")
     }
 
     pub fn as_of(&self, at: &str) -> String {
@@ -393,10 +330,6 @@ impl Words {
         self.pick("正在查询…", "loading…")
     }
 
-    pub fn node_unreachable(&self) -> &'static str {
-        self.pick("无法连接本机服务", "can't reach the local service")
-    }
-
     // Keys.
 
     pub fn key_open(&self) -> &'static str {
@@ -405,10 +338,6 @@ impl Words {
 
     pub fn key_talk(&self) -> &'static str {
         self.pick("对话", "talk")
-    }
-
-    pub fn key_new_agent(&self) -> &'static str {
-        self.pick("新对话", "new conversation")
     }
 
     pub fn key_new_project(&self) -> &'static str {
@@ -422,10 +351,6 @@ impl Words {
         } else {
             self.pick("开启工作台", "turn the workbench on")
         }
-    }
-
-    pub fn key_machines(&self) -> &'static str {
-        self.pick("机器", "machines")
     }
 
     pub fn key_back(&self) -> &'static str {
@@ -478,17 +403,6 @@ impl Words {
 
     pub fn no_agents_here(&self) -> &'static str {
         self.pick("暂无对话 · n 新对话", "No conversations · n for a new one")
-    }
-
-    pub fn no_ledger_here(&self, machine: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("{machine} 上没有它的记录"),
-            Lang::En => format!("no record on {machine}"),
-        }
-    }
-
-    pub fn heard(&self) -> &'static str {
-        self.pick("收到的消息", "Messages received")
     }
 
     pub fn online_since(&self, since: &str) -> String {
@@ -672,8 +586,8 @@ impl Words {
     /// On the World page, while an old fastctx's tools are still in Codex.
     pub fn old_tools(&self) -> &'static str {
         self.pick(
-            "Codex 中的 fastctx 版本过旧 · m 机器页，u 更新",
-            "Codex has an outdated fastctx · m machines, u update",
+            "Codex 中接入的 fastctx 版本过旧：请在「智能体」页更新接入",
+            "Codex holds an outdated fastctx: bring its login up to date under Agents",
         )
     }
 
@@ -1123,84 +1037,6 @@ impl Words {
         }
     }
 
-    // Journals.
-
-    pub fn described(&self, by: &str, at: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("{by} · {at}"),
-            Lang::En => format!("described by {by} {at}"),
-        }
-    }
-
-    pub fn earlier_entries(&self, count: usize) -> String {
-        match self.lang {
-            Lang::Zh => format!("更早 {count} 条 · [ 向前"),
-            Lang::En => format!("{count} earlier · [ to go back"),
-        }
-    }
-
-    pub fn entries_shown(&self, first: usize, last: usize, total: usize) -> String {
-        match self.lang {
-            Lang::Zh => format!("第 {first}–{last} 条，共 {total} 条"),
-            Lang::En => format!("entries {first}–{last} of {total}"),
-        }
-    }
-
-    pub fn reading(&self) -> &'static str {
-        self.pick("读取中…", "reading…")
-    }
-
-    pub fn self_reported(&self, model: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("{model}（自报）"),
-            Lang::En => format!("{model} (self-reported)"),
-        }
-    }
-
-    pub fn answers(&self, ids: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("回应 {ids}"),
-            Lang::En => format!("answers {ids}"),
-        }
-    }
-
-    pub fn mentioned_by(&self, ids: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("被引用：{ids}"),
-            Lang::En => format!("mentioned by {ids}"),
-        }
-    }
-
-    pub fn attachments(&self, listed: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("附件：{listed}"),
-            Lang::En => format!("Attachments: {listed}"),
-        }
-    }
-
-    /// One attachment: its name, kind and size, and the machine keeping it
-    /// when it is too large for the ledger.
-    pub fn attachment(&self, name: &str, kind: &str, size: &str, kept_on: Option<&str>) -> String {
-        match (self.lang, kept_on) {
-            (Lang::Zh, Some(machine)) => format!("{name}（{kind}，{size}，留在 {machine} 上）"),
-            (Lang::Zh, None) => format!("{name}（{kind}，{size}）"),
-            (Lang::En, Some(machine)) => format!("{name} ({kind}, {size}, kept on {machine})"),
-            (Lang::En, None) => format!("{name} ({kind}, {size})"),
-        }
-    }
-
-    pub fn kind_text(&self) -> &'static str {
-        self.pick("文本", "text")
-    }
-
-    pub fn kind_image(&self) -> &'static str {
-        self.pick("图片", "image")
-    }
-
-    pub fn kind_binary(&self) -> &'static str {
-        self.pick("二进制", "binary")
-    }
-
     // Forms.
 
     pub fn no_project(&self) -> &'static str {
@@ -1563,13 +1399,6 @@ impl Words {
         }
     }
 
-    pub fn canon_wrong(&self, canon: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("格式应为「机器 | 路径」：{canon}"),
-            Lang::En => format!("expected \"machine | path\": {canon}"),
-        }
-    }
-
     pub fn field(&self, field: FieldName) -> &'static str {
         match field {
             FieldName::Agent => self.pick("智能体", "Agent"),
@@ -1580,7 +1409,6 @@ impl Words {
             FieldName::What => self.pick("须知", "Instructions"),
             FieldName::Machines => self.pick("机器", "Machines"),
             FieldName::Places => self.pick("位置", "Locations"),
-            FieldName::Canon => self.pick("定论", "Decisions"),
             FieldName::HubAddress => self.pick("中枢服务器地址", "Hub address"),
             FieldName::Account => self.pick("账号", "Account"),
             FieldName::Password => self.pick("密码", "Password"),
@@ -1596,7 +1424,6 @@ impl Words {
             FieldName::FirstWords => self.pick("Ctrl+J 换行", "Ctrl+J for a new line"),
             FieldName::Machines => self.pick("← → 移动 · Space 勾选", "← → move · Space tick"),
             FieldName::Places => self.pick("名称 | 机器 | 路径，每行一项", "name | machine | path, one per line"),
-            FieldName::Canon => self.pick("机器 | 路径", "machine | path"),
             FieldName::HubAddress => self.pick("例如 hub.example.com:7443", "e.g. hub.example.com:7443"),
             FieldName::DeviceKind => self.pick("← → 选择", "← → choose"),
             FieldName::LoginName => self.pick("留空则用主机名", "empty uses the host name"),
@@ -1608,10 +1435,6 @@ impl Words {
 
     pub fn key_present_only(&self) -> &'static str {
         self.pick("隐藏休眠", "hide sleeping")
-    }
-
-    pub fn key_read(&self) -> &'static str {
-        self.pick("阅读", "read")
     }
 
     pub fn key_new_agent_here(&self) -> &'static str {
@@ -1640,10 +1463,6 @@ impl Words {
 
     pub fn key_watch_again(&self) -> &'static str {
         self.pick("重新连接", "reconnect")
-    }
-
-    pub fn key_attach(&self) -> &'static str {
-        self.pick("在原生界面中打开", "open in its own interface")
     }
 
     pub fn attach_elsewhere(&self, machine: &str) -> String {
@@ -1679,10 +1498,6 @@ impl Words {
 
     pub fn key_back_to_typing(&self) -> &'static str {
         self.pick("回到输入", "back to typing")
-    }
-
-    pub fn key_earlier(&self) -> &'static str {
-        self.pick("更早", "earlier")
     }
 
     pub fn key_confirm(&self) -> &'static str {

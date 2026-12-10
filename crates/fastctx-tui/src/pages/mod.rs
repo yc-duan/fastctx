@@ -1,14 +1,12 @@
 //! The pages of the TUI and what they share.
 
 pub mod form;
-pub mod journal;
 mod logins;
 pub mod machines;
 pub(crate) mod program;
 pub mod project;
 mod project_acts;
 pub mod talk;
-pub mod world;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
@@ -23,10 +21,8 @@ use crate::text;
 use crate::view::{Ask, Offer, Sub, View};
 
 pub enum Page {
-    World(Box<world::WorldPage>),
     Project(Box<project::ProjectPage>),
     Talk(Box<talk::TalkPage>),
-    Journal(Box<journal::JournalPage>),
     Machines(Box<machines::MachinesPage>),
     Form(Box<form::FormPage>),
     /// A page of the newer kind (`crate::view`).
@@ -39,7 +35,7 @@ impl Page {
     pub fn of_conversations(&self) -> bool {
         match self {
             Page::View(page) => page.of_conversations(),
-            _ => matches!(self, Page::Project(_) | Page::Talk(_) | Page::Journal(_)),
+            _ => matches!(self, Page::Project(_) | Page::Talk(_)),
         }
     }
 
@@ -54,10 +50,8 @@ impl Page {
 
     pub fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         match self {
-            Page::World(page) => page.key(ctx, key),
             Page::Project(page) => page.key(ctx, key),
             Page::Talk(page) => page.key(ctx, key),
-            Page::Journal(page) => page.key(ctx, key),
             Page::Machines(page) => page.key(ctx, key),
             Page::Form(page) => page.key(ctx, key),
             Page::View(page) => page.key(ctx, key),
@@ -67,7 +61,6 @@ impl Page {
     /// What the page asks of the World as it opens.
     pub fn starts(&mut self, ctx: &Ctx) -> Vec<Work> {
         match self {
-            Page::Journal(page) => page.start().map(|job| Work::Job(Box::new(job))).into_iter().collect(),
             Page::Talk(page) => page.start().into_iter().map(Work::Ask).collect(),
             Page::View(page) => page.start(ctx).into_iter().map(Work::Ask).collect(),
             _ => Vec::new(),
@@ -89,10 +82,8 @@ impl Page {
 
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         match self {
-            Page::World(page) => page.data(data),
             Page::Project(page) => page.data(ctx, data),
             Page::Talk(page) => page.data(ctx, data),
-            Page::Journal(page) => page.data(data),
             Page::Machines(page) => page.data(data),
             Page::Form(page) => page.data(ctx, data),
             Page::View(page) => match data {
@@ -105,10 +96,9 @@ impl Page {
 
     pub fn feed(&self) -> Option<Feed> {
         match self {
-            Page::World(page) => Some(page.feed()),
             Page::Project(page) => Some(page.feed()),
             Page::Talk(page) => page.feed(),
-            Page::Journal(_) | Page::View(_) => None,
+            Page::View(_) => None,
             Page::Machines(_) => Some(Feed::Nodes),
             Page::Form(page) => page.feed(),
         }
@@ -125,10 +115,9 @@ impl Page {
 
     pub fn animating(&self) -> bool {
         match self {
-            Page::World(page) => page.animating(),
             Page::Project(page) => page.animating(),
             Page::Talk(page) => page.animating(),
-            Page::Journal(_) | Page::Machines(_) | Page::Form(_) => false,
+            Page::Machines(_) | Page::Form(_) => false,
             Page::View(page) => page.animating(),
         }
     }
@@ -188,10 +177,8 @@ impl Page {
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect, pasting: Option<usize>) {
         paint::ground(frame.buffer_mut(), area, &ctx.look);
         match self {
-            Page::World(page) => page.draw(ctx, frame, area),
             Page::Project(page) => page.draw(ctx, frame, area),
             Page::Talk(page) => page.draw(ctx, frame, area, pasting),
-            Page::Journal(page) => page.draw(ctx, frame, area),
             Page::Machines(page) => page.draw(ctx, frame, area),
             Page::Form(page) => page.draw(ctx, frame, area, pasting),
             Page::View(page) => page.draw(ctx, frame, area),

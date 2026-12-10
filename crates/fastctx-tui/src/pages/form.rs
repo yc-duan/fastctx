@@ -644,17 +644,14 @@ impl FormPage {
             let machine = machine_named(ctx, machine)?;
             places.push(Listing { what: what.to_string(), location: Location { machine, path: path.to_string() } });
         }
-        let canon = match self.value(Key::Canon) {
-            canon if canon.is_empty() => None,
-            canon => {
-                let Some((machine, path)) = canon.split_once('|') else {
-                    return Err(words.canon_wrong(&canon));
-                };
-                let machine = machine_named(ctx, machine.trim())?;
-                Some(Location { machine, path: path.trim().to_string() })
-            }
-        };
-        Ok(RecordFields { name: Some(name), what: Some(what), description: None, machines: Some(machines), places: Some(places), canon })
+        Ok(RecordFields {
+            name: Some(name),
+            what: Some(what),
+            description: None,
+            machines: Some(machines),
+            places: Some(places),
+            canon: None,
+        })
     }
 
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect, pasting: Option<usize>) {

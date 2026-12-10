@@ -19,10 +19,6 @@ impl Words {
         self.pick("正在读取…", "Reading…")
     }
 
-    pub fn notes_earlier(&self) -> &'static str {
-        self.pick("此前的笔记", "Earlier notes")
-    }
-
     pub fn notes_count(&self, count: usize) -> String {
         match self.lang {
             Lang::Zh => format!("{count} 篇"),
@@ -97,10 +93,6 @@ impl Words {
 
     pub fn note_saving(&self) -> &'static str {
         self.pick("正在保存…", "Saving…")
-    }
-
-    pub fn note_gone(&self) -> &'static str {
-        self.pick("此篇已被彻底删除", "This note was deleted for good")
     }
 
     pub fn note_retire_title(&self, name: &str) -> String {
