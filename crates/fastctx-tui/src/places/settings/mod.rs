@@ -11,6 +11,9 @@ pub mod prefs;
 mod profile;
 pub mod prompt;
 pub mod sentinels;
+mod skill;
+mod skill_md;
+pub mod skills;
 mod subagent;
 pub mod subagents;
 pub mod text_page;
@@ -18,6 +21,7 @@ pub mod watched;
 mod words;
 mod words_collab;
 mod words_sentinels;
+mod words_skills;
 
 use std::sync::Mutex;
 
@@ -95,6 +99,8 @@ pub enum Section {
     Subagents,
     /// The models that work together.
     Collab,
+    /// The account's skills, and those found on its computers.
+    Skills,
     Notes,
     /// What watches for the account's conversations.
     Sentinels,
@@ -108,6 +114,8 @@ enum Came {
     Collab(Result<(bool, usize), String>),
     /// Whether its conversations may leave sentinels, and be held to goals.
     Sentinels(Result<(bool, bool), String>),
+    /// How many skills of its own it has in use.
+    Skills(Result<usize, String>),
     /// Notes were switched, or why not.
     Switched(Result<bool, String>),
 }
@@ -119,6 +127,7 @@ pub struct SettingsPage {
     notes: Option<Result<bool, String>>,
     collab: Option<Result<(bool, usize), String>>,
     sentinels: Option<Result<(bool, bool), String>>,
+    skills: Option<Result<usize, String>>,
     list: List,
     whose: Option<Menu<usize>>,
     sure: Option<Confirm>,
@@ -133,6 +142,7 @@ impl SettingsPage {
             notes: None,
             collab: None,
             sentinels: None,
+            skills: None,
             list: List::default(),
             whose: None,
             sure: None,
@@ -151,6 +161,7 @@ impl SettingsPage {
                 Section::PromptCodex,
                 Section::Subagents,
                 Section::Collab,
+                Section::Skills,
             ]);
         }
         sections.push(Section::Notes);
@@ -182,6 +193,9 @@ impl SettingsPage {
                 Came::Collab(read.map(|view| (view.collab.on, view.collab.callees.len())))
             }));
         }
+        if let Some(who) = who.clone() {
+            asks.push(Ask::new(move |world| async move { Came::Skills(skills::count(&world, &who).await) }));
+        }
         let (hub, account) = who.map(|who| (Some(who.hub), Some(who.account))).unwrap_or_default();
         asks.push(Ask::new(move |world| async move {
             let read = world.history_switch_read(hub, account).await;
@@ -208,6 +222,9 @@ impl SettingsPage {
             (Section::PromptCodex, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Codex)),
             (Section::Subagents, Some(who)) => Box::new(subagents::SubagentsPage::new(crumbs, who, words.subagents())),
             (Section::Collab, Some(who)) => Box::new(collab::CollabPage::new(crumbs, who, words.collab())),
+            (Section::Skills, Some(who)) => {
+                Box::new(skills::SkillsPage::new(crumbs, who, &words.settings_section(Section::Skills)))
+            }
             (Section::Sentinels, Some(who)) => Box::new(sentinels::SentinelsPage::new(crumbs, who, words.sentinels())),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
@@ -255,6 +272,7 @@ impl View for SettingsPage {
             Came::Notes(notes) => self.notes = Some(notes),
             Came::Collab(collab) => self.collab = Some(collab),
             Came::Sentinels(sentinels) => self.sentinels = Some(sentinels),
+            Came::Skills(skills) => self.skills = Some(skills),
             Came::Switched(Ok(on)) => {
                 self.sure = None;
                 self.notes = Some(Ok(on));
@@ -283,6 +301,7 @@ impl View for SettingsPage {
                         self.notes = None;
                         self.collab = None;
                         self.sentinels = None;
+                        self.skills = None;
                         return Act::All(self.read(ctx).into_iter().map(Act::Ask).collect());
                     }
                 }
@@ -357,6 +376,11 @@ impl View for SettingsPage {
                 },
                 Section::Sentinels => match self.sentinels.as_ref().filter(|_| !stale) {
                     Some(Ok((sentinels, goals))) => (words.sentinels_summary(*sentinels, *goals), Role::Text),
+                    Some(Err(why)) => (text::first_line(why), Role::Wrong),
+                    None => (words.lines_reading().to_string(), Role::Faint),
+                },
+                Section::Skills => match self.skills.as_ref().filter(|_| !stale) {
+                    Some(Ok(count)) => (words.skills_summary(*count), Role::Text),
                     Some(Err(why)) => (text::first_line(why), Role::Wrong),
                     None => (words.lines_reading().to_string(), Role::Faint),
                 },
