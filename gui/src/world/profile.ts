@@ -229,10 +229,14 @@ export function nameProblem(name: string): "rule" | "reserved" | null {
   return name.toLowerCase() === RESERVED ? "reserved" : null;
 }
 
-/** A name for `name` that `taken` does not hold yet: as it is, then with
+/** A name for `given` that `taken` does not hold yet: as it is, then with
  *  what of `machine`'s name can be part of one, then numbered
- *  (`fastctx_types::profile::free_name`). */
-export function freeName(name: string, machine: string, taken: (name: string) => boolean): string {
+ *  (`fastctx_types::profile::free_name`). What cannot be part of a name
+ *  becomes a dash first, and what still names nothing is `server`, so
+ *  the search ends for a name such as `My Server`. */
+export function freeName(given: string, machine: string, taken: (name: string) => boolean): string {
+  let name = given.replace(/[^A-Za-z0-9_-]/gu, "-").replace(/^-+|-+$/g, "").slice(0, NAME_MOST);
+  if (nameProblem(name) !== null) name = "server";
   if (!taken(name)) return name;
   const usable = machine
     .toLowerCase()
