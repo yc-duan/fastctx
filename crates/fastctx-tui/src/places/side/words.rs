@@ -440,4 +440,77 @@ impl Words {
     pub fn team_key_did(&self) -> &'static str {
         self.pick("查看记录", "what it did")
     }
+
+    // The files it changed.
+
+    pub fn files_title(&self) -> &'static str {
+        self.pick("文件", "Files")
+    }
+
+    pub fn files_none(&self) -> &'static str {
+        self.pick("这段对话没有改过文件", "This conversation changed no file")
+    }
+
+    pub fn files_unkept(&self) -> &'static str {
+        self.pick(
+            "对话所在的电脑没有保留它的文件改动记录",
+            "The computer the conversation lives on keeps no record of the files it changed",
+        )
+    }
+
+    pub fn files_unreadable(&self) -> &'static str {
+        self.pick("无法读取文件改动", "The changes could not be read")
+    }
+
+    pub fn files_count(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("{count} 个文件"),
+            Lang::En if count == 1 => "1 file".to_string(),
+            Lang::En => format!("{count} files"),
+        }
+    }
+
+    /// How many times a file was changed.
+    pub fn files_times(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("{count} 次"),
+            Lang::En => format!("{count} changes"),
+        }
+    }
+
+    pub fn files_key_changes(&self) -> &'static str {
+        self.pick("查看改动", "changes")
+    }
+
+    pub fn files_key_content(&self) -> &'static str {
+        self.pick("查看内容", "content")
+    }
+
+    pub fn files_key_copy_path(&self) -> &'static str {
+        self.pick("复制路径", "copy path")
+    }
+
+    pub fn changes_added(&self) -> &'static str {
+        self.pick("新建", "Added")
+    }
+
+    pub fn changes_changed(&self) -> &'static str {
+        self.pick("修改", "Changed")
+    }
+
+    pub fn changes_removed(&self) -> &'static str {
+        self.pick("删除", "Removed")
+    }
+
+    pub fn changes_nothing(&self) -> &'static str {
+        self.pick("没有可显示的行", "No lines to show")
+    }
+
+    pub fn changes_unkept(&self) -> &'static str {
+        self.pick("这次改动的正文未随记录保留", "The lines of this change were not kept with its record")
+    }
+
+    pub fn changes_unreadable(&self) -> &'static str {
+        self.pick("无法读取这次改动", "This change could not be read")
+    }
 }

@@ -4,6 +4,8 @@
 //! the conversation's.
 
 pub mod agent;
+pub mod changes;
+pub mod files;
 pub mod goal;
 pub mod plan;
 pub mod running;
