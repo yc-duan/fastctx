@@ -53,6 +53,8 @@ impl<T> Item<T> {
         self
     }
 
+    /// The key that takes it. `j` and `k` move through a menu and take
+    /// nothing.
     pub fn key(mut self, key: char) -> Self {
         self.key = Some(key);
         self

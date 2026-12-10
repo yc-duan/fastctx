@@ -592,6 +592,13 @@ impl Words {
         }
     }
 
+    pub(crate) fn attach_removed(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("已移除 {name}"),
+            Lang::En => format!("{name} is taken off"),
+        }
+    }
+
     pub(crate) fn attach_none(&self) -> &'static str {
         self.pick("没有附件", "Nothing is attached")
     }
@@ -606,6 +613,28 @@ impl Words {
         match self.lang {
             Lang::Zh => format!("把 {name} 作为附件？"),
             Lang::En => format!("Attach {name}?"),
+        }
+    }
+
+    pub(crate) fn clip_picture(&self) -> &'static str {
+        self.pick("剪贴板里的图", "Picture on the clipboard")
+    }
+
+    pub(crate) fn clip_no_picture(&self) -> &'static str {
+        self.pick("剪贴板里没有图", "There is no picture on the clipboard")
+    }
+
+    pub(crate) fn clip_remote(&self) -> &'static str {
+        self.pick(
+            "通过 SSH 连接时读不到你那台电脑的剪贴板：请把图存成文件，再按路径添加",
+            "Over SSH the clipboard is on your own computer, out of reach: save the picture as a file and attach it by its path",
+        )
+    }
+
+    pub(crate) fn clip_not(&self, why: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("读不到剪贴板：{why}"),
+            Lang::En => format!("The clipboard could not be read: {why}"),
         }
     }
 

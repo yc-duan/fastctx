@@ -123,11 +123,12 @@ impl TalkPage {
             items.push(Item::new(words.model_title(), "model").key('o').about(self.model_said(ctx)));
             items.push(Item::new(words.model_effort(), "effort").key('h'));
             items.push(Item::new(words.model_speed(), "speed").key('s'));
-            items.push(Item::new(words.slash_compact(), "compact").key('k'));
+            items.push(Item::new(words.slash_compact(), "compact").key('K'));
             items.push(Item::new(words.slash_fork(), "fork").key('f'));
         }
         if self.gone.is_none() && self.shared_on() {
             items.push(Item::new(words.attach_add(), "attach-file").key('u'));
+            items.push(Item::new(words.clip_picture(), "attach-picture").key('U').about("Ctrl+V  Alt+V"));
             let draft = self.shared.latest.as_ref().map(|composer| &composer.draft);
             if draft.is_some_and(|draft| !draft.attachments.is_empty() || !draft.uploads.is_empty()) {
                 items.push(Item::new(words.attach_remove(), "detach-file").key('x'));
@@ -137,7 +138,7 @@ impl TalkPage {
         items.push(Item::new(words.viewer_find(), "find").key('z'));
         items.push(Item::new(words.plan_title(), "plan").key('p'));
         items.push(Item::new(words.goal_title(), "goal").key('g'));
-        items.push(Item::new(words.running_title(), "running").key('j'));
+        items.push(Item::new(words.running_title(), "running").key('J'));
         items.push(Item::new(words.team_title(), "team").key('w'));
         items.push(Item::new(words.files_title(), "files").key('l'));
         items.push(Item::new(words.where_title(), "where").key('q'));
@@ -247,6 +248,7 @@ impl TalkPage {
             "copy-id" => self.copied(ctx, &format!("{}@{}", self.address.resident, self.address.machine)),
             "model" | "effort" | "speed" => return self.open_model(ctx, id),
             "attach-file" => self.ask_attach(ctx),
+            "attach-picture" => return self.attach_clipboard(ctx),
             "detach-file" => self.ask_detach(ctx),
             "find" => self.find_open(),
             "usage" => return self.open_usage(ctx),

@@ -3,6 +3,7 @@
 //! a form, finding among names, a text read and a text written.
 
 pub mod bar;
+pub mod clipboard;
 pub mod copy;
 pub mod diff;
 pub mod doc;

@@ -26,9 +26,11 @@ use ratatui::text::{Line, Span};
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::editor::{Edit, Editor};
+use crate::kit::clipboard::{self, Clipped};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::folders::{FolderPick, Picked};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
+use crate::pages::talk::file_named;
 use crate::pages::{Page, talk};
 use crate::paint::{self, Row};
 use crate::text;
@@ -122,7 +124,20 @@ enum Came {
     /// The profile of the account it works for: its own choice of model
     /// and effort for each agent.
     Profile(Result<Box<ProfileView>, String>),
+    /// What the clipboard of this computer gave.
+    Clipped(Clipped),
     Opened(Result<(Said, String), String>),
+}
+
+/// A choice in the files that go with the words.
+#[derive(Clone)]
+enum FileChoice {
+    /// A file by its path.
+    Path,
+    /// The picture on the clipboard.
+    Clipboard,
+    /// The one at this place taken off.
+    Remove(usize),
 }
 
 enum Over {
@@ -137,7 +152,7 @@ enum Over {
     Effort(Menu<String>),
     Mcp(Form),
     /// The files that go with the words: one to take away, or another.
-    Files(Menu<Option<usize>>),
+    Files(Menu<FileChoice>),
     File(Form),
     /// Leave for Claude to work unattended.
     Consent(Confirm),
@@ -522,13 +537,30 @@ impl NewTalkPage {
                 Some(Over::Mcp(Form::new(words.new_mcp(), words.kit_confirm(), fields)))
             }
             Setting::Files => {
-                let mut items = vec![Item::new(words.attach_add(), None)];
+                let mut items = vec![
+                    Item::new(words.attach_add(), FileChoice::Path),
+                    Item::new(words.clip_picture(), FileChoice::Clipboard).about("Ctrl+V  Alt+V"),
+                ];
+                // A file by its name, where it is beside it: a picture kept
+                // from the clipboard lies deep in a temporary folder.
                 for (at, path) in self.files.iter().enumerate() {
-                    items.push(Item::new(words.new_place_remove(&path.display().to_string()), Some(at)));
+                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    let folder = path.parent().map(|folder| folder.display().to_string()).unwrap_or_default();
+                    let folder = text::fit_tail(&folder, 32);
+                    items.push(Item::new(words.new_place_remove(&name), FileChoice::Remove(at)).about(folder));
                 }
                 Some(Over::Files(Menu::new(words.new_files(), items)))
             }
         };
+    }
+
+    /// Reads the clipboard of this computer for a picture to go with the
+    /// words.
+    fn ask_clipboard() -> Act {
+        Act::Ask(Ask::new(|_world| async {
+            let clipped = tokio::task::spawn_blocking(clipboard::picture).await;
+            Came::Clipped(clipped.unwrap_or_else(|error| Clipped::Not(error.to_string())))
+        }))
     }
 
     /// Opens the conversation, first giving Claude leave where it has none.
@@ -599,11 +631,15 @@ impl NewTalkPage {
                         .map_err(|error| error.to_string());
                 }
                 let attachments = attached(&world, &agent, &town, &machine, &choices, &files).await?;
-                world
+                let opened = world
                     .open_with_attachments(agent, town, Some(machine), text.clone(), options, attachments, choices)
                     .await
                     .map(|said| (said, text))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error.to_string());
+                if opened.is_ok() {
+                    files.iter().for_each(|path| clipboard::forget(path));
+                }
+                opened
             }
             .await;
             Came::Opened(opened)
@@ -748,12 +784,16 @@ impl NewTalkPage {
             Over::Files(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
-                Chose::Took(None) => {
+                Chose::Took(FileChoice::Path) => {
                     let fields =
                         vec![Field::text("path", words.attach_path(), "").hint(words.attach_path_hint()).needed()];
                     self.over = Some(Over::File(Form::new(words.attach_add(), words.attach_add(), fields)));
                 }
-                Chose::Took(Some(at)) => {
+                Chose::Took(FileChoice::Clipboard) => {
+                    self.over = None;
+                    return Self::ask_clipboard();
+                }
+                Chose::Took(FileChoice::Remove(at)) => {
                     self.over = None;
                     self.files.remove(at);
                 }
@@ -794,17 +834,6 @@ impl NewTalkPage {
     }
 }
 
-/// The file a path names, where it is one: an absolute path or one from
-/// the user's home, its quotes aside.
-fn file_named(typed: &str) -> Option<PathBuf> {
-    let typed = typed.trim().trim_matches(|c| c == '"' || c == '\'');
-    let path = match typed.strip_prefix("~/").or_else(|| typed.strip_prefix("~\\")) {
-        Some(rest) => PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?).join(rest),
-        None => PathBuf::from(typed),
-    };
-    (path.is_absolute() && path.is_file()).then_some(path)
-}
-
 impl View for NewTalkPage {
     fn start(&mut self, ctx: &Ctx) -> Vec<Ask> {
         vec![
@@ -839,12 +868,12 @@ impl View for NewTalkPage {
             None => {
                 // A file's path pasted whole goes with the words.
                 match file_named(&pasted) {
-                    Some(path) if !pasted.contains('\n') => {
+                    Some(path) => {
                         if !self.files.contains(&path) {
                             self.files.push(path);
                         }
                     }
-                    _ => self.editor.insert(&pasted),
+                    None => self.editor.insert(&pasted),
                 }
                 self.at = None;
             }
@@ -889,6 +918,18 @@ impl View for NewTalkPage {
             // login and this computer would have it.
             Came::Profile(Err(_)) => {}
             Came::Servers(servers) => self.servers = servers,
+            Came::Clipped(clipped) => {
+                self.said = Some(match clipped {
+                    Clipped::Picture(path) => {
+                        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                        self.files.push(path);
+                        (words.attach_done(&name), false)
+                    }
+                    Clipped::Nothing => (words.clip_no_picture().to_string(), false),
+                    Clipped::Remote => (words.clip_remote().to_string(), false),
+                    Clipped::Not(why) => (words.clip_not(&why), true),
+                });
+            }
             Came::Consented(Ok(())) => {
                 self.over = None;
                 if let Some(login) = self.login.clone() {
@@ -950,6 +991,9 @@ impl View for NewTalkPage {
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('k') {
             return Act::Stay;
+        }
+        if clipboard::asks_picture(&key) {
+            return Self::ask_clipboard();
         }
         match key.code {
             KeyCode::Esc => return Act::Back,

@@ -48,6 +48,8 @@ def key_text(name):
         return KEYS[name]
     if name.startswith("ctrl+") and len(name) == 6:
         return chr(ord(name[-1].lower()) & 0x1F)
+    if name.startswith("alt+") and len(name) == 5:
+        return "\x1b" + name[-1]
     if len(name) == 1:
         return name
     raise SystemExit(f"no such key: {name}")

@@ -4,6 +4,7 @@
 
 mod asks;
 mod attach;
+pub(crate) use attach::file_named;
 mod beside;
 mod browse;
 mod find;
@@ -619,6 +620,10 @@ impl TalkPage {
             && let Some(act) = self.mention_key(&key)
         {
             return act;
+        }
+        // The picture on the clipboard goes with the words.
+        if crate::kit::clipboard::asks_picture(&key) {
+            return self.attach_clipboard(ctx);
         }
         match key.code {
             KeyCode::Esc => return Act::Back,

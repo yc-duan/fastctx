@@ -58,6 +58,7 @@ impl Words {
                     ("Ctrl+J", self.pick("换行", "A new line")),
                     ("/", self.pick("命令与技能", "Commands and skills")),
                     ("@", self.pick("项目里的文件", "Files of the project")),
+                    ("Ctrl+V  Alt+V", self.pick("附上剪贴板里的图", "Attach the picture on the clipboard")),
                     ("Tab", self.pick("排队的话、等你回答的请求", "Words waiting, requests to answer")),
                     ("↑", self.pick("读记录", "Read back")),
                     ("Ctrl+O", self.pick("显示每一步，或只看对话", "Every step shown, or the words alone")),

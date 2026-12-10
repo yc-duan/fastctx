@@ -25,6 +25,8 @@
 //!                     words: said before a key that changes something
 //! shot world          writes the screen as world.txt and world.json
 //! clip id             writes what was last copied as id.clip.txt
+//! clippicture a.png   the clipboard holds the picture in the file (a bitmap
+//!                     where its name ends in .dib), or none after `none`
 //! ask cmd REQUEST {…} the page on the screen is told its host asks
 //!                     REQUEST with these parameters, as JSON; what the
 //!                     interface answers it is written as answer-cmd.json
@@ -32,8 +34,9 @@
 //! resolve cmd         that request is answered elsewhere
 //! ```
 //!
-//! What the interface copies while a script drives it stays in the program:
-//! the user's clipboard is left alone. Everything that comes back for a page
+//! What the interface copies while a script drives it stays in the program,
+//! and the clipboard it reads holds only what the script put there: the
+//! user's clipboard is left alone. Everything that comes back for a page
 //! is written, a line each with when it came, to `came.log` beside the
 //! screens: what the World told, to set against what the screen shows.
 
@@ -197,6 +200,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         std::fs::read_to_string(&options.script).with_context(|| format!("reading {}", options.script.display()))?;
     std::fs::create_dir_all(&options.out)?;
     crate::kit::copy::hold();
+    crate::kit::clipboard::hold(None)?;
     if let Ok(log) = std::fs::File::create(options.out.join("came.log")) {
         let _ = CAME.set(Mutex::new((std::time::Instant::now(), log)));
     }
@@ -364,6 +368,13 @@ async fn play(
             }
             "clip" => {
                 std::fs::write(out.join(format!("{rest}.clip.txt")), crate::kit::copy::held().unwrap_or_default())?;
+            }
+            "clippicture" => {
+                let file = (rest != "none").then(|| std::path::Path::new(rest));
+                if let Err(error) = crate::kit::clipboard::hold(file) {
+                    leave();
+                    bail!(failed(format!("{rest}: {error}")));
+                }
             }
             other => {
                 leave();

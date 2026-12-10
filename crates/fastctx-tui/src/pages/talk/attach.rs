@@ -1,32 +1,73 @@
 //! Files that go with the words: attached to the conversation's shared
-//! draft from a path on the computer this interface runs on, listed over
-//! the place to type until the words are sent, and taken off again. A
-//! path pasted whole is offered as an attachment rather than as words.
+//! draft from a path on the computer this interface runs on, or as the
+//! picture on its clipboard, listed over the place to type until the words
+//! are sent, and taken off again. A path pasted whole is offered as an
+//! attachment rather than as words.
 
 use std::path::{Path, PathBuf};
 
 use crossterm::event::KeyEvent;
-use fastctx_types::NoticeId;
+use fastctx_client::World;
+use fastctx_types::access::Written;
 use fastctx_types::composer::{Change, Target, UploadScope};
+use fastctx_types::{NoticeId, ResidentId};
 use ratatui::text::{Line, Span};
 
 use super::TalkPage;
 use super::menu::Over;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
+use crate::kit::clipboard::{self, Clipped};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
 use crate::pages::{quiet, wrong};
 use crate::text;
 use crate::view::Ask;
+use crate::words::Words;
 
 /// What came of attaching a file.
-pub(super) struct Attached(Result<String, String>);
+pub(super) enum Attached {
+    /// The file of this name is attached.
+    Done(String),
+    /// It is not: what went wrong, as it is said.
+    Wrong(String),
+    /// The clipboard gave nothing to attach: why, as it is said.
+    Nothing(String),
+}
+
+/// Sends the file at `path` to the draft of `resident`, by way of `node`
+/// where it lives on another machine; answers its name.
+async fn upload(
+    world: &World,
+    resident: ResidentId,
+    node: Option<Written>,
+    epoch: u64,
+    path: &Path,
+) -> Result<String, String> {
+    let file = fastctx_client::attachments::describe(path).await.map_err(|error| error.to_string())?;
+    let source = tokio::fs::File::open(path).await.map_err(|error| error.to_string())?;
+    let operation = fastctx_client::composer::watch_id().map_err(|error| error.to_string())?;
+    let scope = UploadScope { operation, target: Target::Draft, epoch };
+    let name = file.name.clone();
+    let uploaded =
+        world.upload_composer(resident, node, file, scope, source).await.map_err(|error| error.to_string())?;
+    // The bytes kept is not yet the file attached: the draft may have gone
+    // meanwhile.
+    uploaded.updated.map(|_| name).map_err(|failure| failure.message)
+}
+
+/// What came of sending a file, as it is said.
+fn said(words: Words, sent: Result<String, String>) -> Attached {
+    match sent {
+        Ok(name) => Attached::Done(name),
+        Err(why) => Attached::Wrong(words.talk_not_done(&text::first_line(&why))),
+    }
+}
 
 /// A path as typed or pasted, where it names a file there is: quotes a
 /// terminal puts around a dropped path are taken off, and `~` is the
 /// user's own directory.
-pub(super) fn file_named(typed: &str) -> Option<PathBuf> {
+pub(crate) fn file_named(typed: &str) -> Option<PathBuf> {
     let typed = typed.trim();
     if typed.is_empty() || typed.contains('\n') {
         return None;
@@ -80,41 +121,57 @@ impl TalkPage {
         self.over = Some(Over::Attach(Form::new(words.attach_add(), words.attach_go(), fields)));
     }
 
+    /// Where the file is sent from here: the conversation's own node, where
+    /// it lives on another machine.
+    fn upload_node(&self) -> Option<Written> {
+        (self.here.as_ref() != Some(&self.address.machine)).then(|| Written::from(&self.address.machine))
+    }
+
     /// Attaches the file at `path` to the draft as it stands.
     pub(super) fn attach_file(&mut self, ctx: &Ctx, path: PathBuf) -> Act {
         let Some(epoch) = self.shared.latest.as_ref().map(|composer| composer.draft.epoch) else {
             return Act::Stay;
         };
-        self.note = Some(quiet(ctx, ctx.words.attach_sending(&name_of(&path))));
-        let (resident, machine) = self.target();
-        // A conversation on another machine is sent the file from here.
-        let node = (self.here.as_ref() != Some(&self.address.machine)).then_some(machine);
+        let words = ctx.words;
+        self.note = Some(quiet(ctx, words.attach_sending(&name_of(&path))));
+        let (resident, node) = (self.address.resident.clone(), self.upload_node());
+        Act::Ask(Ask::new(move |world| async move { said(words, upload(&world, resident, node, epoch, &path).await) }))
+    }
+
+    /// Attaches the picture on the clipboard of the computer this interface
+    /// runs on.
+    pub(super) fn attach_clipboard(&mut self, ctx: &Ctx) -> Act {
+        let words = ctx.words;
+        if !self.shared_on() {
+            self.note = Some(quiet(ctx, words.attach_not_here()));
+            return Act::Stay;
+        }
+        let Some(epoch) = self.shared.latest.as_ref().map(|composer| composer.draft.epoch) else {
+            return Act::Stay;
+        };
+        let (resident, node) = (self.address.resident.clone(), self.upload_node());
         Act::Ask(Ask::new(move |world| async move {
-            let attached = async {
-                let file = fastctx_client::attachments::describe(&path).await.map_err(|error| error.to_string())?;
-                let source = tokio::fs::File::open(&path).await.map_err(|error| error.to_string())?;
-                let operation = fastctx_client::composer::watch_id().map_err(|error| error.to_string())?;
-                let scope = UploadScope { operation, target: Target::Draft, epoch };
-                let name = file.name.clone();
-                let uploaded = world
-                    .upload_composer(resident, node, file, scope, source)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                // The bytes kept is not yet the file attached: the draft may
-                // have gone meanwhile.
-                uploaded.updated.map(|_| name).map_err(|failure| failure.message)
-            }
-            .await;
-            Attached(attached)
+            let clipped = tokio::task::spawn_blocking(clipboard::picture)
+                .await
+                .unwrap_or_else(|error| Clipped::Not(error.to_string()));
+            let path = match clipped {
+                Clipped::Picture(path) => path,
+                Clipped::Nothing => return Attached::Nothing(words.clip_no_picture().to_string()),
+                Clipped::Remote => return Attached::Nothing(words.clip_remote().to_string()),
+                Clipped::Not(why) => return Attached::Wrong(words.clip_not(&why)),
+            };
+            let sent = upload(&world, resident, node, epoch, &path).await;
+            clipboard::forget(&path);
+            said(words, sent)
         }))
     }
 
     pub(super) fn attached(&mut self, ctx: &Ctx, attached: Attached) -> Act {
-        let words = &ctx.words;
-        match attached.0 {
-            Ok(name) => self.note = Some(quiet(ctx, words.attach_done(&name))),
-            Err(why) => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
-        }
+        self.note = Some(match attached {
+            Attached::Done(name) => quiet(ctx, ctx.words.attach_done(&name)),
+            Attached::Wrong(said) => wrong(ctx, said),
+            Attached::Nothing(said) => quiet(ctx, said),
+        });
         Act::Stay
     }
 
@@ -162,9 +219,15 @@ impl TalkPage {
                 Chose::Left => self.over = None,
                 Chose::Took(attachment) => {
                     self.over = None;
-                    let Some(epoch) = self.shared.latest.as_ref().map(|composer| composer.draft.epoch) else {
+                    let Some(draft) = self.shared.latest.as_ref().map(|composer| &composer.draft) else {
                         return Act::Stay;
                     };
+                    // What was said of it attaching no longer holds.
+                    let named = draft.attachments.iter().find(|one| one.id == attachment).map(|one| &one.file.name);
+                    let named = named
+                        .or_else(|| draft.uploads.iter().find(|one| one.id == attachment).map(|one| &one.file.name));
+                    self.note = named.map(|name| quiet(ctx, words.attach_removed(name)));
+                    let epoch = draft.epoch;
                     return self.queue_change(Change::Detach { target: Target::Draft, epoch, attachment });
                 }
             },
