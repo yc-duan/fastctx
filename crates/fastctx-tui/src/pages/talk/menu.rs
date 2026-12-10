@@ -217,6 +217,8 @@ impl TalkPage {
             }
             "view" => {
                 self.transcript.set_said_only(!self.transcript.said_only());
+                let address = format!("{}@{}", self.address.resident, self.address.machine);
+                crate::chosen::set_said_only(&address, self.transcript.said_only());
                 self.top = None;
             }
             "move" => {

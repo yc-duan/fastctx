@@ -149,6 +149,7 @@ impl TalkPage {
         let agent = resident.about.host.agent.to_string();
         let state = resident.now.as_ref().map(|now| (now.activity, now.since));
         let mut page = Self::bare(address, agent, project, here);
+        page.view_kept();
         page.town = resident.town.clone();
         page.origin = Some(resident.about.origin.clone());
         page.model = resident.about.model.clone();
@@ -171,6 +172,7 @@ impl TalkPage {
         here: MachineName,
     ) -> Self {
         let mut page = Self::bare(said.to.clone(), agent, project, Some(here.clone()));
+        page.view_kept();
         page.town = town;
         page.origin = Some(Origin::User);
         page.held_by_world = true;
@@ -179,6 +181,14 @@ impl TalkPage {
             page.transcript.landed(local, said.landed, said.to.machine);
         }
         page
+    }
+
+    /// The view the conversation was last read in on this computer: every
+    /// step, unless only what was said was asked for.
+    fn view_kept(&mut self) {
+        if crate::chosen::said_only(&format!("{}@{}", self.address.resident, self.address.machine)) {
+            self.transcript.set_said_only(true);
+        }
     }
 
     /// Whether what the World said of words sent stands under them. Words a

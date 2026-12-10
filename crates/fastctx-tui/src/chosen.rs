@@ -1,7 +1,8 @@
 //! What this computer's terminal interface keeps of its own choices, beside
 //! the World, as the graphical interface keeps its theme in its own storage:
-//! the theme chosen, whether only plain letters are drawn, and the model and
-//! effort last chosen for each agent, in `tui.json` in fastctx's folder.
+//! the theme chosen, whether only plain letters are drawn, the model and
+//! effort last chosen for each agent, and the conversations last read with
+//! only what was said, in `tui.json` in fastctx's folder.
 //! None chosen, the theme follows the system and the drawing characters are
 //! used.
 
@@ -69,4 +70,16 @@ pub fn last(agent: &str, what: &str) -> Option<String> {
 pub fn set_last(agent: &str, what: &str, value: &str) {
     // Not kept, the next new conversation starts as it would have.
     let _ = keep(&format!("{what}.{agent}"), Some(serde_json::json!(value)));
+}
+
+/// Whether the conversation at `address` (`resident@machine`) was last read
+/// on this computer with only what was said, as the graphical interface
+/// keeps it for each conversation.
+pub fn said_only(address: &str) -> bool {
+    kept().get(&format!("view.{address}")).and_then(serde_json::Value::as_str) == Some("said")
+}
+
+pub fn set_said_only(address: &str, said_only: bool) {
+    // Not kept, the conversation opens with every step next time.
+    let _ = keep(&format!("view.{address}"), said_only.then(|| serde_json::json!("said")));
 }
