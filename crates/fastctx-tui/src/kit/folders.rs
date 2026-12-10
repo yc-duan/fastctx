@@ -265,7 +265,7 @@ impl FolderPick {
         };
         let here = Line::from(Span::styled(text::fit(&here, width as usize), look.text(Role::Muted)));
         paint::line(buffer, x, shape.head.y + 1, width, &here, &Line::default(), false, look);
-        let mut typed = vec![Span::styled("❯ ", look.text(Role::Accent))];
+        let mut typed = vec![Span::styled("› ", look.text(Role::Accent))];
         if self.find.is_empty() {
             typed.push(Span::styled(words.kit_find(), look.text(Role::Faint)));
         } else {
@@ -285,6 +285,7 @@ impl FolderPick {
             ("Esc", words.kit_close()),
         ];
         paint::footer(buffer, shape.keys, look, &keys);
+        panel::settle(ctx, frame, &shape);
         let (_, caret) = self.find.layout(width.saturating_sub(2) as usize, look.text(Role::Text));
         frame.set_cursor_position(Position::new(x + 2 + caret.1 as u16, shape.head.y + 2));
     }

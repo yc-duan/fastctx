@@ -260,7 +260,7 @@ impl View for SignInPage {
                     caret = Some((rows.len(), 2 + text::width(&shown)));
                 }
                 rows.push(Row::new(Line::from(vec![
-                    Span::styled("❯ ", look.text(Role::Accent)),
+                    Span::styled("› ", look.text(Role::Accent)),
                     Span::styled(shown, look.text(Role::Text)),
                 ])));
                 rows.push(Row::blank());

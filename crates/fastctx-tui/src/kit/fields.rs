@@ -581,6 +581,7 @@ impl Form {
         let selected = (!self.working && self.fields.get(self.focus).is_some_and(Field::asked)).then_some(self.focus);
         paint::rows(buffer, shape.body, &rows, self.top, selected, look);
         paint::footer(buffer, shape.keys, look, &self.keys(ctx));
+        panel::settle(ctx, frame, &shape);
         if let Some((row, column)) = caret
             && row >= self.top
             && row < self.top + height

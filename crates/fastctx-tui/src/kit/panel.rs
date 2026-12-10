@@ -277,7 +277,7 @@ impl<T: Clone> Menu<T> {
         }
         let mut caret = None;
         if let Some(find) = &self.find {
-            let mut spans = vec![Span::styled("❯ ", look.text(Role::Accent))];
+            let mut spans = vec![Span::styled("› ", look.text(Role::Accent))];
             if find.is_empty() {
                 spans.push(Span::styled(words.kit_find(), look.text(Role::Faint)));
             } else {
@@ -298,6 +298,7 @@ impl<T: Clone> Menu<T> {
         paint::rows(buffer, shape.body, &rows, self.top, selected, look);
         let keys = [("Enter", words.kit_choose()), ("↑ ↓", words.kit_move()), ("Esc", words.kit_close())];
         paint::footer(buffer, shape.keys, look, &keys);
+        settle(ctx, frame, &shape);
         if let Some(at) = caret {
             frame.set_cursor_position(at);
         }
@@ -401,7 +402,7 @@ impl Confirm {
             rows.push(Row::new(Span::styled(words.kit_type_to_confirm(name), look.text(Role::Faint))));
             field = Some((rows.len(), typed.text().to_string()));
             rows.push(Row::new(Line::from(vec![
-                Span::styled("❯ ", look.text(Role::Accent)),
+                Span::styled("› ", look.text(Role::Accent)),
                 Span::styled(typed.text().to_string(), look.text(Role::Text)),
             ])));
         }
@@ -424,6 +425,7 @@ impl Confirm {
         paint::rows(buffer, shape.body, &rows, top, None, look);
         let keys = [("Enter", self.go.as_str()), ("Esc", words.kit_cancel())];
         paint::footer(buffer, shape.keys, look, if self.working { &keys[..0] } else { &keys });
+        settle(ctx, frame, &shape);
         if let Some((row, typed)) = field
             && row >= top
             && !self.working
@@ -467,14 +469,28 @@ pub fn shape(area: Rect, head: u16, body: u16) -> Shape {
     }
 }
 
-/// Clears the panel's ground, rules its hairline and lets the page above
-/// step back.
+/// Lets the page above step back and lays the panel's ground: a sheet, half
+/// a row of it at its top.
 pub fn rise(ctx: &Ctx, frame: &mut Frame, area: Rect, shape: &Shape) {
     let look = &ctx.look;
     let buffer = frame.buffer_mut();
     paint::dim(buffer, Rect { height: shape.all.y.saturating_sub(area.y), ..area }, look);
     paint::ground(buffer, shape.all, look);
-    let column = paint::column(area);
-    let rule = Line::from(Span::styled("─".repeat(column.width as usize), look.text(Role::Rule)));
-    text::Layout::default().write_line(buffer, Rect { y: shape.all.y, height: 1, ..column }, &rule);
+    let Some(ground) = look.color(Role::Sheet) else {
+        // Without a colour for its ground, a hairline tells where it begins.
+        let column = paint::column(area);
+        let rule = Line::from(Span::styled("─".repeat(column.width as usize), look.text(Role::Rule)));
+        text::Layout::default().write_line(buffer, Rect { y: shape.all.y, height: 1, ..column }, &rule);
+        return;
+    };
+    let edge = Line::from(Span::styled("▄".repeat(shape.all.width as usize), look.text(Role::Ground).fg(ground)));
+    text::Layout::default().write_line(buffer, Rect { height: 1, ..shape.all }, &edge);
+    let under = Rect { y: shape.all.y + 1, height: shape.all.height.saturating_sub(1), ..shape.all };
+    paint::fill(buffer, under, look.on(Role::Text, Role::Sheet));
+}
+
+/// Lays what was drawn on the panel on its ground, once all of it is drawn.
+pub fn settle(ctx: &Ctx, frame: &mut Frame, shape: &Shape) {
+    let under = Rect { y: shape.all.y + 1, height: shape.all.height.saturating_sub(1), ..shape.all };
+    paint::reground(frame.buffer_mut(), under, &ctx.look, Role::Sheet);
 }
