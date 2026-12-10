@@ -747,4 +747,7 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
         ("open-agent", Page::Form(Box::new(open))),
         ("new-project", Page::Form(Box::new(new_project))),
     ]
+    .into_iter()
+    .chain(crate::preview_places::scenes(ctx))
+    .collect()
 }

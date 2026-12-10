@@ -127,6 +127,13 @@ impl RiskPage {
         }
     }
 
+    /// The page as it shows `events`, for the preview's scenes.
+    #[cfg(feature = "preview")]
+    pub(crate) fn with_events(mut self, events: Vec<PauseEvent>) -> Self {
+        self.events = Some(events);
+        self
+    }
+
     fn read_events(&self) -> Ask {
         let (key, by) = (self.key.clone(), self.by.clone());
         Ask::new(move |world| async move {

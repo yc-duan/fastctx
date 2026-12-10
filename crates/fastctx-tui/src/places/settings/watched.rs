@@ -73,6 +73,14 @@ pub struct WatchedPage {
 }
 
 impl WatchedPage {
+    /// The page as it shows `watched`, for the preview's scenes.
+    #[cfg(feature = "preview")]
+    pub(crate) fn showing(crumbs: Vec<String>, name: &str, watched: Vec<Watched>) -> Self {
+        let mut page = Self::new(crumbs, name);
+        page.watched = Some(watched);
+        page
+    }
+
     pub fn new(mut crumbs: Vec<String>, name: &str) -> Self {
         crumbs.push(name.to_string());
         Self {
@@ -232,13 +240,32 @@ impl View for WatchedPage {
                         Span::styled("◦  ", faint)
                     };
                     let (wakes, tokens) = took(one, from);
-                    let mut right = vec![
-                        Span::styled(format!("{}   ", summary.definition.home), faint),
-                        Span::styled(format!("{}   ", words.watch_phase(&summary.phase)), muted),
-                        Span::styled(words.watched_took(wakes, &words.tokens(tokens)), faint),
-                    ];
-                    if let Some(at) = last_wake(one).and_then(|at| Timestamp::from_millisecond(at).ok()) {
-                        right.push(Span::styled(format!("   {}", clock(at, ctx.now)), faint));
+                    let last = last_wake(one).and_then(|at| Timestamp::from_millisecond(at).ok());
+                    // Where the name would keep too little, the machine gives
+                    // way, then what its wakes took.
+                    let said = |home: bool, cost: bool| {
+                        let mut right = Vec::new();
+                        if home {
+                            right.push(Span::styled(format!("{}   ", summary.definition.home), faint));
+                        }
+                        right.push(Span::styled(words.watch_phase(&summary.phase).to_string(), muted));
+                        if cost {
+                            right.push(Span::styled(
+                                format!("   {}", words.watched_took(wakes, &words.tokens(tokens))),
+                                faint,
+                            ));
+                        }
+                        if let Some(at) = last {
+                            right.push(Span::styled(format!("   {}", clock(at, ctx.now)), faint));
+                        }
+                        right
+                    };
+                    let mut right = said(true, true);
+                    for (home, cost) in [(false, true), (false, false)] {
+                        if width.saturating_sub(text::line_width(&Line::from(right.clone())) + 6) >= 16 {
+                            break;
+                        }
+                        right = said(home, cost);
                     }
                     let room = width.saturating_sub(text::line_width(&Line::from(right.clone())) + 6);
                     let waits = text::fit(&text::first_line(&waits_for(ctx, summary)), room.max(12));

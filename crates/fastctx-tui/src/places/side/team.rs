@@ -87,6 +87,12 @@ impl TeamPage {
     pub fn new(of: Of) -> Self {
         Self { of, tree: None, failed: None, list: List::default() }
     }
+
+    /// The page as it shows `tree`, for the preview's scenes.
+    #[cfg(feature = "preview")]
+    pub(crate) fn showing(of: Of, tree: Tree) -> Self {
+        Self { of, tree: Some(Box::new(tree)), failed: None, list: List::default() }
+    }
 }
 
 /// Those listed: the colleagues, those at work first and the longest at it
@@ -215,6 +221,25 @@ impl View for TeamPage {
             Standing::Stopped => Span::styled("◦  ", look.text(Role::Muted)),
             Standing::Unknown => Span::styled("◦  ", look.text(Role::Faint)),
         };
+        // The host's agents' standing, time and model go in columns of one
+        // width each.
+        let agent_said = |agent: &NativeAgent| {
+            let standing = self::agent(agent);
+            let took = match (agent.duration_ms, agent.started_at, standing) {
+                (Some(ms), _, _) => words.duration(ms / 1000),
+                (None, Some(began), Standing::Working) => words.since(began, ctx.now),
+                _ => String::new(),
+            };
+            [words.team_standing(standing).to_string(), took, agent.model.clone().unwrap_or_default()]
+        };
+        let cells: Vec<[String; 3]> = members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Agent(agent, _) => Some(agent_said(agent)),
+                Member::Colleague(_) => None,
+            })
+            .collect();
+        let widths = [0, 1, 2].map(|at| cells.iter().map(|said| text::width(&said[at])).max().unwrap_or(0));
         let mut sectioned = (false, false);
         for (item, member) in members.iter().enumerate() {
             match member {
@@ -280,17 +305,16 @@ impl View for TeamPage {
                         (Some(only), None) | (None, Some(only)) => left.push(Span::styled(only, look.text(Role::Text))),
                         (None, None) => left.push(Span::styled(agent.id.clone(), look.text(Role::Muted))),
                     }
-                    let mut said = vec![words.team_standing(standing).to_string()];
-                    let took = match (agent.duration_ms, agent.started_at, standing) {
-                        (Some(ms), _, _) => Some(words.duration(ms / 1000)),
-                        (None, Some(began), Standing::Working) => Some(words.since(began, ctx.now)),
-                        _ => None,
-                    };
-                    said.extend(took);
-                    said.extend(agent.model.clone());
+                    let [how, took, model] = agent_said(agent);
+                    let said = format!(
+                        "{}   {}   {}",
+                        text::padded(&how, widths[0]),
+                        text::flush(&took, widths[1]),
+                        text::padded(&model, widths[2])
+                    );
                     rows.push(
                         Row::new(Line::from(left))
-                            .right(Line::from(Span::styled(said.join("  ·  "), look.text(Role::Faint))))
+                            .right(Line::from(Span::styled(said, look.text(Role::Faint))))
                             .item(item),
                     );
                 }

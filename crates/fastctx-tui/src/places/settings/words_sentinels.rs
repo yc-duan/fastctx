@@ -208,6 +208,7 @@ impl Words {
     pub(crate) fn watched_took(&self, wakes: u64, tokens: &str) -> String {
         match self.lang {
             Lang::Zh => format!("醒来 {wakes} 次 · {tokens} token"),
+            Lang::En if wakes == 1 => format!("woke once · {tokens} tokens"),
             Lang::En => format!("woke {wakes} times · {tokens} tokens"),
         }
     }

@@ -26,6 +26,8 @@ pub mod plain;
 pub mod presence;
 #[cfg(feature = "preview")]
 pub mod preview;
+#[cfg(feature = "preview")]
+mod preview_places;
 pub mod reach;
 #[cfg(feature = "preview")]
 pub mod script;
