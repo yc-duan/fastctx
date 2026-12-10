@@ -7,6 +7,11 @@
 
 pub mod collab;
 mod collab_preset;
+mod mcp;
+mod mcp_auth;
+mod mcp_form;
+mod mcp_import;
+mod mcp_machines;
 pub mod prefs;
 mod profile;
 pub mod prompt;
@@ -20,6 +25,7 @@ pub mod text_page;
 pub mod watched;
 mod words;
 mod words_collab;
+mod words_mcp;
 mod words_sentinels;
 mod words_skills;
 
@@ -101,6 +107,8 @@ pub enum Section {
     Collab,
     /// The account's skills, and those found on its computers.
     Skills,
+    /// The account's MCP servers.
+    Mcp,
     Notes,
     /// What watches for the account's conversations.
     Sentinels,
@@ -116,6 +124,8 @@ enum Came {
     Sentinels(Result<(bool, bool), String>),
     /// How many skills of its own it has in use.
     Skills(Result<usize, String>),
+    /// How many MCP servers it has.
+    Mcp(Result<usize, String>),
     /// Notes were switched, or why not.
     Switched(Result<bool, String>),
 }
@@ -128,6 +138,7 @@ pub struct SettingsPage {
     collab: Option<Result<(bool, usize), String>>,
     sentinels: Option<Result<(bool, bool), String>>,
     skills: Option<Result<usize, String>>,
+    mcp: Option<Result<usize, String>>,
     list: List,
     whose: Option<Menu<usize>>,
     sure: Option<Confirm>,
@@ -143,6 +154,7 @@ impl SettingsPage {
             collab: None,
             sentinels: None,
             skills: None,
+            mcp: None,
             list: List::default(),
             whose: None,
             sure: None,
@@ -162,6 +174,7 @@ impl SettingsPage {
                 Section::Subagents,
                 Section::Collab,
                 Section::Skills,
+                Section::Mcp,
             ]);
         }
         sections.push(Section::Notes);
@@ -196,6 +209,9 @@ impl SettingsPage {
         if let Some(who) = who.clone() {
             asks.push(Ask::new(move |world| async move { Came::Skills(skills::count(&world, &who).await) }));
         }
+        if let Some(who) = who.clone() {
+            asks.push(Ask::new(move |world| async move { Came::Mcp(mcp::count(&world, &who).await) }));
+        }
         let (hub, account) = who.map(|who| (Some(who.hub), Some(who.account))).unwrap_or_default();
         asks.push(Ask::new(move |world| async move {
             let read = world.history_switch_read(hub, account).await;
@@ -225,6 +241,7 @@ impl SettingsPage {
             (Section::Skills, Some(who)) => {
                 Box::new(skills::SkillsPage::new(crumbs, who, &words.settings_section(Section::Skills)))
             }
+            (Section::Mcp, Some(who)) => Box::new(mcp::McpPage::new(crumbs, who, &words.settings_section(Section::Mcp))),
             (Section::Sentinels, Some(who)) => Box::new(sentinels::SentinelsPage::new(crumbs, who, words.sentinels())),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
@@ -273,6 +290,7 @@ impl View for SettingsPage {
             Came::Collab(collab) => self.collab = Some(collab),
             Came::Sentinels(sentinels) => self.sentinels = Some(sentinels),
             Came::Skills(skills) => self.skills = Some(skills),
+            Came::Mcp(mcp) => self.mcp = Some(mcp),
             Came::Switched(Ok(on)) => {
                 self.sure = None;
                 self.notes = Some(Ok(on));
@@ -302,6 +320,7 @@ impl View for SettingsPage {
                         self.collab = None;
                         self.sentinels = None;
                         self.skills = None;
+                        self.mcp = None;
                         return Act::All(self.read(ctx).into_iter().map(Act::Ask).collect());
                     }
                 }
@@ -381,6 +400,11 @@ impl View for SettingsPage {
                 },
                 Section::Skills => match self.skills.as_ref().filter(|_| !stale) {
                     Some(Ok(count)) => (words.skills_summary(*count), Role::Text),
+                    Some(Err(why)) => (text::first_line(why), Role::Wrong),
+                    None => (words.lines_reading().to_string(), Role::Faint),
+                },
+                Section::Mcp => match self.mcp.as_ref().filter(|_| !stale) {
+                    Some(Ok(count)) => (words.mcp_summary(*count), Role::Text),
                     Some(Err(why)) => (text::first_line(why), Role::Wrong),
                     None => (words.lines_reading().to_string(), Role::Faint),
                 },

@@ -249,6 +249,28 @@ async fn play(
                 let _ = input.send(Input::Paste(rest.replace("\\n", "\n")));
                 tokio::time::sleep(Duration::from_millis(60)).await;
             }
+            // Pastes what a file holds once something beside the script has
+            // written it; the last word, where it is a number, is how long
+            // to wait for it.
+            "pastefile" => {
+                let (path, within) = match rest.rsplit_once(' ') {
+                    Some((path, last)) if last.parse::<u64>().is_ok() => (path, last.parse().unwrap_or(10_000)),
+                    _ => (rest, 10_000),
+                };
+                let began = tokio::time::Instant::now();
+                let text = loop {
+                    match std::fs::read_to_string(path) {
+                        Ok(text) if !text.trim().is_empty() => break text,
+                        _ if began.elapsed() > Duration::from_millis(within) => {
+                            leave();
+                            bail!(failed(format!("{path} was never written")));
+                        }
+                        _ => tokio::time::sleep(Duration::from_millis(100)).await,
+                    }
+                };
+                let _ = input.send(Input::Paste(text.trim().to_string()));
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
             "wait" => tokio::time::sleep(Duration::from_millis(rest.parse().unwrap_or(300))).await,
             "until" => {
                 // The last word, where it is a number, is how long to wait.

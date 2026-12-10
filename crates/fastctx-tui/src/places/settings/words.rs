@@ -39,6 +39,7 @@ impl Words {
             (_, Section::Collab) => self.collab().into(),
             (Lang::Zh, Section::Skills) => "技能".into(),
             (Lang::En, Section::Skills) => "Skills".into(),
+            (_, Section::Mcp) => "MCP".into(),
             (_, Section::Sentinels) => self.sentinels().into(),
             (Lang::Zh, Section::Notes) => "笔记".into(),
             (Lang::En, Section::Notes) => "Notes".into(),
@@ -61,6 +62,7 @@ impl Words {
                 "给对话按需读取的做事方法，在此账号的各台电脑间同步",
                 "ways of doing kinds of work, read when needed, kept alike on the account's computers",
             ),
+            Section::Mcp => self.mcp_about(),
             Section::Sentinels => self.sentinels_about(),
             Section::Notes => {
                 self.pick("项目与对话的笔记，模型每轮读到它们的名单", "what conversations keep for later ones")
