@@ -13,7 +13,6 @@ use ratatui::layout::Rect;
 use super::project::ProjectPage;
 use crate::app::{Act, Ctx};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
-use crate::text;
 use crate::view::Ask;
 
 pub(super) enum Over {
@@ -234,7 +233,7 @@ impl ProjectPage {
             }
             Came(Did::Deleted, Ok(())) => return Act::Back,
             Came(_, Err(why)) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::TransferSure(confirm, _) | Over::Delete(confirm)) => confirm.failed(why),
                     _ => {

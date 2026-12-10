@@ -28,6 +28,7 @@ pub mod presence;
 pub mod preview;
 #[cfg(feature = "preview")]
 mod preview_places;
+mod problem;
 pub mod reach;
 #[cfg(feature = "preview")]
 pub mod script;
@@ -40,6 +41,7 @@ pub mod view;
 pub mod who;
 pub mod words;
 mod words_presence;
+mod words_problem;
 
 use std::time::Duration;
 

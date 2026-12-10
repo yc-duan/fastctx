@@ -224,7 +224,8 @@ impl View for ImportPage {
                         candidate.had = true;
                     }
                 }
-                let said = format!("{}{}{}", words.mcp_import_failed(), words.colon(), text::first_line(&why));
+                let said =
+                    format!("{}{}{}", words.mcp_import_failed(), words.colon(), crate::problem::said(&ctx.words, &why));
                 self.said = Some((said, true));
             }
         }

@@ -214,10 +214,12 @@ impl View for TalksPage {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         match *came {
             Came::Managed(Ok(())) => self.said = None,
-            Came::Managed(Err(why)) => self.said = Some((text::first_line(&why), true)),
+            Came::Managed(Err(why)) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             Came::Forgotten(_, Some(why)) => match &mut self.over {
-                Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => confirm.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => {
+                    confirm.failed(crate::problem::said(&ctx.words, &why))
+                }
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
             Came::Forgotten(asked, None) => {
                 self.over = None;

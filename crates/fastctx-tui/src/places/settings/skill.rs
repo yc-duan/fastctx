@@ -519,7 +519,12 @@ impl View for SkillPage {
                 ));
             }
             Came::Log(Err(why)) => {
-                let said = format!("{}{}{}", words.skill_versions_unread(), words.colon(), text::first_line(&why));
+                let said = format!(
+                    "{}{}{}",
+                    words.skill_versions_unread(),
+                    words.colon(),
+                    crate::problem::said(&ctx.words, &why)
+                );
                 self.said = Some((said, true));
             }
             Came::Gone(Ok(true)) => return Act::Back,

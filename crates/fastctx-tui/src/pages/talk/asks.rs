@@ -19,7 +19,6 @@ use crate::design::Role;
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Chose, Item, Menu};
 use crate::pages::{Page, quiet, wrong};
-use crate::text;
 use crate::view;
 
 /// A request waiting for the user.
@@ -297,7 +296,7 @@ impl TalkPage {
                 };
                 self.transcript.note(said, Role::Faint);
             }
-            Err(why) => self.note = Some(wrong(ctx, words.ask_failed(&text::first_line(&why)))),
+            Err(why) => self.note = Some(wrong(ctx, words.ask_failed(&crate::problem::said(&ctx.words, &why)))),
         }
         Act::Stay
     }

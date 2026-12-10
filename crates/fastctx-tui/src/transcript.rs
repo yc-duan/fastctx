@@ -24,8 +24,8 @@ use fastctx_types::MachineName;
 use fastctx_types::residents::Landed;
 use fastctx_types::session::control::{ControlState, PendingControl};
 use fastctx_types::session::{
-    Does, Happened, Health, Part, SessionChange, SessionEvent, Speaker, Step, StepStatus, Tool, ToolStatus, TurnEnd,
-    TurnHow, What,
+    Does, Happened, Health, HealthKind, Part, SessionChange, SessionEvent, Speaker, Step, StepStatus, Tool, ToolStatus,
+    TurnEnd, TurnHow, What,
 };
 use jiff::Timestamp;
 use ratatui::text::{Line, Span};
@@ -1048,6 +1048,13 @@ impl Transcript {
                 out.extend(thinking(ctx, text, *writing, *took, laid, inner));
             }
             Item::Prose { kind, text, writing, laid, .. } => {
+                // The hold's sentence is the World's, not the model's: said
+                // as the interface says an allowance reached.
+                let held = (*kind == Prose::Message && !*writing).then(|| crate::problem::held_of(text)).flatten();
+                if let Some(reached) = held {
+                    out.extend(text::wrap_plain(&ctx.words.allowance_used(&reached), look.text(Role::Caution), inner));
+                    return edged(out);
+                }
                 if *kind == Prose::Plan {
                     out.push(Line::from(Span::styled(ctx.words.plan().to_string(), look.text(Role::Muted))));
                 }
@@ -1080,13 +1087,8 @@ impl Transcript {
             }
             Item::Ended { end, .. } => out.extend(ended(ctx, end, inner)),
             Item::Health { health, .. } => {
-                // Its kind in plain words: what it said is often the
-                // kernel's, not the interface's to show (`AGENTS.md`, 文案).
-                let line = Line::from(vec![Span::styled(
-                    format!("! {}", ctx.words.health(health.kind)),
-                    look.text(Role::Caution),
-                )]);
-                out.push(paint::fit_line(&line, inner));
+                let said = format!("! {}", health_said(ctx, health));
+                out.extend(text::wrap_plain(&said, look.text(Role::Caution), inner));
             }
             Item::Command { row } => {
                 out.extend(commands::lines(ctx, row, self.open.contains(&command_key(row)), inner));
@@ -1328,6 +1330,26 @@ fn ended(ctx: &Ctx, end: &TurnEnd, width: usize) -> Option<Line<'static>> {
         TurnHow::Other(how) => (words.turn_ended_as(how), Role::Muted),
     };
     Some(paint::fit_line(&Line::from(Span::styled(said, ctx.look.text(role))), width))
+}
+
+/// How Claude Code begins saying it unloaded the World's plugin
+/// (`fastctx-node` `claude::plugin_gone::UNLOADED`).
+const PLUGIN_UNLOADED: &str = "Claude Code unloaded the World's plugin";
+
+/// A host's word on the session's health, in a plain line: its kind in
+/// plain words, as what it said is often the kernel's, not the interface's
+/// to show; a turn stopped at an assistance's allowance says so and until
+/// when, as the graphical interface says it.
+fn health_said(ctx: &Ctx, health: &Health) -> String {
+    if health.kind == HealthKind::Warning
+        && let Some(reached) = crate::problem::allowance_of(&health.text)
+    {
+        return ctx.words.allowance_used(&reached);
+    }
+    if health.kind == HealthKind::ToolsMissing && health.text.starts_with(PLUGIN_UNLOADED) {
+        return ctx.words.plugin_unloaded().to_string();
+    }
+    ctx.words.health(health.kind).to_string()
 }
 
 #[cfg(test)]

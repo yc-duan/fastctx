@@ -938,7 +938,7 @@ impl View for NewTalkPage {
             }
             Came::Consented(Err(why)) => {
                 if let Some(Over::Consent(confirm)) = &mut self.over {
-                    confirm.failed(text::first_line(&why));
+                    confirm.failed(crate::problem::said(&ctx.words, &why));
                 }
             }
             Came::Opened(Ok((said, first))) => {
@@ -962,7 +962,10 @@ impl View for NewTalkPage {
             }
             Came::Opened(Err(why)) => {
                 self.starting = false;
-                self.said = Some((format!("{}{}{}", words.new_failed(), words.colon(), text::first_line(&why)), true));
+                self.said = Some((
+                    format!("{}{}{}", words.new_failed(), words.colon(), crate::problem::said(&ctx.words, &why)),
+                    true,
+                ));
             }
         }
         Act::Stay

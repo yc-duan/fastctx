@@ -195,9 +195,9 @@ impl View for RunningPage {
                     return Act::Ask(self.list_watches(ctx));
                 }
                 (Err(why), Some(Over::Stop(confirm, ..) | Over::Withdraw(confirm, _))) => {
-                    confirm.failed(text::first_line(&why));
+                    confirm.failed(crate::problem::said(&ctx.words, &why));
                 }
-                (Err(why), None) => self.said = Some((text::first_line(&why), true)),
+                (Err(why), None) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

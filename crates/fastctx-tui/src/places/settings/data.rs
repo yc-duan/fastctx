@@ -299,7 +299,9 @@ impl View for DataPage {
                     space.output_retention = retention;
                 }
             }
-            Came::Days(Err(why)) | Came::Cleared(Err(why)) => self.said = Some((text::first_line(&why), true)),
+            Came::Days(Err(why)) | Came::Cleared(Err(why)) => {
+                self.said = Some((crate::problem::said(&ctx.words, &why), true))
+            }
             Came::Cleared(Ok(bytes)) => {
                 self.said = Some((words.data_cleared(&text::size(bytes)), false));
                 self.measuring = true;
@@ -313,8 +315,8 @@ impl View for DataPage {
                 return Act::Ask(listing(true));
             }
             Came::Deleted(Err(why)) => match &mut self.over {
-                Some(Over::Delete(_, confirm)) => confirm.failed(text::first_line(&why)),
-                _ => self.said = Some((text::first_line(&why), true)),
+                Some(Over::Delete(_, confirm)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                _ => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

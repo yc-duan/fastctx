@@ -330,8 +330,8 @@ impl View for SettingsPage {
                 self.said = Some((said.to_string(), false));
             }
             Came::Switched(Err(why)) => match &mut self.sure {
-                Some(confirm) => confirm.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some(confirm) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

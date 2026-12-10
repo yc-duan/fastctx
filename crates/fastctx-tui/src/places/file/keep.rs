@@ -20,7 +20,6 @@ use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 use crate::app::{Act, Ctx};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::outside;
-use crate::text;
 use crate::view::Ask;
 
 /// Where a file's bytes are had from.
@@ -273,11 +272,11 @@ impl Keeping {
                 None => self.said = Some((words.file_exists().to_string(), true)),
             },
             Kept::Saved(Err(Unkept::Failed(why))) => match &mut self.form {
-                Some(form) => form.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some(form) => form.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
             Kept::Opened(Ok(())) => self.said = Some((words.file_opened().to_string(), false)),
-            Kept::Opened(Err(why)) => self.said = Some((text::first_line(&why), true)),
+            Kept::Opened(Err(why)) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
         }
     }
 

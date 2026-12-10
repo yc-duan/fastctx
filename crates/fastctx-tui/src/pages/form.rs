@@ -198,7 +198,7 @@ impl FormPage {
                 match result {
                     Ok(done) => self.done(ctx, done),
                     Err(why) => {
-                        self.note = Some(wrong(ctx, text::first_line(&why)));
+                        self.note = Some(wrong(ctx, crate::problem::said(&ctx.words, &why)));
                         Act::Stay
                     }
                 }

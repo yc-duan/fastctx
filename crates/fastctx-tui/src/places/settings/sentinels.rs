@@ -361,7 +361,7 @@ impl View for SentinelsPage {
                 let why = if why.contains("not a machine this account may use") {
                     words.sentinels_home_forbidden().to_string()
                 } else {
-                    text::first_line(&why)
+                    crate::problem::said(&ctx.words, &why)
                 };
                 let why = format!("{}{}{why}", words.sentinels_not_saved(), words.colon());
                 match &mut self.over {

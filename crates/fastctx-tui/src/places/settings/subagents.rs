@@ -221,7 +221,7 @@ impl View for SubagentsPage {
                 }
             }
             Came::Done(_, Err(why)) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Add(form)) => form.failed(why),
                     Some(Over::Remove(_, confirm) | Over::Reset(confirm)) => confirm.failed(why),

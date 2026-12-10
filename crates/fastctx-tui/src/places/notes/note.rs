@@ -547,7 +547,9 @@ impl View for NotePage {
                             return self.read(None).map_or(Act::Stay, Act::Ask);
                         }
                     }
-                    Err(why) if self.document.is_some() => self.said = Some((text::first_line(&why), true)),
+                    Err(why) if self.document.is_some() => {
+                        self.said = Some((crate::problem::said(&ctx.words, &why), true))
+                    }
                     Err(why) => self.failed = Some(why),
                 }
                 Act::Stay
@@ -593,9 +595,10 @@ impl View for NotePage {
                             Unsaved::Stale => (words.note_changed_elsewhere().to_string(), true),
                             Unsaved::Rewritten => (words.note_rewritten().to_string(), true),
                             Unsaved::Taken => (words.note_taken().to_string(), true),
-                            Unsaved::Failed(why) => {
-                                (format!("{}：{}", words.note_not_saved(), text::first_line(&why)), true)
-                            }
+                            Unsaved::Failed(why) => (
+                                format!("{}：{}", words.note_not_saved(), crate::problem::said(&ctx.words, &why)),
+                                true,
+                            ),
                         });
                         Act::Stay
                     }
@@ -610,8 +613,10 @@ impl View for NotePage {
                 }
                 Err(why) => {
                     match &mut self.over {
-                        Some(Over::Retire(confirm) | Over::Remove(confirm)) => confirm.failed(text::first_line(&why)),
-                        _ => self.said = Some((text::first_line(&why), true)),
+                        Some(Over::Retire(confirm) | Over::Remove(confirm)) => {
+                            confirm.failed(crate::problem::said(&ctx.words, &why))
+                        }
+                        _ => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                     }
                     Act::Stay
                 }

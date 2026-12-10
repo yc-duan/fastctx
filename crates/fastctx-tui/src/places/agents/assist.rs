@@ -534,7 +534,7 @@ impl View for AssistPage {
                 let why = if why.contains("upgrade it for that") {
                     words.assist_hub_old().to_string()
                 } else {
-                    text::first_line(&why)
+                    crate::problem::said(&ctx.words, &why)
                 };
                 match &mut self.over {
                     Some(Over::Add(_, form) | Over::Edit(_, form) | Over::Lines(form)) => form.failed(why),

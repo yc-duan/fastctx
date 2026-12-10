@@ -158,7 +158,7 @@ impl View for WatchPage {
             Came::Read { before, record: Err(why) } => {
                 if before.is_some() {
                     self.reading_older = false;
-                    self.said = Some((text::first_line(&why), true));
+                    self.said = Some((crate::problem::said(&ctx.words, &why), true));
                 } else if !self.read {
                     self.failed = Some(why);
                 }
@@ -171,8 +171,8 @@ impl View for WatchPage {
                 self.said = Some((words.running_withdrawn().to_string(), false));
             }
             Came::Withdrawn(Err(why)) => match &mut self.over {
-                Some(confirm) => confirm.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some(confirm) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

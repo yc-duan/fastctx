@@ -252,7 +252,7 @@ impl View for LinesPage {
             }
             Came::Earlier(Err(why)) => {
                 self.reading_earlier = false;
-                self.said = Some((text::first_line(&why), true));
+                self.said = Some((crate::problem::said(&ctx.words, &why), true));
             }
             Came::Failed(why) => {
                 if self.viewer.is_none() {

@@ -440,7 +440,7 @@ impl TalkPage {
             Data::Returned(Ok(Some(0))) => {}
             Data::Returned(Ok(code)) => self.note = Some(quiet(ctx, ctx.words.attach_exited(code))),
             Data::Returned(Err(why)) => {
-                self.note = Some(wrong(ctx, ctx.words.attach_failed(&text::first_line(&why))));
+                self.note = Some(wrong(ctx, ctx.words.attach_failed(&crate::problem::said(&ctx.words, &why))));
             }
             Data::Around(around) => {
                 self.around = around;
@@ -493,7 +493,7 @@ impl TalkPage {
                 }
                 (Job::Attach { .. }, Ok(Done::Attachable(command))) => return Act::HandOver(command),
                 (Job::Attach { .. }, Err(why)) => {
-                    self.note = Some(wrong(ctx, ctx.words.attach_failed(&text::first_line(&why))));
+                    self.note = Some(wrong(ctx, ctx.words.attach_failed(&crate::problem::said(&ctx.words, &why))));
                 }
                 _ => {}
             },

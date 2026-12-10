@@ -334,7 +334,7 @@ impl TalkPage {
         match came {
             Came::Changed(Ok(updated)) | Came::Edited(Ok(updated)) => self.queue_took(updated.composer),
             Came::Changed(Err(why)) | Came::Edited(Err(why)) => {
-                self.note = Some(wrong(ctx, ctx.words.talk_not_done(&text::first_line(&why))));
+                self.note = Some(wrong(ctx, ctx.words.talk_not_done(&crate::problem::said(&ctx.words, &why))));
             }
         }
         Act::Stay

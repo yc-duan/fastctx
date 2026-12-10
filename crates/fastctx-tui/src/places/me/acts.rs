@@ -358,14 +358,14 @@ impl MePage {
     }
 
     /// What came of something done.
-    pub(super) fn came(&mut self, _ctx: &Ctx, came: Came) -> Act {
+    pub(super) fn came(&mut self, ctx: &Ctx, came: Came) -> Act {
         match came {
             Came::Done(Ok(said)) => {
                 self.over = None;
                 self.said = (!said.is_empty()).then_some((said, false));
             }
             Came::Done(Err(why)) => {
-                let why = crate::text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Password(_, _, form)) => form.failed(why),
                     Some(Over::Sure(_, confirm)) => confirm.failed(why),

@@ -381,7 +381,9 @@ impl TalkPage {
                     };
                 }
                 match result {
-                    Err(why) => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
+                    Err(why) => {
+                        self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why))))
+                    }
                     Ok(Controlled::Refused { said, .. }) => {
                         if !told {
                             self.note = Some(wrong(ctx, text::first_line(&said)));
@@ -456,7 +458,12 @@ impl TalkPage {
             TalkPage::at(fork, self.agent.clone(), self.town.clone(), self.project.clone(), self.here.clone());
         page.held_by_world = self.held_by_world;
         if let Some(why) = partial {
-            let said = format!("{}{}{}", ctx.words.command_fork_partial(), ctx.words.colon(), text::first_line(&why));
+            let said = format!(
+                "{}{}{}",
+                ctx.words.command_fork_partial(),
+                ctx.words.colon(),
+                crate::problem::said(&ctx.words, &why)
+            );
             page.note = Some(wrong(ctx, said));
         }
         Act::Push(Page::Talk(Box::new(page)))

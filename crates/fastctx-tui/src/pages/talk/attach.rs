@@ -60,7 +60,7 @@ async fn upload(
 fn said(words: Words, sent: Result<String, String>) -> Attached {
     match sent {
         Ok(name) => Attached::Done(name),
-        Err(why) => Attached::Wrong(words.talk_not_done(&text::first_line(&why))),
+        Err(why) => Attached::Wrong(words.talk_not_done(&crate::problem::said(&words, &why))),
     }
 }
 

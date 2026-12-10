@@ -291,7 +291,7 @@ impl View for MovingPage {
         Act::Stay
     }
 
-    fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         match *came {
             Came::Targets(targets) => self.targets = Some(targets),
@@ -305,7 +305,7 @@ impl View for MovingPage {
                 return Act::Ask(self.ask(HubMoveRequest::Status));
             }
             Came::Done(Err(why)) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Start(_, form)) => form.failed(why),
                     Some(Over::Sure(_, confirm)) => confirm.failed(why),

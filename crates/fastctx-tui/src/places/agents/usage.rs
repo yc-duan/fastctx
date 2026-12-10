@@ -261,8 +261,8 @@ impl View for UsagePage {
                 return Act::Ask(self.read());
             }
             Came::Reset(Err(why)) => match &mut self.over {
-                Some(form) => form.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some(form) => form.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

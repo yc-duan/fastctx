@@ -578,7 +578,9 @@ impl TalkPage {
                         self.note = Some(quiet(ctx, words.talk_renamed()));
                     }
                     (Some(why), Some(Over::Rename(form))) => form.failed(why),
-                    (Some(why), _) => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
+                    (Some(why), _) => {
+                        self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why))))
+                    }
                 }
             }
             Came::Managed { did, result } => {
@@ -618,9 +620,9 @@ impl TalkPage {
                         self.note = Some(quiet(ctx, said));
                     }
                     Err(why) => match &mut self.over {
-                        Some(Over::Archive(confirm)) => confirm.failed(text::first_line(&why)),
+                        Some(Over::Archive(confirm)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
                         Some(Over::Idle(form)) => form.failed(why),
-                        _ => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
+                        _ => self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why)))),
                     },
                 }
             }
@@ -634,8 +636,8 @@ impl TalkPage {
                 });
             }
             Came::Forgotten(Err(why)) => match &mut self.over {
-                Some(Over::Delete(confirm)) => confirm.failed(text::first_line(&why)),
-                _ => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
+                Some(Over::Delete(confirm)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                _ => self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why)))),
             },
             Came::Exported(result) => match (result, &mut self.over) {
                 (Ok(path), _) => {
@@ -646,11 +648,13 @@ impl TalkPage {
                 (Err(Unwritten::Failed(why)), Some(Over::Export(form))) => form.failed(why),
                 (Err(Unwritten::Exists), _) => self.note = Some(wrong(ctx, words.talk_export_exists())),
                 (Err(Unwritten::Failed(why)), _) => {
-                    self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why))));
+                    self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why))));
                 }
             },
             Came::Markdown(Ok(markdown)) => self.copied(ctx, &markdown),
-            Came::Markdown(Err(why)) => self.note = Some(wrong(ctx, words.talk_not_done(&text::first_line(&why)))),
+            Came::Markdown(Err(why)) => {
+                self.note = Some(wrong(ctx, words.talk_not_done(&crate::problem::said(&ctx.words, &why))))
+            }
         }
         Act::Stay
     }

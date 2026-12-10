@@ -475,7 +475,7 @@ impl View for CollabPage {
             }
             Came::Done(_, Err(why)) => {
                 self.working = false;
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Off(confirm) | Over::Remove(_, confirm)) => confirm.failed(why),
                     _ => {
@@ -832,7 +832,7 @@ impl View for CallersPage {
             }
             Came::Done(_, Err(why)) => {
                 self.working = false;
-                self.said = Some((text::first_line(&why), true));
+                self.said = Some((crate::problem::said(&ctx.words, &why), true));
             }
         }
         Act::Stay

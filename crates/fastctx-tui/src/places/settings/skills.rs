@@ -641,7 +641,12 @@ impl View for SkillsPage {
             }
             Came::Sources(Err(why)) => {
                 if std::mem::take(&mut self.working) {
-                    let said = format!("{}{}{}", words.prefs_save_failed(), words.colon(), text::first_line(&why));
+                    let said = format!(
+                        "{}{}{}",
+                        words.prefs_save_failed(),
+                        words.colon(),
+                        crate::problem::said(&ctx.words, &why)
+                    );
                     self.said = Some((said, true));
                 } else {
                     self.sources_failed = Some(why);
@@ -655,7 +660,11 @@ impl View for SkillsPage {
             Came::Made(Err(why)) => {
                 if let Some(Over::Add(form)) = &mut self.over {
                     let taken = why.contains("named so already") || why.contains("already exists");
-                    form.failed(if taken { words.skills_taken().to_string() } else { text::first_line(&why) });
+                    form.failed(if taken {
+                        words.skills_taken().to_string()
+                    } else {
+                        crate::problem::said(&ctx.words, &why)
+                    });
                 }
             }
             Came::Found(found) => {
@@ -663,8 +672,12 @@ impl View for SkillsPage {
                 self.said = None;
                 match found {
                     Err(why) => {
-                        let said =
-                            format!("{}{}{}", words.skills_import_unread(), words.colon(), text::first_line(&why));
+                        let said = format!(
+                            "{}{}{}",
+                            words.skills_import_unread(),
+                            words.colon(),
+                            crate::problem::said(&ctx.words, &why)
+                        );
                         self.said = Some((said, true));
                     }
                     Ok(skills) => {

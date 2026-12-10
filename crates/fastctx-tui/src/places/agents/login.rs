@@ -737,7 +737,7 @@ impl View for LoginPage {
                         }
                     }
                     Came::Machine(Err(why)) => {
-                        let why = text::first_line(&why);
+                        let why = crate::problem::said(&ctx.words, &why);
                         if std::mem::take(&mut self.working) {
                             match &mut self.over {
                                 Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.failed(why),
@@ -763,7 +763,7 @@ impl View for LoginPage {
                     }
                     Err(why) => {
                         if let Some(Over::Consent(confirm, _)) = &mut self.over {
-                            confirm.failed(text::first_line(&why));
+                            confirm.failed(crate::problem::said(&ctx.words, &why));
                         }
                     }
                 }
@@ -775,7 +775,7 @@ impl View for LoginPage {
         if let Ok(planned) = got.downcast::<Planned>() {
             self.said = Some(match planned.0 {
                 Ok(()) => (words.usage_reset_done().to_string(), false),
-                Err(why) => (text::first_line(&why), true),
+                Err(why) => (crate::problem::said(&ctx.words, &why), true),
             });
         }
         Act::Stay

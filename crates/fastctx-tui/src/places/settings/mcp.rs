@@ -680,7 +680,7 @@ impl View for McpPage {
             Came::Read(Ok((false, _))) => self.state = State::Older,
             // A list read before stays when reading it again failed.
             Came::Read(Err(why)) => match self.state {
-                State::Ready(_) => self.said = Some((text::first_line(&why), true)),
+                State::Ready(_) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                 _ => self.state = State::Failed(why),
             },
             Came::Tested(name, tested) => {
@@ -704,7 +704,12 @@ impl View for McpPage {
                         self.said = Some((said, false));
                     }
                     Some(why) => {
-                        let why = format!("{}{}{}", words.mcp_add_failed(), words.colon(), text::first_line(&why));
+                        let why = format!(
+                            "{}{}{}",
+                            words.mcp_add_failed(),
+                            words.colon(),
+                            crate::problem::said(&ctx.words, &why)
+                        );
                         let spots = spots(ctx, &self.who);
                         let mut taken = self.taken();
                         taken.extend(kept.iter().cloned());
@@ -739,7 +744,7 @@ impl View for McpPage {
             }
             Came::Removed(_, Err(why)) => {
                 if let Some(Over::Remove(confirm, _)) = &mut self.over {
-                    confirm.failed(text::first_line(&why));
+                    confirm.failed(crate::problem::said(&ctx.words, &why));
                 }
             }
         }

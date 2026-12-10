@@ -173,7 +173,7 @@ impl View for SignInPage {
             // it: closing, or beginning again, ends it.
             Ok(_) if finishing => Stage::Failed(words.sign_in_not_done().to_string()),
             Ok(_) => Stage::Failed(words.sign_in_no_link().to_string()),
-            Err(why) => Stage::Failed(text::first_line(&why)),
+            Err(why) => Stage::Failed(crate::problem::said(&ctx.words, &why)),
         };
         if matches!(self.stage, Stage::Done(_)) && self.workbench {
             let key = self.key.clone();

@@ -380,8 +380,10 @@ impl Here {
                 return Act::All(self.read().into_iter().map(Act::Ask).collect());
             }
             HereCame::Done(Err(why)) => match &mut self.over {
-                Some(HereOver::Name(form) | HereOver::Proxy(form)) => form.failed(crate::text::first_line(&why)),
-                _ => self.said = Some((crate::text::first_line(&why), true)),
+                Some(HereOver::Name(form) | HereOver::Proxy(form)) => {
+                    form.failed(crate::problem::said(&ctx.words, &why))
+                }
+                _ => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

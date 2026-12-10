@@ -24,7 +24,7 @@ use crate::kit::panel::{Chose, Item, Menu};
 use crate::pages::{List, Sheet, quiet, sheet, wrong};
 use crate::paint::{self, Row};
 use crate::view::{Ask, Got, View};
-use crate::{text, who};
+use crate::who;
 
 enum Came {
     /// The account's MCP servers.
@@ -223,8 +223,10 @@ impl View for WherePage {
                 self.working = false;
                 self.world_seen = 0;
                 self.follow_world(ctx);
-                self.said =
-                    Some((format!("{}{}{}", words.where_failed(), words.colon(), text::first_line(&why)), true));
+                self.said = Some((
+                    format!("{}{}{}", words.where_failed(), words.colon(), crate::problem::said(&ctx.words, &why)),
+                    true,
+                ));
             }
         }
         Act::Stay

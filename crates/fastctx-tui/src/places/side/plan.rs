@@ -373,7 +373,7 @@ impl View for PlanPage {
                 if let Some(writing) = &mut self.writing {
                     writing.saving = false;
                 }
-                self.said = Some((text::first_line(&why), true));
+                self.said = Some((crate::problem::said(&ctx.words, &why), true));
             }
             Came::Stands(stands) => {
                 let version = stands.as_ref().map(|stands| stands.version);
@@ -382,7 +382,7 @@ impl View for PlanPage {
                 }
             }
             Came::Answered(Ok(())) => self.said = Some((words.plan_answered().to_string(), false)),
-            Came::Answered(Err(why)) => self.said = Some((text::first_line(&why), true)),
+            Came::Answered(Err(why)) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
         }
         Act::Stay
     }

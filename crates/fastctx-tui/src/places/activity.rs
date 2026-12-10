@@ -439,7 +439,7 @@ impl View for ActivityPage {
                     self.said = Some((words.activity_brought().to_string(), false));
                     return Act::Ask(self.ask(ctx));
                 }
-                Err(why) => self.said = Some((text::first_line(&why), true)),
+                Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             }
         }
         Act::Stay

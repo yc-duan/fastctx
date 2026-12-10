@@ -347,8 +347,8 @@ impl View for NowPage {
                 self.said = Some((words.running_stop_asked().to_string(), false));
             }
             Came::Stopped(Err(why)) => match &mut self.over {
-                Some((confirm, ..)) => confirm.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some((confirm, ..)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

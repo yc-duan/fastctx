@@ -451,7 +451,7 @@ impl View for AdminPage {
         Act::Stay
     }
 
-    fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         match came.0 {
             Ok(said) => {
@@ -459,7 +459,7 @@ impl View for AdminPage {
                 self.said = (!said.is_empty()).then_some((said, false));
             }
             Err(why) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Add(form) | Over::Reset(_, form) | Over::Pace(form)) => form.failed(why),
                     Some(Over::Sure(_, _, confirm)) => confirm.failed(why),

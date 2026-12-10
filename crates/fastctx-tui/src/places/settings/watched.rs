@@ -154,8 +154,8 @@ impl View for WatchedPage {
                 return Act::Ask(Ask::new(|world| async move { overview(&world).await }));
             }
             Came::Withdrawn(Err(why)) => match &mut self.over {
-                Some((confirm, _)) => confirm.failed(text::first_line(&why)),
-                None => self.said = Some((text::first_line(&why), true)),
+                Some((confirm, _)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
         }
         Act::Stay

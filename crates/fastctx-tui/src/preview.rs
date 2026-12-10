@@ -607,6 +607,12 @@ const TABLE_ANSWER: &str = "## 验证明细
 
 > 两块板子的采样周期都是 1 ms。";
 
+/// What the World's hold answers in the model's place, as the node says it.
+const HELD: &str = "the weekly allowance of $50.00 this login gives ada is used up until 2026-12-14 09:30 UTC; what is for it waits until then";
+
+/// The host's warning as the login's five-hour window holds the assistance.
+const HELD_WINDOW: &str = "this login's five-hour window is past the 80% it assists ada up to until 2026-12-10 15:00 UTC; what is for it waits until then";
+
 /// A finished turn whose answer is written the way agents write: a
 /// heading, lists, code, a table.
 fn answered(now: Timestamp, answer: &str) -> Vec<SessionEvent> {
@@ -694,6 +700,18 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     let mut table_answer =
         TalkPage::new(town_view.residents[0].clone(), Some("Mark 50 研发".into()), Some(machine("desktop")));
     table_answer.data(ctx, Data::History(answered(now, TABLE_ANSWER)));
+    // An assisted conversation its allowance holds: the host's warning, and
+    // the hold's answer in the model's place.
+    let mut held_events = answered(now, HELD);
+    held_events.push(SessionEvent {
+        at: now - SignedDuration::from_secs(5),
+        happened: Happened::Health {
+            turn: Some("t-2".into()),
+            health: Health { kind: HealthKind::Warning, text: HELD_WINDOW.into() },
+        },
+    });
+    let mut held = TalkPage::new(town_view.residents[0].clone(), Some("Mark 50 研发".into()), Some(machine("desktop")));
+    held.data(ctx, Data::History(held_events));
     // The Claude that asked for both Codex colleagues, with them below its
     // conversation, then with the first one picked.
     let asker = address("claude-2b1c", "desktop");
@@ -741,6 +759,7 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
         ("talk-details", Page::Talk(Box::new(detailed))),
         ("answer", Page::Talk(Box::new(answer))),
         ("answer-table", Page::Talk(Box::new(table_answer))),
+        ("talk-held", Page::Talk(Box::new(held))),
         ("colleagues", Page::Talk(Box::new(asking))),
         ("colleague-picked", Page::Talk(Box::new(picking))),
         ("typing", Page::Talk(Box::new(typing))),

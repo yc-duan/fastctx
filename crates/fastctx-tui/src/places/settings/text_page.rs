@@ -146,7 +146,12 @@ impl View for TextPage {
                 self.said = Some((self.saved.clone(), false));
             }
             Err(why) => {
-                paper.failed(format!("{}{}{}", words.prefs_save_failed(), words.colon(), text::first_line(&why)));
+                paper.failed(format!(
+                    "{}{}{}",
+                    words.prefs_save_failed(),
+                    words.colon(),
+                    crate::problem::said(&ctx.words, &why)
+                ));
             }
         }
         Act::Stay

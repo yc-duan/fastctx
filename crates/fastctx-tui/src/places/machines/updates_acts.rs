@@ -507,7 +507,7 @@ impl UpdatesPage {
                 Act::Ask(self.read())
             }
             Err(why) => {
-                let why = crate::text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::RolloutForm(form)) => form.failed(why),
                     Some(Over::Sure(_, confirm)) => confirm.failed(why),

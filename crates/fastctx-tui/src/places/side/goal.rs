@@ -517,7 +517,7 @@ impl View for GoalPage {
             }
             Came::Features(Err(why)) => {
                 if std::mem::take(&mut self.working) {
-                    self.said = Some((text::first_line(&why), true));
+                    self.said = Some((crate::problem::said(&ctx.words, &why), true));
                 }
             }
             Came::Changed(change, result) => {
@@ -554,7 +554,7 @@ impl View for GoalPage {
                                 self.said = Some((words.goal_off().to_string(), true));
                                 return Act::Ask(self.features(ctx, None));
                             }
-                            Failed::Why(why) => text::first_line(&why),
+                            Failed::Why(why) => crate::problem::said(&ctx.words, &why),
                         };
                         match &mut self.over {
                             Some(Over::Write(form)) => form.failed(why),

@@ -322,7 +322,7 @@ impl View for CodesPage {
                 Act::Stay
             }
             Came::Made(Err(why)) | Came::Revoked(Err(why)) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Form(_, form)) => form.failed(why),
                     Some(Over::Revoke(_, _, confirm)) => confirm.failed(why),

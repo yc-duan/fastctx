@@ -788,7 +788,7 @@ impl MachinePage {
                 return Act::All(self.reread(ctx));
             }
             Came::Done(Err(why)) => {
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(
                         Over::Rename(form)
@@ -831,7 +831,7 @@ impl MachinePage {
                 self.over = Some(Over::Sure(Sure::Clear(at, cleared.keys), confirm));
             }
             Came::Cleared(_, Err(why)) => {
-                let why = words.machine_copies_stopped(&text::first_line(&why));
+                let why = words.machine_copies_stopped(&crate::problem::said(&ctx.words, &why));
                 match &mut self.over {
                     Some(Over::Sure(_, confirm)) => confirm.failed(why),
                     _ => self.said = Some((why, true)),

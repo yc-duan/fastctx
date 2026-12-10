@@ -215,7 +215,7 @@ impl View for UpdatePage {
                 self.looking = false;
                 match state {
                     Ok(state) => self.state = Some(Ok(state)),
-                    Err(why) => self.said = Some((text::first_line(&why), true)),
+                    Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                 }
             }
             Came::Updated(version, state) => {
@@ -225,7 +225,7 @@ impl View for UpdatePage {
                         self.said = Some((words.update_in_place(&version), false));
                         self.state = Some(Ok(state));
                     }
-                    Err(why) => self.said = Some((text::first_line(&why), true)),
+                    Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                 }
             }
             Came::Set(state) => match state {
@@ -233,7 +233,7 @@ impl View for UpdatePage {
                     self.said = Some((words.here_said_changed().to_string(), false));
                     self.state = Some(Ok(state));
                 }
-                Err(why) => self.said = Some((text::first_line(&why), true)),
+                Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
             Came::Repaired(state) => match state {
                 Ok(state) => {
@@ -242,8 +242,8 @@ impl View for UpdatePage {
                     self.state = Some(Ok(state));
                 }
                 Err(why) => match &mut self.over {
-                    Some(Over::Sure(_, confirm)) => confirm.failed(text::first_line(&why)),
-                    _ => self.said = Some((text::first_line(&why), true)),
+                    Some(Over::Sure(_, confirm)) => confirm.failed(crate::problem::said(&ctx.words, &why)),
+                    _ => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                 },
             },
         }

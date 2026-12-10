@@ -568,7 +568,8 @@ impl View for PrefsPage {
             }
             Came::Written(Err(why)) => {
                 self.working = false;
-                let why = format!("{}{}{}", words.prefs_save_failed(), words.colon(), text::first_line(&why));
+                let why =
+                    format!("{}{}{}", words.prefs_save_failed(), words.colon(), crate::problem::said(&ctx.words, &why));
                 match &mut self.over {
                     Some(Over::Language(form)) => form.failed(why),
                     _ => {

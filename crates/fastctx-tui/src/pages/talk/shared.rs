@@ -19,7 +19,6 @@ use fastctx_types::composer::{
 use super::TalkPage;
 use crate::app::{Act, Ctx};
 use crate::pages::wrong;
-use crate::text;
 use crate::view::{Ask, Sub};
 
 /// How long the typing rests before the words are written to the draft.
@@ -418,7 +417,7 @@ impl TalkPage {
                         if let Some(latest) = &self.shared.latest {
                             self.shared.base = Some(Base::of(&latest.draft));
                         }
-                        self.note = Some(wrong(ctx, ctx.words.talk_not_done(&text::first_line(&why))));
+                        self.note = Some(wrong(ctx, ctx.words.talk_not_done(&crate::problem::said(&ctx.words, &why))));
                     }
                 }
                 if !self.shared.going.is_empty() {

@@ -315,7 +315,7 @@ impl View for AgentsPage {
         Act::Stay
     }
 
-    fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let got = match &mut self.over {
             Some((_, pick)) => match pick.got(got) {
                 Ok(()) => return Act::Stay,
@@ -334,7 +334,7 @@ impl View for AgentsPage {
                 self.said = None;
                 self.take(*logins);
             }
-            Came::Machine(Err(why)) => self.said = Some((text::first_line(&why), true)),
+            Came::Machine(Err(why)) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
         }
         Act::Stay
     }

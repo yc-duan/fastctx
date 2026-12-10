@@ -284,8 +284,10 @@ impl View for RiskPage {
                 return Act::Ask(self.read_events());
             }
             Came::Pauses(Err(why)) => match &mut self.over {
-                Some(Over::Sure(confirm, _) | Over::Auto(confirm)) => confirm.failed(text::first_line(&why)),
-                _ => self.said = Some((text::first_line(&why), true)),
+                Some(Over::Sure(confirm, _) | Over::Auto(confirm)) => {
+                    confirm.failed(crate::problem::said(&ctx.words, &why))
+                }
+                _ => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             },
             Came::Events(Ok(events)) => {
                 self.events = Some(events);

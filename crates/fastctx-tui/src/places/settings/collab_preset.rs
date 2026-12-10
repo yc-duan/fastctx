@@ -395,7 +395,7 @@ impl View for PresetPage {
             }
             Came::Done(_, Err(why)) => {
                 self.working = false;
-                let why = text::first_line(&why);
+                let why = crate::problem::said(&ctx.words, &why);
                 match &mut self.over {
                     Some(Over::Written(_, form)) => form.failed(why),
                     _ => {

@@ -131,48 +131,9 @@ impl Words {
     }
 
     /// A refusal to join in the interface's words, where it is a known one
-    /// (as `gui/src/app/problem.ts` tells them, and as the hub says them
-    /// now); the hub's own words otherwise.
+    /// (`crate::problem`); the hub's own words otherwise.
     pub(crate) fn join_problem(&self, why: &str) -> String {
-        let lower = why.to_lowercase();
-        let known: [(&[&str], &'static str, &'static str); 11] = [
-            (
-                &["password is wrong", "does not exist there or the password"],
-                "账号或密码不正确",
-                "Wrong account or password",
-            ),
-            (&["too many wrong passwords"], "尝试次数过多，请稍后再试", "Too many attempts. Try again later"),
-            (&["is locked"], "该账号已被锁定，请联系管理员", "This account is locked. Contact the administrator"),
-            (&["exists already"], "该账号已存在", "That account already exists"),
-            (
-                &["opens accounts only through"],
-                "此中枢服务器未开放注册，请联系管理员",
-                "This hub doesn't allow sign-up. Contact the administrator",
-            ),
-            (&["token was used already", "code has been used as many times"], "入网码已用完", "This code is used up"),
-            (&["token has expired", "code has expired"], "入网码已过期", "This code has expired"),
-            (&["code was revoked"], "入网码已作废", "This code was revoked"),
-            (&["token is mistyped", "the token names"], "入网码无效", "This code isn't valid"),
-            (&["the hub's address", "write the hub's address"], "中枢服务器地址有误", "That hub address isn't valid"),
-            (
-                &[
-                    "timed out",
-                    "unreachable",
-                    "refused",
-                    "no route",
-                    "dns",
-                    "no such host",
-                    "no answer within",
-                    "said nothing for",
-                ],
-                "无法连接中枢服务器，请检查地址和网络",
-                "Can't reach the hub. Check the address and network",
-            ),
-        ];
-        known
-            .iter()
-            .find(|(fragments, _, _)| fragments.iter().any(|fragment| lower.contains(fragment)))
-            .map_or_else(|| why.to_string(), |(_, zh, en)| self.pick(zh, en).to_string())
+        crate::problem::known(self, why).unwrap_or_else(|| why.to_string())
     }
 
     pub(crate) fn join_network(&self) -> &'static str {
