@@ -121,7 +121,7 @@ impl WorldPage {
                 )))),
                 _ => Act::Stay,
             },
-            KeyCode::Char('n') => Act::Push(Page::Form(Box::new(form::FormPage::open_agent(None)))),
+            KeyCode::Char('n') => Act::Push(Page::View(Box::new(crate::places::new_talk::NewTalkPage::new(None)))),
             KeyCode::Char('p') => Act::Push(Page::Form(Box::new(form::FormPage::new_project()))),
             KeyCode::Char('m') => Act::Place(crate::places::Place::Machines),
             KeyCode::Char('a') => {

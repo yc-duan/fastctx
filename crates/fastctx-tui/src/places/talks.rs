@@ -234,6 +234,7 @@ impl View for TalksPage {
                 }
                 None => Act::Stay,
             },
+            KeyCode::Char('n') => Act::Push(Page::View(Box::new(super::new_talk::NewTalkPage::new(None)))),
             KeyCode::Char('a') => {
                 self.archived = !self.archived;
                 self.list.selected = 0;
@@ -318,6 +319,7 @@ impl View for TalksPage {
             keys.push(("Esc", words.kit_cancel()));
         } else {
             keys.push(("Enter", words.key_talk()));
+            keys.push(("n", words.new_title()));
             keys.push(("/", words.key_narrow()));
             keys.push(("a", if self.archived { words.talks_key_going() } else { words.talks_key_archived() }));
             keys.push(("x", if self.archived { words.talk_restore() } else { words.talk_archive() }));

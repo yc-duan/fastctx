@@ -5,6 +5,7 @@
 
 pub mod events;
 pub mod lines;
+pub mod new_talk;
 pub mod notes;
 pub mod reading;
 pub mod side;

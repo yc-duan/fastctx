@@ -98,4 +98,131 @@ impl Words {
     pub fn lines_earlier(&self) -> &'static str {
         self.pick("更早的行", "earlier lines")
     }
+
+    // A conversation begun.
+
+    pub fn new_title(&self) -> &'static str {
+        self.pick("新对话", "New conversation")
+    }
+
+    pub fn new_agent(&self) -> &'static str {
+        self.pick("智能体", "Agent")
+    }
+
+    pub fn new_account(&self) -> &'static str {
+        self.pick("账号", "Account")
+    }
+
+    pub fn new_project(&self) -> &'static str {
+        self.pick("项目", "Project")
+    }
+
+    pub fn new_places(&self) -> &'static str {
+        self.pick("电脑与文件夹", "Computers and folders")
+    }
+
+    pub fn new_places_none(&self) -> &'static str {
+        self.pick("未指定", "none")
+    }
+
+    pub fn new_place_add(&self) -> &'static str {
+        self.pick("添加电脑或文件夹…", "Add a computer or a folder…")
+    }
+
+    /// The line that takes `what` away.
+    pub fn new_place_remove(&self, what: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("移除 {what}"),
+            Lang::En => format!("Remove {what}"),
+        }
+    }
+
+    /// Beside the model a login uses where none is chosen.
+    pub fn new_usual(&self) -> &'static str {
+        self.pick("默认", "its usual")
+    }
+
+    pub fn new_mcp(&self) -> &'static str {
+        self.pick("此对话启用的 MCP 服务器", "The MCP servers this conversation runs with")
+    }
+
+    pub fn new_mcp_on(&self, on: usize, all: usize) -> String {
+        match self.lang {
+            Lang::Zh if on == all => format!("全部启用（{all}）"),
+            Lang::Zh => format!("启用 {on} / {all}"),
+            Lang::En if on == all => format!("all {all} on"),
+            Lang::En => format!("{on} of {all} on"),
+        }
+    }
+
+    pub fn new_files(&self) -> &'static str {
+        self.pick("附件", "Files")
+    }
+
+    pub fn new_files_none(&self) -> &'static str {
+        self.pick("无", "none")
+    }
+
+    pub fn new_no_agent(&self) -> &'static str {
+        self.pick("没有可开启对话的智能体登录", "No agent login a conversation can be opened on")
+    }
+
+    /// Why no conversation opens on a login the World is not applied to.
+    pub fn new_not_applied(&self) -> &'static str {
+        self.pick("未接入", "not applied")
+    }
+
+    pub fn new_workbench_off(&self) -> &'static str {
+        self.pick("工作台未开启", "workbench off")
+    }
+
+    pub fn new_words_long(&self) -> &'static str {
+        self.pick(
+            "第一句话过长：带附件时不超过三万字，请缩短或将其存为文件后作为附件",
+            "The first words are too long to go with files: shorten them, or attach them as a file",
+        )
+    }
+
+    pub fn new_consent_title(&self) -> &'static str {
+        self.pick("需要授权", "Leave is needed")
+    }
+
+    pub fn new_consent_what(&self) -> &'static str {
+        self.pick(
+            "Claude 将直接运行命令、修改文件、访问网络，不再逐项确认，等同于 Claude Code 的「Bypass permissions」。可随时在智能体页撤销。",
+            "Claude will run commands, change files and reach the network without asking each time, as Claude Code's \"Bypass permissions\" does. It can be withdrawn at any time on the agent's page.",
+        )
+    }
+
+    pub fn new_consent(&self) -> &'static str {
+        self.pick("授权并开始", "Give leave and begin")
+    }
+
+    pub fn new_starting(&self) -> &'static str {
+        self.pick("正在开启对话…", "Opening the conversation…")
+    }
+
+    pub fn new_failed(&self) -> &'static str {
+        self.pick("未能开启对话", "The conversation could not be opened")
+    }
+
+    pub fn new_first_words(&self) -> &'static str {
+        self.pick("第一句话…", "The first words…")
+    }
+
+    pub fn new_agents_reading(&self) -> &'static str {
+        self.pick("正在读取各台电脑上的智能体登录…", "Reading the agent logins on each computer…")
+    }
+
+    pub fn new_agents_unread(&self) -> &'static str {
+        self.pick("未能读取智能体登录", "The agent logins could not be read")
+    }
+
+    pub fn new_key_begin(&self) -> &'static str {
+        self.pick("开始", "begin")
+    }
+
+    pub fn new_key_settings(&self) -> &'static str {
+        self.pick("设置", "settings")
+    }
 }

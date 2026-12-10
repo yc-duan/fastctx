@@ -102,7 +102,9 @@ impl ProjectPage {
                 }
                 None => Act::Stay,
             },
-            KeyCode::Char('n') => Act::Push(Page::Form(Box::new(form::FormPage::open_agent(Some(self.town.clone()))))),
+            KeyCode::Char('n') => {
+                Act::Push(Page::View(Box::new(crate::places::new_talk::NewTalkPage::new(Some(self.town.clone())))))
+            }
             KeyCode::Char('e') => match &self.map {
                 Some(map) => {
                     Act::Push(Page::Form(Box::new(form::FormPage::edit_project(self.town.clone(), &map.record))))
