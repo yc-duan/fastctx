@@ -363,4 +363,95 @@ impl Words {
             Lang::En => format!("{count} projects"),
         }
     }
+
+    // What its owner does to a project.
+
+    pub fn project_share(&self) -> &'static str {
+        self.pick("共享…", "Share…")
+    }
+
+    pub fn project_transfer(&self) -> &'static str {
+        self.pick("转交…", "Hand over…")
+    }
+
+    pub fn project_delete(&self) -> &'static str {
+        self.pick("删除项目…", "Delete the project…")
+    }
+
+    pub fn project_share_title(&self, project: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("共享「{project}」"),
+            Lang::En => format!("Share \"{project}\""),
+        }
+    }
+
+    pub fn project_share_what(&self) -> &'static str {
+        self.pick(
+            "对方可读写此项目的记录，并可在其中新建对话。选中一个账号即共享给它，再选一次撤回。",
+            "They can read and write the project's records and start conversations in it. Choosing an account shares it; choosing it again takes that back.",
+        )
+    }
+
+    /// Beside an account a project is shared with.
+    pub fn project_shared(&self) -> &'static str {
+        self.pick("已共享", "shared")
+    }
+
+    pub fn project_share_done(&self) -> &'static str {
+        self.pick("共享已更改", "Sharing changed")
+    }
+
+    pub fn project_shared_by(&self, owner: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{owner} 共享给你"),
+            Lang::En => format!("shared with you by {owner}"),
+        }
+    }
+
+    pub fn project_transfer_title(&self, project: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("转交「{project}」"),
+            Lang::En => format!("Hand over \"{project}\""),
+        }
+    }
+
+    pub fn project_transfer_what(&self, to: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("项目及其记录将归 {to} 所有。"),
+            Lang::En => format!("The project and its records will be {to}'s."),
+        }
+    }
+
+    pub fn project_transfer_go(&self) -> &'static str {
+        self.pick("转交", "Hand over")
+    }
+
+    pub fn project_transfer_done(&self) -> &'static str {
+        self.pick("已转交", "Handed over")
+    }
+
+    pub fn project_delete_title(&self, project: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("删除「{project}」"),
+            Lang::En => format!("Delete \"{project}\""),
+        }
+    }
+
+    pub fn project_delete_what(&self, conversations: usize) -> String {
+        match (self.lang, conversations) {
+            (Lang::Zh, 0) => "将删除项目及其记录，无法恢复。".to_string(),
+            (Lang::Zh, count) => format!("将删除项目、其记录及其中的 {count} 段对话，无法恢复。"),
+            (Lang::En, 0) => "The project and its records are deleted, for good.".to_string(),
+            (Lang::En, count) => {
+                format!("The project, its records and the {count} conversations in it are deleted, for good.")
+            }
+        }
+    }
+
+    pub fn project_delete_shared(&self) -> &'static str {
+        self.pick(
+            "被共享者在其中的对话将移出项目。",
+            "The conversations of those it is shared with are moved out of it.",
+        )
+    }
 }

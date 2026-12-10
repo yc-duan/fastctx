@@ -6,6 +6,7 @@ mod logins;
 pub mod machines;
 pub(crate) mod program;
 pub mod project;
+mod project_acts;
 pub mod talk;
 pub mod world;
 
@@ -78,6 +79,10 @@ impl Page {
             Page::Talk(page) => page.paste(ctx, text),
             Page::Form(page) => page.paste(text),
             Page::View(page) => page.paste(ctx, text),
+            Page::Project(page) => {
+                page.acts_paste(&text);
+                Act::Stay
+            }
             _ => Act::Stay,
         }
     }
@@ -85,7 +90,7 @@ impl Page {
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         match self {
             Page::World(page) => page.data(data),
-            Page::Project(page) => page.data(data),
+            Page::Project(page) => page.data(ctx, data),
             Page::Talk(page) => page.data(ctx, data),
             Page::Journal(page) => page.data(data),
             Page::Machines(page) => page.data(data),

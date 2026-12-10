@@ -20,13 +20,17 @@ use crate::paint::{self, Row};
 use crate::{text, who};
 
 pub struct ProjectPage {
-    town: TownName,
+    pub(super) town: TownName,
     view: Option<TownView>,
     map: Option<MapView>,
     failed: Option<String>,
     had_at: Option<Timestamp>,
     all: bool,
     list: List,
+    /// What lies over the page: what its owner does to the project.
+    pub(super) over: Option<super::project_acts::Over>,
+    /// Said at the foot: what was done, or what went wrong.
+    pub(super) said: Option<(String, bool)>,
 }
 
 enum Item {
@@ -35,7 +39,17 @@ enum Item {
 
 impl ProjectPage {
     pub fn new(town: TownName) -> Self {
-        Self { town, view: None, map: None, failed: None, had_at: None, all: false, list: List::default() }
+        Self {
+            town,
+            view: None,
+            map: None,
+            failed: None,
+            had_at: None,
+            all: false,
+            list: List::default(),
+            over: None,
+            said: None,
+        }
     }
 
     /// The page as it would look with these answers, for previews.
@@ -57,11 +71,20 @@ impl ProjectPage {
     }
 
     /// The project's name, as its record gives it.
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         self.map.as_ref().map(|map| map.record.name.clone()).unwrap_or_else(|| self.town.to_string())
     }
 
-    pub fn data(&mut self, data: Data) -> Act {
+    pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
+        let data = match data {
+            Data::Got(got) => {
+                return match got.downcast::<super::project_acts::Came>() {
+                    Ok(came) => self.acts_came(ctx, *came),
+                    Err(_) => Act::Stay,
+                };
+            }
+            data => data,
+        };
         if let Data::Town { view, map } = data {
             let mut failures = Vec::new();
             match view {
@@ -85,11 +108,19 @@ impl ProjectPage {
     }
 
     pub fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        if self.over.is_some() {
+            return self.acts_key(ctx, &key);
+        }
         let items = self.items();
         if self.list.key(&key, items.len()) {
             return Act::Stay;
         }
+        self.said = None;
         match key.code {
+            KeyCode::Char('.') => {
+                self.open_acts(ctx);
+                Act::Stay
+            }
             KeyCode::Enter => match items.get(self.list.selected) {
                 Some(Item::Resident(index)) => {
                     let view = self.view.as_ref().expect("items come from the view");
@@ -149,7 +180,11 @@ impl ProjectPage {
                 &crate::words::clock(map.opened.at, ctx.now),
                 record.version,
             );
-            rows.push(Row::new(quiet(ctx, format!("{}  ·  {}  ·  {opened}", self.town, machines.join(" · ")))));
+            let mut facts = format!("{}  ·  {}  ·  {opened}", self.town, machines.join(" · "));
+            if let Some(owner) = self.shared_by(ctx) {
+                facts = format!("{facts}  ·  {}", words.project_shared_by(owner.as_str()));
+            }
+            rows.push(Row::new(quiet(ctx, facts)));
             rows.push(Row::blank());
         }
 
@@ -236,6 +271,10 @@ impl ProjectPage {
         }
 
         let note = match (&self.failed, self.had_at) {
+            _ if self.said.is_some() => self
+                .said
+                .as_ref()
+                .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) }),
             (Some(error), Some(at)) => Some(wrong(
                 ctx,
                 format!("{}  ·  {}", text::first_line(error), words.as_of(&crate::words::clock(at, ctx.now))),
@@ -255,6 +294,7 @@ impl ProjectPage {
                 ("e", words.key_edit_project()),
                 ("b", if crate::places::notes::offered(ctx) { words.notes() } else { "" }),
                 ("a", if self.all { words.key_present_only() } else { words.key_all() }),
+                (".", if self.acts(ctx).is_empty() { "" } else { words.key_menu() }),
                 ("Esc", words.key_back()),
             ]
             .into_iter()
@@ -263,6 +303,7 @@ impl ProjectPage {
             note,
         };
         sheet(ctx, frame, area, &page, &mut self.list);
+        self.acts_draw(ctx, frame, area);
     }
 }
 
