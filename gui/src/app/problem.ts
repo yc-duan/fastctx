@@ -21,6 +21,7 @@ export interface ProblemWords {
   noSelfRegistration: string;
   codeUsed: string;
   codeExpired: string;
+  codeRevoked: string;
   codeWrong: string;
   weakPassword: string;
   notAllowed: string;
@@ -85,6 +86,7 @@ export const zhProblems: ProblemWords = {
   noSelfRegistration: "此中枢服务器未开放注册，请联系管理员",
   codeUsed: "二维码已使用过",
   codeExpired: "二维码已过期",
+  codeRevoked: "二维码已作废",
   codeWrong: "二维码无效",
   weakPassword: "密码不符合要求",
   notAllowed: "没有权限",
@@ -131,6 +133,7 @@ export const enProblems: ProblemWords = {
   noSelfRegistration: "This hub doesn't allow sign-up. Contact the administrator",
   codeUsed: "This code has already been used",
   codeExpired: "This code has expired",
+  codeRevoked: "This code was revoked",
   codeWrong: "This code isn't valid",
   weakPassword: "The password doesn't meet the requirements",
   notAllowed: "You don't have permission",
@@ -188,8 +191,11 @@ const KNOWN: [RegExp, keyof ProblemWords][] = [
   [/release of fastctx that cannot read such a name/i, "olderDevices"],
   [/account .* exists already/i, "accountTaken"],
   [/opens accounts only through/i, "noSelfRegistration"],
-  [/token was used already/i, "codeUsed"],
-  [/token has expired/i, "codeExpired"],
+  // As the hub says them (`fastctx-hub` `store.rs`, `closed`), and as
+  // earlier hubs did.
+  [/token was used already|code has been used as many times/i, "codeUsed"],
+  [/token has expired|code has expired/i, "codeExpired"],
+  [/code was revoked/i, "codeRevoked"],
   [/--raise-output-limit/, "outputLimit"],
   [/(?<![\w-])token(?![\w-])|not .* the token names/i, "codeWrong"],
   [/a password has at least|a password mixes|a password does not contain|first ones anyone tries/i, "weakPassword"],
