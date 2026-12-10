@@ -12,6 +12,7 @@ pub mod notes;
 pub mod now;
 pub mod projects;
 pub mod reading;
+pub mod settings;
 pub mod side;
 pub mod talks;
 mod words;
@@ -40,6 +41,8 @@ pub enum Place {
     /// What agents changed on the machines.
     Activity,
     Machines,
+    /// What is set for the account, and for this computer.
+    Settings,
 }
 
 impl Place {
@@ -49,7 +52,7 @@ impl Place {
         if ctx.conversations {
             places.extend([Place::Projects, Place::Talks]);
         }
-        places.extend([Place::Agents, Place::Activity, Place::Machines]);
+        places.extend([Place::Agents, Place::Activity, Place::Machines, Place::Settings]);
         places
     }
 
@@ -61,6 +64,7 @@ impl Place {
             Place::Agents => words.agents(),
             Place::Activity => words.activity(),
             Place::Machines => words.machines(),
+            Place::Settings => words.settings(),
         }
     }
 
@@ -73,6 +77,7 @@ impl Place {
             Place::Agents => Page::View(Box::new(agents::AgentsPage::new())),
             Place::Activity => Page::View(Box::new(activity::ActivityPage::new())),
             Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
+            Place::Settings => Page::View(Box::new(settings::SettingsPage::new())),
         }
     }
 

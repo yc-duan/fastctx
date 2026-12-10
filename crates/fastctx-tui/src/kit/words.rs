@@ -181,6 +181,25 @@ impl Words {
         self.pick("放弃", "discard")
     }
 
+    // A text read and written in place.
+
+    pub fn kit_edit(&self) -> &'static str {
+        self.pick("编辑", "edit")
+    }
+
+    pub fn kit_outside(&self) -> &'static str {
+        self.pick("用自己的编辑器", "your own editor")
+    }
+
+    pub fn kit_too_long(&self) -> &'static str {
+        self.pick("太长了", "It is too long.")
+    }
+
+    /// How many bytes are written of those it may hold.
+    pub fn kit_size(&self, used: usize, most: usize) -> String {
+        format!("{used} / {most}")
+    }
+
     // Choosing a folder.
 
     /// The line that takes the folder listed itself.
