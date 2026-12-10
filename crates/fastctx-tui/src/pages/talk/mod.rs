@@ -1001,11 +1001,12 @@ impl TalkPage {
                     continue;
                 }
                 let y = body.y + (row - top) as u16;
-                // The item the keys are on: its ground filled.
-                if caret && look.color(Role::Cursor).is_some() {
-                    buffer.set_style(Rect::new(body.x, y, body.width, 1), look.cursor(Role::Text));
+                paint::line(buffer, body.x, y, body.width, line, &Line::default(), false, look);
+                // The item the keys are on: its ground filled, the block
+                // the user's words stand on with it.
+                if caret {
+                    paint::told(buffer, Rect::new(body.x, y, body.width, 1), look, Role::Bubble);
                 }
-                paint::line(buffer, body.x, y, body.width, line, &Line::default(), caret, look);
             }
         }
         if blocks.iter().all(|block| block.lines.is_empty()) {

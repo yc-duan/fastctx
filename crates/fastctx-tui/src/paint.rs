@@ -427,3 +427,27 @@ pub fn bar(part: f64, cells: usize, look: &Look) -> Vec<Span<'static>> {
         Span::styled("━".repeat(cells - filled), look.text(Role::Rule)),
     ]
 }
+
+/// Tells what is drawn in `area` as the item the keys are on: the page's
+/// ground under it takes the cursor's, and so does a block of `filled` laid
+/// on the page, whose half rows keep their shape and change their colour.
+/// Without a colour to fill with, it is told by its weight.
+pub fn told(buffer: &mut Buffer, area: Rect, look: &Look, filled: Role) {
+    let area = area.intersection(buffer.area);
+    let (Some(ground), Some(cursor)) = (look.color(Role::Ground), look.color(Role::Cursor)) else {
+        buffer.set_style(area, Style::default().add_modifier(Modifier::BOLD));
+        return;
+    };
+    let filled = look.color(filled);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            let half = matches!(cell.symbol(), "▄" | "▀");
+            if half && Some(cell.fg) == filled {
+                cell.fg = cursor;
+            } else if Some(cell.bg) == filled || cell.bg == ground {
+                cell.bg = cursor;
+            }
+        }
+    }
+}
