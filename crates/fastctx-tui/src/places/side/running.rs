@@ -64,7 +64,7 @@ pub(super) fn next_alarm(summary: &Summary, now: Timestamp) -> Option<Timestamp>
 
 /// What a sentinel waits for, in a line: its condition; for a plain alarm,
 /// which has none, the line it tells when it wakes its conversation.
-pub(super) fn waits_for(ctx: &Ctx, summary: &Summary) -> String {
+pub(crate) fn waits_for(ctx: &Ctx, summary: &Summary) -> String {
     let definition = &summary.definition;
     if !definition.condition.trim().is_empty() {
         definition.condition.clone()
@@ -76,12 +76,12 @@ pub(super) fn waits_for(ctx: &Ctx, summary: &Summary) -> String {
 }
 
 /// Whether a sentinel still watches, and so can be withdrawn.
-pub(super) fn watching(phase: &Phase) -> bool {
+pub(crate) fn watching(phase: &Phase) -> bool {
     matches!(phase, Phase::Starting | Phase::Watching | Phase::Unavailable)
 }
 
 /// Asks its account to withdraw the sentinel `summary` tells of.
-pub(super) async fn withdraw(world: fastctx_client::World, summary: &Summary) -> Result<(), String> {
+pub(crate) async fn withdraw(world: fastctx_client::World, summary: &Summary) -> Result<(), String> {
     let definition = &summary.definition;
     let request = Request::Stop { id: definition.id.clone(), home: Some(definition.home.clone()) };
     match world.sentinel(Some(definition.hub.clone()), Some(definition.account.clone()), request).await {

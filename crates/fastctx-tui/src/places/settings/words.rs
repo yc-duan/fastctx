@@ -37,6 +37,7 @@ impl Words {
             (Lang::Zh, Section::Subagents) => "子代理".into(),
             (Lang::En, Section::Subagents) => "Subagents".into(),
             (_, Section::Collab) => self.collab().into(),
+            (_, Section::Sentinels) => self.sentinels().into(),
             (Lang::Zh, Section::Notes) => "笔记".into(),
             (Lang::En, Section::Notes) => "Notes".into(),
         }
@@ -54,6 +55,7 @@ impl Words {
             ),
             Section::Subagents => self.subagents_about(),
             Section::Collab => self.collab_about(),
+            Section::Sentinels => self.sentinels_about(),
             Section::Notes => {
                 self.pick("项目与对话的笔记，模型每轮读到它们的名单", "what conversations keep for later ones")
             }
