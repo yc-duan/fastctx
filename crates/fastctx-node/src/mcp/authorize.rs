@@ -209,6 +209,7 @@ async fn complete(node: &Node, key: &Key, begun: &Arc<Begun>, address: &str) -> 
             access_token: None,
             refresh_token: None,
             expires_at: None,
+            granted_at: None,
         };
         kept.granted(granted);
         let _held = tokens::lock(&begun.tokens).await?;

@@ -2,7 +2,10 @@
 //! of the account's on that machine, never sent anywhere but to the server
 //! and its authorization server. Every bridge using the server reads it;
 //! one refresh at a time happens under a lock file beside it, so a refresh
-//! token used once is not used again by another.
+//! token used once is not used again by another. A refresh, once begun, is
+//! carried through to the file even where the request that needed it is
+//! dropped: an authorization server that turns its refresh tokens over has
+//! used the old one up the moment it answers.
 
 use super::http::Client;
 use super::oauth::{self, Registered};
@@ -39,24 +42,47 @@ pub struct Kept {
     /// When the access token ends, in seconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
+    /// When the access token was granted, in seconds since the epoch; none
+    /// as an earlier release kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_at: Option<i64>,
 }
 
 impl Kept {
     /// Takes in what a token endpoint granted.
     pub fn granted(&mut self, granted: oauth::Granted) {
+        let now = now();
         self.access_token = Some(granted.access_token);
         if granted.refresh_token.is_some() {
             self.refresh_token = granted.refresh_token;
         }
-        self.expires_at = granted.expires_in.map(|seconds| now() + i64::try_from(seconds).unwrap_or(i64::MAX / 2));
+        self.expires_at = granted.expires_in.map(|seconds| now + i64::try_from(seconds).unwrap_or(i64::MAX / 2));
+        self.granted_at = Some(now);
         if granted.scope.is_some() {
             self.scope = granted.scope;
         }
     }
 
+    /// Whether the access token is sent as it is: until `EARLY` before it
+    /// ends, or half its life before where it lives less than twice that,
+    /// so a token granted for a minute is not refreshed for every request.
     fn fresh(&self) -> bool {
-        self.access_token.is_some() && self.expires_at.is_none_or(|end| end - EARLY > now())
+        let Some(end) = self.expires_at else { return self.access_token.is_some() };
+        let early = self.granted_at.map_or(EARLY, |granted| ((end - granted) / 2).clamp(0, EARLY));
+        self.access_token.is_some() && end - early > now()
     }
+}
+
+/// Whether `kept` holds an access token to send: fresh, and not `refused`,
+/// the token the server just refused.
+fn usable(kept: &Kept, refused: Option<&str>) -> bool {
+    kept.fresh() && refused.is_none_or(|refused| kept.access_token.as_deref() != Some(refused))
+}
+
+/// `kept`, where it was granted for `server`: credentials granted for
+/// another address are never sent.
+fn ours(kept: Kept, server: &str) -> Result<Kept, String> {
+    if kept.server == server { Ok(kept) } else { Err(format!("{AGAIN}: its address changed")) }
 }
 
 fn now() -> i64 {
@@ -129,25 +155,41 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Waits until no refresh of the credentials at `path` is under way: what a
+/// bridge does before it ends, so a refresh its host's leaving cut loose
+/// from its request is kept.
+pub async fn settle(path: &Path) {
+    if fastctx_platform::disk::exists(path).unwrap_or(false) {
+        let _held = lock(path).await;
+    }
+}
+
 /// The access token to send to `server`: the one kept for it while it is
 /// fresh and is not `refused`, the token the server just refused; else a
 /// new one from the refresh token, kept before it is given. Credentials
 /// granted for another address are never sent.
 pub async fn bearer(client: &Arc<Client>, path: &Path, server: &str, refused: Option<&str>) -> Result<String, String> {
-    let usable = |kept: &Kept| match refused {
-        None => kept.fresh(),
-        Some(refused) => kept.access_token.as_deref().is_some_and(|token| token != refused) && kept.fresh(),
-    };
-    let ours = |kept: Kept| if kept.server == server { Ok(kept) } else { Err(format!("{AGAIN}: its address changed")) };
-    let kept = ours(read(path)?.ok_or(AGAIN)?)?;
-    if usable(&kept) {
+    let kept = ours(read(path)?.ok_or(AGAIN)?, server)?;
+    if usable(&kept, refused) {
         return Ok(kept.access_token.expect("a fresh token"));
     }
+    // The refresh goes on by itself: a request dropped while the token
+    // endpoint answers leaves no used-up refresh token kept as the next.
+    let (client, path, server) = (client.clone(), path.to_path_buf(), server.to_string());
+    let refused = refused.map(str::to_string);
+    fastctx_platform::task::spawn(async move { renew(&client, &path, &server, refused.as_deref()).await })
+        .await
+        .map_err(|error| format!("refreshing the server's credentials: {error}"))?
+}
+
+/// A new access token from the refresh token, under the lock, kept before it
+/// is given; or the one another bridge kept while this one waited.
+async fn renew(client: &Arc<Client>, path: &Path, server: &str, refused: Option<&str>) -> Result<String, String> {
     let _held = lock(path).await?;
     // Another bridge may have refreshed it while this one waited, or the
     // credentials been taken away.
-    let mut kept = ours(read(path)?.ok_or(AGAIN)?)?;
-    if usable(&kept) {
+    let mut kept = ours(read(path)?.ok_or(AGAIN)?, server)?;
+    if usable(&kept, refused) {
         return Ok(kept.access_token.expect("a fresh token"));
     }
     let Some(refresh_token) = kept.refresh_token.clone() else {

@@ -15,9 +15,19 @@ pub(super) struct Process {
     child: Arc<fastctx_platform::Child>,
 }
 
+/// How long a program is given to end by itself once its input closes
+/// before it is ended: a bridge keeps the token it was refreshing.
+const GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl Drop for Process {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // Its input closes as the rest of it is dropped; it is ended a while
+        // later whether or not it ended by itself.
+        let child = self.child.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(GRACE);
+            let _ = child.kill();
+        });
     }
 }
 

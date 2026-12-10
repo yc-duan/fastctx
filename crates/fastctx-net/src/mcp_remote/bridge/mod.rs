@@ -50,6 +50,11 @@ pub async fn run(spec: Spec) -> Result<(), String> {
         Transport::Sse => sse::run(url, client, auth, host.clone(), from_host).await,
         Transport::WebSocket => websocket::run(url, auth, host.clone(), from_host).await,
     };
+    // The requests the host left are dropped; a refresh one of them began
+    // is kept before the bridge ends.
+    if let Some(tokens) = &spec.tokens {
+        super::tokens::settle(tokens).await;
+    }
     drop(host);
     let _ = written.await;
     ran
