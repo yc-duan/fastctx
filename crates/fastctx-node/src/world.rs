@@ -476,14 +476,7 @@ pub(crate) async fn change_on(
             })
             .map_err(|error| Failure::new(format!("recording what was seen: {error}"))),
         AccountChange::Rename { machine, to } if link.view().is_me(&machine) => {
-            let from = link.name();
-            link.account_change(account, AccountChange::Rename { machine, to: to.clone() })
-                .await
-                .map_err(Failure::new)?;
-            // The hub took it: this computer is `to` from now on, before its
-            // next connection is welcomed under that name.
-            follow_rename(node, link.hub(), &from, &to);
-            Ok(None)
+            rename_on(node, link, account, machine, &to).await.map(|()| None)
         }
         change => link.account_change(account, change).await.map_err(Failure::new),
     }
@@ -519,11 +512,42 @@ pub async fn rename_here(node: &Arc<Node>, to: MachineName) -> Result<(), Failur
         return Err(Failure::new("this computer is a machine of no hub it is on, so no hub renames it"));
     };
     let machine = link.name();
-    link.account_change(&account, AccountChange::Rename { machine: machine.clone(), to: to.clone() })
-        .await
-        .map_err(Failure::new)?;
-    follow_rename(node, link.hub(), &machine, &to);
+    rename_on(node, &link, &account, machine, &to).await
+}
+
+/// Asks the hub of `link` to rename this computer `to`, and follows it:
+/// this computer is `to` from then on, before its next connection is
+/// welcomed under that name. The hub may take the name and the connection
+/// end before its answer comes; then the name the hub calls it says how it
+/// went.
+async fn rename_on(
+    node: &Arc<Node>,
+    link: &Arc<Link>,
+    account: &AccountName,
+    machine: MachineName,
+    to: &MachineName,
+) -> Result<(), Failure> {
+    let from = link.name();
+    if let Err(error) = link.account_change(account, AccountChange::Rename { machine, to: to.clone() }).await {
+        if !error.contains(fastctx_net::link::UNANSWERED) || !named(node, link, to).await {
+            return Err(Failure::new(error));
+        }
+        node.log.line(format_args!("the hub calls this computer {to}; its answer was lost as the connection ended"));
+    }
+    follow_rename(node, link.hub(), &from, to);
     Ok(())
+}
+
+/// Whether the hub of `link` calls this computer `to`, now or within ten
+/// seconds, as its connection comes back.
+async fn named(node: &Arc<Node>, link: &Link, to: &MachineName) -> bool {
+    for _ in 0..40 {
+        if node.machine().as_str() == to.as_str() || link.view().me().is_some_and(|me| me.name == *to) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    false
 }
 
 /// Logs this computer out of `account`; with no login left on that hub,

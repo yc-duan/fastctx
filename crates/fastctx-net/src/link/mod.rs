@@ -1422,17 +1422,12 @@ impl Inner {
                 .await
                 .map_err(|late| late.to_string())?
                 .ok_or_else(|| format!("not connected to the hub: {}", self.not_connected()))?;
-            return self
-                .ask_on(connection, question)
-                .await?
-                .ok_or_else(|| "the connection to the hub ended before it answered".to_string());
+            return self.ask_on(connection, question).await?.ok_or_else(|| UNANSWERED.to_string());
         }
         fastctx_platform::doing::outside("the hub's answer, including its first connection", within, async {
             let connection =
                 self.connected().await.ok_or_else(|| format!("not connected to the hub: {}", self.not_connected()))?;
-            self.asked_on(connection, question, None)
-                .await?
-                .ok_or_else(|| "the connection to the hub ended before it answered".to_string())
+            self.asked_on(connection, question, None).await?.ok_or_else(|| UNANSWERED.to_string())
         })
         .await
         .map_err(|late| late.to_string())?
@@ -1563,5 +1558,9 @@ fn submits(question: &Question) -> bool {
 
 /// How soon a question the hub accepted the work of is asked again, and for
 /// how long: as a call between machines is.
+/// What an asking says when its connection ended before the hub answered:
+/// whether the hub did what was asked is not known from here.
+pub const UNANSWERED: &str = "the connection to the hub ended before it answered";
+
 const ASKS_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 const ASKS_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);

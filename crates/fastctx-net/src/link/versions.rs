@@ -319,7 +319,7 @@ impl Link {
         )
         .await
         .map_err(|late| late.to_string())?
-        .map_err(|_| "the connection to the hub ended before it answered")??;
+        .map_err(|_| super::UNANSWERED)??;
         match answer {
             Told::Package { size } => Ok(PackageReady { size, _interest: interest }),
             _ => Err("the hub answered something other than a package".to_string()),
