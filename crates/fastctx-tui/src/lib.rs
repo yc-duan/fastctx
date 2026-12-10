@@ -163,6 +163,14 @@ pub(crate) async fn attend<S: Surface>(
     let mut clock = tokio::time::interval(Duration::from_secs(1));
     clock.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut failed = None;
+    // The page the interface opens on asks what it shows, as every page
+    // opened after it does.
+    for (page, work) in app.begin() {
+        match work {
+            Work::Job(job) => feed::run(world.clone(), answer_sender.clone(), page, *job),
+            Work::Ask(ask) => ask.run(world.clone(), answer_sender.clone(), page),
+        }
+    }
     loop {
         feeds.follow(app.feed());
         subs.follow(app.subs());

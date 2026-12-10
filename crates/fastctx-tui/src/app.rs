@@ -346,6 +346,13 @@ impl App {
         }
     }
 
+    /// What the first page asks of the World as the interface opens.
+    pub fn begin(&mut self) -> Vec<(u64, Work)> {
+        let ctx = self.ctx.clone();
+        let (id, page) = self.top();
+        page.starts(&ctx).into_iter().map(|work| (id, work)).collect()
+    }
+
     /// Advances the clock and the breathing of busy marks.
     pub fn tick(&mut self) {
         self.ctx.now = Timestamp::now();
