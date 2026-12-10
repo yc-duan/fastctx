@@ -1,0 +1,541 @@
+//! The World as it is now, the first thing shown: the conversations that
+//! wait for the user, those at work, the commands still running in the
+//! background, and what happened lately on every machine that answers.
+//! A conversation is opened from here and a new one begun; a command's
+//! output is read and the command stopped after being asked.
+
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::residents::Origin;
+use fastctx_types::run::{EndedHow, ExitStatus};
+use fastctx_types::session::TurnHow;
+use fastctx_types::since::{MachineSince, SinceEvent, SinceKind, WorldSince};
+use fastctx_types::town::{MachineWho, ResidentNow, RunningJob};
+use fastctx_types::{Address, JobId};
+use jiff::Timestamp;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+
+use super::Place;
+use super::lines::LinesPage;
+use super::new_talk::NewTalkPage;
+use crate::app::{Act, Ctx};
+use crate::design::Role;
+use crate::kit::panel::{Answer, Confirm};
+use crate::pages::{List, Page, Sheet, quiet, sheet, talk, wrong};
+use crate::paint::{self, Row};
+use crate::view::{Ask, Got, Sub, View};
+use crate::words::clock;
+use crate::{text, who};
+
+/// How far back what happened lately is asked for, in hours: the keys `[`
+/// and `]` go from one to the next.
+const SPANS: [u64; 5] = [1, 6, 24, 72, 168];
+
+/// The most of what happened that is listed.
+const LATELY: usize = 200;
+
+enum Came {
+    Since(u64, Result<Box<WorldSince>, String>),
+    Program(Result<Box<fastctx_types::renewal::Status>, String>),
+    Stopped(Result<(), String>),
+}
+
+/// The thing the keys are on.
+enum Under<'a> {
+    Talk(&'a ResidentNow),
+    Job(&'a RunningJob),
+    /// Something that happened, and the conversation it is of where it is
+    /// of one.
+    Happened(Option<&'a Address>),
+}
+
+pub struct NowPage {
+    /// The place in `SPANS` of how far back is asked.
+    span: usize,
+    lately: Option<Box<WorldSince>>,
+    lately_failed: Option<String>,
+    program: Option<Result<fastctx_types::renewal::Status, String>>,
+    list: List,
+    over: Option<(Confirm, JobId, fastctx_types::access::Written)>,
+    said: Option<(String, bool)>,
+}
+
+impl Default for NowPage {
+    fn default() -> Self {
+        Self {
+            span: 2,
+            lately: None,
+            lately_failed: None,
+            program: None,
+            list: List::default(),
+            over: None,
+            said: None,
+        }
+    }
+}
+
+/// The name a conversation goes by: its host's, else its first words, else
+/// its id.
+fn name(resident: &ResidentNow) -> String {
+    resident
+        .now
+        .as_ref()
+        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
+        .map(|name| text::first_line(&name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| resident.about.id.to_string())
+}
+
+/// The conversation something that happened is of, where it is of one.
+fn of(event: &SinceEvent) -> Option<&Address> {
+    match &event.what {
+        SinceKind::TurnEnded { resident, .. }
+        | SinceKind::ResidentBorn { resident, .. }
+        | SinceKind::ResidentMoved { resident, .. }
+        | SinceKind::SubmissionUncertain { resident, .. } => Some(resident),
+        SinceKind::ColleagueAsked { colleague, .. } | SinceKind::AnswerDelivery { colleague, .. } => Some(colleague),
+        SinceKind::JobEnded { owner, .. } => owner.resident(),
+        _ => None,
+    }
+}
+
+impl NowPage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The conversations the user opened that go on, wherever they live.
+    fn talks(ctx: &Ctx) -> Vec<&ResidentNow> {
+        let Some(world) = &ctx.world else { return Vec::new() };
+        world
+            .who
+            .machines
+            .iter()
+            .filter_map(|machine| match machine {
+                MachineWho::Answered { reply, .. } => Some(&reply.residents),
+                _ => None,
+            })
+            .flatten()
+            .filter(|resident| resident.removed.is_none() && !resident.benched)
+            .collect()
+    }
+
+    /// Those that wait for the user, then those at work: the longest at it
+    /// first.
+    fn waiting_and_working(ctx: &Ctx) -> (Vec<&ResidentNow>, Vec<&ResidentNow>) {
+        let waits = |resident: &&ResidentNow| resident.now.as_ref().is_some_and(|now| now.waiting_for_user);
+        let since = |resident: &&ResidentNow| resident.now.as_ref().map(|now| now.since);
+        let talks = Self::talks(ctx);
+        let mut waiting: Vec<&ResidentNow> = talks.iter().copied().filter(waits).collect();
+        let mut working: Vec<&ResidentNow> = talks
+            .iter()
+            .copied()
+            .filter(|resident| !waits(resident) && fastctx_client::town::busy(resident))
+            // A colleague at work is told of under the one that asked it.
+            .filter(|resident| matches!(resident.about.origin, Origin::User))
+            .collect();
+        waiting.sort_by_key(since);
+        working.sort_by_key(since);
+        (waiting, working)
+    }
+
+    fn jobs(ctx: &Ctx) -> Vec<&RunningJob> {
+        let Some(world) = &ctx.world else { return Vec::new() };
+        let mut jobs: Vec<&RunningJob> = world
+            .who
+            .machines
+            .iter()
+            .filter_map(|machine| match machine {
+                MachineWho::Answered { reply, .. } => Some(&reply.jobs),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        jobs.sort_by_key(|job| job.started_at);
+        jobs
+    }
+
+    /// What happened lately that is told of, the latest first.
+    fn happened(&self) -> Vec<&SinceEvent> {
+        let Some(lately) = &self.lately else { return Vec::new() };
+        let mut events: Vec<&SinceEvent> = lately
+            .events
+            .iter()
+            .filter(|event| match &event.what {
+                SinceKind::TurnEnded { .. }
+                | SinceKind::JobEnded { .. }
+                | SinceKind::ColleagueAsked { .. }
+                | SinceKind::ResidentMoved { .. }
+                | SinceKind::ProjectVersion { .. }
+                | SinceKind::SubmissionUncertain { .. }
+                | SinceKind::MachineConnected
+                | SinceKind::MachineOffline => true,
+                // A colleague's birth is its being asked, said once.
+                SinceKind::ResidentBorn { origin, .. } => matches!(origin, Origin::User),
+                SinceKind::AnswerDelivery { outcome, .. } => {
+                    matches!(outcome, fastctx_types::residents::Outcome::Failed { .. })
+                }
+                _ => false,
+            })
+            .collect();
+        events.sort_by_key(|event| std::cmp::Reverse(event.at));
+        events.truncate(LATELY);
+        events
+    }
+
+    fn ask_since(&self) -> Ask {
+        let hours = SPANS[self.span];
+        Ask::new(move |world| async move {
+            let since = Timestamp::now() - jiff::SignedDuration::from_hours(hours as i64);
+            Came::Since(hours, world.since(since, None).await.map(Box::new).map_err(|error| error.to_string()))
+        })
+    }
+
+    /// One thing that happened, in a line.
+    fn said(&self, ctx: &Ctx, event: &SinceEvent) -> (String, Role) {
+        let words = &ctx.words;
+        let who = |address: &Address| match who::standing(ctx, address) {
+            Some(resident) => name(resident),
+            None => who::address_name(ctx, address),
+        };
+        match &event.what {
+            SinceKind::TurnEnded { resident, end, .. } => {
+                let said = end.last_message.as_deref().map(text::first_line).filter(|said| !said.is_empty());
+                let reason = end.reason.as_deref().map(text::first_line);
+                match &end.how {
+                    TurnHow::Completed => (words.now_turn_done(&who(resident), said.as_deref()), Role::Text),
+                    TurnHow::Failed => (words.now_turn_failed(&who(resident), reason.as_deref()), Role::Wrong),
+                    TurnHow::Interrupted => (words.now_turn_stopped(&who(resident)), Role::Muted),
+                    TurnHow::Other(how) => (format!("{}{}{how}", who(resident), words.colon()), Role::Muted),
+                }
+            }
+            SinceKind::JobEnded { how, exit, script, .. } => {
+                let ended = match (exit.as_ref().map(|exit| &exit.status), how) {
+                    (Some(ExitStatus::Code(code)), _) => words.told_how(&format!("exited {code}")),
+                    (Some(ExitStatus::Signal(signal)), _) => words.told_how(&format!("ended by signal {signal}")),
+                    (None, EndedHow::Finished) => words.told_how("finished"),
+                    (None, EndedHow::Stopped) => words.told_how("stopped"),
+                    (None, EndedHow::Interrupted { .. }) => words.told_how("interrupted"),
+                    (None, EndedHow::Failed { .. }) => words.told_how("could not run"),
+                };
+                let failed =
+                    matches!(exit.as_ref().map(|exit| &exit.status), Some(ExitStatus::Code(code)) if *code != 0);
+                let role = if failed { Role::Caution } else { Role::Muted };
+                (words.now_job_ended(event.machine.as_str(), &ended, &text::first_line(script)), role)
+            }
+            SinceKind::ColleagueAsked { asker, label, .. } => (words.now_asked(&who(asker), label), Role::Muted),
+            SinceKind::ResidentBorn { resident, .. } => (words.now_begun(&who(resident)), Role::Muted),
+            SinceKind::ResidentMoved { resident, to, .. } => {
+                let town = to.as_ref().map(|town| town.to_string());
+                (words.now_moved(&who(resident), town.as_deref()), Role::Muted)
+            }
+            SinceKind::ProjectVersion { name, version, .. } => (words.now_project(name, *version), Role::Muted),
+            SinceKind::SubmissionUncertain { resident, .. } => (words.now_uncertain(&who(resident)), Role::Caution),
+            SinceKind::AnswerDelivery { colleague, to, .. } => {
+                (words.now_undelivered(&who(colleague), &who(to)), Role::Caution)
+            }
+            SinceKind::MachineConnected => (words.now_machine(event.machine.as_str(), true), Role::Muted),
+            SinceKind::MachineOffline => (words.now_machine(event.machine.as_str(), false), Role::Muted),
+            _ => (String::new(), Role::Faint),
+        }
+    }
+
+    fn under<'a>(&'a self, ctx: &'a Ctx) -> Option<Under<'a>> {
+        let (waiting, working) = Self::waiting_and_working(ctx);
+        let jobs = Self::jobs(ctx);
+        let mut at = self.list.selected;
+        if let Some(resident) = waiting.iter().chain(working.iter()).nth(at) {
+            return Some(Under::Talk(resident));
+        }
+        at -= waiting.len() + working.len();
+        if let Some(job) = jobs.get(at) {
+            return Some(Under::Job(job));
+        }
+        at -= jobs.len();
+        self.happened().get(at).map(|event| Under::Happened(of(event)))
+    }
+
+    fn open(ctx: &Ctx, address: &Address) -> Act {
+        let here = ctx.world.as_ref().map(|world| world.here.clone());
+        let page = match who::standing(ctx, address) {
+            Some(resident) => {
+                let project = resident
+                    .town
+                    .as_ref()
+                    .and_then(|town| ctx.world.as_ref()?.towns.iter().find(|one| one.town == *town))
+                    .map(|town| town.record.name.clone());
+                talk::TalkPage::new(resident.clone(), project, here)
+            }
+            None => {
+                let agent = address.resident.as_str().split('-').next().unwrap_or_default();
+                talk::TalkPage::at(address.clone(), agent.to_string(), None, None, here)
+            }
+        };
+        Act::Push(Page::Talk(Box::new(page)))
+    }
+}
+
+impl View for NowPage {
+    fn start(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        vec![
+            self.ask_since(),
+            Ask::new(|world| async move {
+                let root = world.dir().path().parent().map(std::path::Path::to_path_buf);
+                Came::Program(match root {
+                    Some(root) => fastctx_install::renewal::status(&root)
+                        .await
+                        .map(Box::new)
+                        .map_err(|error| format!("{error:#}")),
+                    None => Err(String::new()),
+                })
+            }),
+        ]
+    }
+
+    fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
+        if !top {
+            return Vec::new();
+        }
+        // What happened lately is asked again as time passes.
+        let hours = SPANS[self.span];
+        vec![Sub::new(format!("lately:{hours}"), move |world, tell| async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let since = Timestamp::now() - jiff::SignedDuration::from_hours(hours as i64);
+                let lately = world.since(since, None).await.map(Box::new).map_err(|error| error.to_string());
+                if !tell.tell(Came::Since(hours, lately)) {
+                    return;
+                }
+            }
+        })]
+    }
+
+    fn animating(&self) -> bool {
+        true
+    }
+
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
+        let words = &ctx.words;
+        let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
+        match *came {
+            // An answer for a span no longer shown is dropped.
+            Came::Since(hours, _) if hours != SPANS[self.span] => {}
+            Came::Since(_, Ok(lately)) => {
+                self.lately = Some(lately);
+                self.lately_failed = None;
+            }
+            Came::Since(_, Err(why)) => self.lately_failed = Some(why),
+            Came::Program(status) => {
+                self.program =
+                    Some(status.map(|status| *status)).filter(|status| !matches!(status, Err(why) if why.is_empty()))
+            }
+            Came::Stopped(Ok(())) => {
+                self.over = None;
+                self.said = Some((words.running_stop_asked().to_string(), false));
+            }
+            Came::Stopped(Err(why)) => match &mut self.over {
+                Some((confirm, ..)) => confirm.failed(text::first_line(&why)),
+                None => self.said = Some((text::first_line(&why), true)),
+            },
+        }
+        Act::Stay
+    }
+
+    fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        let words = &ctx.words;
+        if let Some((confirm, job, machine)) = &mut self.over {
+            match confirm.key(&key) {
+                Answer::Nothing => {}
+                Answer::Left => self.over = None,
+                Answer::Go => {
+                    confirm.working();
+                    let (job, machine) = (job.clone(), machine.clone());
+                    return Act::Ask(Ask::new(move |world| async move {
+                        Came::Stopped(world.stop_job(job, Some(machine)).await.map_err(|error| error.to_string()))
+                    }));
+                }
+            }
+            return Act::Stay;
+        }
+        let (waiting, working) = Self::waiting_and_working(ctx);
+        let count = waiting.len() + working.len() + Self::jobs(ctx).len() + self.happened().len();
+        if self.list.key(&key, count) {
+            return Act::Stay;
+        }
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return Act::Stay;
+        }
+        self.said = None;
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
+            KeyCode::Char('n') if ctx.conversations => Act::Push(Page::View(Box::new(NewTalkPage::new(None)))),
+            KeyCode::Char('c') => Act::Do(crate::app::Job::Conversations { on: !ctx.conversations }),
+            // How far back what happened is told: shorter, longer.
+            KeyCode::Char('[') | KeyCode::Char(']') => {
+                let span = if key.code == KeyCode::Char('[') {
+                    self.span.saturating_sub(1)
+                } else {
+                    (self.span + 1).min(SPANS.len() - 1)
+                };
+                if span == self.span {
+                    return Act::Stay;
+                }
+                self.span = span;
+                self.lately = None;
+                Act::Ask(self.ask_since())
+            }
+            KeyCode::Enter => match self.under(ctx) {
+                Some(Under::Talk(resident)) => Self::open(ctx, &fastctx_client::town::address(resident)),
+                Some(Under::Job(job)) => {
+                    let crumbs = vec![words.world().to_string(), text::fit(&text::first_line(&job.command), 40)];
+                    let page = LinesPage::output(crumbs, job.written(), job.output.clone(), job.job.clone());
+                    Act::Push(Page::View(Box::new(page)))
+                }
+                Some(Under::Happened(Some(address))) if ctx.conversations => Self::open(ctx, address),
+                _ => Act::Stay,
+            },
+            KeyCode::Char('x') => {
+                if let Some(Under::Job(job)) = self.under(ctx) {
+                    let confirm =
+                        Confirm::new(words.running_stop_title(), words.running_stop_what(), words.running_stop());
+                    self.over = Some((confirm, job.job.clone(), job.written()));
+                }
+                Act::Stay
+            }
+            _ => Act::Stay,
+        }
+    }
+
+    fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let width = paint::column(area).width as usize;
+        let mut rows = Vec::new();
+        if let Some(program) = &self.program {
+            rows.extend(crate::pages::program::rows(ctx, program, width));
+        }
+        let mut item = 0;
+        let project = |resident: &ResidentNow| {
+            let town = resident.town.as_ref()?;
+            ctx.world.as_ref()?.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone())
+        };
+        let (waiting, working) = if ctx.conversations { Self::waiting_and_working(ctx) } else { Default::default() };
+        // A conversation's line: its name, then where it is and since when
+        // it stands as it does.
+        let talk_row = |resident: &ResidentNow, item: usize, waits: bool| {
+            let mark = if waits { Span::styled("●", look.text(Role::Caution)) } else { who::mark(ctx, resident) };
+            let left = Line::from(vec![mark, Span::raw("  "), Span::styled(name(resident), look.text(Role::Text))]);
+            let mut about = who::resident_name(ctx, resident);
+            if let Some(project) = project(resident) {
+                about = format!("{about} · {project}");
+            }
+            let since = resident.now.as_ref().map(|now| words.since(now.since, ctx.now)).unwrap_or_default();
+            let right = Line::from(vec![
+                Span::styled(about, look.text(Role::Muted)),
+                Span::styled(format!("   {since}"), look.text(Role::Faint)),
+            ]);
+            Row::new(left).right(right).item(item)
+        };
+        if !waiting.is_empty() {
+            paint::open_section(&mut rows, paint::section(words.now_waiting(), look));
+            for resident in &waiting {
+                rows.push(talk_row(resident, item, true));
+                item += 1;
+            }
+        }
+        if ctx.conversations {
+            paint::open_section(&mut rows, paint::section(words.now_working(), look));
+            if working.is_empty() {
+                rows.push(Row::new(quiet(ctx, words.now_nobody())));
+            }
+            for resident in &working {
+                rows.push(talk_row(resident, item, false));
+                // What it last did, under it.
+                if let Some(action) = &resident.last_action {
+                    let said = format!("   {} {}", action.hand, text::first_line(&action.what));
+                    rows.push(Row::new(Span::styled(said, look.text(Role::Faint))).item(item));
+                }
+                item += 1;
+            }
+        }
+        let jobs = Self::jobs(ctx);
+        if !jobs.is_empty() {
+            paint::open_section(&mut rows, paint::section(words.running_jobs(), look));
+            for job in &jobs {
+                let left = Line::from(vec![
+                    Span::styled("◌  ", look.faded(Role::Alive, ctx.breath)),
+                    Span::styled(text::first_line(&job.command), look.text(Role::Text)),
+                ]);
+                let by = job.owner.resident().map(|owner| who::address_name(ctx, owner)).unwrap_or_default();
+                let right = format!("{by}   {} · {}", job.machine, words.since(job.started_at, ctx.now));
+                rows.push(Row::new(left).right(Line::from(Span::styled(right, look.text(Role::Faint)))).item(item));
+                item += 1;
+            }
+        }
+        // What happened lately, and which machines could not tell.
+        let span = Line::from(Span::styled(words.now_span(SPANS[self.span]), look.text(Role::Faint)));
+        paint::open_section(&mut rows, paint::section(words.now_lately(), look).right(span));
+        let happened = self.happened();
+        match (&self.lately, &self.lately_failed) {
+            (None, Some(why)) => rows.push(Row::new(wrong(ctx, text::first_line(why)))),
+            (None, None) => rows.push(Row::new(quiet(ctx, words.lines_reading()))),
+            (Some(_), _) if happened.is_empty() => rows.push(Row::new(quiet(ctx, words.now_nothing()))),
+            _ => {}
+        }
+        for event in &happened {
+            let (said, role) = self.said(ctx, event);
+            let left = Line::from(vec![
+                Span::styled(format!("{:<12}", clock(event.at, ctx.now)), look.text(Role::Faint)),
+                Span::styled(said, look.text(role)),
+            ]);
+            rows.push(Row::new(paint::fit_line(&left, width)).item(item));
+            item += 1;
+        }
+        if let Some(lately) = &self.lately {
+            let untold: Vec<String> = lately
+                .machines
+                .iter()
+                .filter_map(|machine| match machine {
+                    MachineSince::Offline { machine, .. } => Some(format!("{machine}（{}）", words.offline())),
+                    MachineSince::NoAnswer { machine, .. } => Some(format!("{machine}（{}）", words.no_answer())),
+                    MachineSince::Answered { .. } => None,
+                })
+                .collect();
+            if !untold.is_empty() {
+                rows.push(Row::blank());
+                rows.push(Row::new(quiet(ctx, words.now_untold(&untold.join("、")))));
+            }
+        }
+        self.list.clamp(item);
+        let mut keys: Vec<(&str, &str)> = Vec::new();
+        match self.under(ctx) {
+            Some(Under::Talk(_)) | Some(Under::Happened(Some(_))) => keys.push(("Enter", words.key_open())),
+            Some(Under::Job(_)) => {
+                keys.push(("Enter", words.running_key_output()));
+                keys.push(("x", words.running_stop()));
+            }
+            _ => {}
+        }
+        if ctx.conversations {
+            keys.push(("n", words.new_title()));
+        }
+        keys.push(("[ ]", words.now_key_span()));
+        keys.push(("c", words.key_conversations(ctx.conversations)));
+        keys.push(("Tab", words.key_places()));
+        keys.push(("Ctrl+K", words.key_palette()));
+        keys.push(("q", words.key_quit()));
+        let note = self
+            .said
+            .as_ref()
+            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        let right = crate::pages::world::link_line(ctx, ctx.world.as_ref().map(|world| &world.nodes));
+        let page = Sheet { place: Some(Place::World), crumbs: Vec::new(), right, rows, keys, note };
+        sheet(ctx, frame, area, &page, &mut self.list);
+        if let Some((confirm, ..)) = &mut self.over {
+            confirm.draw(ctx, frame, area);
+        }
+    }
+}

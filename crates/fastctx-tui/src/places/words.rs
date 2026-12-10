@@ -225,4 +225,142 @@ impl Words {
     pub fn new_key_settings(&self) -> &'static str {
         self.pick("设置", "settings")
     }
+
+    // The World as it is now.
+
+    pub fn now_waiting(&self) -> &'static str {
+        self.pick("待处理", "Waiting for you")
+    }
+
+    pub fn now_working(&self) -> &'static str {
+        self.pick("工作中", "At work")
+    }
+
+    pub fn now_nobody(&self) -> &'static str {
+        self.pick("没有对话在工作", "No conversation is at work")
+    }
+
+    pub fn now_lately(&self) -> &'static str {
+        self.pick("近况", "Lately")
+    }
+
+    /// How far back what happened is told.
+    pub fn now_span(&self, hours: u64) -> String {
+        match (self.lang, hours) {
+            (Lang::Zh, 0..48) => format!("最近 {hours} 小时"),
+            (Lang::Zh, _) => format!("最近 {} 天", hours / 24),
+            (Lang::En, 1) => "the last hour".to_string(),
+            (Lang::En, 0..48) => format!("the last {hours} hours"),
+            (Lang::En, _) => format!("the last {} days", hours / 24),
+        }
+    }
+
+    pub fn now_key_span(&self) -> &'static str {
+        self.pick("近况的时间范围", "how far back")
+    }
+
+    pub fn now_nothing(&self) -> &'static str {
+        self.pick("没有新动态", "Nothing new")
+    }
+
+    /// The machines that could not tell what happened on them.
+    pub fn now_untold(&self, machines: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("未获取：{machines}"),
+            Lang::En => format!("Not told by: {machines}"),
+        }
+    }
+
+    pub fn now_turn_done(&self, who: &str, said: Option<&str>) -> String {
+        match (self.lang, said) {
+            (Lang::Zh, Some(said)) => format!("{who} 一轮完成：{said}"),
+            (Lang::Zh, None) => format!("{who} 一轮完成"),
+            (Lang::En, Some(said)) => format!("{who} finished a turn: {said}"),
+            (Lang::En, None) => format!("{who} finished a turn"),
+        }
+    }
+
+    pub fn now_turn_failed(&self, who: &str, reason: Option<&str>) -> String {
+        match (self.lang, reason) {
+            (Lang::Zh, Some(reason)) => format!("{who} 一轮失败：{reason}"),
+            (Lang::Zh, None) => format!("{who} 一轮失败"),
+            (Lang::En, Some(reason)) => format!("{who}: a turn failed: {reason}"),
+            (Lang::En, None) => format!("{who}: a turn failed"),
+        }
+    }
+
+    pub fn now_turn_stopped(&self, who: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{who} 一轮已中断"),
+            Lang::En => format!("{who}: a turn was stopped"),
+        }
+    }
+
+    pub fn now_job_ended(&self, machine: &str, how: &str, script: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("后台命令在 {machine} 上结束（{how}）：{script}"),
+            Lang::En => format!("Background command on {machine} ended ({how}): {script}"),
+        }
+    }
+
+    pub fn now_asked(&self, who: &str, label: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{who} 请了同事「{label}」"),
+            Lang::En => format!("{who} asked a colleague: \"{label}\""),
+        }
+    }
+
+    pub fn now_begun(&self, who: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("新对话：{who}"),
+            Lang::En => format!("New conversation: {who}"),
+        }
+    }
+
+    pub fn now_moved(&self, who: &str, town: Option<&str>) -> String {
+        match (self.lang, town) {
+            (Lang::Zh, Some(town)) => format!("{who} 移到项目 {town}"),
+            (Lang::Zh, None) => format!("{who} 移出项目"),
+            (Lang::En, Some(town)) => format!("{who} moved to project {town}"),
+            (Lang::En, None) => format!("{who} removed from its project"),
+        }
+    }
+
+    pub fn now_project(&self, name: &str, version: u32) -> String {
+        match self.lang {
+            Lang::Zh => format!("项目 {name} 更新为第 {version} 版"),
+            Lang::En => format!("Project {name} is at version {version}"),
+        }
+    }
+
+    pub fn now_uncertain(&self, who: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{who}：送达状态未知"),
+            Lang::En => format!("{who}: not known whether the words arrived"),
+        }
+    }
+
+    pub fn now_undelivered(&self, colleague: &str, to: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{colleague} 的答复未能交给 {to}"),
+            Lang::En => format!("{colleague}'s answer could not be handed to {to}"),
+        }
+    }
+
+    pub fn now_machine(&self, machine: &str, online: bool) -> String {
+        match (self.lang, online) {
+            (Lang::Zh, true) => format!("{machine} 上线"),
+            (Lang::Zh, false) => format!("{machine} 离线"),
+            (Lang::En, true) => format!("{machine} came online"),
+            (Lang::En, false) => format!("{machine} went offline"),
+        }
+    }
+
+    pub fn projects_count(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("{count} 个项目"),
+            Lang::En if count == 1 => "1 project".to_string(),
+            Lang::En => format!("{count} projects"),
+        }
+    }
 }

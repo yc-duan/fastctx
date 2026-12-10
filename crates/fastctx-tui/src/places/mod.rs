@@ -7,6 +7,8 @@ pub mod events;
 pub mod lines;
 pub mod new_talk;
 pub mod notes;
+pub mod now;
+pub mod projects;
 pub mod reading;
 pub mod side;
 pub mod talks;
@@ -20,14 +22,16 @@ use ratatui::text::{Line, Span};
 
 use crate::app::Ctx;
 use crate::design::Role;
-use crate::pages::{Page, machines, world};
+use crate::pages::{Page, machines};
 use crate::paint;
 use crate::words::Words;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
+    /// The World as it is now.
     World,
-    /// Every conversation, where conversations are on.
+    /// The projects and every conversation, where conversations are on.
+    Projects,
     Talks,
     Machines,
 }
@@ -37,7 +41,7 @@ impl Place {
     pub fn all(ctx: &Ctx) -> Vec<Place> {
         let mut places = vec![Place::World];
         if ctx.conversations {
-            places.push(Place::Talks);
+            places.extend([Place::Projects, Place::Talks]);
         }
         places.push(Place::Machines);
         places
@@ -46,6 +50,7 @@ impl Place {
     pub fn name(self, words: &Words) -> &'static str {
         match self {
             Place::World => words.world(),
+            Place::Projects => words.projects(),
             Place::Talks => words.talks(),
             Place::Machines => words.machines(),
         }
@@ -54,7 +59,8 @@ impl Place {
     /// Its first page, made anew.
     pub fn page(self, _ctx: &Ctx) -> Page {
         match self {
-            Place::World => Page::World(Box::new(world::WorldPage::new())),
+            Place::World => Page::View(Box::new(now::NowPage::new())),
+            Place::Projects => Page::View(Box::new(projects::ProjectsPage::new())),
             Place::Talks => Page::View(Box::new(talks::TalksPage::new())),
             Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
         }
