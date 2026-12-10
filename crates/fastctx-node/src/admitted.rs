@@ -17,20 +17,25 @@ fn path(node: &Node, hub: &HubId) -> PathBuf {
     crate::world::hub_dir(&node.world, hub).join("arrivals.json")
 }
 
-/// Notes who came into the accounts this computer is logged in to at `hub`.
-pub fn notice(node: &Node, hub: &HubId) {
-    let Some(link) = node.link_of(hub) else { return };
+/// Notes who came into the accounts this computer is logged in to at `hub`;
+/// whether anyone did.
+pub fn notice(node: &Node, hub: &HubId) -> bool {
+    let Some(link) = node.link_of(hub) else { return false };
     let view = link.view();
     match fastctx_net::arrivals::notice(&path(node, hub), &view) {
         Ok(noticed) => {
-            for arrival in noticed {
+            for arrival in &noticed {
                 node.log.line(format_args!(
                     "{} came into the account {} of the hub {}",
                     arrival.name, arrival.account, view.hub_name
                 ));
             }
+            !noticed.is_empty()
         }
-        Err(error) => node.log.line(format_args!("keeping who came into this computer's accounts: {error}")),
+        Err(error) => {
+            node.log.line(format_args!("keeping who came into this computer's accounts: {error}"));
+            false
+        }
     }
 }
 

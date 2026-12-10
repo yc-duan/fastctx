@@ -467,8 +467,13 @@ pub(crate) async fn change_on(
 ) -> Result<Option<String>, Failure> {
     match change {
         AccountChange::Logout => log_out(node, link, account).await.map(|()| None),
+        // Kept here only: the interfaces watching the World are told, as no
+        // hub's view changes with it.
         AccountChange::Seen { name } => crate::admitted::shown(node, &link.membership().id, account, &name)
-            .map(|()| None)
+            .map(|()| {
+                node.shown_changed();
+                None
+            })
             .map_err(|error| Failure::new(format!("recording what was seen: {error}"))),
         AccountChange::Rename { machine, to } if link.view().is_me(&machine) => {
             let from = link.name();
@@ -1900,7 +1905,11 @@ impl fastctx_net::link::Node for Handler {
         let swept = self.changes.changed(link.view());
         let (keeping, hub) = (node.clone(), self.hub.clone());
         fastctx_platform::task::spawn_blocking(move || {
-            crate::admitted::notice(&keeping, &hub);
+            // Who came in is written after the World was told the directory
+            // changed: it is told again where anyone did.
+            if crate::admitted::notice(&keeping, &hub) {
+                keeping.shown_changed();
+            }
             if swept && let Err(error) = crate::timeline::last_page::prune(&keeping, &hub) {
                 keeping.log.line(format_args!("pruning cached timeline pages: {error}"));
             }
