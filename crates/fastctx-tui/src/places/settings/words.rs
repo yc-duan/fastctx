@@ -36,6 +36,7 @@ impl Words {
             (_, Section::PromptCodex) => Family::Codex.file().into(),
             (Lang::Zh, Section::Subagents) => "子代理".into(),
             (Lang::En, Section::Subagents) => "Subagents".into(),
+            (_, Section::Collab) => self.collab().into(),
             (Lang::Zh, Section::Notes) => "笔记".into(),
             (Lang::En, Section::Notes) => "Notes".into(),
         }
@@ -52,6 +53,7 @@ impl Words {
                 "written to every Codex and Antigravity that works for you",
             ),
             Section::Subagents => self.subagents_about(),
+            Section::Collab => self.collab_about(),
             Section::Notes => {
                 self.pick("项目与对话的笔记，模型每轮读到它们的名单", "what conversations keep for later ones")
             }

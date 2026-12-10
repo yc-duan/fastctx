@@ -5,6 +5,8 @@
 //! conversations. Each has a page of its own; the account is chosen where
 //! this computer is logged in to several.
 
+pub mod collab;
+mod collab_preset;
 pub mod prefs;
 mod profile;
 pub mod prompt;
@@ -12,6 +14,7 @@ mod subagent;
 pub mod subagents;
 pub mod text_page;
 mod words;
+mod words_collab;
 
 use std::sync::Mutex;
 
@@ -87,6 +90,8 @@ pub enum Section {
     PromptCodex,
     /// Claude's subagents.
     Subagents,
+    /// The models that work together.
+    Collab,
     Notes,
 }
 
@@ -94,6 +99,8 @@ enum Came {
     Profile(Result<Box<ProfileView>, String>),
     /// Whether the account keeps notes.
     Notes(Result<bool, String>),
+    /// Whether its models work together, and how many presets are on.
+    Collab(Result<(bool, usize), String>),
     /// Notes were switched, or why not.
     Switched(Result<bool, String>),
 }
@@ -103,6 +110,7 @@ pub struct SettingsPage {
     read_for: Option<Who>,
     profile: Option<Result<Box<ProfileView>, String>>,
     notes: Option<Result<bool, String>>,
+    collab: Option<Result<(bool, usize), String>>,
     list: List,
     whose: Option<Menu<usize>>,
     sure: Option<Confirm>,
@@ -111,7 +119,16 @@ pub struct SettingsPage {
 
 impl SettingsPage {
     pub fn new() -> Self {
-        Self { read_for: None, profile: None, notes: None, list: List::default(), whose: None, sure: None, said: None }
+        Self {
+            read_for: None,
+            profile: None,
+            notes: None,
+            collab: None,
+            list: List::default(),
+            whose: None,
+            sure: None,
+            said: None,
+        }
     }
 
     /// The lines there are: notes are kept by a computer in no network too.
@@ -124,6 +141,7 @@ impl SettingsPage {
                 Section::PromptClaude,
                 Section::PromptCodex,
                 Section::Subagents,
+                Section::Collab,
             ]);
         }
         sections.push(Section::Notes);
@@ -139,6 +157,12 @@ impl SettingsPage {
             asks.push(Ask::new(
                 move |world| async move { Came::Profile(profile::read(&world, &who).await.map(Box::new)) },
             ));
+        }
+        if let Some(who) = who.clone() {
+            asks.push(Ask::new(move |world| async move {
+                let read = collab::read(&world, &who).await;
+                Came::Collab(read.map(|view| (view.collab.on, view.collab.callees.len())))
+            }));
         }
         let (hub, account) = who.map(|who| (Some(who.hub), Some(who.account))).unwrap_or_default();
         asks.push(Ask::new(move |world| async move {
@@ -165,6 +189,7 @@ impl SettingsPage {
             (Section::PromptClaude, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Claude)),
             (Section::PromptCodex, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Codex)),
             (Section::Subagents, Some(who)) => Box::new(subagents::SubagentsPage::new(crumbs, who, words.subagents())),
+            (Section::Collab, Some(who)) => Box::new(collab::CollabPage::new(crumbs, who, words.collab())),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
                 return match &self.notes {
@@ -209,6 +234,7 @@ impl View for SettingsPage {
         match *came {
             Came::Profile(profile) => self.profile = Some(profile),
             Came::Notes(notes) => self.notes = Some(notes),
+            Came::Collab(collab) => self.collab = Some(collab),
             Came::Switched(Ok(on)) => {
                 self.sure = None;
                 self.notes = Some(Ok(on));
@@ -235,6 +261,7 @@ impl View for SettingsPage {
                         choose(who);
                         self.profile = None;
                         self.notes = None;
+                        self.collab = None;
                         return Act::All(self.read(ctx).into_iter().map(Act::Ask).collect());
                     }
                 }
@@ -304,6 +331,11 @@ impl View for SettingsPage {
                 Section::Notes => match self.notes.as_ref().filter(|_| !stale) {
                     Some(Ok(true)) => (words.kit_on().to_string(), Role::Text),
                     Some(Ok(false)) => (words.kit_off().to_string(), Role::Text),
+                    Some(Err(why)) => (text::first_line(why), Role::Wrong),
+                    None => (words.lines_reading().to_string(), Role::Faint),
+                },
+                Section::Collab => match self.collab.as_ref().filter(|_| !stale) {
+                    Some(Ok((on, presets))) => (words.collab_summary(*on, *presets), Role::Text),
                     Some(Err(why)) => (text::first_line(why), Role::Wrong),
                     None => (words.lines_reading().to_string(), Role::Faint),
                 },

@@ -18,6 +18,11 @@
 //! until 3 台机器 5000  waits until the screen holds the words, at most so
 //!                     many milliseconds (3000 unless said); the script
 //!                     fails where they never come
+//! seek 协助 40         presses Down until the line the keys are on holds
+//!                     the words, at most so many times (80 unless said);
+//!                     the script fails where it never does
+//! on 协助              fails unless the line the keys are on holds the
+//!                     words: said before a key that changes something
 //! shot world          writes the screen as world.txt and world.json
 //! clip id             writes what was last copied as id.clip.txt
 //! ask cmd REQUEST {…} the page on the screen is told its host asks
@@ -247,6 +252,32 @@ async fn play(
                         bail!(failed(format!("「{words}」 never came; the screen was:\n{seen}")));
                     }
                     tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            }
+            "seek" | "on" => {
+                // The last word of a seek, where it is a number, is how
+                // many times Down is pressed at most.
+                let (words, tries) = match rest.rsplit_once(' ') {
+                    Some((words, last)) if step == "seek" && last.parse::<u32>().is_ok() => {
+                        (words, last.parse().unwrap_or(80))
+                    }
+                    _ if step == "seek" => (rest, 80),
+                    _ => (rest, 0),
+                };
+                let marked = || {
+                    let drawn = drawn.lock().expect("the drawn screen");
+                    drawn.lines.iter().any(|line| line.contains(crate::paint::MARK) && line.contains(words))
+                };
+                let mut pressed = 0;
+                while !marked() {
+                    if pressed >= tries {
+                        let seen = screen();
+                        leave();
+                        bail!(failed(format!("the keys are not on「{words}」; the screen was:\n{seen}")));
+                    }
+                    let _ = input.send(Input::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+                    pressed += 1;
+                    tokio::time::sleep(Duration::from_millis(80)).await;
                 }
             }
             "shot" => {
