@@ -4,8 +4,10 @@
 //! not listed yet. A machine is looked through for logins, a folder is
 //! named to be looked in, and a login is opened to be read and changed.
 
+pub mod calls;
 pub mod change;
 pub mod login;
+pub mod usage;
 mod words;
 
 use std::path::PathBuf;

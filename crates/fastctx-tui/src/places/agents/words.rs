@@ -493,4 +493,174 @@ impl Words {
     pub fn login_limits_unread(&self) -> &'static str {
         self.pick("尚无读数", "not read yet")
     }
+
+    // What a login was used for.
+
+    pub fn login_usage_what(&self) -> &'static str {
+        self.pick("本周、按人、按型号、按天", "this week, by person, by model, by day")
+    }
+
+    pub fn login_calls_what(&self) -> &'static str {
+        self.pick("每一次请求", "every request")
+    }
+
+    pub fn usage_week(&self) -> &'static str {
+        self.pick("本周", "This week")
+    }
+
+    /// What the week is reckoned of: this week's figure, the figure set,
+    /// and how far a week may stand from it.
+    pub fn usage_reckoned(&self, week: &str, base: &str, swing: u8) -> String {
+        match self.lang {
+            Lang::Zh => format!("本周额度按 {week} 折算（设定 {base}，波动 {swing}%）"),
+            Lang::En => format!("The week is reckoned as {week} (set to {base}, swing {swing}%)"),
+        }
+    }
+
+    pub fn usage_people(&self) -> &'static str {
+        self.pick("按人", "By person")
+    }
+
+    /// The machine's own use of the login, for no account.
+    pub fn usage_machine_itself(&self) -> &'static str {
+        self.pick("这台电脑自己", "the computer itself")
+    }
+
+    pub fn usage_models(&self) -> &'static str {
+        self.pick("按型号", "By model")
+    }
+
+    pub fn usage_days(&self) -> &'static str {
+        self.pick("按天", "By day")
+    }
+
+    pub fn usage_resets_title(&self) -> &'static str {
+        self.pick("手动重置", "Resets made by hand")
+    }
+
+    pub fn usage_reset_said(&self, at: &str, from: u32, to: u32, by: Option<&str>) -> String {
+        match (self.lang, by) {
+            (Lang::Zh, Some(by)) => format!("{at}  {from}% → {to}%  {by}"),
+            (Lang::Zh, None) => format!("{at}  {from}% → {to}%"),
+            (Lang::En, Some(by)) => format!("{at}  {from}% → {to}%  by {by}"),
+            (Lang::En, None) => format!("{at}  {from}% → {to}%"),
+        }
+    }
+
+    pub fn usage_reset_undone(&self) -> &'static str {
+        self.pick("已撤回", "taken back")
+    }
+
+    pub fn usage_reset(&self) -> &'static str {
+        self.pick("重置本周用量", "Reset the week's usage")
+    }
+
+    pub fn usage_reset_to(&self) -> &'static str {
+        self.pick("重置到百分之几", "To what percent")
+    }
+
+    pub fn usage_reset_hint(&self) -> &'static str {
+        self.pick("0 到 100：本周已用算作这么多", "From 0 to 100: the week's usage counts as this much")
+    }
+
+    pub fn usage_reset_undo(&self) -> &'static str {
+        self.pick("撤回上次重置", "take the last reset back")
+    }
+
+    pub fn usage_reset_done(&self) -> &'static str {
+        self.pick("已更改", "Changed")
+    }
+
+    pub fn usage_key_calls(&self) -> &'static str {
+        self.pick("调用列表", "requests")
+    }
+
+    pub fn calls_title(&self) -> &'static str {
+        self.pick("调用", "Requests")
+    }
+
+    pub fn calls_none(&self) -> &'static str {
+        self.pick("没有调用记录", "No requests")
+    }
+
+    pub fn calls_all(&self) -> &'static str {
+        self.pick("全部", "All")
+    }
+
+    pub fn calls_narrow(&self) -> &'static str {
+        self.pick("筛选", "narrow")
+    }
+
+    pub fn calls_key_pages(&self) -> &'static str {
+        self.pick("上一页、下一页", "pages")
+    }
+
+    pub fn calls_source(&self, source: fastctx_types::usage_calls::CallSource) -> &'static str {
+        use fastctx_types::usage_calls::CallSource;
+        match source {
+            CallSource::Main => self.pick("对话", "conversation"),
+            CallSource::Agent => self.pick("子代理", "subagent"),
+            CallSource::Background => self.pick("后台", "background"),
+        }
+    }
+
+    pub fn calls_outcome(&self, outcome: fastctx_types::usage_calls::CallOutcome) -> &'static str {
+        use fastctx_types::usage_calls::CallOutcome;
+        match outcome {
+            CallOutcome::Completed => self.pick("完成", "completed"),
+            CallOutcome::Failed => self.pick("失败", "failed"),
+            CallOutcome::Interrupted => self.pick("中断", "interrupted"),
+            CallOutcome::Held => self.pick("被暂停", "held"),
+            CallOutcome::Unknown => self.pick("未知", "unknown"),
+        }
+    }
+
+    pub fn calls_page(&self, page: u32) -> String {
+        match self.lang {
+            Lang::Zh => format!("第 {page} 页"),
+            Lang::En => format!("page {page}"),
+        }
+    }
+
+    pub fn calls_page_of(&self, page: u32, pages: u32) -> String {
+        match self.lang {
+            Lang::Zh => format!("第 {page} / {pages} 页"),
+            Lang::En => format!("page {page} of {pages}"),
+        }
+    }
+
+    pub fn calls_total(&self, total: u64) -> String {
+        match self.lang {
+            Lang::Zh => format!("共 {total} 条"),
+            Lang::En => format!("{total} requests"),
+        }
+    }
+
+    pub fn usage_model_unknown(&self) -> &'static str {
+        self.pick("未知型号", "model not told")
+    }
+
+    /// What a host made a request for, by its own name for it: nothing for
+    /// the conversation's own turn; another name is shown as it is.
+    pub fn calls_purpose(&self, purpose: &str) -> String {
+        let said = match purpose {
+            "repl_main_thread" | "sdk" => "",
+            "compact" => self.pick("压缩上下文", "compaction"),
+            "generate_session_title" => self.pick("起标题", "title"),
+            "rename_generate_name" => self.pick("起名", "name"),
+            "prompt_suggestion" => self.pick("提示建议", "prompt suggestion"),
+            "side_question" => self.pick("旁问", "side question"),
+            "away_summary" => self.pick("离开时的摘要", "away summary"),
+            "agent_summary" => self.pick("子代理摘要", "subagent summary"),
+            "tool_use_summary_generation" => self.pick("工具结果摘要", "tool summary"),
+            "extract_memories" | "extract_memories_first_look" => self.pick("提取记忆", "memories"),
+            "web_search_tool" => self.pick("网页搜索", "web search"),
+            "web_fetch_apply" => self.pick("网页读取", "web fetch"),
+            "hook_prompt" | "hook_agent" => self.pick("钩子", "hook"),
+            "resume_cache_warm" => self.pick("续接时预热缓存", "cache warm-up"),
+            "model_validation" => self.pick("校验型号", "model check"),
+            other => return other.to_string(),
+        };
+        said.to_string()
+    }
 }

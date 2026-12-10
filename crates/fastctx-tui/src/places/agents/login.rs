@@ -41,6 +41,10 @@ enum Setting {
     Idle,
     Models,
     Week,
+    /// What it was used for, on a page of its own.
+    Usage,
+    /// The requests it made, on a page of their own.
+    Calls,
 }
 
 /// Leave for Claude was given or withdrawn, or not.
@@ -114,7 +118,7 @@ impl LoginPage {
             if self.agent() == "claude" {
                 settings.push(Setting::Models);
             }
-            settings.push(Setting::Week);
+            settings.extend([Setting::Week, Setting::Usage, Setting::Calls]);
         }
         settings
     }
@@ -208,6 +212,14 @@ impl LoginPage {
                     items.push(Item::new(words.login_model_reset(), None));
                 }
                 self.over = Some(Over::Models(Menu::new(words.login_models(), items)));
+            }
+            Setting::Usage => {
+                let page = super::usage::UsagePage::new(self.crumbs(ctx), self.key.clone(), words.usage_title());
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            Setting::Calls => {
+                let page = super::calls::CallsPage::new(self.crumbs(ctx), self.key.clone(), None);
+                return Act::Push(Page::View(Box::new(page)));
             }
             Setting::Week => {
                 let week = login.week.map(|week| format!("{:.2}", week.0 as f64 / 1_000_000.0)).unwrap_or_default();
@@ -399,6 +411,8 @@ impl LoginPage {
                     faint(if edited { words.login_models_edited().to_string() } else { String::new() }),
                 )
             }
+            Setting::Usage => (words.login_usage_what().to_string(), Vec::new()),
+            Setting::Calls => (words.login_calls_what().to_string(), Vec::new()),
             Setting::Week => {
                 let week = match login.week {
                     Some(week) => format!("${:.2}", week.0 as f64 / 1_000_000.0),
@@ -420,6 +434,8 @@ impl LoginPage {
             Setting::Idle => words.login_idle(),
             Setting::Models => words.login_models(),
             Setting::Week => words.login_week(),
+            Setting::Usage => words.usage_title(),
+            Setting::Calls => words.calls_title(),
         }
     }
 }
