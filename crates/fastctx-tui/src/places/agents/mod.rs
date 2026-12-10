@@ -1,0 +1,436 @@
+//! The agents' logins on every machine: each folder a host keeps a login
+//! in, with whose it is, its limits, and whether the World's tools are in
+//! it and its workbench on; then the folders that look like logins and are
+//! not listed yet. A machine is looked through for logins, a folder is
+//! named to be looked in, and a login is opened to be read and changed.
+
+pub mod change;
+pub mod login;
+mod words;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::access::Written;
+use fastctx_types::agents::{AgentLimits, Fact, Integration};
+use fastctx_types::logins::{FolderChange, Login, MachineLogins, MachineLoginsHeard, Stage, WorldLogins};
+use fastctx_types::{AgentName, MachineName};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+
+use super::Place;
+use crate::app::{Act, Ctx};
+use crate::design::Role;
+use crate::kit::bar::bar;
+use crate::kit::find;
+use crate::kit::folders::{FolderPick, Picked};
+use crate::kit::narrow::Narrow;
+use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
+use crate::paint::{self, Row};
+use crate::text;
+use crate::view::{Ask, Got, Sub, View};
+
+/// A login as the pages of this place know it: where it is, and which.
+#[derive(Clone)]
+pub struct Key {
+    pub machine: MachineName,
+    pub agent: AgentName,
+    pub dir: PathBuf,
+}
+
+impl Key {
+    pub fn written(&self) -> Written {
+        Written::from(&self.machine)
+    }
+}
+
+/// Every machine's logins, as last told.
+pub(super) enum Came {
+    Logins(Result<Box<WorldLogins>, String>),
+    /// A machine's logins after something was asked of it, or why not.
+    Machine(Result<Box<MachineLogins>, String>),
+}
+
+/// One line of the list.
+struct Listed<'a> {
+    machine: &'a MachineName,
+    agent: AgentName,
+    login: &'a Login,
+    /// It is a candidate: found, and not among the logins yet.
+    candidate: bool,
+}
+
+#[derive(Default)]
+pub struct AgentsPage {
+    logins: Option<Box<WorldLogins>>,
+    failed: Option<String>,
+    narrow: Narrow,
+    list: List,
+    /// The folder to look in, being chosen on a machine.
+    over: Option<(Written, Box<FolderPick>)>,
+    said: Option<(String, bool)>,
+}
+
+/// The agents a machine tells logins of, in the order they are listed.
+pub(super) fn agents(logins: &MachineLogins) -> Vec<AgentName> {
+    let mut agents: Vec<AgentName> = ["claude", "codex"].iter().filter_map(|agent| agent.parse().ok()).collect();
+    agents.extend(logins.others.keys().cloned());
+    agents
+}
+
+/// A login's limits in a line: a short bar and a share for each window.
+pub(super) fn limits_line(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
+    let look = &ctx.look;
+    let Fact::Known { value: limits } = limits else { return Vec::new() };
+    let mut windows: Vec<_> = limits.windows.iter().collect();
+    windows.sort_by_key(|window| window.minutes.filter(|minutes| *minutes > 0).unwrap_or(u32::MAX));
+    let mut spans = Vec::new();
+    for window in windows {
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
+        }
+        spans
+            .push(Span::styled(format!("{} ", ctx.words.window(&window.name, window.minutes)), look.text(Role::Faint)));
+        // Past its reset, what was read of the window no longer holds.
+        if window.resets_at.is_some_and(|at| at <= ctx.now) {
+            spans.push(Span::styled(ctx.words.limit_reset(), look.text(Role::Faint)));
+            continue;
+        }
+        spans.extend(bar(ctx, f64::from(window.used_tenths) / 1000.0, 6));
+        spans.push(Span::styled(format!(" {}%", (window.used_tenths + 5) / 10), look.text(Role::Muted)));
+    }
+    spans
+}
+
+/// Whose a login is, as far as it tells: the address, then the plan.
+pub(super) fn whose(login: &Login) -> String {
+    let Some(Fact::Known { value: who }) = login.identity.as_ref().map(|identity| &identity.who) else {
+        return String::new();
+    };
+    [who.email.clone(), who.plan.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+impl AgentsPage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn read() -> Ask {
+        Ask::new(|world| async move {
+            Came::Logins(world.agent_logins_at_once(None).await.map(Box::new).map_err(|error| error.to_string()))
+        })
+    }
+
+    /// The machines that answered, with their logins.
+    fn machines(&self) -> Vec<&MachineLogins> {
+        self.logins
+            .iter()
+            .flat_map(|logins| logins.machines.iter())
+            .filter_map(|machine| match machine {
+                MachineLoginsHeard::Answered { logins, .. } => Some(logins.as_ref()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The lines listed: each machine's logins by agent, then what it found
+    /// that is not a login yet; those that answer what narrows them.
+    fn listed(&self, ctx: &Ctx) -> Vec<Listed<'_>> {
+        let query = self.narrow.query();
+        let mut listed = Vec::new();
+        for machine in self.machines() {
+            for agent in agents(machine) {
+                let Some(of) = machine.of(agent.as_str()) else { continue };
+                let lines =
+                    of.listed.iter().map(|login| (login, false)).chain(of.candidates.iter().map(|login| (login, true)));
+                for (login, candidate) in lines {
+                    let said = format!(
+                        "{} {} {} {}",
+                        ctx.words.agent(agent.as_str()),
+                        machine.machine,
+                        login.dir.display(),
+                        whose(login)
+                    );
+                    if find::score(query, &said).is_some() {
+                        listed.push(Listed { machine: &machine.machine, agent: agent.clone(), login, candidate });
+                    }
+                }
+            }
+        }
+        listed
+    }
+
+    /// The machine the keys are on: that of the login chosen, else the
+    /// first that answered.
+    fn machine_under(&self, ctx: &Ctx) -> Option<MachineName> {
+        self.listed(ctx)
+            .get(self.list.selected)
+            .map(|listed| listed.machine.clone())
+            .or_else(|| self.machines().first().map(|machine| machine.machine.clone()))
+    }
+
+    /// Takes a machine's logins as they stand after something was done.
+    fn take(&mut self, told: MachineLogins) {
+        let Some(logins) = &mut self.logins else { return };
+        for machine in &mut logins.machines {
+            if let MachineLoginsHeard::Answered { logins, .. } = machine
+                && logins.machine == told.machine
+            {
+                **logins = told;
+                return;
+            }
+        }
+    }
+}
+
+impl View for AgentsPage {
+    fn start(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        vec![Self::read()]
+    }
+
+    fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
+        if !top {
+            return Vec::new();
+        }
+        // Read again as time passes: a scan goes on, limits are read.
+        vec![Sub::new("logins", |world, tell| async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                let logins = world.agent_logins_at_once(None).await.map(Box::new).map_err(|error| error.to_string());
+                if !tell.tell(Came::Logins(logins)) {
+                    return;
+                }
+            }
+        })]
+    }
+
+    fn shown(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        vec![Self::read()]
+    }
+
+    fn typing(&self) -> bool {
+        self.narrow.typing() || self.over.is_some()
+    }
+
+    fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
+        if let Some((_, pick)) = &mut self.over {
+            return pick.paste(&pasted).map_or(Act::Stay, Act::Ask);
+        }
+        if self.narrow.paste(&pasted) {
+            self.list.selected = 0;
+        }
+        Act::Stay
+    }
+
+    fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+        let got = match &mut self.over {
+            Some((_, pick)) => match pick.got(got) {
+                Ok(()) => return Act::Stay,
+                Err(got) => got,
+            },
+            None => got,
+        };
+        let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
+        match *came {
+            Came::Logins(Ok(logins)) => {
+                self.logins = Some(logins);
+                self.failed = None;
+            }
+            Came::Logins(Err(why)) => self.failed = Some(why),
+            Came::Machine(Ok(logins)) => {
+                self.said = None;
+                self.take(*logins);
+            }
+            Came::Machine(Err(why)) => self.said = Some((text::first_line(&why), true)),
+        }
+        Act::Stay
+    }
+
+    fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        let words = &ctx.words;
+        if let Some((machine, pick)) = &mut self.over {
+            match pick.key(ctx, &key) {
+                Picked::Nothing => {}
+                Picked::Left => self.over = None,
+                Picked::Ask(ask) => return Act::Ask(ask),
+                Picked::Took(folder) => {
+                    let machine = machine.clone();
+                    self.over = None;
+                    let Some(folder) = folder else { return Act::Stay };
+                    self.said = Some((words.kit_working().to_string(), false));
+                    return Act::Ask(Ask::new(move |world| async move {
+                        Came::Machine(
+                            world
+                                .agent_folder(machine, PathBuf::from(folder), FolderChange::Choose)
+                                .await
+                                .map(Box::new)
+                                .map_err(|error| error.to_string()),
+                        )
+                    }));
+                }
+            }
+            return Act::Stay;
+        }
+        if self.narrow.key(&key) {
+            self.list.selected = 0;
+            return Act::Stay;
+        }
+        let count = self.listed(ctx).len();
+        if self.list.key(&key, count) {
+            return Act::Stay;
+        }
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+            return Act::Stay;
+        }
+        self.said = None;
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
+            KeyCode::Enter => match self.listed(ctx).get(self.list.selected) {
+                Some(listed) => {
+                    let key = Key {
+                        machine: listed.machine.clone(),
+                        agent: listed.agent.clone(),
+                        dir: listed.login.dir.clone(),
+                    };
+                    Act::Push(Page::View(Box::new(login::LoginPage::new(key))))
+                }
+                None => Act::Stay,
+            },
+            // Looks through the machine for logins, or stops looking.
+            KeyCode::Char('s') => {
+                let Some(machine) = self.machine_under(ctx) else { return Act::Stay };
+                let scanning =
+                    self.machines().iter().find(|logins| logins.machine == machine).is_some_and(|logins| {
+                        matches!(logins.scan.as_ref().map(|scan| &scan.usual), Some(Stage::Running))
+                    });
+                self.said = Some((words.kit_working().to_string(), false));
+                Act::Ask(Ask::new(move |world| async move {
+                    Came::Machine(
+                        world
+                            .scan_agents(Written::from(&machine), scanning)
+                            .await
+                            .map(Box::new)
+                            .map_err(|error| error.to_string()),
+                    )
+                }))
+            }
+            // A folder to look in for logins, chosen on the machine.
+            KeyCode::Char('a') => {
+                let Some(machine) = self.machine_under(ctx) else { return Act::Stay };
+                let machine = Written::from(&machine);
+                let (pick, ask) = FolderPick::new(words.agents_pick_folder(), machine.clone(), None, false);
+                self.over = Some((machine, Box::new(pick)));
+                Act::Ask(ask)
+            }
+            _ => Act::Stay,
+        }
+    }
+
+    fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let listed = self.listed(ctx);
+        let mut rows = self.narrow.rows(ctx);
+        match (&self.logins, &self.failed) {
+            (None, Some(why)) => rows.push(Row::new(wrong(ctx, text::first_line(why)))),
+            (None, None) => rows.push(Row::new(quiet(ctx, words.new_agents_reading()))),
+            (Some(_), _) if listed.is_empty() && self.narrow.is_on() => {
+                rows.push(Row::new(quiet(ctx, words.kit_none_found())));
+            }
+            _ => {}
+        }
+        let mut machine_shown: Option<&MachineName> = None;
+        for (item, line) in listed.iter().enumerate() {
+            // Each machine's logins under its name, with how its scan goes.
+            if machine_shown != Some(line.machine) {
+                machine_shown = Some(line.machine);
+                let scan = self
+                    .machines()
+                    .into_iter()
+                    .find(|logins| logins.machine == *line.machine)
+                    .and_then(|logins| logins.scan.as_ref());
+                let scanning = match scan.map(|scan| &scan.usual) {
+                    Some(Stage::Running) => words.agents_scanning().to_string(),
+                    Some(Stage::Failed { reason, .. }) => text::first_line(reason),
+                    _ => String::new(),
+                };
+                let title = paint::section(line.machine.as_str(), look);
+                paint::open_section(&mut rows, title.right(Line::from(Span::styled(scanning, look.text(Role::Muted)))));
+            }
+            let login = line.login;
+            let mark = match (line.candidate, login.integration) {
+                (true, _) => Span::styled("◌  ", look.text(Role::Faint)),
+                (false, Integration::In) if login.workbench => Span::styled("●  ", look.text(Role::Alive)),
+                (false, Integration::In) => Span::styled("○  ", look.text(Role::Muted)),
+                (false, _) => Span::styled("▲  ", look.text(Role::Caution)),
+            };
+            let mut left = vec![
+                mark,
+                Span::styled(words.agent(line.agent.as_str()), look.text(Role::Text)),
+                Span::styled(format!("  {}", login.dir.display()), look.text(Role::Muted)),
+            ];
+            let who = whose(login);
+            if !who.is_empty() {
+                left.push(Span::styled(format!("  {who}"), look.text(Role::Faint)));
+            }
+            // On the right: its limits, then how it stands.
+            let mut right = limits_line(ctx, &login.limits);
+            let standing = if line.candidate {
+                words.agents_candidate().to_string()
+            } else if login.integration != Integration::In {
+                words.login_tools(login.integration).to_string()
+            } else if login.drift.is_some() {
+                words.agents_drift().to_string()
+            } else if login.workbench {
+                words.agents_workbench().to_string()
+            } else {
+                words.login_tools(Integration::In).to_string()
+            };
+            if !right.is_empty() {
+                right.push(Span::raw("   "));
+            }
+            right.push(Span::styled(standing, look.text(Role::Faint)));
+            rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
+        }
+        // The machines that did not answer.
+        let silent: Vec<String> = self
+            .logins
+            .iter()
+            .flat_map(|logins| logins.machines.iter())
+            .filter_map(|machine| match machine {
+                MachineLoginsHeard::Offline { machine, .. } => Some(format!("{machine}（{}）", words.offline())),
+                MachineLoginsHeard::NoAnswer { machine, .. } => Some(format!("{machine}（{}）", words.no_answer())),
+                _ => None,
+            })
+            .collect();
+        if !silent.is_empty() {
+            rows.push(Row::blank());
+            rows.push(Row::new(quiet(ctx, words.now_untold(&silent.join("、")))));
+        }
+        self.list.clamp(listed.len());
+        let mut keys = Vec::new();
+        if self.narrow.typing() {
+            keys.push(("Enter", words.kit_confirm()));
+            keys.push(("Esc", words.kit_cancel()));
+        } else {
+            keys.push(("Enter", words.key_open()));
+            keys.push(("s", words.agents_key_scan()));
+            keys.push(("a", words.agents_key_folder()));
+            keys.push(("/", words.key_narrow()));
+            keys.push(("Tab", words.key_places()));
+            keys.push(("q", words.key_quit()));
+        }
+        let note = self
+            .said
+            .as_ref()
+            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        let page = Sheet { place: Some(Place::Agents), crumbs: Vec::new(), right: Line::default(), rows, keys, note };
+        sheet(ctx, frame, area, &page, &mut self.list);
+        self.narrow.caret(ctx, frame, area);
+        if let Some((_, pick)) = &mut self.over {
+            pick.draw(ctx, frame, area);
+        }
+    }
+}

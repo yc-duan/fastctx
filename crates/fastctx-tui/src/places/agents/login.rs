@@ -1,0 +1,646 @@
+//! One login of an agent on one machine: whose it is, the programs that
+//! run it, its limits; and what is set for it, a line each that Enter
+//! changes: whether the World's tools are in it, its workbench, Claude's
+//! leave to work unattended, its limits read anew, whether its
+//! conversations are named by themselves, how they are compacted once idle,
+//! the models it offers, and the week it is reckoned of.
+
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::agents::{Fact, Integration};
+use fastctx_types::logins::idle::IdleCompaction;
+use fastctx_types::logins::models::ModelChange;
+use fastctx_types::logins::{Drift, Login, MachineLogins, MachineLoginsHeard};
+use fastctx_types::usage::Usd;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+
+use super::change::{ChangePage, Intent};
+use super::{Came, Key, limits_line, whose};
+use crate::app::{Act, Ctx};
+use crate::design::Role;
+use crate::kit::bar::bar;
+use crate::kit::fields::{Field, Form, Formed};
+use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
+use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
+use crate::paint::{self, Row};
+use crate::text;
+use crate::view::{Ask, Got, Sub, View};
+use crate::words::clock;
+
+/// What is set for a login, a line each.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Setting {
+    Tools,
+    Workbench,
+    Consent,
+    Limits,
+    Title,
+    Idle,
+    Models,
+    Week,
+}
+
+/// Leave for Claude was given or withdrawn, or not.
+struct Consented(Result<(), String>);
+
+enum Over {
+    /// The tools are in: brought up to date, or taken out.
+    Tools(Menu<Intent>),
+    Consent(Confirm, bool),
+    Idle(Form),
+    /// The models it offers: one to take out, one to add, or as the World's
+    /// own table has them.
+    Models(Menu<Option<String>>),
+    ModelAdd(Form),
+    Week(Form),
+}
+
+pub struct LoginPage {
+    key: Key,
+    logins: Option<Box<MachineLogins>>,
+    failed: Option<String>,
+    list: List,
+    over: Option<Over>,
+    working: bool,
+    said: Option<(String, bool)>,
+}
+
+impl LoginPage {
+    pub fn new(key: Key) -> Self {
+        Self { key, logins: None, failed: None, list: List::default(), over: None, working: false, said: None }
+    }
+
+    fn read(&self) -> Ask {
+        let machine = self.key.written();
+        Ask::new(move |world| async move { Came::Machine(machine_logins(&world, machine).await) })
+    }
+
+    /// The login as its machine last told it, and whether it is among the
+    /// logins or only found.
+    fn login(&self) -> Option<(&Login, bool)> {
+        let of = self.logins.as_ref()?.of(self.key.agent.as_str())?;
+        let by_dir = |login: &&Login| login.dir == self.key.dir;
+        of.listed.iter().find(by_dir).map(|login| (login, true)).or(of
+            .candidates
+            .iter()
+            .find(by_dir)
+            .map(|login| (login, false)))
+    }
+
+    fn agent(&self) -> &str {
+        self.key.agent.as_str()
+    }
+
+    /// The lines shown for the login as it stands.
+    fn settings(&self) -> Vec<Setting> {
+        let Some((login, listed)) = self.login() else { return Vec::new() };
+        let mut settings = vec![Setting::Tools];
+        let inside = listed && login.integration == Integration::In;
+        if inside && ["claude", "codex", "antigravity"].contains(&self.agent()) {
+            settings.push(Setting::Workbench);
+        }
+        if inside && self.agent() == "claude" {
+            settings.push(Setting::Consent);
+        }
+        if inside && login.workbench {
+            settings.push(Setting::Limits);
+            if self.agent() == "codex" {
+                settings.push(Setting::Title);
+            }
+            settings.push(Setting::Idle);
+            if self.agent() == "claude" {
+                settings.push(Setting::Models);
+            }
+            settings.push(Setting::Week);
+        }
+        settings
+    }
+
+    fn crumbs(&self, ctx: &Ctx) -> Vec<String> {
+        vec![ctx.words.agents().to_string(), format!("{} · {}", ctx.words.agent(self.agent()), self.key.machine)]
+    }
+
+    /// Asks the machine for something that answers with its logins.
+    fn ask<F, Fut>(&mut self, ctx: &Ctx, work: F) -> Act
+    where
+        F: FnOnce(fastctx_client::World, Key) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<MachineLogins, fastctx_client::Error>> + Send + 'static,
+    {
+        self.working = true;
+        self.said = Some((ctx.words.kit_working().to_string(), false));
+        let key = self.key.clone();
+        Act::Ask(Ask::new(move |world| async move {
+            Came::Machine(work(world, key).await.map(Box::new).map_err(|error| error.to_string()))
+        }))
+    }
+
+    /// Enter on a line: what it opens or does.
+    fn act(&mut self, ctx: &Ctx, setting: Setting) -> Act {
+        let words = &ctx.words;
+        let Some((login, listed)) = self.login() else { return Act::Stay };
+        let login = login.clone();
+        match setting {
+            Setting::Tools => {
+                if !listed || login.integration != Integration::In {
+                    let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), Intent::Apply);
+                    return Act::Push(Page::View(Box::new(page)));
+                }
+                // What the user changed of them is written as this release
+                // writes it only where they were changed.
+                let take_back = matches!(login.drift, Some(Drift::Changed { .. }));
+                let items = vec![
+                    Item::new(words.key_update_login(), Intent::Update { take_back }),
+                    Item::new(words.change_go_remove(), Intent::Remove).grave(),
+                ];
+                self.over = Some(Over::Tools(Menu::new(words.login_tools_title(), items)));
+            }
+            Setting::Workbench => {
+                let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), Intent::Workbench(!login.workbench));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            Setting::Consent => {
+                let give = login.unattended != Some(true);
+                let confirm = if give {
+                    Confirm::new(words.new_consent_title(), words.new_consent_what(), words.login_consent_give())
+                } else {
+                    Confirm::new(
+                        words.login_consent_withdraw(),
+                        words.login_consent_withdraw_what(),
+                        words.login_consent_withdraw(),
+                    )
+                };
+                self.over = Some(Over::Consent(confirm, give));
+            }
+            Setting::Limits => {
+                // Claude's are read by its conversations as they work.
+                if self.agent() == "claude" {
+                    self.said = Some((words.login_limits_claude().to_string(), false));
+                    return Act::Stay;
+                }
+                return self.ask(ctx, |world, key| async move {
+                    world.read_agent_limits(key.written(), key.agent, key.dir).await
+                });
+            }
+            Setting::Title => {
+                let on = !login.auto_title;
+                return self.ask(ctx, move |world, key| async move {
+                    world.set_agent_title(key.written(), key.agent, key.dir, on).await
+                });
+            }
+            Setting::Idle => {
+                let idle = login.idle_compaction.unwrap_or_default();
+                let fields = vec![
+                    Field::toggle("on", words.login_idle_on(), idle.on),
+                    Field::text("after", words.login_idle_after(), &idle.after_minutes.to_string()),
+                    Field::text("min", words.login_idle_min(), &idle.min_tokens.to_string()),
+                ];
+                self.over = Some(Over::Idle(Form::new(words.login_idle(), words.kit_save(), fields)));
+            }
+            Setting::Models => {
+                let mut items = vec![Item::new(words.login_model_add(), Some(String::new()))];
+                for model in &login.models {
+                    items.push(Item::new(words.new_place_remove(&model.display_name), Some(model.model.clone())));
+                }
+                if login.model_edits.as_ref().is_some_and(|edits| !edits.is_empty()) {
+                    items.push(Item::new(words.login_model_reset(), None));
+                }
+                self.over = Some(Over::Models(Menu::new(words.login_models(), items)));
+            }
+            Setting::Week => {
+                let week = login.week.map(|week| format!("{:.2}", week.0 as f64 / 1_000_000.0)).unwrap_or_default();
+                let swing = login.swing.map(|swing| swing.to_string()).unwrap_or_default();
+                let fields = vec![
+                    Field::text("week", words.login_week_dollars(), &week).hint(words.login_week_hint()),
+                    Field::text("swing", words.login_week_swing(), &swing).hint(words.login_week_swing_hint()),
+                ];
+                self.over = Some(Over::Week(Form::new(words.login_week(), words.kit_save(), fields)));
+            }
+        }
+        Act::Stay
+    }
+
+    fn key_over(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
+        let words = &ctx.words;
+        let Some(over) = &mut self.over else { return Act::Stay };
+        match over {
+            Over::Tools(menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(intent) => {
+                    self.over = None;
+                    let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), intent);
+                    return Act::Push(Page::View(Box::new(page)));
+                }
+            },
+            Over::Consent(confirm, give) => match confirm.key(key) {
+                Answer::Nothing => {}
+                Answer::Left => self.over = None,
+                Answer::Go => {
+                    confirm.working();
+                    let (machine, give) = (self.key.written(), *give);
+                    // The usual login is named by no folder.
+                    let home = self.login().filter(|(login, _)| !login.default).map(|(login, _)| login.dir.clone());
+                    return Act::Ask(Ask::new(move |world| async move {
+                        Consented(
+                            world
+                                .claude_consent(machine, give, home)
+                                .await
+                                .map(|_| ())
+                                .map_err(|error| error.to_string()),
+                        )
+                    }));
+                }
+            },
+            Over::Idle(form) => match form.key(ctx, key) {
+                Formed::Nothing => {}
+                Formed::Left => self.over = None,
+                Formed::Send => {
+                    let (Ok(after), Ok(min)) = (form.text("after").parse::<u32>(), form.text("min").parse::<u64>())
+                    else {
+                        form.failed(words.login_number_wrong());
+                        return Act::Stay;
+                    };
+                    let setting = IdleCompaction { on: form.on("on"), after_minutes: after, min_tokens: min };
+                    if let Some(problem) = setting.problem() {
+                        form.failed(problem);
+                        return Act::Stay;
+                    }
+                    form.working(ctx);
+                    return self.ask(ctx, move |world, key| async move {
+                        world.set_idle_compaction(key.written(), key.agent, key.dir, setting).await
+                    });
+                }
+            },
+            Over::Models(menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(Some(model)) if model.is_empty() => {
+                    let fields =
+                        vec![Field::text("model", words.login_model_id(), "").hint(words.login_model_hint()).needed()];
+                    self.over =
+                        Some(Over::ModelAdd(Form::new(words.login_model_add(), words.login_model_add(), fields)));
+                }
+                Chose::Took(change) => {
+                    self.over = None;
+                    let change = match change {
+                        Some(model) => ModelChange::Remove { model },
+                        None => ModelChange::Reset,
+                    };
+                    return self.ask(ctx, move |world, key| async move {
+                        world.change_agent_models(key.written(), key.agent, key.dir, change).await
+                    });
+                }
+            },
+            Over::ModelAdd(form) => match form.key(ctx, key) {
+                Formed::Nothing => {}
+                Formed::Left => self.over = None,
+                Formed::Send => {
+                    let model = form.text("model");
+                    form.working(ctx);
+                    return self.ask(ctx, move |world, key| async move {
+                        world.change_agent_models(key.written(), key.agent, key.dir, ModelChange::Add { model }).await
+                    });
+                }
+            },
+            Over::Week(form) => match form.key(ctx, key) {
+                Formed::Nothing => {}
+                Formed::Left => self.over = None,
+                Formed::Send => {
+                    // Nothing typed is the default again.
+                    let week = form.text("week");
+                    let week = match week.trim_start_matches('$').parse::<f64>() {
+                        _ if week.is_empty() => None,
+                        Ok(dollars) => match Usd::from_dollars(dollars) {
+                            Some(week) => Some(week),
+                            None => {
+                                form.wrong("week", words.login_number_wrong());
+                                return Act::Stay;
+                            }
+                        },
+                        Err(_) => {
+                            form.wrong("week", words.login_number_wrong());
+                            return Act::Stay;
+                        }
+                    };
+                    let swing = form.text("swing");
+                    let swing = match swing.parse::<u8>() {
+                        _ if swing.is_empty() => None,
+                        Ok(swing) if swing <= 20 => Some(swing),
+                        _ => {
+                            form.wrong("swing", words.login_week_swing_hint());
+                            return Act::Stay;
+                        }
+                    };
+                    form.working(ctx);
+                    return self.ask(ctx, move |world, key| async move {
+                        world.set_agent_week(key.written(), key.agent, key.dir, week, swing).await
+                    });
+                }
+            },
+        }
+        Act::Stay
+    }
+
+    /// What a line says: what is set, and beside it what more is true.
+    fn value(&self, ctx: &Ctx, setting: Setting, login: &Login, listed: bool) -> (String, Vec<Span<'static>>) {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let faint = |said: String| vec![Span::styled(said, look.text(Role::Faint))];
+        match setting {
+            Setting::Tools => {
+                let said = if !listed { words.agents_candidate() } else { words.login_tools(login.integration) };
+                let more = match &login.drift {
+                    Some(Drift::Changed { location, .. }) => words.login_changed(location),
+                    Some(Drift::Asks { limit }) => words.login_asks(limit.current, limit.requested),
+                    None => String::new(),
+                };
+                (said.to_string(), faint(more))
+            }
+            Setting::Workbench => (
+                (if login.workbench { words.kit_on() } else { words.kit_off() }).to_string(),
+                faint(words.login_bench_what().to_string()),
+            ),
+            Setting::Consent => (
+                match login.unattended {
+                    Some(true) => words.login_consent_given().to_string(),
+                    Some(false) => words.login_needs_consent().to_string(),
+                    None => words.login_consent_unknown().to_string(),
+                },
+                Vec::new(),
+            ),
+            Setting::Limits => {
+                // Not read yet is said plainly; why a reading failed, as told.
+                let read = match &login.limits {
+                    Fact::Known { value } => words.read_ago(&words.ago(value.observed_at, ctx.now)),
+                    Fact::Unavailable { .. } => words.login_limits_unread().to_string(),
+                    Fact::Failed { reason } => text::first_line(reason),
+                };
+                (read, limits_line(ctx, &login.limits))
+            }
+            Setting::Title => {
+                ((if login.auto_title { words.kit_on() } else { words.kit_off() }).to_string(), Vec::new())
+            }
+            Setting::Idle => {
+                let idle = login.idle_compaction.unwrap_or_default();
+                let said = if idle.on {
+                    words.login_idle_said(idle.after_minutes, idle.min_tokens)
+                } else {
+                    words.kit_off().to_string()
+                };
+                (said, Vec::new())
+            }
+            Setting::Models => {
+                let edited = login.model_edits.as_ref().is_some_and(|edits| !edits.is_empty());
+                (
+                    words.login_models_count(login.models.len()),
+                    faint(if edited { words.login_models_edited().to_string() } else { String::new() }),
+                )
+            }
+            Setting::Week => {
+                let week = match login.week {
+                    Some(week) => format!("${:.2}", week.0 as f64 / 1_000_000.0),
+                    None => words.new_usual().to_string(),
+                };
+                (week, faint(login.swing.map(|swing| words.login_week_swing_said(swing)).unwrap_or_default()))
+            }
+        }
+    }
+
+    fn label(&self, ctx: &Ctx, setting: Setting) -> &'static str {
+        let words = &ctx.words;
+        match setting {
+            Setting::Tools => words.login_tools_title(),
+            Setting::Workbench => words.agents_workbench(),
+            Setting::Consent => words.login_consent(),
+            Setting::Limits => words.usage_limits(),
+            Setting::Title => words.login_title(),
+            Setting::Idle => words.login_idle(),
+            Setting::Models => words.login_models(),
+            Setting::Week => words.login_week(),
+        }
+    }
+}
+
+/// One machine's logins, as it tells them now.
+async fn machine_logins(
+    world: &fastctx_client::World,
+    machine: fastctx_types::access::Written,
+) -> Result<Box<MachineLogins>, String> {
+    let logins = world.agent_logins_at_once(Some(machine)).await.map_err(|error| error.to_string())?;
+    logins
+        .machines
+        .into_iter()
+        .find_map(|machine| match machine {
+            MachineLoginsHeard::Answered { logins, .. } => Some(logins),
+            _ => None,
+        })
+        .ok_or_else(|| "the machine did not answer".to_string())
+}
+
+impl View for LoginPage {
+    fn start(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        vec![self.read()]
+    }
+
+    fn shown(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        vec![self.read()]
+    }
+
+    fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
+        if !top {
+            return Vec::new();
+        }
+        let machine = self.key.written();
+        vec![Sub::new(format!("login:{machine}"), move |world, tell| async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                if !tell.tell(Came::Machine(machine_logins(&world, machine.clone()).await)) {
+                    return;
+                }
+            }
+        })]
+    }
+
+    fn typing(&self) -> bool {
+        self.over.is_some()
+    }
+
+    fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
+        match &mut self.over {
+            Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.paste(&pasted),
+            Some(Over::Consent(confirm, _)) => confirm.paste(&pasted),
+            _ => {}
+        }
+        Act::Stay
+    }
+
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
+        let words = &ctx.words;
+        let got = match got.downcast::<Came>() {
+            Ok(came) => {
+                match *came {
+                    Came::Machine(Ok(logins)) => {
+                        self.logins = Some(logins);
+                        self.failed = None;
+                        if std::mem::take(&mut self.working) {
+                            self.over = None;
+                            self.said = None;
+                        }
+                    }
+                    Came::Machine(Err(why)) => {
+                        let why = text::first_line(&why);
+                        if std::mem::take(&mut self.working) {
+                            match &mut self.over {
+                                Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.failed(why),
+                                _ => self.said = Some((why, true)),
+                            }
+                        } else if self.logins.is_none() {
+                            self.failed = Some(why);
+                        }
+                    }
+                    Came::Logins(_) => {}
+                }
+                return Act::Stay;
+            }
+            Err(got) => got,
+        };
+        if let Ok(consented) = got.downcast::<Consented>() {
+            match consented.0 {
+                Ok(()) => {
+                    self.over = None;
+                    self.said = Some((words.login_consent_changed().to_string(), false));
+                    return Act::Ask(self.read());
+                }
+                Err(why) => {
+                    if let Some(Over::Consent(confirm, _)) = &mut self.over {
+                        confirm.failed(text::first_line(&why));
+                    }
+                }
+            }
+        }
+        Act::Stay
+    }
+
+    fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        if self.over.is_some() {
+            return self.key_over(ctx, &key);
+        }
+        let settings = self.settings();
+        if self.list.key(&key, settings.len()) {
+            return Act::Stay;
+        }
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || self.working {
+            return Act::Stay;
+        }
+        self.said = None;
+        match key.code {
+            KeyCode::Esc | KeyCode::Backspace => Act::Back,
+            KeyCode::Enter | KeyCode::Char(' ') => match settings.get(self.list.selected) {
+                Some(setting) => self.act(ctx, *setting),
+                None => Act::Stay,
+            },
+            _ => Act::Stay,
+        }
+    }
+
+    fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
+        let look = &ctx.look;
+        let words = &ctx.words;
+        let muted = look.text(Role::Muted);
+        let mut rows = Vec::new();
+        let settings = self.settings();
+        match (self.login(), &self.failed, &self.logins) {
+            (Some((login, listed)), ..) => {
+                // Where it is and whose.
+                let found = if login.default { words.login_default() } else { "" };
+                rows.push(
+                    Row::new(Span::styled(login.dir.display().to_string(), look.text(Role::Text)))
+                        .right(Line::from(Span::styled(found, look.text(Role::Faint)))),
+                );
+                let who = whose(login);
+                if !who.is_empty() {
+                    rows.push(Row::new(Span::styled(who, muted)));
+                }
+                // The programs that run it, where its machine told them.
+                let of = self.logins.as_ref().and_then(|logins| logins.of(self.agent()));
+                for index in &login.programs {
+                    let Some(program) = of.and_then(|of| of.programs.get(*index as usize)) else { continue };
+                    let path = program.path.as_ref().map(|path| path.display().to_string()).unwrap_or_default();
+                    let version = program.version.clone().unwrap_or_default();
+                    rows.push(Row::new(Line::from(vec![
+                        Span::styled(format!("{}  ", words.login_program()), look.text(Role::Faint)),
+                        Span::styled(format!("{version}  "), muted),
+                        Span::styled(path, look.text(Role::Faint)),
+                    ])));
+                }
+                // Its limits, a line for each window.
+                if let Fact::Known { value: limits } = &login.limits {
+                    let mut windows: Vec<_> = limits.windows.iter().collect();
+                    windows.sort_by_key(|window| window.minutes.filter(|minutes| *minutes > 0).unwrap_or(u32::MAX));
+                    if !windows.is_empty() {
+                        rows.push(Row::blank());
+                    }
+                    for window in windows {
+                        let mut line =
+                            vec![Span::styled(format!("{:<8}", words.window(&window.name, window.minutes)), muted)];
+                        let reset = window.resets_at.is_some_and(|at| at <= ctx.now);
+                        if reset {
+                            line.push(Span::styled(words.limit_reset(), look.text(Role::Faint)));
+                        } else {
+                            line.extend(bar(ctx, f64::from(window.used_tenths) / 1000.0, 24));
+                            line.push(Span::styled(
+                                format!("  {}%", (window.used_tenths + 5) / 10),
+                                look.text(Role::Text),
+                            ));
+                        }
+                        let resets = window
+                            .resets_at
+                            .filter(|at| *at > ctx.now)
+                            .map(|at| words.usage_resets(&clock(at, ctx.now)))
+                            .unwrap_or_default();
+                        rows.push(
+                            Row::new(Line::from(line)).right(Line::from(Span::styled(resets, look.text(Role::Faint)))),
+                        );
+                    }
+                }
+                paint::open_section(&mut rows, paint::section(words.login_settings(), look));
+                let label =
+                    settings.iter().map(|setting| text::width(self.label(ctx, *setting))).max().unwrap_or(0) + 3;
+                for (item, setting) in settings.iter().enumerate() {
+                    let name = self.label(ctx, *setting);
+                    let (value, about) = self.value(ctx, *setting, login, listed);
+                    let left = Line::from(vec![
+                        Span::styled(format!("{name}{}", " ".repeat(label - text::width(name))), muted),
+                        Span::styled(value, look.text(Role::Text)),
+                    ]);
+                    rows.push(Row::new(left).right(Line::from(about)).item(item));
+                }
+            }
+            (None, Some(why), _) => rows.push(Row::new(wrong(ctx, text::first_line(why)))),
+            (None, None, None) => rows.push(Row::new(quiet(ctx, words.lines_reading()))),
+            (None, None, Some(_)) => rows.push(Row::new(quiet(ctx, words.login_gone()))),
+        }
+        self.list.clamp(settings.len());
+        let mut keys = Vec::new();
+        if !settings.is_empty() {
+            keys.push(("Enter", words.kit_change()));
+        }
+        keys.push(("Esc", words.kit_back()));
+        let note = self
+            .said
+            .as_ref()
+            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+        let page = Sheet { place: None, crumbs: self.crumbs(ctx), right: Line::default(), rows, keys, note };
+        sheet(ctx, frame, area, &page, &mut self.list);
+        match &mut self.over {
+            Some(Over::Tools(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Models(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Consent(confirm, _)) => confirm.draw(ctx, frame, area),
+            Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.draw_panel(ctx, frame, area, None),
+            None => {}
+        }
+    }
+}

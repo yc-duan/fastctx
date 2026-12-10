@@ -30,6 +30,9 @@ pub struct Installation {
     pub version: String,
     pub scope: String,
     pub enabled: bool,
+    /// Absent for some plugins of other marketplaces: left empty, which
+    /// fails only the checks made of the World's own plugin.
+    #[serde(default)]
     pub install_path: PathBuf,
     pub installed_at: Option<String>,
     pub last_updated: Option<String>,

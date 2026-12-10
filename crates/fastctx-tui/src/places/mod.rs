@@ -4,6 +4,7 @@
 //! the one in its place; the palette finds them by name.
 
 pub mod activity;
+pub mod agents;
 pub mod events;
 pub mod lines;
 pub mod new_talk;
@@ -34,6 +35,8 @@ pub enum Place {
     /// The projects and every conversation, where conversations are on.
     Projects,
     Talks,
+    /// The agents' logins on every machine.
+    Agents,
     /// What agents changed on the machines.
     Activity,
     Machines,
@@ -46,7 +49,7 @@ impl Place {
         if ctx.conversations {
             places.extend([Place::Projects, Place::Talks]);
         }
-        places.extend([Place::Activity, Place::Machines]);
+        places.extend([Place::Agents, Place::Activity, Place::Machines]);
         places
     }
 
@@ -55,6 +58,7 @@ impl Place {
             Place::World => words.world(),
             Place::Projects => words.projects(),
             Place::Talks => words.talks(),
+            Place::Agents => words.agents(),
             Place::Activity => words.activity(),
             Place::Machines => words.machines(),
         }
@@ -66,6 +70,7 @@ impl Place {
             Place::World => Page::View(Box::new(now::NowPage::new())),
             Place::Projects => Page::View(Box::new(projects::ProjectsPage::new())),
             Place::Talks => Page::View(Box::new(talks::TalksPage::new())),
+            Place::Agents => Page::View(Box::new(agents::AgentsPage::new())),
             Place::Activity => Page::View(Box::new(activity::ActivityPage::new())),
             Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
         }

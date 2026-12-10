@@ -619,7 +619,8 @@ impl Words {
 
     /// One usage window, by its length or the agent's name for it: `5h`.
     pub fn window(&self, name: &str, minutes: Option<u32>) -> String {
-        let minutes = minutes.or(match name {
+        // A length of nothing is a length not told.
+        let minutes = minutes.filter(|minutes| *minutes > 0).or(match name {
             "five_hour" => Some(300),
             "seven_day" => Some(10_080),
             _ => None,
