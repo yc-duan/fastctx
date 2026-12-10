@@ -747,4 +747,151 @@ impl Words {
     pub fn turn_limits(&self) -> &'static str {
         self.pick("额度", "Limits")
     }
+
+    // What the World told the session, said again.
+
+    pub fn told_goal(&self, fact: crate::transcript::told::GoalFact, category: &str) -> String {
+        use crate::transcript::told::GoalFact;
+        let said = match fact {
+            GoalFact::Opened => self.pick("目标已开始", "The goal is on"),
+            GoalFact::UserStopped => {
+                self.pick("你停下了这一轮，目标已暂停", "You stopped this turn; the goal is paused")
+            }
+            GoalFact::RequesterPaused => {
+                self.pick("请它来的对话暂停了目标", "The conversation that asked for it paused the goal")
+            }
+            GoalFact::UsePaused => self.pick(
+                "这段对话所用的登录已暂停使用，目标随之暂停",
+                "The login this conversation uses is paused, and the goal with it",
+            ),
+            GoalFact::Compacted => self.pick(
+                "上一轮放不下上下文，已压缩后继续",
+                "The last turn's context did not fit; compacted, and going on",
+            ),
+            GoalFact::ContextAgain => self
+                .pick("压缩后的第一轮仍放不下上下文", "The first turn after compaction still did not fit its context"),
+            GoalFact::StandingRemind => self
+                .pick("目标仍开着，这次停下没有留下唤醒条件", "The goal stands, and this stop left nothing to wake it"),
+            GoalFact::StandingUnwoken => self.pick(
+                "持续目标连续两次停下且未留下唤醒条件，已暂停",
+                "The standing goal stopped twice with nothing to wake it, and is paused",
+            ),
+            GoalFact::WaitingChanged => self.pick(
+                "同事的目标变了，这段对话等待的事随之改变",
+                "The colleague's goal changed what this conversation waits for",
+            ),
+            GoalFact::ReviewExhausted => self.pick(
+                "已连续送出两条观测的建议，这次停下照准",
+                "Two of the watcher's suggestions in a row were given; this stop stands",
+            ),
+            GoalFact::ReviewFailed => self.pick(
+                "目标的观测三次都未能判断这次停下",
+                "The goal's watcher could not judge this stop in three tries",
+            ),
+            GoalFact::Unreviewed => self.pick(
+                "这个目标没有观测核查，这次停下留给你看",
+                "No watcher checks this goal; this stop is left for you to look at",
+            ),
+            GoalFact::RetryLimit => self.pick(
+                "目标在这台电脑在线时连续出错六小时，已设为阻碍",
+                "The goal failed for six hours while this computer was online, and is blocked",
+            ),
+            GoalFact::QuotaRecovered => {
+                self.pick("额度暂停已结束，目标继续", "The usage pause is over; the goal goes on")
+            }
+            GoalFact::QuotaUnknown => {
+                self.pick("宿主尚未确认可以正常使用额度", "The host has not confirmed that ordinary usage is allowed")
+            }
+            GoalFact::Advice => self.pick("目标的观测给了一条建议", "The goal's watcher made a suggestion"),
+            GoalFact::Stopped => {
+                return match self.lang {
+                    Lang::Zh => format!("上一轮出错停下（{category}），重新开始"),
+                    Lang::En => format!("The last turn stopped on an error ({category}); starting again"),
+                };
+            }
+        };
+        said.to_string()
+    }
+
+    pub fn told_moved_to(&self, town: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("已移到项目 {town}"),
+            Lang::En => format!("Moved to project {town}"),
+        }
+    }
+
+    pub fn told_moved_out(&self) -> &'static str {
+        self.pick("已移出项目", "Removed from project")
+    }
+
+    pub fn told_desk_free(&self, who: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{who} 本轮结束，屏幕已空闲"),
+            Lang::En => format!("{who}'s turn ended; the screen is free"),
+        }
+    }
+
+    pub fn told_desk_taken(&self, who: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{who} 正在使用屏幕，结束后通知"),
+            Lang::En => format!("{who} is using the screen; it is told when the screen is free"),
+        }
+    }
+
+    pub fn told_desk_outside(&self) -> &'static str {
+        self.pick("屏幕正被 Fastctx 之外的会话占用", "Computer Use is held by a session outside Fastctx")
+    }
+
+    pub fn told_job_ended(&self, machine: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("后台命令在 {machine} 上结束"),
+            Lang::En => format!("Background command on {machine} ended"),
+        }
+    }
+
+    /// How a command or a colleague's turn ended, from the words the World
+    /// writes of it: `exited 0, 3m`, `stopped`, `turn completed`.
+    pub fn told_how(&self, how: &str) -> String {
+        // What follows the last comma is how long it took, where it is one.
+        let (what, took) = match how.rsplit_once(", ") {
+            Some((what, took)) if took.chars().next().is_some_and(|c| c.is_ascii_digit()) => (what, Some(took)),
+            _ => (how, None),
+        };
+        let zh = self.lang == Lang::Zh;
+        let said = if let Some(code) = what.strip_prefix("exited ") {
+            if zh { format!("退出 {code}") } else { format!("exit {code}") }
+        } else if let Some(signal) = what.strip_prefix("ended by signal ") {
+            if zh { format!("被信号 {signal} 结束") } else { format!("ended by signal {signal}") }
+        } else if let Some(turn) = what.strip_prefix("turn ") {
+            let (turned, reason) =
+                turn.split_once(": ").map_or((turn, None), |(turned, reason)| (turned, Some(reason)));
+            let turned = match (turned, zh) {
+                ("completed", true) => "本轮完成".to_string(),
+                ("failed", true) => "本轮失败".to_string(),
+                ("interrupted", true) => "本轮中断".to_string(),
+                (other, true) => format!("本轮 {other}"),
+                (other, false) => format!("turn {other}"),
+            };
+            match reason {
+                Some(reason) => format!("{turned}{}{reason}", self.colon()),
+                None => turned,
+            }
+        } else {
+            let head = what.split(": ").next().unwrap_or(what);
+            match head {
+                "stopped" | "stopped by the user" => self.pick("已停止", "stopped"),
+                "finished" => self.pick("已完成", "finished"),
+                "interrupted" => self.pick("中断", "interrupted"),
+                "failed" => self.pick("出错", "failed"),
+                "could not run" => self.pick("未能运行", "could not run"),
+                "in its turn" => self.pick("本轮进行中", "in its turn"),
+                _ => self.pick("已结束", "ended"),
+            }
+            .to_string()
+        };
+        match took {
+            Some(took) => format!("{said}  {took}"),
+            None => said,
+        }
+    }
 }

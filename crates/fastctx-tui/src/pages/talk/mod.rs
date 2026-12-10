@@ -76,9 +76,11 @@ pub struct TalkPage {
     /// Words sent and not answered yet, oldest first; the World answers
     /// each send in turn.
     pending: VecDeque<u64>,
-    /// The conversation's length and the rows it had, as last drawn.
+    /// The conversation's length and the rows it had, as last drawn, and
+    /// the width it was laid out for.
     last_total: usize,
     last_height: usize,
+    last_width: usize,
     /// Each item as last drawn: the row it begins at, the rows it takes,
     /// and whether the first of them is a blank line.
     laid: Vec<(usize, usize, bool)>,
@@ -203,6 +205,7 @@ impl TalkPage {
             pending: VecDeque::new(),
             last_total: 0,
             last_height: 0,
+            last_width: 0,
             laid: Vec::new(),
             cursor: None,
             notice: None,
@@ -984,6 +987,7 @@ impl TalkPage {
         }
         self.last_total = total;
         self.last_height = height;
+        self.last_width = width;
         let bottom_top = total.saturating_sub(height);
         let top = self.top.map_or(bottom_top, |top| top.min(bottom_top));
         // Only the items in view are drawn, from the first that reaches it.

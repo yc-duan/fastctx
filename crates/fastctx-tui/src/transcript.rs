@@ -10,6 +10,7 @@
 
 pub mod commands;
 pub mod ended;
+pub mod told;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -918,6 +919,17 @@ impl Transcript {
         }
         match item {
             Item::Heard { from, text, sending, attached, .. } => {
+                // What the World or another agent told it in a form known
+                // is said in the interface's words, not as the user's are.
+                let relayed = match from {
+                    Some(Speaker::World) => told::lines(ctx, true, text, width, self.details),
+                    Some(Speaker::Resident { .. }) => told::lines(ctx, false, text, width, self.details),
+                    _ => None,
+                };
+                if let Some(lines) = relayed {
+                    out.extend(lines);
+                    return out;
+                }
                 if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {
                     out.push(Line::from(Span::styled(label, look.text(Role::Muted))));
                 }

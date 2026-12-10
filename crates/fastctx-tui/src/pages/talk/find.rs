@@ -70,9 +70,20 @@ impl TalkPage {
         if needle.is_empty() {
             return;
         }
+        // An item holds the words where what it shows does, or what it
+        // says in full: a tool folded holds what its details would show.
+        let shown = self.transcript.blocks(ctx, self.last_width.max(1));
         let holds: Vec<usize> = (0..self.transcript.len())
             .filter(|index| self.rows(*index).is_some())
-            .filter(|index| self.copyable(*index).is_some_and(|said| said.to_lowercase().contains(&needle)))
+            .filter(|index| {
+                let drawn = shown.get(*index).is_some_and(|block| {
+                    block.lines.iter().any(|line| {
+                        let line: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+                        line.to_lowercase().contains(&needle)
+                    })
+                });
+                drawn || self.copyable(*index).is_some_and(|said| said.to_lowercase().contains(&needle))
+            })
             .collect();
         let at = self.cursor.unwrap_or(0);
         let to = if forward {
