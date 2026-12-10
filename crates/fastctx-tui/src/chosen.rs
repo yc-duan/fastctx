@@ -1,34 +1,60 @@
 //! What this computer's terminal interface keeps of its own choices, beside
 //! the World, as the graphical interface keeps its theme in its own storage:
-//! the theme chosen, in `tui.json` in fastctx's folder. None chosen, the
-//! theme follows the system.
+//! the theme chosen and whether only plain letters are drawn, in `tui.json`
+//! in fastctx's folder. None chosen, the theme follows the system and the
+//! drawing characters are used.
 
 use std::path::PathBuf;
 
 use crate::design::Theme;
 
+/// Where it is kept: found once, as finding fastctx's folder looks about.
 fn path() -> Option<PathBuf> {
-    fastctx_install::apply::Places::here().ok().map(|places| places.root.join("tui.json"))
+    static PATH: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| fastctx_install::apply::Places::here().ok().map(|places| places.root.join("tui.json"))).clone()
+}
+
+/// What is kept, as it is; empty where nothing is.
+fn kept() -> serde_json::Map<String, serde_json::Value> {
+    let read = path().and_then(|path| std::fs::read_to_string(path).ok());
+    match read.and_then(|text| serde_json::from_str(&text).ok()) {
+        Some(serde_json::Value::Object(kept)) => kept,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// Keeps `value` under `key`, none taking it away; nothing kept, no file.
+fn keep(key: &str, value: Option<serde_json::Value>) -> std::io::Result<()> {
+    let path = path().ok_or_else(|| std::io::Error::other("fastctx's folder is not known here"))?;
+    let mut kept = kept();
+    match value {
+        Some(value) => kept.insert(key.to_string(), value),
+        None => kept.remove(key),
+    };
+    if kept.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    std::fs::write(path, format!("{}\n", serde_json::Value::Object(kept)))
 }
 
 /// The theme chosen on this computer; none where it follows the system.
 pub fn theme() -> Option<Theme> {
-    let text = std::fs::read_to_string(path()?).ok()?;
-    let kept: serde_json::Value = serde_json::from_str(&text).ok()?;
-    Theme::of(kept.get("theme")?.as_str()?)
+    Theme::of(kept().get("theme")?.as_str()?)
 }
 
 /// Keeps `theme` as chosen, or lets the theme follow the system again.
 pub fn set_theme(theme: Option<Theme>) -> std::io::Result<()> {
-    let path = path().ok_or_else(|| std::io::Error::other("fastctx's folder is not known here"))?;
-    match theme {
-        Some(theme) => {
-            let kept = serde_json::json!({ "theme": theme.tag() });
-            std::fs::write(path, format!("{kept}\n"))
-        }
-        None => match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        },
-    }
+    keep("theme", theme.map(|theme| serde_json::json!(theme.tag())))
+}
+
+/// Whether only plain letters are drawn, as chosen on this computer.
+pub fn plain() -> bool {
+    kept().get("plain").and_then(serde_json::Value::as_bool).unwrap_or(false)
+}
+
+pub fn set_plain(plain: bool) -> std::io::Result<()> {
+    keep("plain", plain.then_some(serde_json::json!(true)))
 }

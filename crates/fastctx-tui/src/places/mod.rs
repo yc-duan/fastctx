@@ -117,8 +117,9 @@ pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &L
     let all = Place::all(ctx);
     let at = all.iter().position(|place| *place == here).unwrap_or(0);
     let wide = |place: &Place| crate::text::width(place.name(&ctx.words)) + 2;
-    // The places shown: from the one shown outwards, while they fit.
-    let room = area.width as usize + 1;
+    // The places shown: from the one shown outwards, while they fit beside
+    // the marks of more before and after.
+    let room = (area.width as usize + 1).saturating_sub(4);
     let (mut first, mut last, mut used) = (at, at, wide(&all[at]));
     loop {
         let before = first.checked_sub(1).filter(|before| used + wide(&all[*before]) <= room);
@@ -136,6 +137,9 @@ pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &L
         }
     }
     let mut spans = Vec::new();
+    if first > 0 {
+        spans.push(Span::styled("‹ ", look.text(Role::Faint)));
+    }
     for place in &all[first..=last] {
         let style =
             if *place == here { look.raised(Role::Text).add_modifier(Modifier::BOLD) } else { look.text(Role::Faint) };

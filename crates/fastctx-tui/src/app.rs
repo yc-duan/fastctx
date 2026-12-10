@@ -69,6 +69,9 @@ pub enum Act {
     Look(Look),
     /// The interface speaks this language from now on.
     Words(Words),
+    /// Only plain letters are drawn from now on, or the drawing characters
+    /// again (`crate::plain`).
+    Plain(bool),
     /// The interface closes, and the program that ran it does this.
     Finish(crate::then::Then),
 }
@@ -242,6 +245,8 @@ pub struct App {
     /// still to be told.
     presence: crate::presence::Presence,
     told: Vec<(String, String)>,
+    /// Only plain letters are drawn (`crate::plain`).
+    plain: bool,
 }
 
 impl App {
@@ -263,6 +268,7 @@ impl App {
             then: None,
             presence: crate::presence::Presence::default(),
             told: Vec::new(),
+            plain: crate::plain::chosen(),
         }
     }
 
@@ -540,6 +546,10 @@ impl App {
                 self.ctx.words = words;
                 Vec::new()
             }
+            Act::Plain(plain) => {
+                self.plain = plain;
+                Vec::new()
+            }
             Act::Finish(then) => {
                 self.then = Some(then);
                 self.quit = true;
@@ -571,6 +581,9 @@ impl App {
         page.draw(&ctx, frame, area, pasting);
         if let Some(over) = &mut self.over {
             over.draw(&ctx, frame, area);
+        }
+        if self.plain {
+            crate::plain::letters(frame.buffer_mut());
         }
     }
 }

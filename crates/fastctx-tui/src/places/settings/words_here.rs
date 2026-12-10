@@ -42,6 +42,21 @@ impl Words {
         }
     }
 
+    pub(crate) fn here_plain(&self) -> &'static str {
+        self.pick("字符", "Characters")
+    }
+
+    pub(crate) fn here_plain_about(&self) -> &'static str {
+        self.pick(
+            "终端把 • ◦ └ ━ › 这类字符画成两格或缺字时，改用纯 ASCII；设了 FASTCTX_ASCII 时以它为准",
+            "Where the terminal draws • ◦ └ ━ › two cells wide or lacks them, plain ASCII instead; FASTCTX_ASCII, where set, comes first",
+        )
+    }
+
+    pub(crate) fn here_plain_name(&self, plain: bool) -> &'static str {
+        if plain { self.pick("仅 ASCII", "Plain ASCII") } else { self.pick("图形字符", "Drawing characters") }
+    }
+
     pub(crate) fn here_talks(&self) -> &'static str {
         self.pick("工作台", "Workbench")
     }
