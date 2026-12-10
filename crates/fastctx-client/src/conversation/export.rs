@@ -14,7 +14,7 @@ pub fn markdown(resident: &ResidentId, events: &[SessionEvent]) -> String {
         _ => "Agent",
     };
     let mut writing = Writing { out: vec![format!("# {resident}")], speaker: String::new(), tools: Vec::new() };
-    for event in events {
+    for event in said_order(events) {
         match &event.happened {
             Happened::Heard { from, text, .. } => {
                 let who = match from {
@@ -52,6 +52,28 @@ pub fn markdown(resident: &ResidentId, events: &[SessionEvent]) -> String {
     let mut text = writing.out.join("\n\n");
     text.push('\n');
     text
+}
+
+/// The events in the order the conversation was said: the user's words that
+/// began a turn before what the turn did, where the World heard them only
+/// after the turn's first steps, as the host's own record has them. Words
+/// said into a turn already begun keep their place.
+fn said_order(events: &[SessionEvent]) -> Vec<&SessionEvent> {
+    let mut order: Vec<&SessionEvent> = Vec::with_capacity(events.len());
+    for event in events {
+        if let Happened::Heard { turn: Some(turn), from: Some(Speaker::User { .. }), .. } = &event.happened {
+            let begun =
+                order.iter().any(|seen| matches!(&seen.happened, Happened::Heard { turn: Some(t), .. } if t == turn));
+            let first =
+                order.iter().position(|seen| matches!(&seen.happened, Happened::Finished { turn: t, .. } if t == turn));
+            if let (false, Some(at)) = (begun, first) {
+                order.insert(at, event);
+                continue;
+            }
+        }
+        order.push(event);
+    }
+    order
 }
 
 struct Writing {

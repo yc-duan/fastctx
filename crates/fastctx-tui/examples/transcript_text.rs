@@ -20,7 +20,8 @@ fn main() -> anyhow::Result<()> {
     let width = args.next().map(|cells| cells.parse()).transpose()?.unwrap_or(200usize);
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let (mut conversation, mut history) = runtime.block_on(Conversation::open(&world, resident, (&machine).into()))?;
+    let (mut conversation, mut history) =
+        runtime.block_on(Conversation::open(&world, resident.clone(), (&machine).into()))?;
     // What this device keeps comes first, its latest part; the whole history
     // follows, as the conversation page takes it. Read until nothing more
     // comes for a few seconds.
@@ -54,6 +55,11 @@ fn main() -> anyhow::Result<()> {
         conversations: true,
         world: None,
     };
+    // `TRANSCRIPT_EXPORT=1` prints the conversation's Markdown export instead.
+    if std::env::var_os("TRANSCRIPT_EXPORT").is_some() {
+        print!("{}", fastctx_client::conversation::export::markdown(&resident, &history));
+        return Ok(());
+    }
     let mut transcript = Transcript::new(Some(machine));
     transcript.history(history);
     // `TRANSCRIPT_KINDS=1` heads each item's lines with what it is.
