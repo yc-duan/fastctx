@@ -1,13 +1,15 @@
 //! The terminal while the TUI has it: raw input, the alternate screen,
-//! pastes bracketed, the cursor hidden unless a page places it. However the
-//! TUI ends, a panic included, the terminal is put back as it was.
+//! pastes bracketed, the cursor hidden unless a page places it, its own
+//! background the ground the interface paints. However the TUI ends, a
+//! panic included, the terminal is put back as it was.
 
 mod colors;
 mod notification;
 #[cfg(windows)]
 mod windows;
 
-use std::io::{self, IsTerminal, Stdout, stdout};
+use std::io::{self, IsTerminal, Stdout, Write as _, stdout};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
@@ -20,6 +22,11 @@ pub(crate) use colors::depth;
 pub use notification::NotificationProtocol;
 
 pub type Term = Terminal<CrosstermBackend<Stdout>>;
+
+/// The ground the terminal is asked to take for its own while the TUI has
+/// it, as `0x00rrggbb`; `OWN_GROUND` where it keeps its own.
+static GROUND: AtomicU32 = AtomicU32::new(OWN_GROUND);
+const OWN_GROUND: u32 = u32::MAX;
 
 /// The terminal, held; dropping it gives the terminal back.
 pub struct Screen {
@@ -50,6 +57,16 @@ impl Screen {
                 Err(error)
             }
         }
+    }
+
+    /// Asks the terminal to take `ground` for its own background while the
+    /// TUI has it (OSC 11): the rim a terminal keeps around its cells, which
+    /// no cell paints, is then of the interface's colour. A terminal that
+    /// does not know the request ignores it.
+    pub fn ground(&mut self, ground: Option<(u8, u8, u8)>) -> io::Result<()> {
+        let kept = ground.map_or(OWN_GROUND, |(r, g, b)| u32::from_be_bytes([0, r, g, b]));
+        GROUND.store(kept, Ordering::Relaxed);
+        take_ground()
     }
 
     /// The latest terminal focus report, or `Unknown` until one arrives.
@@ -93,6 +110,7 @@ impl Screen {
         let returned = run();
         enable_raw_mode()?;
         execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        take_ground()?;
         crate::input::start(input.clone())?;
         self.terminal.clear()?;
         Ok(returned)
@@ -106,9 +124,31 @@ impl Drop for Screen {
     }
 }
 
+/// Asks the terminal for the ground kept, where one is.
+fn take_ground() -> io::Result<()> {
+    let ground = GROUND.load(Ordering::Relaxed);
+    if ground == OWN_GROUND {
+        return Ok(());
+    }
+    let [_, r, g, b] = ground.to_be_bytes();
+    let mut out = stdout().lock();
+    write!(out, "\x1b]11;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\")?;
+    out.flush()
+}
+
+/// Gives the terminal its own background back (OSC 111).
+fn give_ground() {
+    if GROUND.load(Ordering::Relaxed) != OWN_GROUND {
+        let mut out = stdout().lock();
+        let _ = write!(out, "\x1b]111\x1b\\");
+        let _ = out.flush();
+    }
+}
+
 /// Gives the terminal back as it was; safe to call more than once.
 fn restore() {
     let input = crate::input::restore();
+    give_ground();
     let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, crossterm::cursor::Show);
     let _ = disable_raw_mode();
     // Said once the screen the user had is back, where it can be read.

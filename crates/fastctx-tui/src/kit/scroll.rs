@@ -48,10 +48,16 @@ impl Scroll {
     }
 
     pub fn draw(&mut self, ctx: &Ctx, buffer: &mut Buffer, area: Rect, rows: &[Row]) {
+        // The titles of its sections hang in the margin, where it has one.
+        let margin = paint::margin_beside(area);
+        let rows = &paint::hung(rows, margin.map_or(0, |margin| margin.width as usize), &ctx.look);
         self.total = rows.len();
         self.height = area.height as usize;
         self.top = self.top.min(self.total.saturating_sub(self.height));
         paint::rows(buffer, area, rows, self.top, None, &ctx.look);
+        if let Some(margin) = margin {
+            paint::heads(buffer, margin, rows, self.top, &ctx.look);
+        }
         let mark = |buffer: &mut Buffer, y: u16, mark: &'static str| {
             text::Layout::default().write_line(
                 buffer,

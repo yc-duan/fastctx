@@ -34,7 +34,7 @@ use crate::kit::bar::bar;
 use crate::kit::find;
 use crate::kit::folders::{FolderPick, Picked};
 use crate::kit::narrow::Narrow;
-use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
+use crate::pages::{List, Page, Sheet, quiet, wrong};
 use crate::paint::{self, Row};
 use crate::text;
 use crate::view::{Ask, Got, Sub, View};
@@ -121,6 +121,78 @@ pub(super) fn limits_line(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'st
         spans.push(Span::styled(format!(" {}%", (window.used_tenths + 5) / 10), look.text(Role::Muted)));
     }
     spans
+}
+
+/// A login's fullest window in a line: its name, a short bar, its share.
+fn fullest(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
+    let look = &ctx.look;
+    let Fact::Known { value: limits } = limits else { return Vec::new() };
+    // Past its reset, what was read of a window no longer holds.
+    let live = limits.windows.iter().filter(|window| window.resets_at.is_none_or(|at| at > ctx.now));
+    let Some(window) = live.max_by_key(|window| window.used_tenths) else { return Vec::new() };
+    let mut spans =
+        vec![Span::styled(format!("{} ", ctx.words.window(&window.name, window.minutes)), look.text(Role::Faint))];
+    spans.extend(bar(ctx, f64::from(window.used_tenths) / 1000.0, 6));
+    spans.push(Span::styled(format!(" {:>3}%", (window.used_tenths + 5) / 10), look.text(Role::Muted)));
+    spans
+}
+
+/// Where a login is, short: the folder's own name, under `~` where it is
+/// the dot folder its agent uses by default.
+fn home_said(login: &Login) -> String {
+    let name = login.dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if login.default && name.starts_with('.') { format!("~/{name}") } else { name }
+}
+
+/// What is said of the login the keys are on, on the sheet beside the
+/// list: who it is and where, how it stands, and each of its windows.
+fn about(ctx: &Ctx, line: &Listed<'_>) -> Vec<Row> {
+    let look = &ctx.look;
+    let words = &ctx.words;
+    let login = line.login;
+    let title = Span::styled(
+        words.agent(line.agent.as_str()),
+        look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD),
+    );
+    let mut rows = vec![
+        Row::new(Line::from(title)).right(Line::from(Span::styled(whose(login), look.text(Role::Muted)))),
+        Row::new(Line::from(Span::styled(login.dir.display().to_string(), look.text(Role::Faint)))),
+        Row::blank(),
+    ];
+    let tools = if login.integration == Integration::In && login.drift.is_some() {
+        Span::styled(words.agents_drift(), look.text(Role::Accent))
+    } else {
+        let role = if login.integration == Integration::In { Role::Text } else { Role::Muted };
+        Span::styled(words.login_tools(login.integration), look.text(role))
+    };
+    rows.push(crate::pages::field(ctx, words.login_tools_title(), vec![tools]));
+    if login.integration == Integration::In {
+        let bench = if login.workbench { words.kit_on() } else { words.kit_off() };
+        rows.push(crate::pages::field(ctx, words.agents_workbench(), vec![Span::styled(bench, look.text(Role::Text))]));
+    }
+    if let Fact::Known { value: limits } = &login.limits {
+        let mut windows: Vec<_> = limits.windows.iter().collect();
+        windows.sort_by_key(|window| window.minutes.filter(|minutes| *minutes > 0).unwrap_or(u32::MAX));
+        if !windows.is_empty() {
+            rows.push(Row::blank());
+        }
+        for window in windows {
+            let name = words.window(&window.name, window.minutes);
+            let mut value = Vec::new();
+            let mut right = Line::default();
+            if window.resets_at.is_some_and(|at| at <= ctx.now) {
+                value.push(Span::styled(words.limit_reset(), look.text(Role::Faint)));
+            } else {
+                value.extend(bar(ctx, f64::from(window.used_tenths) / 1000.0, 16));
+                value.push(Span::styled(format!("  {}%", (window.used_tenths + 5) / 10), look.text(Role::Text)));
+                if let Some(at) = window.resets_at {
+                    right = Line::from(Span::styled(crate::words::clock(at, ctx.now), look.text(Role::Faint)));
+                }
+            }
+            rows.push(crate::pages::field(ctx, &name, value).right(right));
+        }
+    }
+    rows
 }
 
 /// Whose a login is, as far as it tells: the address, then the plan.
@@ -361,6 +433,7 @@ impl View for AgentsPage {
             _ => {}
         }
         let mut machine_shown: Option<&MachineName> = None;
+        let names = listed.iter().map(|line| text::width(&words.agent(line.agent.as_str()))).max().unwrap_or(0);
         for (item, line) in listed.iter().enumerate() {
             // Each machine's logins under its name, with how its scan goes.
             if machine_shown != Some(line.machine) {
@@ -379,38 +452,28 @@ impl View for AgentsPage {
                 paint::open_section(&mut rows, title.right(Line::from(Span::styled(scanning, look.text(Role::Muted)))));
             }
             let login = line.login;
-            let mark = match (line.candidate, login.integration) {
-                (true, _) => Span::styled("◌  ", look.text(Role::Faint)),
-                (false, Integration::In) if login.workbench => Span::styled("●  ", look.text(Role::Alive)),
-                (false, Integration::In) => Span::styled("○  ", look.text(Role::Muted)),
-                (false, _) => Span::styled("▲  ", look.text(Role::Caution)),
-            };
-            let mut left = vec![
-                mark,
-                Span::styled(words.agent(line.agent.as_str()), look.text(Role::Text)),
-                Span::styled(format!("  {}", login.dir.display()), look.text(Role::Muted)),
-            ];
-            let who = whose(login);
-            if !who.is_empty() {
-                left.push(Span::styled(format!("  {who}"), look.text(Role::Faint)));
-            }
-            // On the right: its limits, then how it stands.
-            let mut right = limits_line(ctx, &login.limits);
-            let standing = if line.candidate {
-                words.agents_candidate().to_string()
-            } else if login.integration != Integration::In {
-                words.login_tools(login.integration).to_string()
-            } else if login.drift.is_some() {
-                words.agents_drift().to_string()
-            } else if login.workbench {
-                words.agents_workbench().to_string()
+            // One the World's tools are not in steps back; one that needs a
+            // look says so, and the rest say how full their fullest window
+            // is.
+            let (name, home) = if line.candidate {
+                (look.text(Role::Faint), look.text(Role::Faint))
             } else {
-                words.login_tools(Integration::In).to_string()
+                (look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD), look.text(Role::Muted))
             };
-            if !right.is_empty() {
-                right.push(Span::raw("   "));
-            }
-            right.push(Span::styled(standing, look.text(Role::Faint)));
+            let agent = words.agent(line.agent.as_str());
+            let left = vec![
+                Span::styled(format!("{agent}{}", " ".repeat(names.saturating_sub(text::width(&agent)) + 2)), name),
+                Span::styled(home_said(login), home),
+            ];
+            let right = if line.candidate {
+                vec![Span::styled(words.login_tools(Integration::Out), look.text(Role::Faint))]
+            } else if login.integration != Integration::In {
+                vec![Span::styled(words.login_tools(login.integration), look.text(Role::Caution))]
+            } else if login.drift.is_some() {
+                vec![Span::styled(words.agents_drift(), look.text(Role::Accent))]
+            } else {
+                fullest(ctx, &login.limits)
+            };
             rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
         }
         // The machines that did not answer.
@@ -428,7 +491,13 @@ impl View for AgentsPage {
             rows.push(Row::blank());
             rows.push(Row::new(quiet(ctx, words.now_untold(&silent.join("、")))));
         }
-        self.list.clamp(listed.len());
+        // What is said of the login the keys are on, beside the list.
+        let count = listed.len();
+        let beside = listed
+            .get(self.list.selected.min(count.saturating_sub(1)))
+            .map(|line| about(ctx, line))
+            .unwrap_or_default();
+        self.list.clamp(count);
         let mut keys = Vec::new();
         if self.narrow.typing() {
             keys.push(("Enter", words.kit_confirm()));
@@ -446,7 +515,7 @@ impl View for AgentsPage {
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
         let page = Sheet { place: Some(Place::Agents), crumbs: Vec::new(), right: Line::default(), rows, keys, note };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
         if let Some((_, pick)) = &mut self.over {
             pick.draw(ctx, frame, area);

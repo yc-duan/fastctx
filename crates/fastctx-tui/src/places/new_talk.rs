@@ -891,11 +891,11 @@ impl View for NewTalkPage {
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let words = &ctx.words;
-        let column = paint::column(area);
-        let at = |offset: u16| Rect { y: column.y + offset, height: 1, ..column };
+        let parts = paint::frame(area);
+        let column = parts.body;
         let buffer = frame.buffer_mut();
         let crumbs = vec![words.world().to_string(), words.new_title().to_string()];
-        paint::header(buffer, at(1), look, &crumbs, &Line::default());
+        paint::header(buffer, parts.header, look, &crumbs, &Line::default());
 
         // What it begins with, a line each.
         let settings = self.settings(ctx);
@@ -911,46 +911,44 @@ impl View for NewTalkPage {
             ]);
             rows.push(Row::new(left).right(Line::from(Span::styled(about, look.text(Role::Faint)))).item(index));
         }
-        let rows_area = Rect { y: column.y + 4, height: rows.len() as u16, ..column };
+        let rows_area = Rect { height: rows.len() as u16, ..column };
         paint::rows(buffer, rows_area, &rows, 0, self.at.map(|at| at.min(settings.len() - 1)), look);
 
-        // The place to type, at the foot, as a conversation's is.
-        let bottom = column.height.saturating_sub(1);
-        let footer = at(bottom.saturating_sub(1));
+        // The place to type, at the foot, as a conversation's is: a block
+        // on a raised ground, half a row of it above and below, the words
+        // behind `›`.
+        let footer = parts.footer;
         let left = column.x.saturating_sub(2);
-        let outer = (column.width + 4).min(buffer.area.right().saturating_sub(left));
-        let typing_width = (outer as usize).saturating_sub(6);
+        let outer = (column.width + 3).min(buffer.area.right().saturating_sub(left));
+        let typing_width = (outer as usize).saturating_sub(4);
         let (mut lines, caret) = self.editor.layout(typing_width, look.text(Role::Text));
         let empty = self.editor.text().is_empty();
         if empty {
             lines = vec![Line::from(Span::styled(words.new_first_words(), look.text(Role::Faint)))];
         }
-        let most = (column.height / 3).max(1) as usize;
+        let most = (area.height / 3).max(1) as usize;
         let first_shown = (caret.0 + 1).saturating_sub(most);
         let shown = lines.len().min(most);
-        let box_height = shown as u16 + 2;
-        let box_top = footer.y.saturating_sub(box_height);
-        let border = look.text(Role::Faint);
-        let rule = "─".repeat((outer as usize).saturating_sub(2));
+        let box_bottom = footer.y.saturating_sub(2);
+        let words_top = box_bottom.saturating_sub(shown as u16);
+        let box_top = words_top.saturating_sub(1);
+        let block = Rect { x: left, y: words_top, width: outer, height: shown as u16 };
         let layout = text::Layout::default();
-        layout.write_line(buffer, Rect::new(left, box_top, outer, 1), &Line::styled(format!("╭{rule}╮"), border));
-        layout.write_line(
-            buffer,
-            Rect::new(left, box_top + box_height - 1, outer, 1),
-            &Line::styled(format!("╰{rule}╯"), border),
-        );
-        for row in 0..shown as u16 {
-            let y = box_top + 1 + row;
-            layout.write_line(buffer, Rect::new(left, y, 1, 1), &Line::styled("│", border));
-            layout.write_line(buffer, Rect::new(left + outer - 1, y, 1, 1), &Line::styled("│", border));
+        if let Some(ground) = look.color(Role::Raised) {
+            let half = look.text(Role::Ground).fg(ground);
+            let across = outer as usize;
+            layout.write_line(buffer, Rect::new(left, box_top, outer, 1), &Line::styled("▄".repeat(across), half));
+            layout.write_line(buffer, Rect::new(left, box_bottom, outer, 1), &Line::styled("▀".repeat(across), half));
+            paint::fill(buffer, block, look.on(Role::Text, Role::Raised));
         }
-        layout.write_line(buffer, Rect::new(left + 2, box_top + 1, 1, 1), &Line::styled("❯", muted));
+        layout.write_line(buffer, Rect::new(left, words_top, 1, 1), &Line::styled("›", look.text(Role::Accent)));
         for (row, line) in lines.iter().skip(first_shown).take(shown).enumerate() {
-            let y = box_top + 1 + row as u16;
-            paint::line(buffer, left + 4, y, typing_width as u16, line, &Line::default(), false, look);
+            let y = words_top + row as u16;
+            paint::line(buffer, left + 2, y, typing_width as u16, line, &Line::default(), false, look);
         }
+        paint::reground(buffer, block, look, Role::Raised);
         // Above it, what is going on or went wrong.
-        let status = at(box_top.saturating_sub(column.y + 1));
+        let status = Rect { y: box_top.saturating_sub(1), height: 1, ..column };
         let said = match (&self.said, &self.agents_failed, &self.agents) {
             (Some((said, wrong)), ..) => {
                 Some(Line::from(Span::styled(said.clone(), look.text(if *wrong { Role::Wrong } else { Role::Faint }))))
@@ -988,8 +986,8 @@ impl View for NewTalkPage {
             Some(Over::Consent(confirm)) => confirm.draw(ctx, frame, area),
             None if self.at.is_none() && !self.starting => {
                 let row = caret.0.saturating_sub(first_shown) as u16;
-                let x = if empty { left + 4 } else { left + 4 + caret.1 as u16 };
-                frame.set_cursor_position(Position::new(x, box_top + 1 + row));
+                let x = if empty { left + 2 } else { left + 2 + caret.1 as u16 };
+                frame.set_cursor_position(Position::new(x, words_top + row));
             }
             None => {}
         }

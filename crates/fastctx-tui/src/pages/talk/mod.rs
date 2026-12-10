@@ -41,6 +41,8 @@ use crate::{text, who};
 
 /// The most rows the place to type grows to, as a share of the screen.
 const EDITOR_SHARE: u16 = 3;
+/// The widest a conversation is laid out.
+const MEASURE: u16 = 100;
 
 pub struct TalkPage {
     address: Address,
@@ -780,109 +782,102 @@ impl TalkPage {
         self.follow_world(ctx);
         let words = &ctx.words;
         let look = &ctx.look;
-        let column = paint::column(area);
-        let width = column.width as usize;
+        // The conversation keeps two cells clear at each side and grows no
+        // wider than a line is still comfortable to read. The dot of a step
+        // stands on its left edge; everything read begins two cells in.
+        let pane =
+            Rect { x: area.x + 2, y: area.y, width: area.width.saturating_sub(4).min(MEASURE), height: area.height };
+        let edge = pane.x + 2;
+        let inner = pane.width.saturating_sub(2);
+        let width = pane.width as usize;
         let buffer = frame.buffer_mut();
+        let layout = text::Layout::default();
+        let bottom = pane.y + pane.height.saturating_sub(1);
 
-        // The name, and what is true of the session now.
-        let mut crumbs = vec![words.world().to_string()];
-        crumbs.extend(self.project.clone());
-        crumbs.push(who::name(ctx, &self.agent, &self.address.machine));
+        // The head: the way back, what the conversation is called and
+        // where it is; on the right, how the session stands.
+        let named = who::name(ctx, &self.agent, &self.address.machine);
+        let mut about: Vec<String> = self.project.iter().cloned().collect();
+        let title = match self.transcript.title() {
+            Some(title) => {
+                about.push(named);
+                title.to_string()
+            }
+            None => named,
+        };
+        if let Some(Origin::Colleague { asked_by, label }) = &self.origin {
+            about.push(format!("{}{}", words.asked_by(&who::address_name(ctx, asked_by)), words.quoted(label)));
+        }
+        let head = Line::from(vec![
+            Span::styled("‹ ", look.text(Role::Faint)),
+            Span::styled(title, look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD)),
+            Span::styled(format!("   {}", about.join(" · ")), look.text(Role::Faint)),
+        ]);
         // A turn at work shows above the place to type, where the eye is.
         let mut state = match self.state {
-            Some((Activity::Busy, _)) => Line::default(),
-            Some((Activity::Idle, since)) => Line::from(vec![
-                Span::styled("○ ", look.text(Role::Muted)),
-                Span::styled(format!("{} {}", words.idle(), words.since(since, ctx.now)), look.text(Role::Muted)),
-            ]),
-            Some((Activity::Asleep, _)) => {
-                Line::from(Span::styled(format!("◌ {}", words.asleep()), look.text(Role::Faint)))
-            }
-            None => Line::default(),
+            Some((Activity::Idle, since)) => quiet(ctx, format!("{} {}", words.idle(), words.since(since, ctx.now))),
+            Some((Activity::Asleep, _)) => quiet(ctx, words.asleep().to_string()),
+            _ => Line::default(),
         };
         if self.archived && self.gone.is_none() {
-            state = Line::from(Span::styled(format!("◌ {}", words.talk_archived()), look.text(Role::Faint)));
+            state = quiet(ctx, words.talk_archived().to_string());
         }
-        // How full its context is, beside how it stands.
-        if let Some((used, window)) = self.transcript.context() {
-            if !state.spans.is_empty() {
-                state.spans.push(Span::styled("  ·  ", look.text(Role::Faint)));
-            }
-            state.spans.push(Span::styled(words.context_used(used, window), look.text(Role::Muted)));
-        }
-        let at = |offset: u16| Rect { y: column.y + offset, height: 1, ..column };
-        paint::header(buffer, at(1), look, &crumbs, &state);
-        let mut about = Vec::new();
-        match &self.origin {
-            Some(Origin::Colleague { asked_by, label }) => {
-                about.push(format!("{}{}", words.asked_by(&who::address_name(ctx, asked_by)), words.quoted(label)))
-            }
-            Some(Origin::User) => about.push(words.opened_by_you().to_string()),
-            None => {}
-        }
-        if let Some(title) = self.transcript.title() {
-            about.push(words.quoted(title));
-        }
-        about.extend(Some(self.model_said(ctx)).filter(|model| !model.is_empty()));
-        about.push(self.address.resident.to_string());
-        paint::line(
-            buffer,
-            column.x,
-            column.y + 2,
-            column.width,
-            &quiet(ctx, about.join("  ·  ")),
-            &Line::default(),
-            false,
-            look,
-        );
+        paint::line(buffer, pane.x, pane.y, pane.width, &head, &state, false, look);
 
-        // The place to type, at the bottom: a rounded box, `❯` before the
-        // first line, the keys right under it.
-        let bottom = column.height.saturating_sub(1);
-        let footer = at(bottom.saturating_sub(1));
-        let left = column.x.saturating_sub(2);
-        let outer = (column.width + 4).min(buffer.area.right().saturating_sub(left));
-        let typing_width = (outer as usize).saturating_sub(6);
+        // The place to type, at the bottom: a block on a raised ground,
+        // half a row of it above and below; the words behind `›`, and under
+        // them the model on the left and how full the context is on the
+        // right. The keys stand a row under it.
+        let footer = Rect { x: edge, y: bottom, width: inner, height: 1 };
+        let typing_width = (pane.width as usize).saturating_sub(4);
         let (mut lines, caret) = self.editor.layout(typing_width, look.text(Role::Text));
         let empty = self.editor.text().is_empty();
         if empty && self.gone.is_none() {
             lines = vec![Line::from(Span::styled(words.say_to(&words.agent(&self.agent)), look.text(Role::Faint)))];
         }
-        let most = (column.height / EDITOR_SHARE).max(1) as usize;
+        let most = (pane.height / EDITOR_SHARE).max(1) as usize;
         let first_shown = (caret.0 + 1).saturating_sub(most);
         let shown = lines.len().min(most);
-        let box_height = shown as u16 + 2;
-        let box_top = footer.y.saturating_sub(box_height);
-        let border = look.text(Role::Faint);
-        let rule = "─".repeat((outer as usize).saturating_sub(2));
-        let layout = text::Layout::default();
-        layout.write_line(buffer, Rect::new(left, box_top, outer, 1), &Line::styled(format!("╭{rule}╮"), border));
-        layout.write_line(
-            buffer,
-            Rect::new(left, box_top + box_height - 1, outer, 1),
-            &Line::styled(format!("╰{rule}╯"), border),
-        );
-        for row in 0..shown as u16 {
-            let y = box_top + 1 + row;
-            layout.write_line(buffer, Rect::new(left, y, 1, 1), &Line::styled("│", border));
-            layout.write_line(buffer, Rect::new(left + outer - 1, y, 1, 1), &Line::styled("│", border));
-        }
-        layout.write_line(buffer, Rect::new(left + 2, box_top + 1, 1, 1), &Line::styled("❯", look.text(Role::Muted)));
-        for (row, line) in lines.iter().skip(first_shown).take(shown).enumerate() {
-            paint::line(
+        let box_bottom = bottom.saturating_sub(2);
+        let foot = box_bottom.saturating_sub(1);
+        let words_top = foot.saturating_sub(shown as u16);
+        let box_top = words_top.saturating_sub(1);
+        let block = Rect { x: pane.x, y: words_top, width: pane.width, height: shown as u16 + 1 };
+        if let Some(ground) = look.color(Role::Raised) {
+            let half = look.text(Role::Ground).fg(ground);
+            layout.write_line(
                 buffer,
-                left + 4,
-                box_top + 1 + row as u16,
-                typing_width as u16,
-                line,
-                &Line::default(),
-                false,
-                look,
+                Rect::new(pane.x, box_top, pane.width, 1),
+                &Line::styled("▄".repeat(width), half),
             );
+            layout.write_line(
+                buffer,
+                Rect::new(pane.x, box_bottom, pane.width, 1),
+                &Line::styled("▀".repeat(width), half),
+            );
+            paint::fill(buffer, block, look.on(Role::Text, Role::Raised));
         }
+        layout.write_line(buffer, Rect::new(pane.x, words_top, 1, 1), &Line::styled("›", look.text(Role::Accent)));
+        for (row, line) in lines.iter().skip(first_shown).take(shown).enumerate() {
+            paint::line(buffer, edge, words_top + row as u16, typing_width as u16, line, &Line::default(), false, look);
+        }
+        let model = quiet(ctx, self.model_said(ctx));
+        let context = match self.transcript.context() {
+            Some((used, Some(window))) if window > 0 => {
+                let part = used as f64 / window as f64;
+                let mut spans = vec![Span::styled(format!("{}  ", words.context()), look.text(Role::Faint))];
+                spans.extend(paint::bar(part, 10, look));
+                spans.push(Span::styled(format!("  {}%", used * 100 / window), look.text(Role::Muted)));
+                Line::from(spans)
+            }
+            Some((used, window)) => quiet(ctx, words.context_used(used, window)),
+            None => Line::default(),
+        };
+        paint::line(buffer, edge, foot, typing_width as u16, &model, &context, false, look);
+        paint::reground(buffer, block, look, Role::Raised);
 
         // Above the box, what is going on: a note, or the turn at work.
-        let status = at(box_top.saturating_sub(column.y + 1));
+        let status = Rect { x: edge, y: box_top.saturating_sub(1), width: inner, height: 1 };
         let finding = self.find_line(ctx);
         let status_line = if let Some((line, _)) = &finding {
             Some(line.clone())
@@ -907,14 +902,17 @@ impl TalkPage {
         } else if self.waiting_for_user {
             Some(quiet(ctx, words.waiting_for_user()))
         } else if let Some((Activity::Busy, since)) = self.state {
-            // Braille turns in one cell, in the terminal's own font.
-            const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-            let mut spans = vec![
-                Span::styled(SPINNER[(ctx.frame % SPINNER.len() as u64) as usize], look.text(Role::Accent)),
-                Span::styled(format!("  {}", words.since(since, ctx.now)), look.text(Role::Muted)),
-            ];
+            // The dot of a turn at work breathes where the dots of its
+            // steps stand.
+            layout.write_line(
+                buffer,
+                Rect::new(pane.x, status.y, 1, 1),
+                &Line::styled(crate::transcript::DOT, look.faded(Role::Text, ctx.breath)),
+            );
+            let mut spans =
+                vec![Span::styled(format!("{} {}", words.busy(), words.since(since, ctx.now)), look.text(Role::Muted))];
             if !self.stopping {
-                spans.push(Span::styled(format!("  ·  Ctrl+X {}", words.key_stop()), look.text(Role::Faint)));
+                spans.push(Span::styled(format!("   Ctrl+X {}", words.key_stop()), look.text(Role::Faint)));
             }
             Some(Line::from(spans))
         } else {
@@ -940,7 +938,7 @@ impl TalkPage {
             row.item = row.item.map(|item| waits + item);
             row
         }));
-        let mut room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
+        let mut room = (status.y.saturating_sub(pane.y + 3) / 2).max(1) as usize;
         // The goal's line takes a row of that room for itself.
         let listing = self.listed(ctx).is_some() || self.mention_open();
         let goal_row = goal_row.filter(|_| room > 1 && !listing);
@@ -969,13 +967,12 @@ impl TalkPage {
             around.insert(0, row);
         }
         let around_top = status.y.saturating_sub(around.len() as u16);
-        let around_area = Rect { y: around_top, height: around.len() as u16, ..column };
+        let around_area = Rect { x: edge, y: around_top, width: inner, height: around.len() as u16 };
         paint::rows(buffer, around_area, &around, 0, picked, look);
         let above = around_top;
 
-        // The conversation, above that.
-        let body =
-            Rect { x: column.x, y: column.y + 4, width: column.width, height: above.saturating_sub(column.y + 5) };
+        // The conversation, above that, a row clear under it.
+        let body = Rect { x: pane.x, y: pane.y + 2, width: pane.width, height: above.saturating_sub(pane.y + 3) };
         let blocks = self.transcript.blocks(ctx, width);
         let height = body.height as usize;
         self.laid.clear();
@@ -1004,14 +1001,11 @@ impl TalkPage {
                     continue;
                 }
                 let y = body.y + (row - top) as u16;
-                paint::line(buffer, body.x, y, body.width, line, &Line::default(), false, look);
-                if caret {
-                    layout.write_line(
-                        buffer,
-                        Rect::new(body.x.saturating_sub(2), y, 1, 1),
-                        &Line::styled(paint::MARK, look.text(Role::Accent)),
-                    );
+                // The item the keys are on: its ground filled.
+                if caret && look.color(Role::Cursor).is_some() {
+                    buffer.set_style(Rect::new(body.x, y, body.width, 1), look.cursor(Role::Text));
                 }
+                paint::line(buffer, body.x, y, body.width, line, &Line::default(), caret, look);
             }
         }
         if blocks.iter().all(|block| block.lines.is_empty()) {
@@ -1019,7 +1013,7 @@ impl TalkPage {
                 Watching::Starting => words.opening_session(),
                 _ => words.nothing_said_yet(),
             };
-            paint::line(buffer, body.x, body.y, body.width, &quiet(ctx, waiting), &Line::default(), false, look);
+            paint::line(buffer, edge, body.y, inner, &quiet(ctx, waiting), &Line::default(), false, look);
         }
         if top < bottom_top {
             let more = Line::from(Span::styled(words.more_below(), look.text(Role::Faint)));
@@ -1063,7 +1057,7 @@ impl TalkPage {
             frame.set_cursor_position(Position::new(status.x + caret as u16, status.y));
         } else if !empty && self.picked.is_none() && self.cursor.is_none() && self.gone.is_none() {
             let row = caret.0.saturating_sub(first_shown) as u16;
-            frame.set_cursor_position(Position::new(left + 4 + caret.1 as u16, box_top + 1 + row));
+            frame.set_cursor_position(Position::new(edge + caret.1 as u16, words_top + row));
         }
     }
 }

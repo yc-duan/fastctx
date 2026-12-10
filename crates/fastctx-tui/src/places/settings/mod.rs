@@ -34,7 +34,7 @@ use super::Place;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
-use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
+use crate::pages::{List, Page, Sheet, quiet, wrong};
 use crate::paint::{self, Row};
 use crate::text;
 use crate::view::{Ask, Got, View};
@@ -344,8 +344,8 @@ impl View for SettingsPage {
             rows.push(Row::blank());
         }
         paint::open_section(&mut rows, paint::section(words.settings_talks(), look));
-        let label =
-            sections.iter().map(|section| text::width(&words.settings_section(*section))).max().unwrap_or(0) + 3;
+        let width = crate::pages::width_beside(area);
+        let mut beside = Vec::new();
         for (item, section) in sections.iter().enumerate() {
             let name = words.settings_section(*section);
             let said: (String, Role) = match section {
@@ -387,12 +387,19 @@ impl View for SettingsPage {
                     None => (words.lines_reading().to_string(), Role::Faint),
                 },
             };
-            let left = Line::from(vec![
-                Span::styled(format!("{name}{}", " ".repeat(label - text::width(&name))), muted),
-                Span::styled(said.0, look.text(said.1)),
-            ]);
+            // What it is and how it stands, beside the list where the
+            // screen has room; in the row itself where it has not.
             let about = words.settings_about(*section);
-            rows.push(Row::new(left).right(Line::from(Span::styled(about, faint))).item(item));
+            if item == self.list.selected.min(sections.len().saturating_sub(1)) {
+                beside = vec![
+                    Row::new(Line::from(crate::pages::title(ctx, name.clone()))),
+                    Row::new(Line::from(Span::styled(about, faint))),
+                    Row::blank(),
+                    Row::new(Line::from(Span::styled(said.0.clone(), look.text(said.1)))),
+                ];
+            }
+            let value = Span::styled(said.0, look.text(if said.1 == Role::Text { Role::Muted } else { said.1 }));
+            rows.push(crate::pages::led(ctx, vec![Span::styled(name, look.text(Role::Text))], value, width).item(item));
         }
         self.list.clamp(sections.len());
         let mut keys = vec![("Enter", words.kit_change())];
@@ -410,7 +417,7 @@ impl View for SettingsPage {
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
         let page = Sheet { place: Some(Place::Settings), crumbs: Vec::new(), right, rows, keys, note };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         if let Some(menu) = &mut self.whose {
             menu.draw(ctx, frame, area);
         }

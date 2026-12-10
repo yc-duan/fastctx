@@ -13,8 +13,9 @@
 //! colours stand in; with none, only weight, dimness and reversal remain.
 //!
 //! Hierarchy comes from weight, brightness and space, not from lines: no
-//! boxes, a gutter of two cells, a blank line between sections, the
-//! selected row a shade lighter with a mark in the gutter. What moves moves
+//! boxes; short headings hung in a margin beside what they head; the row
+//! the keys are on told by its ground alone, the page's warmed toward the
+//! accent; a sheet laid beside a list a shade off the page. What moves moves
 //! only because something is happening, and quietly.
 
 use ratatui::style::{Color, Modifier, Style};
@@ -43,8 +44,14 @@ pub enum Theme {
 pub enum Role {
     /// The ground everything sits on.
     Ground,
-    /// A shade off the ground: the selected row, the place words are typed.
+    /// A shade off the ground: the place words are typed, the place shown
+    /// among those at the top.
     Raised,
+    /// The ground of the row the keys are on: the page's, warmed toward the
+    /// accent.
+    Cursor,
+    /// The ground of a sheet laid beside a list.
+    Sheet,
     /// The ground of the words that went in to an agent.
     Bubble,
     /// Text on that ground.
@@ -80,6 +87,8 @@ pub const fn token(theme: Theme, role: Role) -> (u8, u8, u8) {
     match (theme, role) {
         (Theme::WarmBlack, Role::Ground) => (0x1f, 0x1f, 0x1e),
         (Theme::WarmBlack, Role::Raised) => (0x2c, 0x2c, 0x2a),
+        (Theme::WarmBlack, Role::Cursor) => (0x3b, 0x2d, 0x28),
+        (Theme::WarmBlack, Role::Sheet) => (0x27, 0x27, 0x25),
         (Theme::WarmBlack, Role::Bubble) => (0x12, 0x12, 0x12),
         (Theme::WarmBlack, Role::OnBubble) => (0xf5, 0xf2, 0xe8),
         (Theme::WarmBlack, Role::Code) => (0x27, 0x27, 0x27),
@@ -94,6 +103,8 @@ pub const fn token(theme: Theme, role: Role) -> (u8, u8, u8) {
         (Theme::WarmBlack, Role::Link) => (0xe0, 0xa1, 0x8b),
         (Theme::InkBlack, Role::Ground) => (0x0a, 0x0b, 0x0b),
         (Theme::InkBlack, Role::Raised) => (0x21, 0x21, 0x21),
+        (Theme::InkBlack, Role::Cursor) => (0x30, 0x31, 0x32),
+        (Theme::InkBlack, Role::Sheet) => (0x15, 0x16, 0x16),
         (Theme::InkBlack, Role::Bubble) => (0xfb, 0xfb, 0xfc),
         (Theme::InkBlack, Role::OnBubble) => (0x0a, 0x0b, 0x0b),
         (Theme::InkBlack, Role::Code) => (0x1a, 0x1b, 0x1c),
@@ -108,6 +119,8 @@ pub const fn token(theme: Theme, role: Role) -> (u8, u8, u8) {
         (Theme::InkBlack, Role::Link) => (0xda, 0xdc, 0xe0),
         (Theme::WarmWhite, Role::Ground) => (0xf8, 0xf8, 0xf6),
         (Theme::WarmWhite, Role::Raised) => (0xed, 0xeb, 0xe5),
+        (Theme::WarmWhite, Role::Cursor) => (0xf0, 0xe2, 0xdb),
+        (Theme::WarmWhite, Role::Sheet) => (0xf1, 0xf0, 0xec),
         (Theme::WarmWhite, Role::Bubble) => (0xe6, 0xe4, 0xde),
         (Theme::WarmWhite, Role::OnBubble) => (0x0d, 0x0d, 0x0d),
         (Theme::WarmWhite, Role::Code) => (0xe6, 0xe4, 0xde),
@@ -142,7 +155,14 @@ impl Look {
             Depth::Ansi256 => Some(Color::Indexed(nearest_256(token(self.theme, role)))),
             Depth::Ansi16 => match role {
                 // The terminal's own ground and text, whatever they are.
-                Role::Ground | Role::Raised | Role::Bubble | Role::OnBubble | Role::Code | Role::Text => None,
+                Role::Ground
+                | Role::Raised
+                | Role::Cursor
+                | Role::Sheet
+                | Role::Bubble
+                | Role::OnBubble
+                | Role::Code
+                | Role::Text => None,
                 Role::Muted | Role::Faint => Some(Color::Gray),
                 Role::Rule => Some(Color::DarkGray),
                 Role::Accent => Some(Color::Yellow),
@@ -174,7 +194,28 @@ impl Look {
         }
     }
 
-    /// Text in a role on the raised ground: the selected row.
+    /// Text in a role on another ground than the page's; on the page's own
+    /// where the terminal has no colour for that ground.
+    pub fn on(&self, role: Role, ground: Role) -> Style {
+        let style = self.text(role);
+        match self.color(ground) {
+            Some(ground) => style.bg(ground),
+            None => style,
+        }
+    }
+
+    /// Text in a role on the row the keys are on.
+    pub fn cursor(&self, role: Role) -> Style {
+        let style = self.text(role);
+        match self.color(Role::Cursor) {
+            Some(ground) => style.bg(ground),
+            // Without a colour to fill it with, the row is reversed.
+            None if role == Role::Text => style.add_modifier(Modifier::REVERSED),
+            None => style,
+        }
+    }
+
+    /// Text in a role on the raised ground.
     pub fn raised(&self, role: Role) -> Style {
         let style = self.text(role);
         match self.color(Role::Raised) {
@@ -221,6 +262,18 @@ impl Look {
         match self.color(Role::Code) {
             Some(code) => style.bg(code),
             None => style,
+        }
+    }
+
+    /// The ground as the terminal itself can be asked to take it
+    /// (`crate::terminal::Screen::ground`): the colour its cells are painted
+    /// here; none where the terminal's own ground stands in.
+    pub fn rim(&self) -> Option<(u8, u8, u8)> {
+        let ground = token(self.theme, Role::Ground);
+        match self.depth {
+            Depth::TrueColor => Some(ground),
+            Depth::Ansi256 => Some(rgb_256(nearest_256(ground))),
+            Depth::Ansi16 | Depth::Mono => None,
         }
     }
 
@@ -299,6 +352,17 @@ fn system_light() -> Option<bool> {
 #[cfg(not(windows))]
 fn system_light() -> Option<bool> {
     None
+}
+
+/// What a colour of the 256-colour palette past its first sixteen is.
+fn rgb_256(index: u8) -> (u8, u8, u8) {
+    const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    if index >= 232 {
+        let grey = 8 + 10 * (index - 232);
+        return (grey, grey, grey);
+    }
+    let cube = index.saturating_sub(16);
+    (LEVELS[usize::from(cube / 36)], LEVELS[usize::from(cube / 6 % 6)], LEVELS[usize::from(cube % 6)])
 }
 
 /// The nearest of the 256-colour palette: its 6×6×6 cube or its 24 greys.

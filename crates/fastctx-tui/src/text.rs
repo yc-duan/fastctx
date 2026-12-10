@@ -500,6 +500,26 @@ pub fn first_line(text: &str) -> String {
     if lines.next().is_some() { format!("{first} …") } else { first }
 }
 
+/// A short label whose characters are all two cells wide, set across
+/// `cells` with its characters spaced evenly, as a form sets the names of
+/// its fields; any other label as it is.
+pub fn spread(label: &str, cells: usize) -> String {
+    let chars: Vec<char> = label.chars().collect();
+    let wide = chars.iter().all(|c| width(&c.to_string()) == 2);
+    if chars.len() < 2 || !wide || chars.len() * 2 >= cells {
+        return label.to_string();
+    }
+    let (extra, gaps) = (cells - chars.len() * 2, chars.len() - 1);
+    let mut out = String::new();
+    for (at, c) in chars.iter().enumerate() {
+        out.push(*c);
+        if at < gaps {
+            out.push_str(&" ".repeat(extra / gaps + usize::from(at < extra % gaps)));
+        }
+    }
+    out
+}
+
 /// A size in bytes, in the unit that says it shortest.
 pub fn size(bytes: u64) -> String {
     match bytes {

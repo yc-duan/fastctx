@@ -734,16 +734,6 @@ impl View for NotePage {
             }
             y += 2;
             let under = Rect { y, height: body.bottom().saturating_sub(y), ..body };
-            // The mark in the gutter says the text has the keys.
-            if writing.field == Field::Text {
-                for row in under.top()..under.bottom() {
-                    text::Layout::default().write_line(
-                        frame.buffer_mut(),
-                        Rect::new(under.x.saturating_sub(2), row, 1, 1),
-                        &Line::styled(paint::MARK, look.text(Role::Rule)),
-                    );
-                }
-            }
             writing.text.draw(ctx, frame, under);
             if let Some(at) = caret {
                 frame.set_cursor_position(at);

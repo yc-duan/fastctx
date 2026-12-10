@@ -10,7 +10,11 @@
 
 pub mod commands;
 pub mod ended;
+mod step;
 pub mod told;
+mod words;
+
+pub(crate) use step::DOT;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -114,6 +118,8 @@ enum Item {
         sending: Option<Sending>,
         /// The files that went with the words: each by its name and size.
         attached: Vec<(String, u64)>,
+        /// When they were said, where that is known.
+        at: Option<Timestamp>,
     },
     Prose {
         item: String,
@@ -476,7 +482,7 @@ impl Transcript {
                     _ => false,
                 });
                 if !known {
-                    self.push(Item::Heard { from, text, turn, delivery, sending: None, attached: with });
+                    self.push(Item::Heard { from, text, turn, delivery, sending: None, attached: with, at: Some(at) });
                 }
             }
             Happened::Began { turn, item } | Happened::Updated { turn, item } => self.item(turn, item, at, false),
@@ -748,6 +754,7 @@ impl Transcript {
             delivery: None,
             sending: Some(Sending { local, state: SendState::Going }),
             attached: Vec::new(),
+            at: Some(Timestamp::now()),
         });
         local
     }
@@ -848,15 +855,8 @@ impl Transcript {
     /// being written and tools still running breathe and count their
     /// seconds, and are laid out each time.
     pub fn blocks(&self, ctx: &Ctx, width: usize) -> Vec<Block> {
-        let name_width = self
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Tool { tool, .. } => Some(text::width(&tool.name)),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
+        // The lines kept were laid out for a width alone.
+        let name_width = 0;
         let mut laid = self.laid.borrow_mut();
         if self.laid_for.get() != (width, name_width) {
             laid.clear();
@@ -865,7 +865,6 @@ impl Transcript {
         laid.resize(self.items.len(), None);
         let mut blocks = Vec::with_capacity(self.items.len());
         let mut any = false;
-        let mut last_was_tool = false;
         for (index, item) in self.items.iter().enumerate() {
             let moving = matches!(item, Item::Prose { writing: true, .. } | Item::Tool { ended: None, .. })
                 || matches!(item, Item::Heard { sending: Some(Sending { state: SendState::Going, .. }), .. })
@@ -873,18 +872,16 @@ impl Transcript {
             let lines = match &laid[index] {
                 Some(lines) if !moving => lines.clone(),
                 _ => {
-                    let lines = Arc::new(self.content(ctx, item, width, name_width));
+                    let lines = Arc::new(self.content(ctx, item, width));
                     laid[index] = (!moving).then(|| lines.clone());
                     lines
                 }
             };
-            let is_tool = matches!(item, Item::Tool { .. });
-            // One blank line between blocks, never first; none between the
-            // tools of a row, nor before what a host says of its health.
-            let joined = (is_tool && last_was_tool) || matches!(item, Item::Health { .. });
+            // One blank line between blocks, never first; none before what
+            // a host says of its health.
+            let joined = matches!(item, Item::Health { .. });
             let blank = any && !lines.is_empty() && !joined;
             any |= !lines.is_empty();
-            last_was_tool = is_tool;
             blocks.push(Block { blank, lines });
         }
         blocks
@@ -902,9 +899,12 @@ impl Transcript {
         Arc::new(out)
     }
 
-    /// One item's lines.
-    fn content(&self, ctx: &Ctx, item: &Item, width: usize, name_width: usize) -> Vec<Line<'static>> {
+    /// One item's lines. Everything read begins two cells in, behind the
+    /// column a step's dot stands in; the user's own words fill the width
+    /// on their ground.
+    fn content(&self, ctx: &Ctx, item: &Item, width: usize) -> Vec<Line<'static>> {
         let look = &ctx.look;
+        let inner = width.saturating_sub(EDGE);
         let mut out: Vec<Line<'static>> = Vec::new();
         let step = matches!(
             item,
@@ -918,68 +918,67 @@ impl Transcript {
             return out;
         }
         match item {
-            Item::Heard { from, text, sending, attached, .. } => {
+            Item::Heard { from, text, sending, attached, at, .. } => {
                 // What the World or another agent told it in a form known
                 // is said in the interface's words, not as the user's are.
                 let relayed = match from {
-                    Some(Speaker::World) => told::lines(ctx, true, text, width, self.details),
-                    Some(Speaker::Resident { .. }) => told::lines(ctx, false, text, width, self.details),
+                    Some(Speaker::World) => told::lines(ctx, true, text, inner, self.details),
+                    Some(Speaker::Resident { .. }) => told::lines(ctx, false, text, inner, self.details),
                     _ => None,
                 };
                 if let Some(lines) = relayed {
-                    out.extend(lines);
-                    return out;
+                    return edged(lines);
                 }
                 if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {
-                    out.push(Line::from(Span::styled(label, look.text(Role::Muted))));
+                    out.extend(edged(vec![Line::from(Span::styled(label, look.text(Role::Muted)))]));
                 }
-                out.extend(said(ctx, text, width));
-                // The files that went with them, under them.
-                if !attached.is_empty() {
+                // The files that went with them, under them on their ground.
+                let files = (!attached.is_empty()).then(|| {
                     let names: Vec<String> =
                         attached.iter().map(|(name, size)| format!("{name} {}", text::size(*size))).collect();
-                    let line = Line::from(Span::styled(
-                        format!("  {}  {}", ctx.words.attach_title(), names.join("   ")),
-                        look.text(Role::Faint),
-                    ));
-                    out.push(paint::fit_line(&line, width));
-                }
+                    format!("{}  {}", ctx.words.attach_title(), names.join("   "))
+                });
+                let when = at.map(|at| crate::words::clock(at, ctx.now));
+                out.extend(said(ctx, text, when.as_deref(), files.as_deref(), width));
                 if let Some(sending) = sending {
-                    out.extend(sent(ctx, &sending.state, width));
+                    out.extend(edged(sent(ctx, &sending.state, inner)));
                 }
+                return out;
             }
             Item::Prose { kind: Prose::Thinking, text, writing, laid, took, .. } => {
-                out.extend(thinking(ctx, text, *writing, *took, laid, width));
+                out.extend(thinking(ctx, text, *writing, *took, laid, inner));
             }
             Item::Prose { kind, text, writing, laid, .. } => {
                 if *kind == Prose::Plan {
                     out.push(Line::from(Span::styled(ctx.words.plan().to_string(), look.text(Role::Muted))));
                 }
-                let mut lines = laid.lines(ctx, text, width);
+                let mut lines = laid.lines(ctx, text, inner);
                 if *writing {
-                    cursor(ctx, &mut lines, width);
+                    cursor(ctx, &mut lines, inner);
                 }
                 out.extend(lines);
             }
             Item::Tool { tool, at, ended, turn, item } => {
-                out.push(tool_row(ctx, tool, name_width, *at, *ended, self.here.as_ref(), width));
-                if self.details || self.open.contains(&(turn.clone(), item.clone())) {
-                    out.extend(tool_details(ctx, tool, width));
-                }
+                // The dot stands before the edge; what came of the step
+                // hangs under what it did.
+                let open = self.details || self.open.contains(&(turn.clone(), item.clone()));
+                let mut lines = vec![step::title(ctx, tool, *at, *ended, self.here.as_ref(), width)];
+                lines.extend(edged(step::under(ctx, tool, open, inner)));
+                return lines;
             }
-            Item::Steps { steps, note, .. } => out.extend(steps_lines(ctx, steps, note.as_deref(), width)),
+            Item::Steps { steps, note, .. } => out.extend(steps_lines(ctx, steps, note.as_deref(), inner)),
             Item::Compaction { .. } => {
                 out.push(Line::from(Span::styled(ctx.words.compacted().to_string(), look.text(Role::Faint))));
             }
             Item::Other { kind, .. } => {
                 let line = Line::from(Span::styled(ctx.words.block(kind), look.text(Role::Faint)));
-                out.push(paint::fit_line(&line, width));
+                out.push(paint::fit_line(&line, inner));
             }
             Item::Activity { text, .. } => {
                 let line = Line::from(Span::styled(text::first_line(text), look.text(Role::Faint)));
-                out.push(paint::fit_line(&line, width));
+                out.push(paint::fit_line(&line, inner));
             }
-            Item::Ended { end, .. } => out.extend(ended(ctx, end, width)),
+            Item::Ended { end, .. } => out.extend(ended(ctx, end, inner)),
             Item::Health { health, .. } => {
                 // Its kind in plain words: what it said is often the
                 // kernel's, not the interface's to show (`AGENTS.md`, 文案).
@@ -987,17 +986,17 @@ impl Transcript {
                     format!("▲ {}", ctx.words.health(health.kind)),
                     look.text(Role::Caution),
                 )]);
-                out.push(paint::fit_line(&line, width));
+                out.push(paint::fit_line(&line, inner));
             }
             Item::Command { row } => {
-                out.extend(commands::lines(ctx, row, self.open.contains(&command_key(row)), width));
+                out.extend(commands::lines(ctx, row, self.open.contains(&command_key(row)), inner));
             }
-            Item::Note { text, role } => out.extend(text::wrap_plain(text, look.text(*role), width)),
+            Item::Note { text, role } => out.extend(text::wrap_plain(text, look.text(*role), inner)),
             Item::Uncertain => {
-                out.extend(text::wrap_plain(ctx.words.landing_unknown(), look.text(Role::Caution), width));
+                out.extend(text::wrap_plain(ctx.words.landing_unknown(), look.text(Role::Caution), inner));
             }
         }
-        out
+        edged(out)
     }
 
     /// Who words that went in came from, when it needs saying: not for the
@@ -1048,8 +1047,8 @@ fn command_key(row: &PendingControl) -> (String, String) {
 fn cursor(ctx: &Ctx, lines: &mut Vec<Line<'static>>, width: usize) {
     let breath = ctx.look.faded(Role::Accent, ctx.breath);
     match lines.last_mut() {
-        Some(line) if text::line_width(line) + 2 <= width => line.spans.push(Span::styled(" ▍", breath)),
-        _ => lines.push(Line::from(Span::styled("▍", breath))),
+        Some(line) if text::line_width(line) + 2 <= width => line.spans.push(Span::styled(" ▌", breath)),
+        _ => lines.push(Line::from(Span::styled("▌", breath))),
     }
 }
 
@@ -1099,9 +1098,9 @@ fn steps_lines(ctx: &Ctx, steps: &[Step], note: Option<&str>, width: usize) -> V
     }
     for step in steps {
         let (mark, mark_role, role) = match step.status {
-            StepStatus::Done => ("✓", Role::Faint, Role::Faint),
-            StepStatus::Doing => ("▸", Role::Accent, Role::Text),
-            StepStatus::Pending => ("·", Role::Muted, Role::Muted),
+            StepStatus::Done => (step::DOT, Role::Alive, Role::Faint),
+            StepStatus::Doing => (step::DOT, Role::Text, Role::Text),
+            StepStatus::Pending => (step::HOLLOW, Role::Faint, Role::Muted),
         };
         let line = Line::from(vec![
             Span::styled(format!("{mark} "), look.text(mark_role)),
@@ -1112,10 +1111,9 @@ fn steps_lines(ctx: &Ctx, steps: &[Step], note: Option<&str>, width: usize) -> V
     out
 }
 
-/// The bar before a tool's row.
-const BAR: &str = "▎";
-/// The words that went in start this far in, after `❯`.
-const MARGIN: usize = 2;
+/// How far in everything read begins: behind the column the dot of a step
+/// stands in.
+const EDGE: usize = 2;
 
 /// `lines` behind `mark`: the mark and a space before the first, as much
 /// room before the rest.
@@ -1131,29 +1129,61 @@ fn behind(mark: Span<'static>, lines: Vec<Line<'static>>) -> Vec<Line<'static>> 
         .collect()
 }
 
-/// Words that went in, behind a quieter `❯` on a band across the column;
-/// without a colour for the band, behind `❯` alone.
-fn said(ctx: &Ctx, words: &str, width: usize) -> Vec<Line<'static>> {
+/// `lines`, each begun on the edge everything read begins on.
+fn edged(lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    lines
+        .into_iter()
+        .map(|mut line| {
+            line.spans.insert(0, Span::raw(" ".repeat(EDGE)));
+            line
+        })
+        .collect()
+}
+
+/// Words that went in, on a ground of their own across the column, half a
+/// row of it above and below them; when they were said at the right end of
+/// their first row, the files that went with them under them. Without a
+/// colour for the ground, behind `›` alone.
+fn said(ctx: &Ctx, words: &str, when: Option<&str>, attached: Option<&str>, width: usize) -> Vec<Line<'static>> {
     let look = &ctx.look;
-    let banded = look.color(Role::Bubble).is_some();
-    let style = if banded { look.bubble() } else { look.text(Role::Text) };
-    let mark = match look.color(Role::Muted) {
-        Some(muted) => style.fg(muted),
+    let Some(ground) = look.color(Role::Bubble) else {
+        let lines = text::wrap_plain(words, look.text(Role::Text), width.saturating_sub(EDGE));
+        let mut out = behind(Span::styled("›", look.text(Role::Muted)), lines);
+        if let Some(attached) = attached {
+            out.push(paint::fit_line(
+                &Line::from(Span::styled(format!("  {attached}"), look.text(Role::Faint))),
+                width,
+            ));
+        }
+        return out;
+    };
+    let style = look.bubble();
+    let quiet = match look.color(Role::Faint) {
+        Some(faint) => style.fg(faint),
         None => style,
     };
-    let lines = text::wrap_plain(words, style, width.saturating_sub(MARGIN));
-    let mut out = behind(Span::styled("❯", mark), lines);
-    if banded {
-        for line in &mut out {
-            let used = text::line_width(line);
-            line.spans.push(Span::styled(" ".repeat(width.saturating_sub(used)), style));
-            for span in &mut line.spans {
-                if span.style.bg.is_none() {
-                    span.style.bg = style.bg;
-                }
-            }
+    let half = |block: &str| Line::from(Span::styled(block.repeat(width), look.text(Role::Ground).fg(ground)));
+    let filled = |mut line: Line<'static>, stamp: Option<&str>| {
+        line.spans.insert(0, Span::styled(" ".repeat(EDGE), style));
+        let used = text::line_width(&line);
+        let stamp = stamp.filter(|stamp| used + text::width(stamp) + 2 * EDGE <= width);
+        let stamped = stamp.map_or(0, |stamp| text::width(stamp) + EDGE);
+        line.spans.push(Span::styled(" ".repeat(width.saturating_sub(used + stamped)), style));
+        if let Some(stamp) = stamp {
+            line.spans.push(Span::styled(format!("{stamp}{}", " ".repeat(EDGE)), quiet));
         }
+        line
+    };
+    let mut out = vec![half("▄")];
+    let room = width.saturating_sub(2 * EDGE);
+    for (index, line) in text::wrap_plain(words, style, room).into_iter().enumerate() {
+        out.push(filled(line, when.filter(|_| index == 0)));
     }
+    if let Some(attached) = attached {
+        let line = paint::fit_line(&Line::from(Span::styled(attached.to_string(), quiet)), room);
+        out.push(filled(line, None));
+    }
+    out.push(half("▀"));
     out
 }
 
@@ -1182,238 +1212,6 @@ fn sent(ctx: &Ctx, state: &SendState, width: usize) -> Vec<Line<'static>> {
         },
     };
     text::wrap_plain(&text, ctx.look.text(role), width)
-}
-
-/// A tool in one row: a bar whose colour says how it went (the colour of
-/// a rule once it is done, the accent breathing while it runs, the colour
-/// of what went wrong when it failed), its name, what it was used on, the
-/// machine it acted on when not this one, and on the right how long it took
-/// or how its command ended. A tool read back from a host's record that
-/// keeps no times began and ended at the same instant: how long it took is
-/// not known, and is not shown.
-fn tool_row(
-    ctx: &Ctx,
-    tool: &Tool,
-    name_width: usize,
-    at: Timestamp,
-    ended: Option<(Timestamp, Use)>,
-    here: Option<&MachineName>,
-    width: usize,
-) -> Line<'static> {
-    let look = &ctx.look;
-    let words = &ctx.words;
-    let seconds = match ended {
-        Some((end, _)) => end.as_second() - at.as_second(),
-        None => ctx.now.as_second() - at.as_second(),
-    };
-    let took = match (tool.duration_ms, ended) {
-        (Some(ms), Some(_)) if ms < 1000 => Some(words.under_a_second().to_string()),
-        (Some(ms), Some(_)) => Some(words.duration(ms / 1000)),
-        (None, Some((end, _))) if end == at => None,
-        (None, Some(_)) if seconds < 1 => Some(words.under_a_second().to_string()),
-        _ => Some(words.duration(seconds.max(0) as u64)),
-    };
-    let (exit, job) = match &tool.does {
-        Does::Command { exit, job, .. } => (*exit, job.clone()),
-        _ => (None, None),
-    };
-    let (bar, detail_role, said) = match ended {
-        None => (
-            look.faded(Role::Accent, ctx.breath),
-            Role::Text,
-            Span::styled(took.unwrap_or_default(), look.text(Role::Faint)),
-        ),
-        Some((_, Use::Done)) => match (exit, job) {
-            (_, Some(job)) => {
-                (look.text(Role::Rule), Role::Muted, Span::styled(words.went_on_as(&job), look.text(Role::Accent)))
-            }
-            (Some(code), None) if code != 0 => (
-                look.text(Role::Caution),
-                Role::Muted,
-                Span::styled(words.exited(code, took.as_deref()), look.text(Role::Caution)),
-            ),
-            _ => (look.text(Role::Rule), Role::Muted, Span::styled(took.unwrap_or_default(), look.text(Role::Faint))),
-        },
-        Some((_, Use::Failed)) => (
-            look.text(Role::Wrong),
-            Role::Muted,
-            Span::styled(words.tool_failed(took.as_deref()), look.text(Role::Wrong)),
-        ),
-        Some((_, Use::Declined)) => (
-            look.text(Role::Wrong),
-            Role::Muted,
-            Span::styled(words.tool_declined().to_string(), look.text(Role::Wrong)),
-        ),
-        Some((_, Use::Unknown)) => (look.text(Role::Rule), Role::Muted, Span::styled("?", look.text(Role::Faint))),
-        Some((_, Use::Cut)) => {
-            (look.text(Role::Rule), Role::Faint, Span::styled(words.tool_cut().to_string(), look.text(Role::Faint)))
-        }
-    };
-    let pad = name_width.saturating_sub(text::width(&tool.name));
-    let mut spans = vec![
-        Span::styled(BAR, bar),
-        Span::raw(" "),
-        Span::styled(format!("{}{}", tool.name, " ".repeat(pad)), look.text(Role::Faint)),
-        Span::raw("  "),
-        Span::styled(fastctx_client::shown::tool_detail(tool), look.text(detail_role)),
-    ];
-    if let Some(machine) = tool.machine.as_ref().filter(|machine| Some(*machine) != here) {
-        spans.push(Span::styled(format!("  · {machine}"), look.text(Role::Muted)));
-    }
-    let left = Line::from(spans);
-    let right_width = text::width(&said.content);
-    let mut line = paint::fit_line(&left, width.saturating_sub(right_width + 2));
-    let used = text::line_width(&line);
-    line.spans.push(Span::raw(" ".repeat(width.saturating_sub(used + right_width))));
-    line.spans.push(said);
-    line
-}
-
-/// Lines of a tool's output shown under it at most, the last ones; of a
-/// change's diff, the first ones. What is left out is said.
-const OUTPUT_LINES: usize = 20;
-const DIFF_LINES: usize = 40;
-
-/// What a tool was given and gave back, under its row and its bar: the
-/// command and what it printed, the diff of each file it changed, its
-/// arguments and its answer.
-fn tool_details(ctx: &Ctx, tool: &Tool, width: usize) -> Vec<Line<'static>> {
-    let look = &ctx.look;
-    let words = &ctx.words;
-    let inner = width.saturating_sub(4);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let plain = |lines: &mut Vec<Line<'static>>, text: &str, role: Role| {
-        lines.extend(text::wrap_plain(text, look.text(role), inner));
-    };
-    match &tool.does {
-        Does::Command { command, cwd, .. } => {
-            for (index, line) in command.lines().enumerate() {
-                let lead = if index == 0 { "$ " } else { "  " };
-                plain(&mut lines, &format!("{lead}{line}"), Role::Text);
-            }
-            if let Some(cwd) = cwd {
-                plain(&mut lines, &words.in_directory(cwd), Role::Faint);
-            }
-        }
-        Does::Edit { changes } => {
-            for change in changes {
-                let path = match &change.how {
-                    fastctx_types::session::ChangeHow::Moved { to } => format!("{} → {to}", change.path),
-                    _ => change.path.clone(),
-                };
-                plain(&mut lines, &path, Role::Muted);
-                let diff: Vec<&str> = change.diff.lines().collect();
-                for line in diff.iter().take(DIFF_LINES) {
-                    let role = match line.chars().next() {
-                        Some('+') => Role::Alive,
-                        Some('-') => Role::Wrong,
-                        _ => Role::Faint,
-                    };
-                    plain(&mut lines, line, role);
-                }
-                if diff.len() > DIFF_LINES {
-                    plain(&mut lines, &words.more_lines_after(diff.len() - DIFF_LINES), Role::Faint);
-                }
-            }
-        }
-        _ => {
-            if let Some(input) = tool.input.as_object() {
-                for (key, value) in input {
-                    let value = match value {
-                        serde_json::Value::String(text) => text.clone(),
-                        other => other.to_string(),
-                    };
-                    let mut value_lines = value.lines();
-                    let first = value_lines.next().unwrap_or_default();
-                    let more = value_lines.count();
-                    let said = if more > 0 {
-                        format!("{key}: {first} {}", words.more_lines_after(more))
-                    } else {
-                        format!("{key}: {first}")
-                    };
-                    plain(&mut lines, &said, Role::Muted);
-                }
-            }
-        }
-    }
-    // What a World run's `edit`, `write` and `apply_patch` changed, from the
-    // rows kept with the conversation; a larger change says only how much.
-    if let Some(run) = &tool.run {
-        use fastctx_types::run_facts::DiffLineKind;
-        for write in &run.writes {
-            let counted = match (write.added, write.removed) {
-                (Some(added), Some(removed)) => format!(" +{added} -{removed}"),
-                _ => String::new(),
-            };
-            plain(&mut lines, &format!("{}{counted}", write.path), Role::Muted);
-            let Some(rows) = write.diff.as_ref().and_then(|diff| diff.lines.as_ref()) else { continue };
-            // A first hunk at the very top of the file stands for nothing.
-            let top = rows.first().is_some_and(|row| row.kind == DiffLineKind::Hunk && row.before == Some(1));
-            let rows = &rows[usize::from(top)..];
-            for row in rows.iter().take(DIFF_LINES) {
-                let (text, role) = match row.kind {
-                    DiffLineKind::Added => (format!("+{}", row.text), Role::Alive),
-                    DiffLineKind::Removed => (format!("-{}", row.text), Role::Wrong),
-                    DiffLineKind::Context => (format!(" {}", row.text), Role::Faint),
-                    DiffLineKind::Hunk => ("⋯".to_string(), Role::Faint),
-                };
-                plain(&mut lines, &text, role);
-            }
-            if rows.len() > DIFF_LINES {
-                plain(&mut lines, &words.more_lines_after(rows.len() - DIFF_LINES), Role::Faint);
-            }
-        }
-    }
-    let mut output: Vec<String> = Vec::new();
-    // A World run that went slimmed carries the model's copy of its output
-    // as facts alone (`fastctx_net::history::slim`).
-    if let Some(run) = &tool.run
-        && !tool.output.iter().any(|piece| matches!(piece, fastctx_types::session::Content::Text { .. }))
-    {
-        use fastctx_types::run_facts::DisplayPiece;
-        for span in &run.spans {
-            match &span.piece {
-                DisplayPiece::Text { text, .. } | DisplayPiece::PartOfLine { text, .. } => {
-                    output.extend(text.lines().map(str::to_string))
-                }
-                DisplayPiece::Omitted { first_line, last_line } => {
-                    output.push(words.more_lines_after((last_line.saturating_sub(*first_line) + 1) as usize))
-                }
-                DisplayPiece::Image { .. } => {}
-                DisplayPiece::Unreadable { reason, .. } => output.push(reason.clone()),
-            }
-        }
-    }
-    for piece in &tool.output {
-        match piece {
-            fastctx_types::session::Content::Text { text } => output.extend(text.lines().map(str::to_string)),
-            fastctx_types::session::Content::Image { mime, .. }
-            | fastctx_types::session::Content::ImageRef { mime, .. } => output.push(words.image(mime)),
-            fastctx_types::session::Content::ImageUrl { url } | fastctx_types::session::Content::AudioUrl { url } => {
-                output.push(url.clone())
-            }
-            // A block of a kind the World does not read, by its type.
-            fastctx_types::session::Content::Other { block } => {
-                output.push(words.block(block.get("type").and_then(serde_json::Value::as_str).unwrap_or("?")))
-            }
-        }
-    }
-    if !matches!(tool.does, Does::Edit { .. }) || tool.status != fastctx_types::session::ToolStatus::Done {
-        if output.len() > OUTPUT_LINES {
-            plain(&mut lines, &words.more_lines_before(output.len() - OUTPUT_LINES), Role::Faint);
-        }
-        for line in output.iter().skip(output.len().saturating_sub(OUTPUT_LINES)) {
-            plain(&mut lines, line, Role::Faint);
-        }
-    }
-    let bar = Span::styled(format!("{BAR}   "), look.text(Role::Rule));
-    lines
-        .into_iter()
-        .map(|mut line| {
-            line.spans.insert(0, bar.clone());
-            line
-        })
-        .collect()
 }
 
 /// How a turn ended: what it took, where it completed and its host said;

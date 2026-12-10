@@ -1,8 +1,9 @@
-//! How every page is laid out: a column of text in the middle of the screen,
-//! like a page of a letter, with the page's name at the top and the keys at
-//! the bottom. Things are told apart by weight, brightness and space, never
-//! by lines; the selected item sits on a ground a shade off, with a mark in
-//! the gutter.
+//! How every page is laid out, the way a page of a book is: a margin on the
+//! left that carries the short headings, flush against the text; the text in
+//! one column right of it, everything read beginning on its edge; the page's
+//! name at the top and the keys at the foot. Things are told apart by
+//! weight, brightness and space, never by lines; the row the keys are on is
+//! told by its ground alone.
 
 use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
@@ -12,19 +13,39 @@ use ratatui::text::{Line, Span};
 use crate::design::{Look, Role};
 use crate::text;
 
+/// The cells a page keeps clear at each side.
+const SIDE: u16 = 2;
+/// How wide the margin is, where a screen has room for one.
+pub const MARGIN: u16 = 10;
+/// The cells between the margin and the text: one clear, then the two the
+/// ground of the row the keys are on reaches back over.
+const GAP: u16 = 3;
+/// The narrowest screen that keeps a margin.
+const WIDE: u16 = 84;
 /// The widest a column of text grows: about as wide as a line is still
-/// comfortable to read, with room for a status on the right.
-const COLUMN: u16 = 104;
-
-/// The mark beside the selected item.
-pub const MARK: &str = "▍";
+/// comfortable to read, with room for a fact on the right.
+const COLUMN: u16 = 76;
+/// The narrowest and the widest a column grows with a sheet beside it.
+const BESIDE: (u16, u16) = (42, 56);
+/// The narrowest screen that shows a sheet beside a list.
+const TWO: u16 = 100;
 
 /// Where the text of a page goes, inside `area`.
 pub fn column(area: Rect) -> Rect {
-    let margin = if area.width >= 60 { 4 } else { 2 };
-    let width = area.width.saturating_sub(margin * 2).min(COLUMN);
-    let x = area.x + (area.width - width) / 2;
-    Rect { x, y: area.y, width, height: area.height }
+    let x = if area.width >= WIDE { SIDE + MARGIN + GAP } else { SIDE };
+    let width = area.width.saturating_sub(x + SIDE).min(COLUMN);
+    Rect { x: area.x + x, y: area.y, width, height: area.height }
+}
+
+/// The margin beside the column of `area`; none on a screen too narrow.
+fn margin(area: Rect) -> Option<Rect> {
+    (area.width >= WIDE).then_some(Rect { x: area.x + SIDE, y: area.y, width: MARGIN, height: area.height })
+}
+
+/// The margin beside `column`, a page's own, as high as it; none where the
+/// page has none.
+pub fn margin_beside(column: Rect) -> Option<Rect> {
+    (column.x >= SIDE + MARGIN + GAP).then(|| Rect { x: column.x - GAP - MARGIN, width: MARGIN, ..column })
 }
 
 /// One row of a page: text on the left, a quieter fact on the right, and
@@ -34,8 +55,10 @@ pub struct Row {
     pub left: Line<'static>,
     pub right: Line<'static>,
     pub item: Option<usize>,
-    /// A hairline runs from the left side to the right: a section's title.
+    /// The row is a section's title.
     pub rule: bool,
+    /// The heading hung in the margin beside it (`hung`).
+    pub head: Option<Line<'static>>,
 }
 
 impl Row {
@@ -56,6 +79,14 @@ impl Row {
         self.item = Some(item);
         self
     }
+
+    fn is_blank(&self) -> bool {
+        !self.rule
+            && self.item.is_none()
+            && self.head.is_none()
+            && text::line_width(&self.left) == 0
+            && text::line_width(&self.right) == 0
+    }
 }
 
 /// Rows of the same item, with `indent` cells before each.
@@ -66,14 +97,20 @@ pub fn indented(lines: Vec<Line<'static>>, indent: usize, item: Option<usize>) -
             if indent > 0 {
                 line.spans.insert(0, Span::raw(" ".repeat(indent)));
             }
-            Row { left: line, right: Line::default(), item, rule: false }
+            Row { left: line, item, ..Row::default() }
         })
         .collect()
 }
 
 /// Fills `area` with the ground.
 pub fn ground(buffer: &mut Buffer, area: Rect, look: &Look) {
-    buffer.set_style(area, look.ground());
+    fill(buffer, area, look.ground());
+}
+
+/// Fills `area` with one style, emptied of what was drawn there.
+pub fn fill(buffer: &mut Buffer, area: Rect, style: Style) {
+    let area = area.intersection(buffer.area);
+    buffer.set_style(area, style);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             buffer[(x, y)].set_symbol(" ").set_diff_option(CellDiffOption::None);
@@ -103,38 +140,80 @@ pub fn dim(buffer: &mut Buffer, area: Rect, look: &Look) {
     }
 }
 
-/// Paints rows from `top` into `area` (a column), the selected item raised.
+/// Paints rows from `top` into `area` (a column), the ground of the item
+/// the keys are on filled.
 pub fn rows(buffer: &mut Buffer, area: Rect, rows: &[Row], top: usize, selected: Option<usize>, look: &Look) {
     for (offset, row) in rows.iter().skip(top).take(area.height as usize).enumerate() {
         let y = area.y + offset as u16;
-        let raised = row.item.is_some() && row.item == selected;
-        if raised {
-            // The band reaches into the gutter, so the mark sits on it.
-            if look.color(Role::Raised).is_some() {
-                let band = Rect { x: area.x.saturating_sub(2), y, width: area.width + 3, height: 1 };
-                buffer.set_style(band.intersection(buffer.area), look.raised(Role::Text));
-            }
-            // The mark runs the item's whole height, like its band.
-            text::Layout::default().write_line(
-                buffer,
-                Rect::new(area.x.saturating_sub(2), y, text::width(MARK) as u16, 1),
-                &Line::styled(MARK, look.raised(Role::Accent)),
-            );
+        let on = row.item.is_some() && row.item == selected;
+        if on && look.color(Role::Cursor).is_some() {
+            // The ground reaches a little past the text on both sides.
+            let band = Rect { x: area.x.saturating_sub(2), y, width: area.width + 3, height: 1 };
+            buffer.set_style(band.intersection(buffer.area), look.cursor(Role::Text));
         }
-        if row.rule {
-            let right = text::line_width(&row.right);
-            let room = if right > 0 { (area.width as usize).saturating_sub(right + 2) } else { area.width as usize };
-            let run = room.saturating_sub(text::line_width(&row.left) + 1);
-            let mut left = row.left.clone();
-            if run > 0 {
-                left.spans.push(Span::raw(" "));
-                left.spans.push(Span::styled("─".repeat(run), look.text(Role::Rule)));
-            }
-            line(buffer, area.x, y, area.width, &left, &row.right, raised, look);
-        } else {
-            line(buffer, area.x, y, area.width, &row.left, &row.right, raised, look);
-        }
+        line(buffer, area.x, y, area.width, &row.left, &row.right, on, look);
     }
+}
+
+/// Paints the headings hung beside the rows from `top`, in `margin`: each
+/// flush against the text.
+pub fn heads(buffer: &mut Buffer, margin: Rect, rows: &[Row], top: usize, look: &Look) {
+    let layout = text::Layout::default();
+    for (offset, row) in rows.iter().skip(top).take(margin.height as usize).enumerate() {
+        let Some(head) = &row.head else { continue };
+        let head = layout.fit_line(head, margin.width as usize);
+        let width = layout.line_width(&head) as u16;
+        let at = Rect::new(margin.right().saturating_sub(width), margin.y + offset as u16, width, 1);
+        let _ = look;
+        layout.write_line(buffer, at, &head);
+    }
+}
+
+/// `rows` with each section's title hung in a margin `room` cells wide,
+/// beside the row under it, in place of standing over its rows; as they
+/// are where there is no margin or a title does not fit it.
+pub fn hung(rows: &[Row], room: usize, look: &Look) -> Vec<Row> {
+    let fits = room > 0 && rows.iter().filter(|row| row.rule).all(|row| text::line_width(&row.left) <= room);
+    if !fits {
+        return rows.to_vec();
+    }
+    let said = |line: &Line<'static>| -> Line<'static> {
+        let title: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+        Line::from(Span::styled(text::spread(&title, 8), look.text(Role::Muted)))
+    };
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    // A heading waiting for the row it hangs beside.
+    let mut waiting: Option<Line<'static>> = None;
+    let mut after_title = false;
+    for row in rows {
+        if row.rule {
+            if let Some(head) = waiting.take() {
+                out.push(Row { head: Some(head), ..Row::blank() });
+            }
+            // A title that says something on its right keeps a row of its
+            // own for that.
+            if text::line_width(&row.right) > 0 {
+                out.push(Row { head: Some(said(&row.left)), right: row.right.clone(), ..Row::blank() });
+            } else {
+                waiting = Some(said(&row.left));
+            }
+            after_title = true;
+            continue;
+        }
+        // The blank row a title has under it goes with it.
+        if std::mem::take(&mut after_title) && row.is_blank() {
+            continue;
+        }
+        let mut row = row.clone();
+        if let Some(head) = waiting.take() {
+            row.head = Some(head);
+        }
+        out.push(row);
+    }
+    if let Some(head) = waiting {
+        out.push(Row { head: Some(head), ..Row::blank() });
+    }
+    out
 }
 
 /// Paints one line, its right side flush with the column's edge; the left
@@ -171,7 +250,7 @@ pub fn line_with_layout(
     let (right_width, room) =
         if right_width > 0 && right_width + 2 < width { (right_width, width - right_width - 2) } else { (0, width) };
     let mut left = layout.fit_line(left, room);
-    let lift = |style: Style| if raised { on_raised(style, look) } else { style };
+    let lift = |style: Style| if raised { on_cursor(style, look) } else { style };
     left.style = lift(left.style);
     for span in &mut left.spans {
         span.style = lift(span.style);
@@ -188,10 +267,10 @@ pub fn line_with_layout(
     }
 }
 
-/// The same style on the raised ground.
-fn on_raised(style: Style, look: &Look) -> Style {
-    match look.color(Role::Raised) {
-        Some(raised) => style.bg(raised),
+/// The same style on the ground of the row the keys are on.
+fn on_cursor(style: Style, look: &Look) -> Style {
+    match look.color(Role::Cursor) {
+        Some(ground) => style.bg(ground),
         None => style.add_modifier(Modifier::BOLD),
     }
 }
@@ -240,7 +319,7 @@ pub fn footer(buffer: &mut Buffer, area: Rect, look: &Look, keys: &[(&str, &str)
     let mut keys = keys.to_vec();
     let width = |keys: &[(&str, &str)]| -> usize {
         keys.iter().map(|(key, does)| text::width(key) + 1 + text::width(does)).sum::<usize>()
-            + 4 * keys.len().saturating_sub(1)
+            + 3 * keys.len().saturating_sub(1)
     };
     while keys.len() > 2 && width(&keys) > area.width as usize {
         keys.remove(keys.len() - 2);
@@ -248,51 +327,103 @@ pub fn footer(buffer: &mut Buffer, area: Rect, look: &Look, keys: &[(&str, &str)
     let mut spans = Vec::new();
     for (index, (key, does)) in keys.iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled("    ", look.text(Role::Faint)));
+            spans.push(Span::styled("   ", look.text(Role::Faint)));
         }
-        spans.push(Span::styled(key.to_string(), look.text(Role::Muted)));
+        spans.push(Span::styled(key.to_string(), look.text(Role::Muted).add_modifier(Modifier::BOLD)));
         spans.push(Span::styled(format!(" {does}"), look.text(Role::Faint)));
     }
     line(buffer, area.x, area.y, area.width, &Line::from(spans), &Line::default(), false, look);
 }
 
-/// A section's name: quiet, but where the eye finds it.
-/// A section's title, with a hairline to its right.
+/// A section's title: hung in the margin beside its first row where the
+/// page has a margin it fits (`hung`), else a row over its rows.
 pub fn section(title: &str, look: &Look) -> Row {
     Row { rule: true, ..Row::new(Span::styled(title.to_string(), look.text(Role::Muted).add_modifier(Modifier::BOLD))) }
 }
 
-/// Starts a section under what is there: two blank rows above its title
-/// and one under it, so the title sits nearer what it names than what came
-/// before, and a section reads as one however its last item ended.
+/// Starts a section under what is there: a blank row above its title and
+/// one under it, which goes with the title where the title is hung.
 pub fn open_section(rows: &mut Vec<Row>, title: Row) {
-    while rows.last().is_some_and(|row| text::line_width(&row.left) == 0 && text::line_width(&row.right) == 0) {
+    while rows.last().is_some_and(Row::is_blank) {
         rows.pop();
     }
     if !rows.is_empty() {
-        rows.extend([Row::blank(), Row::blank()]);
+        rows.push(Row::blank());
     }
     rows.extend([title, Row::blank()]);
 }
 
-/// The parts of a page: its name, its body and its keys.
+/// The parts of a page: its name, its body, its keys, and the margin
+/// beside its body where it has one.
 pub struct Frame {
     pub header: Rect,
     pub body: Rect,
     pub note: Rect,
     pub footer: Rect,
+    pub margin: Option<Rect>,
 }
 
-/// Splits a screen into a page: a blank line, the name, two blank lines,
-/// the body, a line for a note, the keys, and a blank line under them.
+/// Splits a screen into a page: the name, a blank line, the body, a line
+/// for a note, the keys.
 pub fn frame(area: Rect) -> Frame {
-    let column = column(area);
+    framed(area, column(area))
+}
+
+/// A page whose text has a sheet beside it: the page, its column narrower,
+/// and where the sheet goes; none on a screen too narrow for both.
+pub fn frame_beside(area: Rect) -> (Frame, Option<Rect>) {
+    if area.width < TWO {
+        return (frame(area), None);
+    }
+    let whole = column(area);
+    let room = area.width.saturating_sub(whole.x - area.x + SIDE);
+    let width = (room * 2 / 5).clamp(BESIDE.0, BESIDE.1);
+    let column = Rect { width, ..whole };
+    let left = column.right() + 3;
+    let sheet = Rect {
+        x: left,
+        y: area.y + 2,
+        width: (area.right().saturating_sub(left + SIDE)).min(92),
+        height: area.height.saturating_sub(4),
+    };
+    // The page's name, its note and its keys keep the whole width.
+    let page = framed(area, whole);
+    (Frame { body: Rect { width, ..page.body }, ..page }, Some(sheet))
+}
+
+fn framed(area: Rect, column: Rect) -> Frame {
     let at = |offset: u16| Rect { y: column.y + offset, height: 1, ..column };
     let bottom = column.height.saturating_sub(1);
+    let body = Rect { y: column.y + 2, height: column.height.saturating_sub(4), ..column };
     Frame {
-        header: at(1.min(bottom)),
-        body: Rect { y: column.y + 4, height: column.height.saturating_sub(8), ..column },
-        note: at(bottom.saturating_sub(3)),
-        footer: at(bottom.saturating_sub(1)),
+        header: at(0),
+        body,
+        note: at(bottom.saturating_sub(1)),
+        footer: at(bottom),
+        margin: margin(area).map(|margin| Rect { y: body.y, height: body.height, ..margin }),
     }
+}
+
+/// Lays what was drawn in `area` on another ground: every cell left on the
+/// page's own ground takes `ground` in its place.
+pub fn reground(buffer: &mut Buffer, area: Rect, look: &Look, ground: Role) {
+    let (Some(from), Some(to)) = (look.color(Role::Ground), look.color(ground)) else { return };
+    let area = area.intersection(buffer.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let cell = &mut buffer[(x, y)];
+            if cell.bg == from {
+                cell.bg = to;
+            }
+        }
+    }
+}
+
+/// A bar `cells` long with `part` of it filled: one heavy line in two inks.
+pub fn bar(part: f64, cells: usize, look: &Look) -> Vec<Span<'static>> {
+    let filled = ((part.clamp(0.0, 1.0) * cells as f64).round() as usize).min(cells);
+    vec![
+        Span::styled("━".repeat(filled), look.text(Role::Muted)),
+        Span::styled("━".repeat(cells - filled), look.text(Role::Rule)),
+    ]
 }

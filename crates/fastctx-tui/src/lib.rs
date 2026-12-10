@@ -65,6 +65,7 @@ async fn live(world: World) -> anyhow::Result<()> {
     let depth = design::depth().context("reading what the terminal can show")?;
     let look = Look { depth, theme: design::theme() };
     let mut screen = Screen::open().context("taking the terminal")?;
+    screen.ground(look.rim()).context("asking the terminal for the interface's ground")?;
     let (input_sender, mut inputs) = mpsc::unbounded_channel();
     input::start(input_sender.clone()).context("reading the terminal's input")?;
     // The language asked for, or the one this computer's interfaces speak;

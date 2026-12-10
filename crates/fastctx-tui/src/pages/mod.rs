@@ -231,22 +231,75 @@ pub struct Sheet<'a> {
 
 /// Paints a list page, keeping the selected item in view.
 pub fn sheet(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List) {
-    let parts = paint::frame(area);
-    let buffer = frame.buffer_mut();
-    match sheet.place {
-        Some(place) => crate::places::header(ctx, buffer, parts.header, place, &sheet.right),
-        None => paint::header(buffer, parts.header, &ctx.look, &sheet.crumbs, &sheet.right),
+    laid(ctx, frame, area, sheet, list, None);
+}
+
+/// How wide the rows of a list page are, with a sheet beside them where
+/// the screen has room for one.
+pub fn width_beside(area: Rect) -> usize {
+    paint::frame_beside(area).0.body.width as usize
+}
+
+/// How wide what is laid on the sheet beside a list is; none where the
+/// screen has no room for the sheet.
+pub fn sheet_width(area: Rect) -> Option<usize> {
+    paint::frame_beside(area).1.map(|sheet| inner(sheet).width as usize)
+}
+
+/// Paints a list page with `beside` laid on a sheet at its side: what is
+/// said of the row the keys are on. A screen too narrow for both shows the
+/// list alone.
+pub fn sheet_beside(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List, beside: &[Row]) {
+    laid(ctx, frame, area, sheet, list, Some(beside));
+}
+
+/// Where what is laid on a sheet goes inside it.
+fn inner(sheet: Rect) -> Rect {
+    Rect {
+        x: sheet.x + 3,
+        y: sheet.y + 1,
+        width: sheet.width.saturating_sub(6),
+        height: sheet.height.saturating_sub(2),
     }
+}
+
+fn laid(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List, beside: Option<&[Row]>) {
+    let look = &ctx.look;
+    let (parts, side) = match beside {
+        Some(_) => paint::frame_beside(area),
+        None => (paint::frame(area), None),
+    };
+    let buffer = frame.buffer_mut();
+    // With a sheet beside the rows, the page's name reaches to its far edge.
+    let header = match side {
+        Some(side) => Rect { width: side.right().saturating_sub(parts.header.x), ..parts.header },
+        None => parts.header,
+    };
+    match sheet.place {
+        Some(place) => crate::places::header(ctx, buffer, header, place, &sheet.right),
+        None => paint::header(buffer, header, look, &sheet.crumbs, &sheet.right),
+    }
+    // The titles of its sections hang in the margin, where it has one.
+    let rows = paint::hung(&sheet.rows, parts.margin.map_or(0, |margin| margin.width as usize), look);
     let height = parts.body.height as usize;
-    let any_item = sheet.rows.iter().any(|row| row.item.is_some());
-    if any_item && let Some((first, last)) = paint::item_rows(&sheet.rows, list.selected) {
+    let any_item = rows.iter().any(|row| row.item.is_some());
+    if any_item && let Some((first, last)) = paint::item_rows(&rows, list.selected) {
         // The section title just above an item comes into view with it.
-        let first = if first > 0 && sheet.rows[first - 1].item.is_none() { first - 1 } else { first };
+        let first = if first > 0 && rows[first - 1].item.is_none() { first - 1 } else { first };
         list.top = paint::keep_in_view(list.top, first, last, height);
     }
-    list.top = list.top.min(sheet.rows.len().saturating_sub(height));
+    list.top = list.top.min(rows.len().saturating_sub(height));
     let selected = any_item.then_some(list.selected);
-    paint::rows(buffer, parts.body, &sheet.rows, list.top, selected, &ctx.look);
+    paint::rows(buffer, parts.body, &rows, list.top, selected, look);
+    if let Some(margin) = parts.margin {
+        paint::heads(buffer, margin, &rows, list.top, look);
+    }
+    if let (Some(beside), Some(side)) = (beside, side) {
+        paint::fill(buffer, side, look.on(Role::Text, Role::Sheet));
+        paint::rows(buffer, inner(side), beside, 0, None, look);
+        paint::reground(buffer, side, look, Role::Sheet);
+    }
+    let sheet_rows = &rows;
     if list.top > 0 {
         text::Layout::default().write_line(
             buffer,
@@ -254,7 +307,7 @@ pub fn sheet(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: 
             &Line::styled("↑", ctx.look.text(Role::Faint)),
         );
     }
-    if list.top + height < sheet.rows.len() {
+    if list.top + height < sheet_rows.len() {
         text::Layout::default().write_line(
             buffer,
             Rect::new(parts.body.right().saturating_sub(1), parts.body.bottom().saturating_sub(1), 1, 1),
@@ -280,4 +333,29 @@ pub fn quiet(ctx: &Ctx, text: impl Into<String>) -> Line<'static> {
 /// The name of a thing, as the eye should find it first.
 pub fn title(ctx: &Ctx, text: impl Into<String>) -> Span<'static> {
     Span::styled(text.into(), ctx.look.text(Role::Text).add_modifier(Modifier::BOLD))
+}
+
+/// One thing said of what a sheet is about: its name, set across the width
+/// every name there takes, and what it is.
+pub fn field(ctx: &Ctx, name: &str, value: Vec<Span<'static>>) -> Row {
+    let name = text::spread(name, 8);
+    let pad = 11usize.saturating_sub(text::width(&name)).max(2);
+    let mut spans = vec![Span::styled(format!("{name}{}", " ".repeat(pad)), ctx.look.text(Role::Faint))];
+    spans.extend(value);
+    Row::new(Line::from(spans))
+}
+
+/// A row of a list that names a thing and says one fact of it: the name on
+/// the left, the fact on the right, and dots leading the eye from one to
+/// the other across `width`, as a table of contents sets them.
+pub fn led(ctx: &Ctx, name: Vec<Span<'static>>, value: Span<'static>, width: usize) -> Row {
+    let used: usize = name.iter().map(|span| text::width(&span.content)).sum();
+    let room = width.saturating_sub(text::width(&value.content) + 2);
+    let mut left = name;
+    if room > used + 3 {
+        // The dots stand in the same columns on every row.
+        let dots: String = (used + 1..room).map(|at| if at % 2 == 0 { '·' } else { ' ' }).collect();
+        left.push(Span::styled(format!(" {dots}"), ctx.look.text(Role::Rule)));
+    }
+    Row::new(Line::from(left)).right(Line::from(value))
 }

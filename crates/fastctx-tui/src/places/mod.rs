@@ -99,18 +99,57 @@ impl Place {
     }
 }
 
-/// The places along the top of the page of one of them: the one shown
-/// heavier than the rest; on the right, what is true of the page now.
+/// The places along the top of the page of one of them: the one shown on a
+/// raised ground, the rest quieter; the interface's name in the margin; on
+/// the right, what is true of the page now, where the places leave room.
+/// Where not all the places fit, those nearest the one shown do.
 pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &Line<'_>) {
     let look = &ctx.look;
-    let mut spans = Vec::new();
-    for (at, place) in Place::all(ctx).into_iter().enumerate() {
-        if at > 0 {
-            spans.push(Span::styled("   ", look.text(Role::Faint)));
+    let all = Place::all(ctx);
+    let at = all.iter().position(|place| *place == here).unwrap_or(0);
+    let wide = |place: &Place| crate::text::width(place.name(&ctx.words)) + 2;
+    // The places shown: from the one shown outwards, while they fit.
+    let room = area.width as usize + 1;
+    let (mut first, mut last, mut used) = (at, at, wide(&all[at]));
+    loop {
+        let before = first.checked_sub(1).filter(|before| used + wide(&all[*before]) <= room);
+        if let Some(before) = before {
+            first = before;
+            used += wide(&all[before]);
         }
-        let style =
-            if place == here { look.text(Role::Text).add_modifier(Modifier::BOLD) } else { look.text(Role::Faint) };
-        spans.push(Span::styled(place.name(&ctx.words), style));
+        let after = Some(last + 1).filter(|after| *after < all.len() && used + wide(&all[*after]) <= room);
+        if let Some(after) = after {
+            last = after;
+            used += wide(&all[after]);
+        }
+        if before.is_none() && after.is_none() {
+            break;
+        }
     }
-    paint::line(buffer, area.x, area.y, area.width, &Line::from(spans), right, false, look);
+    let mut spans = Vec::new();
+    for place in &all[first..=last] {
+        let style =
+            if *place == here { look.raised(Role::Text).add_modifier(Modifier::BOLD) } else { look.text(Role::Faint) };
+        spans.push(Span::styled(format!(" {} ", place.name(&ctx.words)), style));
+    }
+    if last + 1 < all.len() {
+        spans.push(Span::styled(" ›", look.text(Role::Faint)));
+    }
+    // A place's name begins on the text's edge: its ground reaches a cell
+    // back.
+    let x = area.x.saturating_sub(1);
+    let left = Line::from(spans);
+    // What is said on the right gives way to the places.
+    let said = crate::text::line_width(right);
+    let right = if used + 4 + said <= room { right.clone() } else { Line::default() };
+    paint::line(buffer, x, area.y, area.width + 1, &left, &right, false, look);
+    if let Some(margin) = paint::margin_beside(area) {
+        let name = Line::from(Span::styled("Fastctx", look.text(Role::Faint)));
+        let width = crate::text::line_width(&name) as u16;
+        crate::text::Layout::default().write_line(
+            buffer,
+            Rect::new(margin.right().saturating_sub(width), area.y, width, 1),
+            &name,
+        );
+    }
 }

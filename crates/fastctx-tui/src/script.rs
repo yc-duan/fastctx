@@ -106,16 +106,20 @@ pub(crate) fn answers(request: &serde_json::Value, answer: &serde_json::Value) -
     true
 }
 
-/// The screen as it was last drawn: its text line by line, and its cells.
+/// The screen as it was last drawn: its text line by line, which of its
+/// lines are on the ground of the row the keys are on, and its cells.
 #[derive(Default)]
 struct Drawn {
     lines: Vec<String>,
+    on: Vec<bool>,
     cells: serde_json::Value,
 }
 
 struct Grid {
     terminal: Terminal<TestBackend>,
     drawn: Arc<Mutex<Drawn>>,
+    /// The ground of the row the keys are on.
+    cursor: Option<ratatui::style::Color>,
 }
 
 impl crate::Surface for Grid {
@@ -126,6 +130,7 @@ impl crate::Surface for Grid {
         let buffer = self.terminal.backend().buffer();
         let width = buffer.area.width;
         let mut lines = Vec::new();
+        let mut on = Vec::new();
         let mut cells = Vec::new();
         // The cells a wider character covers hold nothing of the screen.
         let mut covered = 0;
@@ -133,7 +138,11 @@ impl crate::Surface for Grid {
             let (x, y) = ((index as u16) % width, (index as u16) / width);
             if x == 0 {
                 lines.push(String::new());
+                on.push(false);
                 covered = 0;
+            }
+            if self.cursor.is_some_and(|cursor| cell.bg == cursor) {
+                *on.last_mut().expect("a line was begun") = true;
             }
             if covered > 0 {
                 covered -= 1;
@@ -154,7 +163,7 @@ impl crate::Surface for Grid {
         }
         let lines = lines.into_iter().map(|line| line.trim_end().to_string()).collect();
         let cells = serde_json::json!({ "width": width, "height": buffer.area.height, "cells": cells });
-        *self.drawn.lock().expect("the drawn screen") = Drawn { lines, cells };
+        *self.drawn.lock().expect("the drawn screen") = Drawn { lines, on, cells };
         Ok(())
     }
 
@@ -188,8 +197,11 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         let (input_sender, inputs) = mpsc::unbounded_channel();
         let app = App::new(options.look, Words::new(options.lang));
         let drawn = Arc::new(Mutex::new(Drawn::default()));
-        let mut grid =
-            Grid { terminal: Terminal::new(TestBackend::new(options.width, options.height))?, drawn: drawn.clone() };
+        let mut grid = Grid {
+            terminal: Terminal::new(TestBackend::new(options.width, options.height))?,
+            drawn: drawn.clone(),
+            cursor: options.look.color(crate::design::Role::Cursor),
+        };
         let playing = tokio::spawn(play(steps, input_sender.clone(), drawn, options.out.clone()));
         crate::attend(world, app, &mut grid, input_sender, inputs).await?;
         playing.await?
@@ -266,7 +278,7 @@ async fn play(
                 };
                 let marked = || {
                     let drawn = drawn.lock().expect("the drawn screen");
-                    drawn.lines.iter().any(|line| line.contains(crate::paint::MARK) && line.contains(words))
+                    drawn.lines.iter().zip(&drawn.on).any(|(line, on)| *on && line.contains(words))
                 };
                 let mut pressed = 0;
                 while !marked() {

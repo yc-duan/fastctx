@@ -1,5 +1,5 @@
-//! How much of something is used, as a bar of cells: full ones for the part
-//! used, faint ones for what is left; near its end and past it, in the
+//! How much of something is used, as a bar: one heavy line, the part used
+//! in a stronger ink than what is left; near its end and past it, in the
 //! colours that warn.
 
 use ratatui::text::Span;
@@ -19,10 +19,7 @@ pub fn bar(ctx: &Ctx, part: f64, cells: usize) -> Vec<Span<'static>> {
     } else if part >= 0.9 {
         Role::Caution
     } else {
-        Role::Accent
+        Role::Muted
     };
-    vec![
-        Span::styled("█".repeat(full), look.text(role)),
-        Span::styled("░".repeat(cells - full), look.text(Role::Faint)),
-    ]
+    vec![Span::styled("━".repeat(full), look.text(role)), Span::styled("━".repeat(cells - full), look.text(Role::Rule))]
 }
