@@ -8,6 +8,9 @@
 pub mod prefs;
 mod profile;
 pub mod prompt;
+mod subagent;
+pub mod subagents;
+pub mod text_page;
 mod words;
 
 use std::sync::Mutex;
@@ -15,6 +18,7 @@ use std::sync::Mutex;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::access::HubId;
 use fastctx_types::mcp::ProfileView;
+use fastctx_types::profile::Subagents;
 use fastctx_types::{AccountName, HubName};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -81,6 +85,8 @@ pub enum Section {
     Codex,
     PromptClaude,
     PromptCodex,
+    /// Claude's subagents.
+    Subagents,
     Notes,
 }
 
@@ -112,7 +118,13 @@ impl SettingsPage {
     fn sections(&self, ctx: &Ctx) -> Vec<Section> {
         let mut sections = Vec::new();
         if who(ctx).is_some() {
-            sections.extend([Section::Claude, Section::Codex, Section::PromptClaude, Section::PromptCodex]);
+            sections.extend([
+                Section::Claude,
+                Section::Codex,
+                Section::PromptClaude,
+                Section::PromptCodex,
+                Section::Subagents,
+            ]);
         }
         sections.push(Section::Notes);
         sections
@@ -150,10 +162,9 @@ impl SettingsPage {
         let page: Box<dyn View> = match (section, who(ctx)) {
             (Section::Claude, Some(who)) => Box::new(prefs::PrefsPage::new(crumbs, who, prefs::Host::Claude)),
             (Section::Codex, Some(who)) => Box::new(prefs::PrefsPage::new(crumbs, who, prefs::Host::Codex)),
-            (Section::PromptClaude, Some(who)) => {
-                Box::new(prompt::PromptPage::new(crumbs, who, prompt::Family::Claude))
-            }
-            (Section::PromptCodex, Some(who)) => Box::new(prompt::PromptPage::new(crumbs, who, prompt::Family::Codex)),
+            (Section::PromptClaude, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Claude)),
+            (Section::PromptCodex, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Codex)),
+            (Section::Subagents, Some(who)) => Box::new(subagents::SubagentsPage::new(crumbs, who, words.subagents())),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
                 return match &self.notes {
@@ -305,6 +316,11 @@ impl View for SettingsPage {
                             Section::PromptClaude => {
                                 words.settings_prompt_size(prompt::written(view, prompt::Family::Claude).len())
                             }
+                            // Those Fastctx carries until the account changes one.
+                            Section::Subagents => match &view.profile.subagents {
+                                Some(own) => words.subagents_count(own.agents.len(), true),
+                                None => words.subagents_count(Subagents::default().agents.len(), false),
+                            },
                             _ => words.settings_prompt_size(prompt::written(view, prompt::Family::Codex).len()),
                         },
                         Role::Text,

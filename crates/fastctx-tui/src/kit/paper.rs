@@ -222,7 +222,7 @@ impl Paper {
                 let said = match (&self.said, self.most) {
                     (Some((said, bad)), _) => Some((said.clone(), *bad)),
                     (None, _) if self.saving => Some((words.kit_working().to_string(), false)),
-                    (None, Some(most)) if used * 4 > most * 3 => Some((words.kit_size(used, most), used > most)),
+                    (None, Some(most)) if used / 3 > most / 4 => Some((words.kit_size(used, most), used > most)),
                     _ => None,
                 };
                 if let Some((said, bad)) = said {

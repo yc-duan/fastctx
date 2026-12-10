@@ -286,6 +286,25 @@ fn apply(host: Host, table: &mut Map<String, Value>, edit: &Edit, models: &[Agen
     }
 }
 
+/// What every machine that answers tells of a host's models, each model
+/// once.
+pub(super) async fn models_of(world: &fastctx_client::World, agent: &str) -> Vec<AgentModel> {
+    let mut models: Vec<AgentModel> = Vec::new();
+    let machines = world.agents(None).await.map(|agents| agents.machines).unwrap_or_default();
+    for machine in machines {
+        let MachineAgents::Answered { reply, .. } = machine else { continue };
+        for facts in reply.agents.into_iter().filter(|facts| facts.agent.as_str() == agent) {
+            let Fact::Known { value } = facts.models else { continue };
+            for model in value {
+                if !models.iter().any(|known| known.model == model.model) {
+                    models.push(model);
+                }
+            }
+        }
+    }
+    models
+}
+
 enum Came {
     Profile(Result<Box<ProfileView>, String>),
     /// The models the machines told for the host, each once.
@@ -516,24 +535,7 @@ impl View for PrefsPage {
         let agent = self.host.agent();
         vec![
             Ask::new(move |world| async move { Came::Profile(profile::read(&world, &who).await.map(Box::new)) }),
-            // What every machine that answers tells of the host's models,
-            // each model once.
-            Ask::new(move |world| async move {
-                let mut models: Vec<AgentModel> = Vec::new();
-                let machines = world.agents(None).await.map(|agents| agents.machines).unwrap_or_default();
-                for machine in machines {
-                    let MachineAgents::Answered { reply, .. } = machine else { continue };
-                    for facts in reply.agents.into_iter().filter(|facts| facts.agent.as_str() == agent) {
-                        let Fact::Known { value } = facts.models else { continue };
-                        for model in value {
-                            if !models.iter().any(|known| known.model == model.model) {
-                                models.push(model);
-                            }
-                        }
-                    }
-                }
-                Came::Models(models)
-            }),
+            Ask::new(move |world| async move { Came::Models(models_of(&world, agent).await) }),
         ]
     }
 
