@@ -60,6 +60,18 @@ pub struct Transcript {
     /// The turn and name of every item that has them, to tell at once that
     /// one is new: a long conversation is not searched for each.
     known: HashSet<(String, String)>,
+    /// What waits for the user's answer to what the host asked.
+    waiting: Waiting,
+}
+
+/// A step that waits for the user's answer to what its host asked: the one
+/// the host named, or else the last still going.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Waiting {
+    #[default]
+    No,
+    Item(String),
+    Last,
 }
 
 /// One item as it is drawn: its lines, and whether a blank line stands
@@ -299,6 +311,30 @@ impl Transcript {
             laid: RefCell::new(Vec::new()),
             laid_for: Cell::new((0, 0)),
             known: HashSet::new(),
+            waiting: Waiting::No,
+        }
+    }
+
+    /// What waits for the user's answer now.
+    pub fn set_waiting(&mut self, waiting: Waiting) {
+        if self.waiting != waiting {
+            self.waiting = waiting;
+            self.changed();
+        }
+    }
+
+    /// The turn and name of the step that waits, where one does.
+    fn waiting_key(&self) -> Option<(&str, &str)> {
+        fn running(item: &Item) -> Option<(&str, &str)> {
+            match item {
+                Item::Tool { turn, item, ended: None, .. } => Some((turn.as_str(), item.as_str())),
+                _ => None,
+            }
+        }
+        match &self.waiting {
+            Waiting::No => None,
+            Waiting::Item(named) => self.items.iter().rev().filter_map(running).find(|(_, item)| *item == named),
+            Waiting::Last => self.items.iter().rev().find_map(running),
         }
     }
 
@@ -994,7 +1030,8 @@ impl Transcript {
                 // The dot stands before the edge; what came of the step
                 // hangs under what it did.
                 let open = self.details || self.open.contains(&(turn.clone(), item.clone()));
-                let mut lines = vec![step::title(ctx, tool, *at, *ended, self.here.as_ref(), width)];
+                let waits = self.waiting_key() == Some((turn.as_str(), item.as_str()));
+                let mut lines = vec![step::title(ctx, tool, *at, *ended, self.here.as_ref(), width, waits)];
                 lines.extend(edged(step::under(ctx, tool, open, inner)));
                 return lines;
             }

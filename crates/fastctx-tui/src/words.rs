@@ -550,6 +550,11 @@ impl Words {
         self.pick("不到 1 秒", "under 1s")
     }
 
+    /// A step held until the user answers what its host asks.
+    pub(crate) fn tool_waiting(&self) -> &'static str {
+        self.pick("等你回答", "waiting for you")
+    }
+
     pub(crate) fn tool_declined(&self) -> &'static str {
         self.pick("已拒绝", "denied")
     }

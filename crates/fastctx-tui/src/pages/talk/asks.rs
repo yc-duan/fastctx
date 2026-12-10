@@ -139,6 +139,18 @@ impl TalkPage {
         lines
     }
 
+    /// Tells the conversation which step waits for an answer: the one a
+    /// request names, else the last still going while any is asked.
+    pub(super) fn tell_waiting(&mut self) {
+        let named = self.asks.iter().find_map(|asked| asked.params.get("itemId").and_then(Value::as_str));
+        let waiting = match (named, self.asks.is_empty()) {
+            (_, true) => crate::transcript::Waiting::No,
+            (Some(item), false) => crate::transcript::Waiting::Item(item.to_string()),
+            (None, false) => crate::transcript::Waiting::Last,
+        };
+        self.transcript.set_waiting(waiting);
+    }
+
     /// The host asks something, or what it asked changed.
     pub(super) fn asked(&mut self, ctx: &Ctx, id: &Value, turn: Option<&str>, request: &str, params: &Value) {
         if matches!(asks::read(request, params, &ctx.words), Ask::Hidden) {
@@ -155,6 +167,7 @@ impl TalkPage {
             Some(held) => *held = asked,
             None => self.asks.push(asked),
         }
+        self.tell_waiting();
         // It opens by itself where nothing is being typed or read.
         if self.over.is_none() && self.editor.is_empty() && self.cursor.is_none() && self.picked.is_none() {
             self.open_ask(ctx, &key);
@@ -166,6 +179,7 @@ impl TalkPage {
         let key = key_of(id);
         let before = self.asks.len();
         self.asks.retain(|asked| key_of(&asked.id) != key);
+        self.tell_waiting();
         let open = match &self.over {
             Some(Over::Ask(shown, _) | Over::AskForm(shown, ..) | Over::AskNote(shown, ..)) => *shown == key,
             _ => false,
@@ -274,6 +288,7 @@ impl TalkPage {
             Ok(()) => {
                 let title = self.ask_at(ctx, &answered.key).map(|(asked, ask)| self.ask_title(ctx, asked, &ask));
                 self.asks.retain(|asked| key_of(&asked.id) != answered.key);
+                self.tell_waiting();
                 self.note = None;
                 // What was decided stays in the conversation, a quiet line.
                 let said = match title {
@@ -400,6 +415,7 @@ impl TalkPage {
                     // host goes on waiting, as the page's head says.
                     Chosen::Close => {
                         self.asks.retain(|asked| key_of(&asked.id) != shown);
+                        self.tell_waiting();
                         self.over = None;
                     }
                 }

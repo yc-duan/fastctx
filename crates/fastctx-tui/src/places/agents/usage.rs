@@ -177,6 +177,33 @@ impl UsagePage {
             paint::open_section(&mut rows, paint::section(words.usage_days(), look));
             let shown: Vec<_> = days.iter().rev().take(DAYS).collect();
             let most = shown.iter().map(|(_, (usd, tokens))| if *usd > 0 { *usd } else { *tokens }).max().unwrap_or(0);
+            // The days at a glance, the oldest first, a cell each: a day
+            // without use is a quiet floor.
+            let today = ctx.now.to_zoned(zone.clone()).date();
+            let used: Vec<(i64, u64)> = (0..DAYS as i64)
+                .rev()
+                .filter_map(|back| {
+                    let day = today.checked_sub(jiff::Span::new().days(back)).ok()?;
+                    Some((back, days.get(&day).map_or(0, |(usd, tokens)| if *usd > 0 { *usd } else { *tokens })))
+                })
+                .collect();
+            let peak = used.iter().map(|(_, used)| *used).max().unwrap_or(0);
+            let mut glance = Vec::new();
+            for (back, used) in used {
+                let (mark, role) = match used {
+                    0 => ("▁", Role::Rule),
+                    used => {
+                        // No half block among them: plain letters tell
+                        // that by a blank (`crate::plain`).
+                        const LEVELS: [&str; 6] = ["▁", "▂", "▃", "▅", "▇", "█"];
+                        let level = ((used as f64 / peak.max(1) as f64) * 5.0).round() as usize;
+                        (LEVELS[level.min(5)], if back == 0 { Role::Text } else { Role::Muted })
+                    }
+                };
+                glance.push(Span::styled(mark, look.text(role)));
+            }
+            rows.push(Row::new(Line::from(glance)));
+            rows.push(Row::blank());
             for (day, (usd, tokens)) in shown {
                 let usd = (*usd > 0).then_some(Usd(*usd));
                 rows.push(figure(day.strftime("%m-%d").to_string(), usd, *tokens, most));

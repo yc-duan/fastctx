@@ -265,6 +265,7 @@ pub(super) fn title(
     ended: Option<(Timestamp, Use)>,
     here: Option<&MachineName>,
     width: usize,
+    waits: bool,
 ) -> Line<'static> {
     let look = &ctx.look;
     let words = &ctx.words;
@@ -285,6 +286,11 @@ pub(super) fn title(
     };
     let failed_exit = exit.filter(|code| *code != 0 && job.is_none());
     let (dot, tense, said) = match ended {
+        // Held for the user's answer: the dot in the colour of the user's
+        // own hand.
+        None if waits => {
+            (Span::styled(DOT, look.text(Role::Accent)), Tense::Running, Some(words.tool_waiting().to_string()))
+        }
         None => (
             Span::styled(DOT, look.faded(Role::Text, ctx.breath)),
             Tense::Running,
