@@ -62,6 +62,11 @@ pub struct NowPage {
     program: Option<Result<fastctx_types::renewal::Status, String>>,
     old_tools: bool,
     list: List,
+    /// Where the view of what happened lately starts, on the sheet beside
+    /// the rest, and whether the screen had room for that sheet when last
+    /// drawn.
+    lately_top: usize,
+    two: bool,
     over: Option<(Confirm, JobId, fastctx_types::access::Written)>,
     said: Option<(String, bool)>,
 }
@@ -75,6 +80,8 @@ impl Default for NowPage {
             program: None,
             old_tools: false,
             list: List::default(),
+            lately_top: 0,
+            two: false,
             over: None,
             said: None,
         }
@@ -198,13 +205,18 @@ impl NowPage {
         })
     }
 
+    /// The name a conversation goes by among the things that happened.
+    fn who(ctx: &Ctx, address: &Address) -> String {
+        match who::standing(ctx, address) {
+            Some(resident) => name(resident),
+            None => who::address_name(ctx, address),
+        }
+    }
+
     /// One thing that happened, in a line.
     fn said(&self, ctx: &Ctx, event: &SinceEvent) -> (String, Role) {
         let words = &ctx.words;
-        let who = |address: &Address| match who::standing(ctx, address) {
-            Some(resident) => name(resident),
-            None => who::address_name(ctx, address),
-        };
+        let who = |address: &Address| Self::who(ctx, address);
         match &event.what {
             SinceKind::TurnEnded { resident, end, .. } => {
                 let said = end.last_message.as_deref().map(text::first_line).filter(|said| !said.is_empty());
@@ -371,7 +383,8 @@ impl View for NowPage {
             return Act::Stay;
         }
         let (waiting, working) = Self::waiting_and_working(ctx);
-        let count = waiting.len() + working.len() + Self::jobs(ctx).len() + self.happened().len();
+        let alive = waiting.len() + working.len() + Self::jobs(ctx).len();
+        let count = alive + self.happened().len();
         if self.list.key(&key, count) {
             return Act::Stay;
         }
@@ -380,6 +393,16 @@ impl View for NowPage {
         }
         self.said = None;
         match key.code {
+            // What happened lately lies on the sheet beside the rest: the
+            // arrows lead across.
+            KeyCode::Right if self.two && self.list.selected < alive && count > alive => {
+                self.list.selected = alive;
+                Act::Stay
+            }
+            KeyCode::Left if self.two && self.list.selected >= alive && alive > 0 => {
+                self.list.selected = alive - 1;
+                Act::Stay
+            }
             KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
             KeyCode::Char('n') if ctx.conversations => Act::Push(Page::View(Box::new(NewTalkPage::new(None)))),
             KeyCode::Char('c') => Act::Do(crate::app::Job::Conversations { on: !ctx.conversations }),
@@ -422,10 +445,17 @@ impl View for NowPage {
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let words = &ctx.words;
-        let width = paint::column(area).width as usize;
+        // With room for it, what happened lately lies on a sheet beside
+        // what is alive now.
+        let beside = crate::pages::sheet_width(area);
+        self.two = beside.is_some();
+        let width = if self.two { crate::pages::width_beside(area) } else { paint::column(area).width as usize };
         let mut rows = Vec::new();
         if let Some(program) = &self.program {
-            rows.extend(crate::pages::program::rows(ctx, program, width));
+            rows.extend(crate::pages::program::brief(ctx, program, width));
+            if !rows.is_empty() {
+                rows.push(Row::blank());
+            }
         }
         if self.old_tools {
             rows.push(Row::new(Span::styled(words.old_tools(), look.text(Role::Caution))));
@@ -488,9 +518,24 @@ impl View for NowPage {
                 item += 1;
             }
         }
-        // What happened lately, and which machines could not tell.
+        // What happened lately, and which machines could not tell: on the
+        // sheet where there is one, else under the rest.
         let span = Line::from(Span::styled(words.now_span(SPANS[self.span]), look.text(Role::Faint)));
-        paint::open_section(&mut rows, paint::section(words.now_lately(), look).right(span));
+        let mut lately = Vec::new();
+        let lately_width = match beside {
+            Some(beside) => {
+                let title = Span::styled(text::spread(words.now_lately(), 5), look.text(Role::Muted));
+                lately.extend([Row::new(Line::from(title)).right(span), Row::blank()]);
+                beside
+            }
+            None => {
+                paint::open_section(&mut lately, paint::section(words.now_lately(), look).right(span));
+                width
+            }
+        };
+        let rows_alive = std::mem::take(&mut rows);
+        let mut rows = lately;
+        let alive = item;
         let happened = self.happened();
         match (&self.lately, &self.lately_failed) {
             (None, Some(why)) => rows.push(Row::new(wrong(ctx, text::first_line(why)))),
@@ -498,13 +543,42 @@ impl View for NowPage {
             (Some(_), _) if happened.is_empty() => rows.push(Row::new(quiet(ctx, words.now_nothing()))),
             _ => {}
         }
+        // What happened in one conversation after another is said under
+        // its name, which is said once; when, before the name.
+        let stamp =
+            |event: &SinceEvent| Span::styled(format!("{:>11}  ", clock(event.at, ctx.now)), look.text(Role::Faint));
+        let mut last: Option<&Address> = None;
         for event in &happened {
             let (said, role) = self.said(ctx, event);
-            let left = Line::from(vec![
-                Span::styled(format!("{:<12}", clock(event.at, ctx.now)), look.text(Role::Faint)),
-                Span::styled(said, look.text(role)),
-            ]);
-            rows.push(Row::new(paint::fit_line(&left, width)).item(item));
+            match of(event) {
+                Some(address) => {
+                    let name = Self::who(ctx, address);
+                    if last != Some(address) {
+                        if last.is_some() || item > alive {
+                            rows.push(Row::blank());
+                        }
+                        let head = Line::from(vec![stamp(event), crate::pages::title(ctx, name.clone())]);
+                        rows.push(Row::new(paint::fit_line(&head, lately_width)).item(item));
+                    }
+                    let rest = match said.strip_prefix(&name) {
+                        Some(rest) => rest.trim_start_matches([' ', '：', ':']).to_string(),
+                        None => said
+                            .strip_suffix(&name)
+                            .map_or(said.clone(), |rest| rest.trim_end_matches([' ', '：', ':']).to_string()),
+                    };
+                    let line = Line::from(vec![Span::raw(" ".repeat(13)), Span::styled(rest, look.text(role))]);
+                    rows.push(Row::new(paint::fit_line(&line, lately_width)).item(item));
+                    last = Some(address);
+                }
+                None => {
+                    if last.is_some() {
+                        rows.push(Row::blank());
+                    }
+                    let line = Line::from(vec![stamp(event), Span::styled(said, look.text(role))]);
+                    rows.push(Row::new(paint::fit_line(&line, lately_width)).item(item));
+                    last = None;
+                }
+            }
             item += 1;
         }
         if let Some(lately) = &self.lately {
@@ -535,6 +609,9 @@ impl View for NowPage {
         if ctx.conversations {
             keys.push(("n", words.new_title()));
         }
+        if self.two {
+            keys.push(("← →", words.now_key_across()));
+        }
         keys.push(("[ ]", words.now_key_span()));
         keys.push(("c", words.key_conversations(ctx.conversations)));
         keys.push(("Tab", words.key_places()));
@@ -545,8 +622,16 @@ impl View for NowPage {
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
         let right = who::link_line(ctx, ctx.world.as_ref().map(|world| &world.nodes));
-        let page = Sheet { place: Some(Place::World), crumbs: Vec::new(), right, rows, keys, note };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        if self.two {
+            let page = Sheet { place: Some(Place::World), crumbs: Vec::new(), right, rows: rows_alive, keys, note };
+            crate::pages::sheet_two(ctx, frame, area, &page, &mut self.list, &rows, &mut self.lately_top);
+        } else {
+            let mut all = rows_alive;
+            // One blank row is between the two where both say something.
+            all.extend(rows);
+            let page = Sheet { place: Some(Place::World), crumbs: Vec::new(), right, rows: all, keys, note };
+            sheet(ctx, frame, area, &page, &mut self.list);
+        }
         if let Some((confirm, ..)) = &mut self.over {
             confirm.draw(ctx, frame, area);
         }

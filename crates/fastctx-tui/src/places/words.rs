@@ -259,6 +259,10 @@ impl Words {
         self.pick("近况的时间范围", "how far back")
     }
 
+    pub fn now_key_across(&self) -> &'static str {
+        self.pick("到近况 / 回来", "to what happened / back")
+    }
+
     pub fn now_nothing(&self) -> &'static str {
         self.pick("没有新动态", "Nothing new")
     }

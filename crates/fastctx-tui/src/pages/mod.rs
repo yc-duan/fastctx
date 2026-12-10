@@ -231,7 +231,7 @@ pub struct Sheet<'a> {
 
 /// Paints a list page, keeping the selected item in view.
 pub fn sheet(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List) {
-    laid(ctx, frame, area, sheet, list, None);
+    laid(ctx, frame, area, sheet, list, None, None);
 }
 
 /// How wide the rows of a list page are, with a sheet beside them where
@@ -250,7 +250,23 @@ pub fn sheet_width(area: Rect) -> Option<usize> {
 /// said of the row the keys are on. A screen too narrow for both shows the
 /// list alone.
 pub fn sheet_beside(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List, beside: &[Row]) {
-    laid(ctx, frame, area, sheet, list, Some(beside));
+    laid(ctx, frame, area, sheet, list, Some(beside), None);
+}
+
+/// Paints a list page whose items go on beside it: `beside` holds more of
+/// the same list's items, on the sheet at its side, and the keys go from
+/// the rows on to them. `top` is where the sheet's view starts, kept by the
+/// page: the item the keys are on is kept in view there too.
+pub fn sheet_two(
+    ctx: &Ctx,
+    frame: &mut Frame,
+    area: Rect,
+    sheet: &Sheet<'_>,
+    list: &mut List,
+    beside: &[Row],
+    top: &mut usize,
+) {
+    laid(ctx, frame, area, sheet, list, Some(beside), Some(top));
 }
 
 /// Where what is laid on a sheet goes inside it.
@@ -263,7 +279,15 @@ fn inner(sheet: Rect) -> Rect {
     }
 }
 
-fn laid(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut List, beside: Option<&[Row]>) {
+fn laid(
+    ctx: &Ctx,
+    frame: &mut Frame,
+    area: Rect,
+    sheet: &Sheet<'_>,
+    list: &mut List,
+    beside: Option<&[Row]>,
+    beside_top: Option<&mut usize>,
+) {
     let look = &ctx.look;
     let (parts, side) = match beside {
         Some(_) => paint::frame_beside(area),
@@ -296,7 +320,20 @@ fn laid(ctx: &Ctx, frame: &mut Frame, area: Rect, sheet: &Sheet<'_>, list: &mut 
     }
     if let (Some(beside), Some(side)) = (beside, side) {
         paint::fill(buffer, side, look.on(Role::Text, Role::Sheet));
-        paint::rows(buffer, inner(side), beside, 0, None, look);
+        let within = inner(side);
+        // Where its rows are items of the list too, the one the keys are on
+        // is told and kept in view.
+        let (top, on) = match beside_top {
+            Some(top) => {
+                if let Some((first, last)) = paint::item_rows(beside, list.selected) {
+                    *top = paint::keep_in_view(*top, first, last, within.height as usize);
+                }
+                *top = (*top).min(beside.len().saturating_sub(within.height as usize));
+                (*top, Some(list.selected))
+            }
+            None => (0, None),
+        };
+        paint::rows(buffer, within, beside, top, on, look);
         paint::reground(buffer, side, look, Role::Sheet);
     }
     let sheet_rows = &rows;
