@@ -7,6 +7,7 @@ pub mod diff;
 pub mod doc;
 pub mod fields;
 pub mod find;
+pub mod folders;
 pub mod narrow;
 pub mod outside;
 pub mod panel;

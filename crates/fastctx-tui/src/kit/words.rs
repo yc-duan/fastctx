@@ -180,4 +180,45 @@ impl Words {
     pub fn kit_discard(&self) -> &'static str {
         self.pick("放弃", "discard")
     }
+
+    // Choosing a folder.
+
+    /// The line that takes the folder listed itself.
+    pub fn folders_this(&self) -> &'static str {
+        self.pick("选用此文件夹", "Use this folder")
+    }
+
+    /// The line that takes the machine with no folder named.
+    pub fn folders_whole(&self) -> &'static str {
+        self.pick("不指定文件夹", "No folder: the whole computer")
+    }
+
+    /// Said where the folders listed are those a choice starts from.
+    pub fn folders_start(&self) -> &'static str {
+        self.pick("从这些位置开始", "Start from one of these")
+    }
+
+    pub fn folders_none(&self) -> &'static str {
+        self.pick("这里没有文件夹", "No folders here")
+    }
+
+    pub fn folders_more(&self) -> &'static str {
+        self.pick("更多…", "more…")
+    }
+
+    pub fn folders_key_open(&self) -> &'static str {
+        self.pick("进入", "open")
+    }
+
+    pub fn folders_key_take(&self) -> &'static str {
+        self.pick("选用所指的文件夹", "use the one pointed at")
+    }
+
+    pub fn folders_key_up(&self) -> &'static str {
+        self.pick("上一级", "up")
+    }
+
+    pub fn folders_key_hidden(&self) -> &'static str {
+        self.pick("隐藏的文件夹", "hidden ones")
+    }
 }

@@ -7,6 +7,7 @@ pub mod agent;
 pub mod changes;
 pub mod files;
 pub mod goal;
+pub mod place;
 pub mod plan;
 pub mod running;
 pub mod team;

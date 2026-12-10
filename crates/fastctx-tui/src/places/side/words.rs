@@ -513,4 +513,75 @@ impl Words {
     pub fn changes_unreadable(&self) -> &'static str {
         self.pick("无法读取这次改动", "This change could not be read")
     }
+
+    // Where it is pointed, and its MCP servers.
+
+    pub fn where_title(&self) -> &'static str {
+        self.pick("所在与 MCP", "Where and MCP")
+    }
+
+    pub fn where_places(&self) -> &'static str {
+        self.pick("所在的电脑与文件夹", "Computers and folders")
+    }
+
+    pub fn where_none(&self) -> &'static str {
+        self.pick("没有指向任何电脑或文件夹", "Pointed at no computer or folder")
+    }
+
+    /// Beside a machine pointed at with no folder named.
+    pub fn where_whole(&self) -> &'static str {
+        self.pick("整台电脑", "the whole computer")
+    }
+
+    /// The machine the conversation lives on.
+    pub fn where_lives(&self, machine: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("对话在 {machine}"),
+            Lang::En => format!("lives on {machine}"),
+        }
+    }
+
+    pub fn where_pick_machine(&self) -> &'static str {
+        self.pick("选择电脑", "Choose a computer")
+    }
+
+    pub fn where_pick_folder(&self) -> &'static str {
+        self.pick("选择文件夹", "Choose a folder")
+    }
+
+    pub fn where_key_add(&self) -> &'static str {
+        self.pick("添加", "add")
+    }
+
+    pub fn where_key_remove(&self) -> &'static str {
+        self.pick("移除", "remove")
+    }
+
+    pub fn where_key_switch(&self) -> &'static str {
+        self.pick("开关", "switch")
+    }
+
+    pub fn where_failed(&self) -> &'static str {
+        self.pick("未能更改", "It could not be changed")
+    }
+
+    pub fn where_mcp_next(&self) -> &'static str {
+        self.pick("开关在对话下次启动时生效", "A switch takes effect when the conversation next starts")
+    }
+
+    pub fn where_mcp_none(&self) -> &'static str {
+        self.pick("此账号没有 MCP 服务器", "The account has no MCP servers")
+    }
+
+    pub fn where_mcp_remote(&self) -> &'static str {
+        self.pick("网址型", "by address")
+    }
+
+    pub fn where_mcp_command(&self) -> &'static str {
+        self.pick("命令型", "by command")
+    }
+
+    pub fn where_mcp_unknown(&self) -> &'static str {
+        self.pick("未知类型", "of an unknown kind")
+    }
 }

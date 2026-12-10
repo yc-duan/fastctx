@@ -135,6 +135,7 @@ impl TalkPage {
         items.push(Item::new(words.running_title(), "running").key('j'));
         items.push(Item::new(words.team_title(), "team").key('w'));
         items.push(Item::new(words.files_title(), "files").key('l'));
+        items.push(Item::new(words.where_title(), "where").key('q'));
         if crate::places::notes::offered(ctx) {
             items.push(Item::new(words.notes(), "notes").key('b'));
         }
@@ -259,6 +260,10 @@ impl TalkPage {
             }
             "files" => {
                 let page = crate::places::side::files::FilesPage::new(self.beside(ctx));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            "where" => {
+                let page = crate::places::side::place::WherePage::new(self.beside(ctx));
                 return Act::Push(Page::View(Box::new(page)));
             }
             "notes" => {
