@@ -5,11 +5,11 @@
 //! <resident> <machine> [width]`.
 
 use anyhow::Context;
-use fastctx_client::World;
 use fastctx_client::conversation::Conversation;
+use fastctx_client::{Update, World};
 use fastctx_tui::app::Ctx;
 use fastctx_tui::design::{Depth, Look, Theme};
-use fastctx_tui::transcript::Transcript;
+use fastctx_tui::transcript::{Seen, Transcript};
 use fastctx_tui::words::{Lang, Words};
 use fastctx_types::{MachineName, ResidentId};
 
@@ -20,7 +20,31 @@ fn main() -> anyhow::Result<()> {
     let width = args.next().map(|cells| cells.parse()).transpose()?.unwrap_or(200usize);
     let world = World::here_keeping().context("finding this user's World")?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let (_conversation, history) = runtime.block_on(Conversation::open(&world, resident, (&machine).into()))?;
+    let (mut conversation, mut history) = runtime.block_on(Conversation::open(&world, resident, (&machine).into()))?;
+    // What this device keeps comes first, its latest part; the whole history
+    // follows, as the conversation page takes it. Read until nothing more
+    // comes for a few seconds.
+    runtime.block_on(async {
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), conversation.update()).await {
+                Ok(Ok(Update::History(whole))) => history = whole,
+                Ok(Ok(Update::Extended(more))) => history.extend(more),
+                Ok(Ok(Update::Moment(moment))) => history.push(moment.event),
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) | Err(_) => break,
+            }
+        }
+    });
+    // `TRANSCRIPT_EVENTS=1` prints the events as they came instead, one a
+    // line and cut short, to see the order the record holds them in.
+    if std::env::var_os("TRANSCRIPT_EVENTS").is_some() {
+        for event in &history {
+            let said = serde_json::to_string(event)?;
+            let most = if std::env::var_os("TRANSCRIPT_WHOLE").is_some() { usize::MAX } else { 220 };
+            println!("{}", said.chars().take(most).collect::<String>());
+        }
+        return Ok(());
+    }
     let ctx = Ctx {
         look: Look { depth: Depth::Mono, theme: Theme::WarmBlack },
         words: Words::new(Lang::Zh),
@@ -32,9 +56,21 @@ fn main() -> anyhow::Result<()> {
     };
     let mut transcript = Transcript::new(Some(machine));
     transcript.history(history);
-    for line in transcript.lines(&ctx, width).iter() {
-        let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
-        println!("{}", text.trim_end());
+    // `TRANSCRIPT_KINDS=1` heads each item's lines with what it is.
+    let kinds = std::env::var_os("TRANSCRIPT_KINDS").is_some();
+    for (index, block) in transcript.blocks(&ctx, width).iter().enumerate() {
+        if kinds {
+            let kind = match transcript.seen(index) {
+                Seen::Heard { .. } => "heard",
+                Seen::Message { .. } => "message",
+                _ => "other",
+            };
+            println!("\u{1}{kind}");
+        }
+        for line in block.lines.iter() {
+            let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+            println!("{}", text.trim_end());
+        }
     }
     Ok(())
 }

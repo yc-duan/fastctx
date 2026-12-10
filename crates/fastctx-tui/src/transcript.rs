@@ -360,6 +360,23 @@ impl Transcript {
         self.items.push(item);
     }
 
+    /// Where the first item of `turn` is, where the turn shows something
+    /// done but no words that began it.
+    fn unbegun(&self, turn: &str) -> Option<usize> {
+        let of_turn = |item: &Item| match item {
+            Item::Prose { turn: t, .. }
+            | Item::Tool { turn: t, .. }
+            | Item::Steps { turn: t, .. }
+            | Item::Compaction { turn: t, .. }
+            | Item::Other { turn: t, .. }
+            | Item::Activity { turn: t, .. }
+            | Item::Ended { turn: t, .. } => t == turn,
+            _ => false,
+        };
+        let begun = self.items.iter().any(|item| matches!(item, Item::Heard { turn: Some(t), .. } if t == turn));
+        if begun { None } else { self.items.iter().position(of_turn) }
+    }
+
     /// The items left after some were taken out: what is known and what
     /// was laid out are told anew.
     fn taken_out(&mut self) {
@@ -545,7 +562,21 @@ impl Transcript {
                     _ => false,
                 });
                 if !known {
-                    self.push(Item::Heard { from, text, turn, delivery, sending: None, attached: with, at: Some(at) });
+                    // Words that began a turn come before what the turn did,
+                    // as the host's record has them, though the World may
+                    // have heard them only after the turn's first steps.
+                    let first = match (&from, &turn) {
+                        (Some(Speaker::User { .. }), Some(turn)) => self.unbegun(turn),
+                        _ => None,
+                    };
+                    let heard = Item::Heard { from, text, turn, delivery, sending: None, attached: with, at: Some(at) };
+                    match first {
+                        Some(index) => {
+                            self.items.insert(index, heard);
+                            self.changed();
+                        }
+                        None => self.push(heard),
+                    }
                 }
             }
             Happened::Began { turn, item } | Happened::Updated { turn, item } => self.item(turn, item, at, false),
