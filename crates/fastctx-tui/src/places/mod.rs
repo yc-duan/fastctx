@@ -6,6 +6,8 @@
 pub mod notes;
 pub mod reading;
 pub mod side;
+pub mod talks;
+mod words;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -22,18 +24,26 @@ use crate::words::Words;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     World,
+    /// Every conversation, where conversations are on.
+    Talks,
     Machines,
 }
 
 impl Place {
     /// The places there are, in their order along the top.
-    pub fn all(_ctx: &Ctx) -> Vec<Place> {
-        vec![Place::World, Place::Machines]
+    pub fn all(ctx: &Ctx) -> Vec<Place> {
+        let mut places = vec![Place::World];
+        if ctx.conversations {
+            places.push(Place::Talks);
+        }
+        places.push(Place::Machines);
+        places
     }
 
     pub fn name(self, words: &Words) -> &'static str {
         match self {
             Place::World => words.world(),
+            Place::Talks => words.talks(),
             Place::Machines => words.machines(),
         }
     }
@@ -42,6 +52,7 @@ impl Place {
     pub fn page(self, _ctx: &Ctx) -> Page {
         match self {
             Place::World => Page::World(Box::new(world::WorldPage::new())),
+            Place::Talks => Page::View(Box::new(talks::TalksPage::new())),
             Place::Machines => Page::Machines(Box::new(machines::MachinesPage::new())),
         }
     }

@@ -6,6 +6,7 @@ pub mod copy;
 pub mod doc;
 pub mod fields;
 pub mod find;
+pub mod narrow;
 pub mod outside;
 pub mod panel;
 pub mod viewer;
