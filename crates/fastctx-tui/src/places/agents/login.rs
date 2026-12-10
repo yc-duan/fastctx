@@ -1,24 +1,31 @@
 //! One login of an agent on one machine: whose it is, the programs that
 //! run it, its limits; and what is set for it, a line each that Enter
 //! changes: whether the World's tools are in it, its workbench, Claude's
-//! leave to work unattended, its limits read anew, whether its
-//! conversations are named by themselves, how they are compacted once idle,
-//! the models it offers, and the week it is reckoned of.
+//! leave to work unattended, the account an Antigravity login is signed in
+//! to, the plan shown for one that names none, its limits read anew,
+//! whether its conversations are named by themselves, how they are
+//! compacted once idle, the models it offers, the week it is reckoned of,
+//! whom it assists, and whose use of it is paused. One the login only
+//! assists is shown the few of these that are theirs.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fastctx_types::access::HubAccount;
+use fastctx_types::accounts::{AccountChange, PlanLabel};
 use fastctx_types::agents::{Fact, Integration};
 use fastctx_types::logins::idle::IdleCompaction;
 use fastctx_types::logins::models::ModelChange;
 use fastctx_types::logins::{Drift, Login, MachineLogins, MachineLoginsHeard};
+use fastctx_types::risk::{Cause, PauseState, Subject};
 use fastctx_types::usage::Usd;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::change::{ChangePage, Intent};
-use super::{Came, Key, limits_line, whose};
+use super::{Came, Key, find, limits_line, whose};
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::bar::bar;
@@ -26,6 +33,7 @@ use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
 use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
 use crate::paint::{self, Row};
+use crate::reach;
 use crate::text;
 use crate::view::{Ask, Got, Sub, View};
 use crate::words::clock;
@@ -36,6 +44,10 @@ enum Setting {
     Tools,
     Workbench,
     Consent,
+    /// The Google account an Antigravity login is signed in to.
+    SignIn,
+    /// The plan shown for a login that names none.
+    Plan,
     Limits,
     Title,
     Idle,
@@ -45,12 +57,31 @@ enum Setting {
     Usage,
     /// The requests it made, on a page of their own.
     Calls,
+    /// Whom it assists, on a page of their own.
+    Assist,
+    /// Whose use of it is paused, and what Claude's checks left.
+    Risk,
+}
+
+/// What this computer's accounts are to a login.
+enum Stand {
+    /// Its machine is in the hands of one of them, named where the machine
+    /// is on a network: everything of the login is theirs to set.
+    Held(Option<HubAccount>),
+    /// It assists one of them, who uses it and sets little of it: the
+    /// shares too, where they manage it with its owner.
+    Lent { to: HubAccount, manages: bool },
 }
 
 /// Leave for Claude was given or withdrawn, or not.
 struct Consented(Result<(), String>);
 
+/// The plan shown for the login was set, or not.
+struct Planned(Result<(), String>);
+
 enum Over {
+    /// The plan shown: none, or one of them, Max named Ultra or not.
+    Plan(Menu<Option<(PlanLabel, bool)>>),
     /// The tools are in: brought up to date, or taken out.
     Tools(Menu<Intent>),
     Consent(Confirm, bool),
@@ -85,40 +116,122 @@ impl LoginPage {
     /// The login as its machine last told it, and whether it is among the
     /// logins or only found.
     fn login(&self) -> Option<(&Login, bool)> {
-        let of = self.logins.as_ref()?.of(self.key.agent.as_str())?;
-        let by_dir = |login: &&Login| login.dir == self.key.dir;
-        of.listed.iter().find(by_dir).map(|login| (login, true)).or(of
-            .candidates
-            .iter()
-            .find(by_dir)
-            .map(|login| (login, false)))
+        find(self.logins.as_deref()?, &self.key)
     }
 
     fn agent(&self) -> &str {
         self.key.agent.as_str()
     }
 
+    /// The login's directory as the hub names it: none for the usual one.
+    fn home(&self) -> Option<PathBuf> {
+        self.login().filter(|(login, _)| !login.default).map(|(login, _)| login.dir.clone())
+    }
+
+    /// What this computer's accounts are to the login: one that holds its
+    /// machine comes before one the login assists.
+    fn stand(&self, ctx: &Ctx) -> Stand {
+        let Some(world) = &ctx.world else { return Stand::Held(None) };
+        if let Some(holder) = reach::holder(world, &self.key.machine) {
+            return Stand::Held(Some(holder));
+        }
+        if self.key.machine != world.here
+            && let Some((to, assist)) = reach::lent(world, &self.key.machine, &self.key.agent, self.home().as_deref())
+        {
+            return Stand::Lent { to, manages: reach::manages(assist) };
+        }
+        Stand::Held(None)
+    }
+
+    /// The account that holds the login's machine from here, and its hub's
+    /// name: what is asked of the hub about the login is asked as it.
+    fn holder(&self, ctx: &Ctx) -> Option<(HubAccount, fastctx_types::HubName)> {
+        let Stand::Held(Some(by)) = self.stand(ctx) else { return None };
+        let hub = reach::hub(ctx.world.as_ref()?, &by)?.name.clone();
+        Some((by, hub))
+    }
+
+    /// Whether it is a long-lived token, which names no account and no plan.
+    fn by_token(&self) -> bool {
+        self.login().is_some_and(|(login, _)| {
+            matches!(login.identity.as_ref().map(|identity| &identity.who),
+                Some(Fact::Known { value }) if value.method.as_deref() == Some("oauth_token"))
+        })
+    }
+
+    /// The pause that holds the reader's own use of the login: the one they
+    /// are told of where it assists them; for one who holds its machine, a
+    /// pause of one of their accounts.
+    fn paused<'a>(&self, ctx: &Ctx, login: &'a Login) -> Option<&'a PauseState> {
+        let mut standing = login.pauses.iter().filter(|pause| pause.paused);
+        if matches!(self.stand(ctx), Stand::Lent { .. }) {
+            return standing.next();
+        }
+        let mine = ctx.world.as_ref().map(|world| reach::logins(world)).unwrap_or_default();
+        standing.find(|pause| match &pause.subject {
+            Subject::Account { hub, account, .. } => {
+                mine.iter().any(|login| login.hub == *hub && login.account == *account)
+            }
+            Subject::Here => mine.is_empty(),
+        })
+    }
+
     /// The lines shown for the login as it stands.
-    fn settings(&self) -> Vec<Setting> {
+    fn settings(&self, ctx: &Ctx) -> Vec<Setting> {
         let Some((login, listed)) = self.login() else { return Vec::new() };
-        let mut settings = vec![Setting::Tools];
+        let agent = self.agent();
         let inside = listed && login.integration == Integration::In;
-        if inside && ["claude", "codex", "antigravity"].contains(&self.agent()) {
+        let bench = inside && login.workbench;
+        // An Antigravity login assists no one and is never paused.
+        let lends = agent != "antigravity";
+        let compacts = ["claude", "codex"].contains(&agent);
+        let holder = match self.stand(ctx) {
+            // One it assists sets how their own idle conversations are
+            // compacted and reads what they used; the shares too, where they
+            // manage it with its owner.
+            Stand::Lent { manages, .. } => {
+                let mut settings = Vec::new();
+                if bench && compacts {
+                    settings.push(Setting::Idle);
+                }
+                if bench {
+                    settings.extend([Setting::Usage, Setting::Calls]);
+                }
+                if bench && manages && lends {
+                    settings.push(Setting::Assist);
+                }
+                return settings;
+            }
+            Stand::Held(holder) => holder,
+        };
+        let mut settings = vec![Setting::Tools];
+        if inside && ["claude", "codex", "antigravity"].contains(&agent) {
             settings.push(Setting::Workbench);
         }
-        if inside && self.agent() == "claude" {
+        if inside && agent == "claude" {
             settings.push(Setting::Consent);
         }
-        if inside && login.workbench {
+        if inside && agent == "antigravity" {
+            settings.push(Setting::SignIn);
+        }
+        if listed && self.by_token() {
+            settings.push(Setting::Plan);
+        }
+        if bench {
             settings.push(Setting::Limits);
-            if self.agent() == "codex" {
+            if agent == "codex" {
                 settings.push(Setting::Title);
             }
-            settings.push(Setting::Idle);
-            if self.agent() == "claude" {
-                settings.push(Setting::Models);
+            if compacts {
+                settings.push(Setting::Idle);
             }
-            settings.extend([Setting::Week, Setting::Usage, Setting::Calls]);
+            if agent == "claude" {
+                settings.extend([Setting::Models, Setting::Week]);
+            }
+            settings.extend([Setting::Usage, Setting::Calls]);
+            if holder.is_some() && lends {
+                settings.extend([Setting::Assist, Setting::Risk]);
+            }
         }
         settings
     }
@@ -221,6 +334,67 @@ impl LoginPage {
                 let page = super::calls::CallsPage::new(self.crumbs(ctx), self.key.clone(), None);
                 return Act::Push(Page::View(Box::new(page)));
             }
+            Setting::SignIn => {
+                let page = super::sign_in::SignInPage::new(
+                    self.crumbs(ctx),
+                    self.key.clone(),
+                    login.workbench,
+                    words.sign_in_title(),
+                );
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            // Its network's super administrator sets what is shown.
+            Setting::Plan => {
+                let admin = self
+                    .holder(ctx)
+                    .is_some_and(|(by, _)| ctx.world.as_ref().is_some_and(|world| reach::is_super(world, &by)));
+                if !admin {
+                    self.said = Some((words.login_plan_admin().to_string(), false));
+                    return Act::Stay;
+                }
+                let items = vec![
+                    Item::new(words.login_plan_none(), None),
+                    Item::new("Pro", Some((PlanLabel::Pro, false))),
+                    Item::new("Max", Some((PlanLabel::Max, false))),
+                    Item::new("Ultra", Some((PlanLabel::Max, true))),
+                    Item::new("Free", Some((PlanLabel::Free, false))),
+                ];
+                self.over = Some(Over::Plan(Menu::new(words.login_plan(), items)));
+            }
+            Setting::Assist => {
+                let world = ctx.world.as_ref();
+                let (by, owner) = match self.stand(ctx) {
+                    Stand::Held(Some(by)) => (by, true),
+                    Stand::Lent { to, manages: true } => (to, false),
+                    _ => return Act::Stay,
+                };
+                let Some(hub) = world.and_then(|world| reach::hub(world, &by)).map(|hub| hub.name.clone()) else {
+                    return Act::Stay;
+                };
+                let page = super::assist::AssistPage::new(
+                    self.crumbs(ctx),
+                    self.key.clone(),
+                    self.home(),
+                    by,
+                    hub,
+                    owner,
+                    words.assist_title(),
+                );
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            Setting::Risk => {
+                let Some((by, _)) = self.holder(ctx) else { return Act::Stay };
+                let page = super::risk::RiskPage::new(
+                    self.crumbs(ctx),
+                    self.key.clone(),
+                    self.home(),
+                    by,
+                    login.pauses.clone(),
+                    login.auto_off,
+                    words.risk_title(),
+                );
+                return Act::Push(Page::View(Box::new(page)));
+            }
             Setting::Week => {
                 let week = login.week.map(|week| format!("{:.2}", week.0 as f64 / 1_000_000.0)).unwrap_or_default();
                 let swing = login.swing.map(|swing| swing.to_string()).unwrap_or_default();
@@ -238,6 +412,28 @@ impl LoginPage {
         let words = &ctx.words;
         let Some(over) = &mut self.over else { return Act::Stay };
         match over {
+            Over::Plan(menu) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(plan) => {
+                    self.over = None;
+                    let Some((by, hub)) = self.holder(ctx) else { return Act::Stay };
+                    // Ultra goes as Max marked so: a hub or node that knows
+                    // no Ultra keeps it as Max.
+                    let change = AccountChange::Plan {
+                        machine: self.key.machine.clone(),
+                        agent: self.key.agent.clone(),
+                        home: self.home(),
+                        plan: plan.map(|(plan, _)| plan),
+                        ultra: plan.is_some_and(|(_, ultra)| ultra),
+                    };
+                    self.said = Some((words.kit_working().to_string(), false));
+                    return Act::Ask(Ask::new(move |world| async move {
+                        let changed = world.account(Some(hub), by.account, change).await;
+                        Planned(changed.map(|_| ()).map_err(|error| error.to_string()))
+                    }));
+                }
+            },
             Over::Tools(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -413,6 +609,36 @@ impl LoginPage {
             }
             Setting::Usage => (words.login_usage_what().to_string(), Vec::new()),
             Setting::Calls => (words.login_calls_what().to_string(), Vec::new()),
+            Setting::SignIn => (words.sign_in_what().to_string(), Vec::new()),
+            Setting::Plan => {
+                let home = (!login.default).then_some(login.dir.as_path());
+                let world = ctx.world.as_ref();
+                match world.and_then(|world| reach::plan(world, &self.key.machine, &self.key.agent, home)) {
+                    Some(seen) => {
+                        let name = match seen.plan {
+                            PlanLabel::Max if seen.ultra => "Ultra",
+                            PlanLabel::Max => "Max",
+                            PlanLabel::Pro => "Pro",
+                            PlanLabel::Free => "Free",
+                        };
+                        (name.to_string(), faint(words.login_plan_by_admin().to_string()))
+                    }
+                    None => (words.login_plan_none().to_string(), faint(words.login_plan_token().to_string())),
+                }
+            }
+            Setting::Assist => {
+                let home = (!login.default).then_some(login.dir.as_path());
+                let count = ctx
+                    .world
+                    .as_ref()
+                    .map_or(0, |world| reach::assists(world, &self.key.machine, &self.key.agent, home).len());
+                (words.login_assist_count(count), Vec::new())
+            }
+            Setting::Risk => {
+                let paused = login.pauses.iter().filter(|pause| pause.paused).count();
+                let auto = if self.agent() == "claude" && login.auto_off { words.login_risk_auto_off() } else { "" };
+                (words.login_risk_count(paused), faint(auto.to_string()))
+            }
             Setting::Week => {
                 let week = match login.week {
                     Some(week) => format!("${:.2}", week.0 as f64 / 1_000_000.0),
@@ -436,12 +662,16 @@ impl LoginPage {
             Setting::Week => words.login_week(),
             Setting::Usage => words.usage_title(),
             Setting::Calls => words.calls_title(),
+            Setting::SignIn => words.sign_in_title(),
+            Setting::Plan => words.login_plan(),
+            Setting::Assist => words.assist_title(),
+            Setting::Risk => words.risk_title(),
         }
     }
 }
 
 /// One machine's logins, as it tells them now.
-async fn machine_logins(
+pub(super) async fn machine_logins(
     world: &fastctx_client::World,
     machine: fastctx_types::access::Written,
 ) -> Result<Box<MachineLogins>, String> {
@@ -523,19 +753,30 @@ impl View for LoginPage {
             }
             Err(got) => got,
         };
-        if let Ok(consented) = got.downcast::<Consented>() {
-            match consented.0 {
-                Ok(()) => {
-                    self.over = None;
-                    self.said = Some((words.login_consent_changed().to_string(), false));
-                    return Act::Ask(self.read());
-                }
-                Err(why) => {
-                    if let Some(Over::Consent(confirm, _)) = &mut self.over {
-                        confirm.failed(text::first_line(&why));
+        let got = match got.downcast::<Consented>() {
+            Ok(consented) => {
+                match consented.0 {
+                    Ok(()) => {
+                        self.over = None;
+                        self.said = Some((words.login_consent_changed().to_string(), false));
+                        return Act::Ask(self.read());
+                    }
+                    Err(why) => {
+                        if let Some(Over::Consent(confirm, _)) = &mut self.over {
+                            confirm.failed(text::first_line(&why));
+                        }
                     }
                 }
+                return Act::Stay;
             }
+            Err(got) => got,
+        };
+        // What the hub keeps of it is told again with the World.
+        if let Ok(planned) = got.downcast::<Planned>() {
+            self.said = Some(match planned.0 {
+                Ok(()) => (words.usage_reset_done().to_string(), false),
+                Err(why) => (text::first_line(&why), true),
+            });
         }
         Act::Stay
     }
@@ -544,7 +785,7 @@ impl View for LoginPage {
         if self.over.is_some() {
             return self.key_over(ctx, &key);
         }
-        let settings = self.settings();
+        let settings = self.settings(ctx);
         if self.list.key(&key, settings.len()) {
             return Act::Stay;
         }
@@ -567,7 +808,7 @@ impl View for LoginPage {
         let words = &ctx.words;
         let muted = look.text(Role::Muted);
         let mut rows = Vec::new();
-        let settings = self.settings();
+        let settings = self.settings(ctx);
         match (self.login(), &self.failed, &self.logins) {
             (Some((login, listed)), ..) => {
                 // Where it is and whose.
@@ -579,6 +820,12 @@ impl View for LoginPage {
                 let who = whose(login);
                 if !who.is_empty() {
                     rows.push(Row::new(Span::styled(who, muted)));
+                }
+                // The reader's own use paused, no conversation begins on it.
+                if let Some(pause) = self.paused(ctx, login) {
+                    let by_checks = matches!(pause.cause, Cause::Event { .. });
+                    let said = words.risk_paused_said(by_checks, &clock(pause.since, ctx.now));
+                    rows.push(Row::new(Span::styled(said, look.text(Role::Caution))));
                 }
                 // The programs that run it, where its machine told them.
                 let of = self.logins.as_ref().and_then(|logins| logins.of(self.agent()));
@@ -653,6 +900,7 @@ impl View for LoginPage {
         sheet(ctx, frame, area, &page, &mut self.list);
         match &mut self.over {
             Some(Over::Tools(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Plan(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Models(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Consent(confirm, _)) => confirm.draw(ctx, frame, area),
             Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.draw_panel(ctx, frame, area, None),

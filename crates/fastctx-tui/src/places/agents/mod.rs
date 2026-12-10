@@ -4,11 +4,16 @@
 //! not listed yet. A machine is looked through for logins, a folder is
 //! named to be looked in, and a login is opened to be read and changed.
 
+pub mod assist;
 pub mod calls;
 pub mod change;
 pub mod login;
+pub mod risk;
+pub mod sign_in;
 pub mod usage;
 mod words;
+mod words_assist;
+mod words_risk;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -73,6 +78,18 @@ pub struct AgentsPage {
     /// The folder to look in, being chosen on a machine.
     over: Option<(Written, Box<FolderPick>)>,
     said: Option<(String, bool)>,
+}
+
+/// The login `key` names among a machine's, and whether it is among the
+/// logins or only found.
+pub(super) fn find<'a>(logins: &'a MachineLogins, key: &Key) -> Option<(&'a Login, bool)> {
+    let of = logins.of(key.agent.as_str())?;
+    let by_dir = |login: &&Login| login.dir == key.dir;
+    of.listed.iter().find(by_dir).map(|login| (login, true)).or(of
+        .candidates
+        .iter()
+        .find(by_dir)
+        .map(|login| (login, false)))
 }
 
 /// The agents a machine tells logins of, in the order they are listed.
