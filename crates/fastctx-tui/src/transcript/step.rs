@@ -420,19 +420,16 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
                 };
                 plain(&mut lines, &path, Role::Muted);
             }
-            let diff: Vec<&str> = change
-                .diff
-                .lines()
-                .filter(|line| !line.starts_with("+++") && !line.starts_with("---"))
-                .filter(|line| open || line.starts_with(['+', '-']))
-                .collect();
-            for line in diff.iter().take(most_diff) {
+            let diff: Vec<(Option<u64>, &str)> =
+                numbered(&change.diff).into_iter().filter(|(_, line)| open || line.starts_with(['+', '-'])).collect();
+            let digits = digits(diff.iter().take(most_diff).filter_map(|(number, _)| *number));
+            for (number, line) in diff.iter().take(most_diff) {
                 let role = match line.chars().next() {
                     Some('+') => Role::Alive,
                     Some('-') => Role::Wrong,
                     _ => Role::Faint,
                 };
-                plain(&mut lines, line, role);
+                plain(&mut lines, &format!("{} {line}", number_cell(*number, digits)), role);
             }
             if diff.len() > most_diff {
                 plain(&mut lines, &words.more_lines_after(diff.len() - most_diff), Role::Faint);
@@ -462,12 +459,21 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
                 .iter()
                 .filter(|row| open || matches!(row.kind, DiffLineKind::Added | DiffLineKind::Removed))
                 .collect();
+            // Each line by its number in the file: what it is now, or
+            // what it was for a line taken out.
+            let number = |row: &&fastctx_types::run_facts::DiffLine| match row.kind {
+                DiffLineKind::Removed => row.before,
+                DiffLineKind::Hunk => None,
+                _ => row.after,
+            };
+            let digits = digits(rows.iter().take(most_diff).filter_map(number));
             for row in rows.iter().take(most_diff) {
+                let cell = number_cell(number(row), digits);
                 let (text, role) = match row.kind {
-                    DiffLineKind::Added => (format!("+ {}", row.text), Role::Alive),
-                    DiffLineKind::Removed => (format!("- {}", row.text), Role::Wrong),
-                    DiffLineKind::Context => (format!("  {}", row.text), Role::Faint),
-                    DiffLineKind::Hunk => ("…".to_string(), Role::Faint),
+                    DiffLineKind::Added => (format!("{cell} + {}", row.text), Role::Alive),
+                    DiffLineKind::Removed => (format!("{cell} - {}", row.text), Role::Wrong),
+                    DiffLineKind::Context => (format!("{cell}   {}", row.text), Role::Faint),
+                    DiffLineKind::Hunk => (format!("{cell} …"), Role::Faint),
                 };
                 plain(&mut lines, &text, role);
             }
@@ -545,4 +551,59 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
             line
         })
         .collect()
+}
+
+/// The lines of a unified diff, without its file headers, each with its
+/// number in the file: what it is now, or what it was for a line taken out;
+/// none for a hunk's head.
+fn numbered(diff: &str) -> Vec<(Option<u64>, &str)> {
+    let (mut before, mut after) = (0u64, 0u64);
+    let mut out = Vec::new();
+    for line in diff.lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if let Some(head) = line.strip_prefix("@@") {
+            // `@@ -12,5 +12,6 @@`: where each side of the hunk begins.
+            let start = |sign: char| {
+                head.split_whitespace()
+                    .find_map(|part| part.strip_prefix(sign))
+                    .and_then(|part| part.split(',').next())
+                    .and_then(|first| first.parse::<u64>().ok())
+            };
+            before = start('-').unwrap_or(before);
+            after = start('+').unwrap_or(after);
+            out.push((None, line));
+            continue;
+        }
+        match line.chars().next() {
+            Some('+') => {
+                out.push((Some(after), line));
+                after += 1;
+            }
+            Some('-') => {
+                out.push((Some(before), line));
+                before += 1;
+            }
+            _ => {
+                out.push((Some(after), line));
+                before += 1;
+                after += 1;
+            }
+        }
+    }
+    out
+}
+
+/// How many digits the largest of `numbers` takes.
+fn digits(numbers: impl Iterator<Item = u64>) -> usize {
+    numbers.max().map_or(1, |most| most.to_string().len())
+}
+
+/// A line's number set right in `digits` cells; blank for none.
+fn number_cell(number: Option<u64>, digits: usize) -> String {
+    match number {
+        Some(number) => format!("{number:>digits$}"),
+        None => " ".repeat(digits),
+    }
 }
