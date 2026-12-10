@@ -15,6 +15,9 @@ preview = []
 [dependencies]
 anyhow.workspace = true
 thiserror.workspace = true
+# Pictures a machine sends small, decoded to be drawn in cells.
+base64 = "0.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 crossterm = "0.29"
 fastctx-client = { path = "../fastctx-client" }
 fastctx-install = { path = "../fastctx-install" }

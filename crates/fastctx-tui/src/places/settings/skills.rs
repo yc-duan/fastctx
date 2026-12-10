@@ -29,7 +29,6 @@ use crate::kit::narrow::Narrow;
 use crate::kit::panel::{Answer, Confirm};
 use crate::pages::{List, Page, Sheet, field, quiet, title, wrong};
 use crate::paint::{self, Row};
-use crate::places::lines::LinesPage;
 use crate::text;
 use crate::transcript::DOT;
 use crate::view::{Ask, Got, View};
@@ -752,8 +751,7 @@ impl View for SkillsPage {
                     let path = format!("{}{slash}{}", source.source.location.trim_end_matches(['/', '\\']), item.path);
                     let mut crumbs = self.crumbs.clone();
                     crumbs.push(item.name.clone());
-                    let page = LinesPage::file(crumbs, Written::from(&source.source.machine), path);
-                    return Act::Push(Page::View(Box::new(page)));
+                    return Act::Push(crate::places::file::page(crumbs, Written::from(&source.source.machine), path));
                 }
                 Some(under @ Under::Source(_)) => return self.switch(ctx, &under),
                 None => {}

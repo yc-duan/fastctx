@@ -1758,10 +1758,12 @@ name = "fastctx-tui"
 version = "1.0.1-beta.33"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "crossterm",
  "fastctx-client",
  "fastctx-install",
  "fastctx-types",
+ "image",
  "jiff",
  "mio",
  "pulldown-cmark",

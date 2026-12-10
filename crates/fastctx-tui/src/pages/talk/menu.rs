@@ -57,6 +57,8 @@ pub(super) enum Over {
     Pasted(Confirm, PathBuf),
     /// Something said, to be read and closed: what a turn took.
     Told(Menu<()>),
+    /// The files or pictures of an item, one to be looked at.
+    Look(Menu<usize>, Vec<crate::places::file::Thing>),
 }
 
 /// What came back of something the menu asked for.
@@ -410,7 +412,7 @@ impl TalkPage {
 
     pub(super) fn over_paste(&mut self, text: &str) {
         match &mut self.over {
-            Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_) | Over::Told(_)) | None => {}
+            Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_) | Over::Told(_) | Over::Look(..)) | None => {}
             Some(Over::Move(menu)) => menu.paste(text),
             Some(Over::Model(menu)) => menu.paste(text),
             Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
@@ -445,6 +447,14 @@ impl TalkPage {
                     self.over = None;
                 }
             }
+            Over::Look(menu, _) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(at) => {
+                    let Some(Over::Look(_, things)) = self.over.take() else { return Act::Stay };
+                    return self.look_at(ctx, things, at);
+                }
+            },
             Over::Move(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -648,6 +658,7 @@ impl TalkPage {
             None => {}
             Some(Over::Menu(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Told(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Look(menu, _)) => menu.draw(ctx, frame, area),
             Some(Over::Move(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Model(menu) | Over::Effort(_, menu) | Over::Speed(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Rewind(confirm, ..)) => confirm.draw(ctx, frame, area),

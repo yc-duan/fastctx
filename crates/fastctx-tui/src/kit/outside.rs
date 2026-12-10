@@ -69,6 +69,36 @@ pub fn open_link(link: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Opens the file at `path` with this computer's program for its kind. The
+/// caller sees to it that it is no program itself (`places::file::keep::runs`).
+pub fn open_file(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("rundll32");
+        command.arg("url.dll,FileProtocolHandler").arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(windows)]
 const DEFAULT: &str = "notepad";
 #[cfg(not(windows))]

@@ -391,7 +391,7 @@ fn rgb_256(index: u8) -> (u8, u8, u8) {
 }
 
 /// The nearest of the 256-colour palette: its 6×6×6 cube or its 24 greys.
-fn nearest_256((r, g, b): (u8, u8, u8)) -> u8 {
+pub(crate) fn nearest_256((r, g, b): (u8, u8, u8)) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
     let level = |value: u8| {
         LEVELS

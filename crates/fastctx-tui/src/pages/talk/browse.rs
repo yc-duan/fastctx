@@ -6,6 +6,9 @@
 //! said at the foot. Esc, or the down arrow past the last item, leads back
 //! to the place to type.
 
+use std::sync::Arc;
+
+use base64::Engine as _;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::session::control::{Control, ControlKind};
 use fastctx_types::session::{Content, Does};
@@ -14,8 +17,21 @@ use super::TalkPage;
 use super::menu::Over;
 use super::slash::After;
 use crate::app::{Act, Ctx};
-use crate::kit::panel::Confirm;
+use crate::kit::panel::{Confirm, Item, Menu};
+use crate::places::file::{Held, Thing};
+use crate::text;
 use crate::transcript::{Seen, commands};
+
+/// A name for the picture `at` of a tool's, by its kind.
+fn picture_name(at: usize, mime: &str) -> String {
+    let ending = match mime {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "png",
+    };
+    format!("image-{}.{ending}", at + 1)
+}
 
 impl TalkPage {
     /// The rows the item at `index` takes, its blank line aside: the first
@@ -99,6 +115,69 @@ impl TalkPage {
             }
             Seen::Command { row, .. } => commands::said(row).map(str::to_string),
             Seen::Ended { .. } | Seen::Other => None,
+        }
+    }
+
+    /// Whether the item at `index` has files or pictures to look at.
+    fn has_things(&self, index: usize) -> bool {
+        match self.transcript.seen(index) {
+            Seen::Heard { files, .. } => !files.is_empty(),
+            Seen::Tool { tool, .. } => {
+                tool.output.iter().any(|part| matches!(part, Content::Image { .. } | Content::ImageRef { .. }))
+            }
+            _ => false,
+        }
+    }
+
+    /// What there is to look at in the item at `index`: the files that went
+    /// with words, or the pictures a tool gave back.
+    fn things(&self, index: usize) -> Vec<Thing> {
+        match self.transcript.seen(index) {
+            Seen::Heard { files, .. } => files
+                .iter()
+                .map(|file| Thing {
+                    held: Held::Attachment(file.source.clone()),
+                    name: file.name.clone(),
+                    mime: file.mime.clone(),
+                    size: file.size,
+                })
+                .collect(),
+            Seen::Tool { tool, .. } => {
+                let mut things = Vec::new();
+                for part in &tool.output {
+                    let at = things.len();
+                    match part {
+                        Content::Image { mime, base64 } => {
+                            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(base64) else { continue };
+                            let size = Some(bytes.len() as u64);
+                            let name = picture_name(at, mime);
+                            things.push(Thing {
+                                held: Held::Bytes(Arc::new(bytes)),
+                                name,
+                                mime: Some(mime.clone()),
+                                size,
+                            });
+                        }
+                        Content::ImageRef { mime, source, .. } => things.push(Thing {
+                            held: Held::Attachment((**source).clone()),
+                            name: picture_name(at, mime),
+                            mime: Some(mime.clone()),
+                            size: None,
+                        }),
+                        _ => {}
+                    }
+                }
+                things
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Opens the thing `at` of `things`.
+    pub(super) fn look_at(&self, ctx: &Ctx, things: Vec<Thing>, at: usize) -> Act {
+        match crate::places::file::things_page(self.beside(ctx).crumbs, things, at) {
+            Some(page) => Act::Push(page),
+            None => Act::Stay,
         }
     }
 
@@ -253,6 +332,26 @@ impl TalkPage {
                     self.copied(ctx, &text);
                 }
             }
+            // The files that went with words, or the pictures a tool gave:
+            // one opens at once, several are chosen from.
+            KeyCode::Char('v') => {
+                let things = self.things(at);
+                if things.len() == 1 {
+                    return self.look_at(ctx, things, 0);
+                }
+                if !things.is_empty() {
+                    let items = things
+                        .iter()
+                        .enumerate()
+                        .map(|(index, thing)| {
+                            let about = [thing.mime.clone(), thing.size.map(text::size)];
+                            let about: Vec<String> = about.into_iter().flatten().collect();
+                            Item::new(thing.name.clone(), index).about(about.join(" · "))
+                        })
+                        .collect();
+                    self.over = Some(Over::Look(Menu::new(words.file_look(), items), things));
+                }
+            }
             KeyCode::Char('.') => self.open_menu(ctx),
             KeyCode::Char('/') => self.find_open(),
             KeyCode::Char('n') => self.find_go(ctx, true),
@@ -279,6 +378,9 @@ impl TalkPage {
             }
             if self.copyable(at).is_some() {
                 keys.push(("y", words.key_copy()));
+            }
+            if self.has_things(at) {
+                keys.push(("v", words.file_key_look()));
             }
             if self.turn_for(at, false).is_some() {
                 if matches!(self.transcript.seen(at), Seen::Heard { .. }) {

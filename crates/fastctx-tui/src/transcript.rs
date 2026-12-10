@@ -76,6 +76,7 @@ pub enum Seen<'a> {
         text: &'a str,
         turn: Option<&'a str>,
         sending: bool,
+        files: &'a [SentFile],
     },
     /// What the agent wrote in answer.
     Message {
@@ -107,6 +108,36 @@ pub enum Seen<'a> {
     Other,
 }
 
+/// A file that went with words: one the user sent, or a picture the host
+/// kept of them.
+#[derive(Clone, Debug)]
+pub struct SentFile {
+    pub name: String,
+    pub size: Option<u64>,
+    pub mime: Option<String>,
+    pub source: fastctx_types::attachments::AttachmentSource,
+}
+
+impl SentFile {
+    /// The files that went with `message`: those sent, then the pictures
+    /// its host kept that no file sent stands for.
+    fn of(message: &fastctx_types::session::UserMessage) -> Vec<Self> {
+        let sent = message.attachments.iter().map(|attachment| Self {
+            name: attachment.file.name.clone(),
+            size: Some(attachment.file.size),
+            mime: Some(attachment.file.media_type.clone()),
+            source: attachment.clone().into(),
+        });
+        let kept = message.images.iter().enumerate().map(|(at, image)| Self {
+            name: image.name.clone().unwrap_or_else(|| format!("image-{}", at + 1)),
+            size: None,
+            mime: image.media_type.clone(),
+            source: image.source.clone(),
+        });
+        sent.chain(kept).collect()
+    }
+}
+
 enum Item {
     Heard {
         from: Option<Speaker>,
@@ -116,8 +147,8 @@ enum Item {
         /// the one the World gave them once it answered.
         delivery: Option<fastctx_types::NoticeId>,
         sending: Option<Sending>,
-        /// The files that went with the words: each by its name and size.
-        attached: Vec<(String, u64)>,
+        /// The files that went with the words.
+        attached: Vec<SentFile>,
         /// When they were said, where that is known.
         at: Option<Timestamp>,
     },
@@ -327,8 +358,8 @@ impl Transcript {
     /// What the item at `index` is.
     pub fn seen(&self, index: usize) -> Seen<'_> {
         match self.items.get(index) {
-            Some(Item::Heard { text, turn, sending, .. }) => {
-                Seen::Heard { text, turn: turn.as_deref(), sending: sending.is_some() }
+            Some(Item::Heard { text, turn, sending, attached, .. }) => {
+                Seen::Heard { text, turn: turn.as_deref(), sending: sending.is_some(), files: attached }
             }
             Some(Item::Prose { kind: Prose::Message, text, turn, .. }) => Seen::Message { text, turn },
             Some(Item::Prose { kind: Prose::Thinking, text, .. }) => Seen::Thinking { text },
@@ -428,11 +459,7 @@ impl Transcript {
         match event.happened {
             Happened::TurnStarted { .. } | Happened::Realtime { .. } | Happened::RealtimeGrew { .. } => {}
             Happened::Heard { turn, from, text, delivery, message, .. } => {
-                let with: Vec<(String, u64)> = message
-                    .iter()
-                    .flat_map(|message| &message.attachments)
-                    .map(|attachment| (attachment.file.name.clone(), attachment.file.size))
-                    .collect();
+                let with = message.as_deref().map(SentFile::of).unwrap_or_default();
                 // What a host tells its own model beside the conversation is
                 // not the conversation's: its record leaves it out, and so
                 // does what is shown as it happens.
@@ -934,8 +961,13 @@ impl Transcript {
                 }
                 // The files that went with them, under them on their ground.
                 let files = (!attached.is_empty()).then(|| {
-                    let names: Vec<String> =
-                        attached.iter().map(|(name, size)| format!("{name} {}", text::size(*size))).collect();
+                    let names: Vec<String> = attached
+                        .iter()
+                        .map(|file| match file.size {
+                            Some(size) => format!("{} {}", file.name, text::size(size)),
+                            None => file.name.clone(),
+                        })
+                        .collect();
                     format!("{}  {}", ctx.words.attach_title(), names.join("   "))
                 });
                 let when = at.map(|at| crate::words::clock(at, ctx.now));

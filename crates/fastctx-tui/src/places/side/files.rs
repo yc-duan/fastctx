@@ -30,7 +30,6 @@ use crate::kit::find;
 use crate::kit::narrow::Narrow;
 use crate::pages::{List, Page, Sheet, quiet, sheet, wrong};
 use crate::paint::Row;
-use crate::places::lines::LinesPage;
 use crate::text;
 use crate::view::{Got, Sub, View};
 
@@ -287,8 +286,7 @@ impl View for FilesPage {
             KeyCode::Esc | KeyCode::Backspace => Act::Back,
             KeyCode::Enter => Act::Push(Page::View(Box::new(ChangesPage::new(crumbs, file.path, file.changes)))),
             KeyCode::Char('o') if file.last().how != How::Removed => {
-                let page = LinesPage::file(crumbs, Written::from(&file.machine), file.path);
-                Act::Push(Page::View(Box::new(page)))
+                Act::Push(crate::places::file::page(crumbs, Written::from(&file.machine), file.path))
             }
             KeyCode::Char('y') => {
                 self.said = Some(match copy::copy(&file.path) {

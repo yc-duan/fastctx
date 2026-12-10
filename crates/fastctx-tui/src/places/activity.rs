@@ -19,7 +19,6 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::Place;
-use super::lines::LinesPage;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::fields::{Field, Form, Formed};
@@ -361,9 +360,10 @@ impl View for ActivityPage {
                     Formed::Send => {
                         let path = form.text("path").trim_matches('"').to_string();
                         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-                        let page = LinesPage::file(vec![words.activity().to_string(), name], machine.clone(), path);
+                        let page =
+                            crate::places::file::page(vec![words.activity().to_string(), name], machine.clone(), path);
                         self.over = None;
-                        return Act::Push(Page::View(Box::new(page)));
+                        return Act::Push(page);
                     }
                 }
                 return Act::Stay;
@@ -415,8 +415,7 @@ impl View for ActivityPage {
                 Some(Under::File(file)) if file.how != TouchHow::Removed => {
                     let name = file.path.rsplit(['/', '\\']).next().unwrap_or(&file.path).to_string();
                     let crumbs = vec![words.activity().to_string(), name];
-                    let page = LinesPage::file(crumbs, Written::from(&file.machine), file.path.clone());
-                    Act::Push(Page::View(Box::new(page)))
+                    Act::Push(crate::places::file::page(crumbs, Written::from(&file.machine), file.path.clone()))
                 }
                 Some(Under::Group(Group { talk: Some(address), .. })) if ctx.conversations => {
                     let here = ctx.world.as_ref().map(|world| world.here.clone());

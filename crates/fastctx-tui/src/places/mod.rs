@@ -6,6 +6,7 @@
 pub mod activity;
 pub mod agents;
 pub mod events;
+pub mod file;
 pub mod lines;
 pub mod machines;
 pub mod me;

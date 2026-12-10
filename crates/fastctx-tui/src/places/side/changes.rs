@@ -19,9 +19,7 @@ use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::diff::{self, DiffRow};
 use crate::kit::scroll::Scroll;
-use crate::pages::Page;
 use crate::paint::{self, Row};
-use crate::places::lines::LinesPage;
 use crate::text;
 use crate::view::{Ask, Got, View};
 use crate::words::clock;
@@ -176,10 +174,11 @@ impl View for ChangesPage {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => Act::Back,
             // The file as it is now, where the last change left it there.
             KeyCode::Char('o') => match self.changes.first() {
-                Some((last, _)) if last.how != How::Removed => {
-                    let page = LinesPage::file(self.crumbs.clone(), Written::from(&last.machine), self.path.clone());
-                    Act::Push(Page::View(Box::new(page)))
-                }
+                Some((last, _)) if last.how != How::Removed => Act::Push(crate::places::file::page(
+                    self.crumbs.clone(),
+                    Written::from(&last.machine),
+                    self.path.clone(),
+                )),
                 _ => Act::Stay,
             },
             _ => Act::Stay,
