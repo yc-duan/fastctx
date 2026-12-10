@@ -67,4 +67,35 @@ impl Words {
             Lang::En => format!("{count} conversations deleted"),
         }
     }
+
+    // A text read by its lines where it is.
+
+    pub fn lines_reading(&self) -> &'static str {
+        self.pick("正在读取…", "Reading…")
+    }
+
+    pub fn lines_unreadable(&self) -> &'static str {
+        self.pick("无法读取", "It could not be read")
+    }
+
+    /// A command's output while the command still runs.
+    pub fn lines_running(&self) -> &'static str {
+        self.pick("运行中", "running")
+    }
+
+    pub fn lines_over(&self) -> &'static str {
+        self.pick("已结束", "ended")
+    }
+
+    pub fn lines_count(&self, lines: u64) -> String {
+        match self.lang {
+            Lang::Zh => format!("{lines} 行"),
+            Lang::En if lines == 1 => "1 line".to_string(),
+            Lang::En => format!("{lines} lines"),
+        }
+    }
+
+    pub fn lines_earlier(&self) -> &'static str {
+        self.pick("更早的行", "earlier lines")
+    }
 }

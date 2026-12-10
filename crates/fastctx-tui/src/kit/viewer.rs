@@ -38,6 +38,9 @@ enum Asking {
 }
 
 pub struct Viewer {
+    /// How many lines of the text come before those held: the text held is
+    /// the end of a longer one.
+    first: usize,
     /// The lines, their tabs widened.
     lines: Vec<String>,
     /// Each line in its colours, where the language is known.
@@ -72,7 +75,69 @@ impl Viewer {
         };
         // Markdown folds, as prose does; everything else keeps its lines.
         let wrap = matches!(token, Some("md" | "markdown" | "txt") | None);
-        Self { lines, pieces, wrap, top: (0, 0), left: 0, asking: None, found: None, said: None, height: 1, width: 80 }
+        Self {
+            first: 0,
+            lines,
+            pieces,
+            wrap,
+            top: (0, 0),
+            left: 0,
+            asking: None,
+            found: None,
+            said: None,
+            height: 1,
+            width: 80,
+        }
+    }
+
+    /// A viewer of lines given as they are, in no language's colours, the
+    /// first of them the text's line `first` (counted from none): what a
+    /// command wrote, read from its end.
+    pub fn plain(first: usize, lines: Vec<String>) -> Self {
+        let mut viewer = Self::new("", "");
+        viewer.first = first;
+        viewer.lines = lines.into_iter().map(|line| widened(&line)).collect();
+        viewer.wrap = false;
+        viewer
+    }
+
+    /// The text is `text` now: read on from where the view was.
+    pub fn retext(&mut self, path: &str, text: &str) {
+        let fresh = Self::new(path, text);
+        self.lines = fresh.lines;
+        self.pieces = fresh.pieces;
+        self.found = None;
+        self.top = (self.top.0.min(self.lines.len().saturating_sub(1)), 0);
+    }
+
+    /// From its line `from` on (counted from none in the whole text), the
+    /// text is `lines` now: what a text still being written tells.
+    pub fn grow(&mut self, from: usize, lines: Vec<String>) {
+        self.lines.truncate(from.saturating_sub(self.first));
+        self.lines.extend(lines.into_iter().map(|line| widened(&line)));
+        self.found = None;
+    }
+
+    /// The lines that come right before those held.
+    pub fn earlier(&mut self, lines: Vec<String>) {
+        let count = lines.len().min(self.first);
+        let mut all: Vec<String> = lines.into_iter().rev().take(count).rev().map(|line| widened(&line)).collect();
+        all.append(&mut self.lines);
+        self.lines = all;
+        self.first -= count;
+        self.top.0 += count;
+        self.found = None;
+    }
+
+    /// How many lines of the text come before those held.
+    pub fn first(&self) -> usize {
+        self.first
+    }
+
+    /// Goes to the text's end.
+    pub fn end(&mut self, ctx: &Ctx) {
+        self.top = (self.lines.len().saturating_sub(1), 0);
+        self.settle(ctx);
     }
 
     pub fn lines(&self) -> usize {
@@ -90,7 +155,7 @@ impl Viewer {
     }
 
     fn gutter(&self) -> usize {
-        self.lines.len().max(1).to_string().len() + 2
+        (self.first + self.lines.len()).max(1).to_string().len() + 2
     }
 
     /// One line as the rows it takes in `width` cells.
@@ -223,8 +288,10 @@ impl Viewer {
                     match self.asking.take() {
                         Some(Asking::Find(_)) => self.find(ctx, &typed, true),
                         Some(Asking::Line(_)) => match typed.parse::<usize>() {
-                            Ok(number) if number >= 1 && number <= self.lines.len() => self.show(ctx, number - 1),
-                            _ => self.said = Some(ctx.words.viewer_no_line(self.lines.len())),
+                            Ok(number) if number > self.first && number <= self.first + self.lines.len() => {
+                                self.show(ctx, number - 1 - self.first);
+                            }
+                            _ => self.said = Some(ctx.words.viewer_no_line(self.first + self.lines.len())),
                         },
                         None => {}
                     }
@@ -307,7 +374,7 @@ impl Viewer {
                 }
                 // The number stands beside the line's first row.
                 if index == 0 {
-                    let number = format!("{:>width$}  ", line + 1, width = gutter - 2);
+                    let number = format!("{:>width$}  ", self.first + line + 1, width = gutter - 2);
                     layout.write_line(
                         buffer,
                         Rect::new(area.x, y, gutter as u16, 1),
@@ -338,12 +405,46 @@ impl Viewer {
             None => {
                 let said = match &self.said {
                     Some(said) => said.clone(),
-                    None => ctx.words.viewer_at(self.top.0 + 1, self.lines.len()),
+                    None => ctx.words.viewer_at(self.first + self.top.0 + 1, self.first + self.lines.len()),
                 };
                 layout.write_line(buffer, at, &Line::from(Span::styled(said, look.text(Role::Faint))));
             }
         }
     }
+}
+
+/// A line as it is shown: its tabs widened, and no character in it that
+/// would move the terminal's caret.
+fn widened(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.trim_end_matches('\r').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\t' => out.push_str("    "),
+            // A terminal's own sequences, as a command's colours are: left
+            // out whole, to its last character.
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The spans with every run of `words` in them, case aside, marked.

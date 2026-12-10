@@ -131,6 +131,8 @@ impl TalkPage {
         }
         // What stands beside it, each a page of its own.
         items.push(Item::new(words.plan_title(), "plan").key('p'));
+        items.push(Item::new(words.goal_title(), "goal").key('g'));
+        items.push(Item::new(words.running_title(), "running").key('j'));
         if crate::places::notes::offered(ctx) {
             items.push(Item::new(words.notes(), "notes").key('b'));
         }
@@ -239,6 +241,14 @@ impl TalkPage {
             "detach-file" => self.ask_detach(ctx),
             "plan" => {
                 let page = crate::places::side::plan::PlanPage::new(self.beside(ctx));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            "goal" => {
+                let page = crate::places::side::goal::GoalPage::new(self.beside(ctx));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            "running" => {
+                let page = crate::places::side::running::RunningPage::new(self.beside(ctx));
                 return Act::Push(Page::View(Box::new(page)));
             }
             "notes" => {

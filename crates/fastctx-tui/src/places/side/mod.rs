@@ -3,9 +3,13 @@
 //! that still runs, and where it is. Each is a page of its own, opened over
 //! the conversation's.
 
+pub mod goal;
 pub mod plan;
+pub mod running;
+pub mod watch;
 mod words;
 
+use fastctx_types::access::{Acting, HubAccount};
 use fastctx_types::{AccountName, Address, HubName};
 
 use crate::app::Ctx;
@@ -26,6 +30,19 @@ impl Of {
         match who::account_of(ctx, &self.address) {
             Some((hub, account)) => (Some(hub), Some(account)),
             None => (None, None),
+        }
+    }
+
+    /// The account the conversation was opened for, where that is one: the
+    /// account its goal is kept for. Where it is not known here, its node
+    /// finds it.
+    pub fn working_for(&self, ctx: &Ctx) -> Option<HubAccount> {
+        match &who::standing(ctx, &self.address)?.about.acting {
+            Acting::Accounts { accounts } => match accounts.as_slice() {
+                [one] => Some(one.clone()),
+                _ => None,
+            },
+            Acting::Here => None,
         }
     }
 }

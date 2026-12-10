@@ -6,6 +6,7 @@
 mod asks;
 mod attach;
 mod browse;
+mod goal;
 mod mention;
 mod menu;
 mod model;
@@ -115,6 +116,8 @@ pub struct TalkPage {
     controls: std::collections::HashMap<String, fastctx_types::session::control::PendingControl>,
     /// The files listed under `@`.
     mention: mention::Mention,
+    /// Its goal as last told, where it is followed.
+    goal: Option<Box<fastctx_types::goals::View>>,
 }
 
 enum Watching {
@@ -212,6 +215,7 @@ impl TalkPage {
             queue_at: None,
             controls: std::collections::HashMap::new(),
             mention: mention::Mention::default(),
+            goal: None,
         }
     }
 
@@ -334,10 +338,14 @@ impl TalkPage {
                     Ok(attached) => return self.attached(ctx, *attached),
                     Err(got) => got,
                 };
-                return match got.downcast::<mention::Came>() {
-                    Ok(came) => self.mention_came(*came),
-                    Err(_) => Act::Stay,
+                let got = match got.downcast::<mention::Came>() {
+                    Ok(came) => return self.mention_came(*came),
+                    Err(got) => got,
                 };
+                if let Ok(told) = got.downcast::<goal::Told>() {
+                    self.goal_told(*told);
+                }
+                return Act::Stay;
             }
             Data::History(events) => {
                 self.watching = Watching::Live;
@@ -893,7 +901,9 @@ impl TalkPage {
 
         // Its colleagues and what it started that still runs, above that,
         // in at most half the room left for the conversation.
-        // What waits in its line comes first, then those it works with.
+        // Its goal comes first, then what waits in its line, then those it
+        // works with.
+        let goal_row = self.goal_row(ctx);
         let mut around = self.queue_rows(ctx);
         let waits = self.waiting().len();
         let mut picked = self.queue_at.map(|at| at.min(waits.saturating_sub(1)));
@@ -905,7 +915,11 @@ impl TalkPage {
             row.item = row.item.map(|item| waits + item);
             row
         }));
-        let room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
+        let mut room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
+        // The goal's line takes a row of that room for itself.
+        let listing = self.listed(ctx).is_some() || self.mention_open();
+        let goal_row = goal_row.filter(|_| room > 1 && !listing);
+        room -= usize::from(goal_row.is_some());
         // The files attached to the words, last, where the eye goes.
         if let Some(attached) = self.attached_line(ctx) {
             around.push(paint::Row::new(attached));
@@ -925,6 +939,9 @@ impl TalkPage {
             let hidden = around.len() - shown;
             around = around.into_iter().skip(first).take(shown).collect();
             around.push(paint::Row::new(quiet(ctx, words.more_rows(hidden))));
+        }
+        if let Some(row) = goal_row {
+            around.insert(0, row);
         }
         let around_top = status.y.saturating_sub(around.len() as u16);
         let around_area = Rect { y: around_top, height: around.len() as u16, ..column };

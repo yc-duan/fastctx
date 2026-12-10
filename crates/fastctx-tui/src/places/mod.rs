@@ -3,6 +3,8 @@
 //! it. Tab and Shift+Tab lead to the next and the one before, a digit to
 //! the one in its place; the palette finds them by name.
 
+pub mod events;
+pub mod lines;
 pub mod notes;
 pub mod reading;
 pub mod side;

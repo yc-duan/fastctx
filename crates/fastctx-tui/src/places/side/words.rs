@@ -71,4 +71,324 @@ impl Words {
     pub fn plan_answered(&self) -> &'static str {
         self.pick("已作为你的话发给对话", "Sent to the conversation as your words")
     }
+
+    // The goal.
+
+    pub fn goal_title(&self) -> &'static str {
+        self.pick("目标", "Goal")
+    }
+
+    pub fn goal_ask(&self) -> &'static str {
+        self.pick("描述目标", "Describe the goal")
+    }
+
+    pub fn goal_rewrite(&self) -> &'static str {
+        self.pick("改写目标", "Rewrite the goal")
+    }
+
+    pub fn goal_set(&self) -> &'static str {
+        self.pick("设为目标", "Set as goal")
+    }
+
+    pub fn goal_standing(&self) -> &'static str {
+        self.pick("持续", "Standing")
+    }
+
+    pub fn goal_standing_tip(&self) -> &'static str {
+        self.pick(
+            "无完成条件：每次停止时留下唤醒条件，继续执行",
+            "No end condition: each stop leaves a wake-up condition and work resumes",
+        )
+    }
+
+    pub fn goal_standing_goal(&self) -> &'static str {
+        self.pick("持续目标", "Standing goal")
+    }
+
+    /// Who set a goal the conversation set for itself.
+    pub fn goal_by_itself(&self) -> &'static str {
+        self.pick("对话自行设定", "set by the conversation")
+    }
+
+    pub fn goal_state(&self, status: fastctx_types::goals::Status) -> &'static str {
+        use fastctx_types::goals::Status;
+        match status {
+            Status::Active => self.pick("进行中", "Under way"),
+            Status::Paused => self.pick("已暂停", "Paused"),
+            Status::Blocked => self.pick("阻碍", "Blocked"),
+            Status::Complete => self.pick("已完成", "Done"),
+        }
+    }
+
+    pub fn goal_paused_asked(&self) -> &'static str {
+        self.pick("按指示暂停", "Paused on request")
+    }
+
+    pub fn goal_paused_by_hand(&self) -> &'static str {
+        self.pick("手动暂停", "Paused manually")
+    }
+
+    pub fn goal_paused_world(&self) -> &'static str {
+        self.pick("已停止，待决定", "Stopped; needs a decision")
+    }
+
+    pub fn goal_paused_unwoken(&self) -> &'static str {
+        self.pick("连续两次停止且未留下唤醒条件", "Stopped twice in a row with no wake-up condition")
+    }
+
+    /// Paused for want of quota; `until`, when it goes on by itself.
+    pub fn goal_paused_quota(&self, until: Option<&str>) -> String {
+        match (self.lang, until) {
+            (Lang::Zh, Some(until)) => format!("额度用完，{until} 继续"),
+            (Lang::Zh, None) => "额度用完".to_string(),
+            (Lang::En, Some(until)) => format!("Out of quota, goes on at {until}"),
+            (Lang::En, None) => "Out of quota".to_string(),
+        }
+    }
+
+    pub fn goal_done_said(&self) -> &'static str {
+        self.pick("完成说明", "How it was done")
+    }
+
+    pub fn goal_blocked_said(&self) -> &'static str {
+        self.pick("阻碍说明", "What blocks it")
+    }
+
+    /// Over what the goal's sentinel made of a stop.
+    pub fn goal_sentinel(&self) -> &'static str {
+        self.pick("观测", "Watcher")
+    }
+
+    pub fn goal_looked_at(&self, at: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{at} 查看"),
+            Lang::En => format!("Looked at {at}"),
+        }
+    }
+
+    pub fn goal_looked(&self) -> &'static str {
+        self.pick("查看", "Looked at")
+    }
+
+    pub fn goal_saw(&self) -> &'static str {
+        self.pick("发现", "Saw")
+    }
+
+    pub fn goal_thinks(&self) -> &'static str {
+        self.pick("认为", "Thinks")
+    }
+
+    pub fn goal_none(&self) -> &'static str {
+        self.pick("这段对话没有目标", "This conversation has no goal")
+    }
+
+    pub fn goal_reading(&self) -> &'static str {
+        self.pick("正在读取目标…", "Reading the goal…")
+    }
+
+    pub fn goal_unreadable(&self) -> &'static str {
+        self.pick("未能读取目标", "The goal could not be read")
+    }
+
+    pub fn goal_earlier(&self) -> &'static str {
+        self.pick("历史目标", "Earlier goals")
+    }
+
+    pub fn goal_dropped(&self) -> &'static str {
+        self.pick("已放弃", "Put down")
+    }
+
+    pub fn goal_span(&self, from: &str, to: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{from} 到 {to}"),
+            Lang::En => format!("{from} to {to}"),
+        }
+    }
+
+    pub fn goal_saved(&self) -> &'static str {
+        self.pick("目标已保存", "Goal saved")
+    }
+
+    pub fn goal_paused_said(&self) -> &'static str {
+        self.pick("目标已暂停", "Goal paused")
+    }
+
+    pub fn goal_resumed_said(&self) -> &'static str {
+        self.pick("目标已继续", "Goal resumed")
+    }
+
+    pub fn goal_cleared(&self) -> &'static str {
+        self.pick("目标已清除", "Goal cleared")
+    }
+
+    pub fn goal_changed_elsewhere(&self) -> &'static str {
+        self.pick("目标已在别处修改，请确认后再改", "Changed elsewhere; review before changing")
+    }
+
+    pub fn goal_failed(&self) -> &'static str {
+        self.pick("目标修改失败", "Could not change the goal")
+    }
+
+    pub fn goal_pause(&self) -> &'static str {
+        self.pick("暂停", "Pause")
+    }
+
+    pub fn goal_resume(&self) -> &'static str {
+        self.pick("继续", "Resume")
+    }
+
+    pub fn goal_clear(&self) -> &'static str {
+        self.pick("清除", "Clear")
+    }
+
+    pub fn goal_clear_title(&self) -> &'static str {
+        self.pick("清除目标？", "Clear the goal?")
+    }
+
+    pub fn goal_clear_what(&self) -> &'static str {
+        self.pick(
+            "对话不再由这个目标推动继续；目标移入历史目标。",
+            "The conversation is no longer kept going by it; it moves among the earlier goals.",
+        )
+    }
+
+    pub fn goal_off(&self) -> &'static str {
+        self.pick("此账号未开启目标功能", "Goals are off for this account")
+    }
+
+    pub fn goal_off_what(&self) -> &'static str {
+        self.pick(
+            "开启后，对话由目标推动持续工作，直到完成或确实无法继续。此开关属于账号，也可在对话设置的「观测」中更改。",
+            "Once on, a goal keeps a conversation working until it is done or truly cannot go on. The switch is the account's, and is also under Watchers in the conversation settings.",
+        )
+    }
+
+    pub fn goal_turn_on(&self) -> &'static str {
+        self.pick("开启目标功能", "turn goals on")
+    }
+
+    pub fn goal_turned_on(&self) -> &'static str {
+        self.pick("目标功能已开启", "Goals are on")
+    }
+
+    // What still runs.
+
+    pub fn running_title(&self) -> &'static str {
+        self.pick("运行中", "Running")
+    }
+
+    pub fn running_jobs(&self) -> &'static str {
+        self.pick("后台命令", "Background commands")
+    }
+
+    pub fn running_watches(&self) -> &'static str {
+        self.pick("观测", "Watchers")
+    }
+
+    pub fn running_none(&self) -> &'static str {
+        self.pick("没有运行中的后台命令或观测", "No background command or watcher is running")
+    }
+
+    /// A command whose shell exited while `count` processes it started
+    /// still run.
+    pub fn running_shell_gone(&self, count: u32) -> String {
+        match self.lang {
+            Lang::Zh => format!("命令的 shell 已退出，仍有 {count} 个进程在运行"),
+            Lang::En => format!("its shell exited; {count} of its processes still run"),
+        }
+    }
+
+    pub fn running_key_output(&self) -> &'static str {
+        self.pick("查看输出", "output")
+    }
+
+    pub fn running_key_record(&self) -> &'static str {
+        self.pick("查看记录", "record")
+    }
+
+    pub fn running_stop(&self) -> &'static str {
+        self.pick("停止", "Stop")
+    }
+
+    pub fn running_stop_title(&self) -> &'static str {
+        self.pick("停止此命令？", "Stop this command?")
+    }
+
+    pub fn running_stop_what(&self) -> &'static str {
+        self.pick("智能体将收到手动停止的通知。", "The agent is told it was stopped by hand.")
+    }
+
+    pub fn running_stop_asked(&self) -> &'static str {
+        self.pick("已停止", "Stopped")
+    }
+
+    pub fn running_withdraw(&self) -> &'static str {
+        self.pick("撤销", "Withdraw")
+    }
+
+    pub fn running_withdraw_title(&self) -> &'static str {
+        self.pick("撤销这项观测？", "Withdraw this watcher?")
+    }
+
+    pub fn running_withdraw_what(&self) -> &'static str {
+        self.pick(
+            "撤销后停止巡检，不再唤醒对话；已有记录保留。",
+            "It stops looking and no longer wakes the conversation; what it recorded is kept.",
+        )
+    }
+
+    pub fn running_withdrawn(&self) -> &'static str {
+        self.pick("已撤销", "Withdrawn")
+    }
+
+    pub fn watch_phase(&self, phase: &fastctx_types::sentinel_control::Phase) -> &'static str {
+        use fastctx_types::sentinel_control::Phase;
+        match phase {
+            Phase::Starting => self.pick("启动中", "Starting"),
+            Phase::Watching => self.pick("观测中", "Watching"),
+            Phase::Satisfied => self.pick("已成立", "Met"),
+            Phase::Unable => self.pick("无法观测", "Cannot watch"),
+            Phase::Withdrawn => self.pick("已撤销", "Withdrawn"),
+            Phase::Unavailable => self.pick("暂不可达", "Unreachable for now"),
+        }
+    }
+
+    /// When a sentinel wakes its conversation at a time set for it.
+    pub fn watch_wakes_at(&self, at: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("定时唤醒对话：{at}"),
+            Lang::En => format!("wakes the conversation at {at}"),
+        }
+    }
+
+    /// When a sentinel next looks or is woken.
+    pub fn watch_next(&self, at: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("下次 {at}"),
+            Lang::En => format!("next at {at}"),
+        }
+    }
+
+    pub fn watch_nothing(&self) -> &'static str {
+        self.pick("尚无记录", "Nothing recorded yet")
+    }
+
+    pub fn watch_unreadable(&self) -> &'static str {
+        self.pick("无法读取记录", "The record could not be read")
+    }
+
+    pub fn watch_older(&self) -> &'static str {
+        self.pick("更早的记录", "earlier")
+    }
+
+    /// A sentinel that only wakes its conversation at set times, with the
+    /// line it tells then.
+    pub fn watch_alarm(&self, tell: &str) -> String {
+        match (self.lang, tell.is_empty()) {
+            (Lang::Zh, true) => "闹钟".to_string(),
+            (Lang::Zh, false) => format!("闹钟：{tell}"),
+            (Lang::En, true) => "Alarm".to_string(),
+            (Lang::En, false) => format!("Alarm: {tell}"),
+        }
+    }
 }

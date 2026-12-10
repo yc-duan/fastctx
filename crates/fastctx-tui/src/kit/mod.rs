@@ -9,5 +9,6 @@ pub mod find;
 pub mod narrow;
 pub mod outside;
 pub mod panel;
+pub mod scroll;
 pub mod viewer;
 mod words;
