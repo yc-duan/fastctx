@@ -49,6 +49,12 @@ pub(super) enum Over {
     AskForm(String, Form, Vec<crate::asks::Field>),
     /// What should change in a plan kept planning: the decision it goes with.
     AskNote(String, usize, Form),
+    /// The file to attach is asked for.
+    Attach(Form),
+    /// One of the files attached is taken off.
+    Detach(Menu<fastctx_types::NoticeId>),
+    /// A path pasted whole: whether its file goes with the words.
+    Pasted(Confirm, PathBuf),
 }
 
 /// What came back of something the menu asked for.
@@ -115,6 +121,13 @@ impl TalkPage {
             items.push(Item::new(words.model_speed(), "speed").key('s'));
             items.push(Item::new(words.slash_compact(), "compact").key('k'));
             items.push(Item::new(words.slash_fork(), "fork").key('f'));
+        }
+        if self.gone.is_none() && self.shared_on() {
+            items.push(Item::new(words.attach_add(), "attach-file").key('u'));
+            let draft = self.shared.latest.as_ref().map(|composer| &composer.draft);
+            if draft.is_some_and(|draft| !draft.attachments.is_empty() || !draft.uploads.is_empty()) {
+                items.push(Item::new(words.attach_remove(), "detach-file").key('x'));
+            }
         }
         // What stands beside it, each a page of its own.
         items.push(Item::new(words.plan_title(), "plan").key('p'));
@@ -222,6 +235,8 @@ impl TalkPage {
             }
             "copy-id" => self.copied(ctx, &format!("{}@{}", self.address.resident, self.address.machine)),
             "model" | "effort" | "speed" => return self.open_model(ctx, id),
+            "attach-file" => self.ask_attach(ctx),
+            "detach-file" => self.ask_detach(ctx),
             "plan" => {
                 let page = crate::places::side::plan::PlanPage::new(self.beside(ctx));
                 return Act::Push(Page::View(Box::new(page)));
@@ -368,8 +383,9 @@ impl TalkPage {
             Some(Over::Move(menu)) => menu.paste(text),
             Some(Over::Model(menu)) => menu.paste(text),
             Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
-            Some(Over::Ask(..)) => {}
-            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form)) => form.paste(text),
+            Some(Over::Ask(..) | Over::Detach(_)) => {}
+            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form) | Over::Attach(form)) => form.paste(text),
+            Some(Over::Pasted(confirm, _)) => confirm.paste(text),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => form.paste(text),
             Some(Over::Archive(confirm) | Over::Delete(confirm)) => confirm.paste(text),
         }
@@ -381,9 +397,13 @@ impl TalkPage {
         if matches!(self.over, Some(Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..))) {
             return self.ask_key(ctx, key);
         }
+        if matches!(self.over, Some(Over::Attach(_) | Over::Detach(_) | Over::Pasted(..))) {
+            return self.attach_key(ctx, key);
+        }
         let Some(over) = &mut self.over else { return Act::Stay };
         match over {
             Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..) => {}
+            Over::Attach(_) | Over::Detach(_) | Over::Pasted(..) => {}
             Over::Menu(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -595,7 +615,11 @@ impl TalkPage {
             Some(Over::Model(menu) | Over::Effort(_, menu) | Over::Speed(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Rewind(confirm, ..)) => confirm.draw(ctx, frame, area),
             Some(Over::Ask(_, menu)) => menu.draw(ctx, frame, area),
-            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form)) => form.draw_panel(ctx, frame, area, pasting),
+            Some(Over::AskForm(_, form, _) | Over::AskNote(_, _, form) | Over::Attach(form)) => {
+                form.draw_panel(ctx, frame, area, pasting);
+            }
+            Some(Over::Detach(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Pasted(confirm, _)) => confirm.draw(ctx, frame, area),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => {
                 form.draw_panel(ctx, frame, area, pasting);
             }

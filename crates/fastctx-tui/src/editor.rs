@@ -60,6 +60,22 @@ impl Editor {
         self.caret = 0;
     }
 
+    /// The text before the caret.
+    pub fn head(&self) -> &str {
+        &self.text[..self.caret]
+    }
+
+    /// Puts `with` in place of the text from byte `from` to the caret,
+    /// which then stands after it.
+    pub fn replace_head(&mut self, from: usize, with: &str) {
+        if from > self.caret || !self.text.is_char_boundary(from) {
+            return;
+        }
+        let with = self.fit(with);
+        self.text.replace_range(from..self.caret, &with);
+        self.caret = from + with.len();
+    }
+
     /// Puts the caret before the first character.
     pub fn to_start(&mut self) {
         self.caret = 0;

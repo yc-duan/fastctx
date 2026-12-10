@@ -239,6 +239,15 @@ pub(crate) async fn attend<S: Surface>(
             break;
         }
     }
+    // What the pages leave to be done as they close, such as words typed
+    // written where they are kept: given a moment, not waited on for long.
+    let leaving: Vec<_> = app.leaving().into_iter().map(|ask| tokio::spawn(ask.done(world.clone()))).collect();
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        for left in leaving {
+            let _ = left.await;
+        }
+    })
+    .await;
     drop(feeds);
     drop(subs);
     following.abort();

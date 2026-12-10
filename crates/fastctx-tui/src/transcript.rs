@@ -110,6 +110,8 @@ enum Item {
         /// the one the World gave them once it answered.
         delivery: Option<fastctx_types::NoticeId>,
         sending: Option<Sending>,
+        /// The files that went with the words: each by its name and size.
+        attached: Vec<(String, u64)>,
     },
     Prose {
         item: String,
@@ -417,7 +419,12 @@ impl Transcript {
         let at = event.at;
         match event.happened {
             Happened::TurnStarted { .. } | Happened::Realtime { .. } | Happened::RealtimeGrew { .. } => {}
-            Happened::Heard { turn, from, text, delivery, .. } => {
+            Happened::Heard { turn, from, text, delivery, message, .. } => {
+                let with: Vec<(String, u64)> = message
+                    .iter()
+                    .flat_map(|message| &message.attachments)
+                    .map(|attachment| (attachment.file.name.clone(), attachment.file.size))
+                    .collect();
                 // What a host tells its own model beside the conversation is
                 // not the conversation's: its record leaves it out, and so
                 // does what is shown as it happens.
@@ -433,17 +440,24 @@ impl Transcript {
                 };
                 // Words sent from here are now heard: they keep their place.
                 if matches!(from, Some(Speaker::User { .. }))
-                    && let Some(Item::Heard { sending, turn: heard_turn, from: heard_from, delivery: sent, .. }) =
-                        self.items.iter_mut().find(|item| match item {
-                            Item::Heard { text: said, delivery: sent, sending: Some(_), .. } => {
-                                same(said, sent.as_ref(), &text, delivery.as_ref())
-                            }
-                            _ => false,
-                        })
+                    && let Some(Item::Heard {
+                        sending,
+                        turn: heard_turn,
+                        from: heard_from,
+                        delivery: sent,
+                        attached,
+                        ..
+                    }) = self.items.iter_mut().find(|item| match item {
+                        Item::Heard { text: said, delivery: sent, sending: Some(_), .. } => {
+                            same(said, sent.as_ref(), &text, delivery.as_ref())
+                        }
+                        _ => false,
+                    })
                 {
                     *sending = None;
                     *heard_turn = turn;
                     *heard_from = from;
+                    *attached = with;
                     if delivery.is_some() {
                         *sent = delivery;
                     }
@@ -460,7 +474,7 @@ impl Transcript {
                     _ => false,
                 });
                 if !known {
-                    self.push(Item::Heard { from, text, turn, delivery, sending: None });
+                    self.push(Item::Heard { from, text, turn, delivery, sending: None, attached: with });
                 }
             }
             Happened::Began { turn, item } | Happened::Updated { turn, item } => self.item(turn, item, at, false),
@@ -731,6 +745,7 @@ impl Transcript {
             turn: None,
             delivery: None,
             sending: Some(Sending { local, state: SendState::Going }),
+            attached: Vec::new(),
         });
         local
     }
@@ -901,11 +916,21 @@ impl Transcript {
             return out;
         }
         match item {
-            Item::Heard { from, text, sending, .. } => {
+            Item::Heard { from, text, sending, attached, .. } => {
                 if let Some(label) = self.speaker(ctx, from.as_ref(), sending.is_some()) {
                     out.push(Line::from(Span::styled(label, look.text(Role::Muted))));
                 }
                 out.extend(said(ctx, text, width));
+                // The files that went with them, under them.
+                if !attached.is_empty() {
+                    let names: Vec<String> =
+                        attached.iter().map(|(name, size)| format!("{name} {}", text::size(*size))).collect();
+                    let line = Line::from(Span::styled(
+                        format!("  {}  {}", ctx.words.attach_title(), names.join("   ")),
+                        look.text(Role::Faint),
+                    ));
+                    out.push(paint::fit_line(&line, width));
+                }
                 if let Some(sending) = sending {
                     out.extend(sent(ctx, &sending.state, width));
                 }

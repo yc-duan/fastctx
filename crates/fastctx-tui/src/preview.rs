@@ -893,7 +893,7 @@ pub fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     let mut typing =
         TalkPage::new(town_view.residents[0].clone(), Some("Mark 50 研发".into()), Some(machine("desktop")));
     typing.data(ctx, Data::History(Vec::new()));
-    typing.paste("跑完以后把结果写进 pid-fixed-point 那份手记，\n条件写清楚：板子、固件版本、增益。".into());
+    typing.paste(ctx, "跑完以后把结果写进 pid-fixed-point 那份手记，\n条件写清楚：板子、固件版本、增益。".into());
 
     let mut open = FormPage::open_agent(Some(town("mark50")));
     open.data(ctx, Data::Choices { nodes: Ok(nodes(now)), towns: Ok(towns(now)), assisting: Vec::new() });

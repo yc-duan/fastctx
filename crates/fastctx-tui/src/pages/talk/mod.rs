@@ -4,7 +4,9 @@
 //! user's; the agent can be told to stop its turn.
 
 mod asks;
+mod attach;
 mod browse;
+mod mention;
 mod menu;
 mod model;
 mod queue;
@@ -111,6 +113,8 @@ pub struct TalkPage {
     queue_at: Option<usize>,
     /// The commands asked of it, by their ids, as last told.
     controls: std::collections::HashMap<String, fastctx_types::session::control::PendingControl>,
+    /// The files listed under `@`.
+    mention: mention::Mention,
 }
 
 enum Watching {
@@ -207,7 +211,14 @@ impl TalkPage {
             editing: None,
             queue_at: None,
             controls: std::collections::HashMap::new(),
+            mention: mention::Mention::default(),
         }
+    }
+
+    /// The page closes: what was typed is written to the shared draft, and
+    /// the search of its files let go.
+    pub fn left(&mut self) -> Vec<crate::view::Ask> {
+        self.leave_draft().into_iter().chain(self.mention_close()).collect()
     }
 
     /// The conversation at `address`, known by no more than where it is:
@@ -272,7 +283,7 @@ impl TalkPage {
                 .is_ok_and(|around| !around.jobs.is_empty() || around.colleagues.iter().any(fastctx_client::town::busy))
     }
 
-    pub fn paste(&mut self, text: String) -> Act {
+    pub fn paste(&mut self, ctx: &Ctx, text: String) -> Act {
         if self.over.is_some() {
             self.over_paste(&text);
             return Act::Stay;
@@ -281,7 +292,13 @@ impl TalkPage {
             return Act::Stay;
         }
         self.picked = None;
+        self.queue_at = None;
+        // A file's path pasted whole is offered as an attachment.
+        if self.editing.is_none() && self.pasted_file(ctx, &text) {
+            return Act::Stay;
+        }
         self.editor.insert(&text);
+        self.typed();
         Act::Stay
     }
 
@@ -309,8 +326,16 @@ impl TalkPage {
                     Ok(came) => return self.shared_came(ctx, *came),
                     Err(got) => got,
                 };
-                return match got.downcast::<queue::Came>() {
-                    Ok(came) => self.queue_came(ctx, *came),
+                let got = match got.downcast::<queue::Came>() {
+                    Ok(came) => return self.queue_came(ctx, *came),
+                    Err(got) => got,
+                };
+                let got = match got.downcast::<attach::Attached>() {
+                    Ok(attached) => return self.attached(ctx, *attached),
+                    Err(got) => got,
+                };
+                return match got.downcast::<mention::Came>() {
+                    Ok(came) => self.mention_came(*came),
                     Err(_) => Act::Stay,
                 };
             }
@@ -543,14 +568,15 @@ impl TalkPage {
         {
             return act;
         }
+        // So has the list of files under `@`.
+        if !control
+            && self.mention_open()
+            && let Some(act) = self.mention_key(&key)
+        {
+            return act;
+        }
         match key.code {
-            // What was typed is written to the shared draft on the way out.
-            KeyCode::Esc => {
-                return match self.leave_draft() {
-                    Some(ask) => Act::All(vec![Act::Ask(ask), Act::Back]),
-                    None => Act::Back,
-                };
-            }
+            KeyCode::Esc => return Act::Back,
             // What the host asks comes before anything else Tab leads to.
             KeyCode::Tab if !self.asks.is_empty() => {
                 self.open_first_ask(ctx);
@@ -619,7 +645,8 @@ impl TalkPage {
             },
             Edit::Changed => {
                 self.typed();
-                Act::Stay
+                // A name begun after `@` asks for the files that answer it.
+                self.mention_typed().map_or(Act::Stay, Act::Ask)
             }
             Edit::Unhandled => {
                 match key.code {
@@ -879,9 +906,16 @@ impl TalkPage {
             row
         }));
         let room = (status.y.saturating_sub(column.y + 5) / 2).max(1) as usize;
-        // The commands under `/` take that room while they are listed.
+        // The files attached to the words, last, where the eye goes.
+        if let Some(attached) = self.attached_line(ctx) {
+            around.push(paint::Row::new(attached));
+        }
+        // The commands under `/` take that room while they are listed, and
+        // the files under `@`.
         if let Some(listed) = self.listed(ctx) {
             (around, picked) = self.slash_rows(ctx, &listed);
+        } else if self.mention_open() {
+            (around, picked) = self.mention_rows(ctx);
         }
         if around.len() > room {
             // Rows keep the colleague they belong to, so the pick still

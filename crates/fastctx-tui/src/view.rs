@@ -40,6 +40,12 @@ impl Ask {
         Self(Box::new(move |world| Box::pin(async move { Box::new(work(world).await) as Got })))
     }
 
+    /// Does the work, and tells no one what it gave: for what a page
+    /// leaves to be done as it closes.
+    pub async fn done(self, world: World) {
+        let _ = (self.0)(world).await;
+    }
+
     /// Does the work and sends what it gave to the page `page`.
     pub fn run(self, world: World, sender: Sender, page: u64) {
         tokio::spawn(async move {
@@ -180,6 +186,12 @@ pub trait View {
     /// The page opened over it closed, and it is on the screen again: what
     /// it reads anew.
     fn shown(&mut self, _ctx: &Ctx) -> Vec<Ask> {
+        Vec::new()
+    }
+
+    /// The page closes: what it leaves to be done, its outcome told to no
+    /// one.
+    fn left(&mut self, _ctx: &Ctx) -> Vec<Ask> {
         Vec::new()
     }
 }

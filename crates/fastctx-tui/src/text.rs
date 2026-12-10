@@ -500,6 +500,16 @@ pub fn first_line(text: &str) -> String {
     if lines.next().is_some() { format!("{first} …") } else { first }
 }
 
+/// A size in bytes, in the unit that says it shortest.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_024 => format!("{bytes} B"),
+        1_024..1_048_576 => format!("{:.0} KB", bytes as f64 / 1_024.0),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        _ => format!("{:.1} GB", bytes as f64 / 1_073_741_824.0),
+    }
+}
+
 /// Wraps under Ratatui's cell model; see [`Layout::wrap`] for overwide groups.
 pub fn wrap(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
     Layout::default().wrap(spans, width)

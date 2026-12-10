@@ -524,9 +524,24 @@ impl App {
         let mut page = place.page(&self.ctx);
         let id = self.next_id;
         self.next_id += 1;
-        let works = page.starts(&self.ctx).into_iter().map(|work| (id, work)).collect();
-        self.pages = vec![(id, page)];
+        let mut works: Vec<(u64, Work)> = page.starts(&self.ctx).into_iter().map(|work| (id, work)).collect();
+        for (_, closed) in std::mem::replace(&mut self.pages, vec![(id, page)]) {
+            works.extend(self.closed(closed));
+        }
         works
+    }
+
+    /// What a page leaves to be done as it closes, such as words typed on
+    /// it written where they are kept: done though the page is gone, and
+    /// its outcome told to no one.
+    fn closed(&mut self, mut page: Page) -> Vec<(u64, Work)> {
+        page.left(&self.ctx).into_iter().map(|ask| (u64::MAX, Work::Ask(ask))).collect()
+    }
+
+    /// What every page leaves to be done as the interface closes.
+    pub fn leaving(&mut self) -> Vec<Ask> {
+        let ctx = self.ctx.clone();
+        self.pages.iter_mut().flat_map(|(_, page)| page.left(&ctx)).collect()
     }
 
     /// An answer for the page `id`; dropped when that page is gone.
@@ -562,18 +577,23 @@ impl App {
                 };
                 let new = self.next_id;
                 self.next_id += 1;
-                let works = page.starts(&self.ctx);
-                self.pages[at] = (new, page);
-                works.into_iter().map(|work| (new, work)).collect()
+                let mut works: Vec<(u64, Work)> = page.starts(&self.ctx).into_iter().map(|work| (new, work)).collect();
+                let (_, closed) = std::mem::replace(&mut self.pages[at], (new, page));
+                works.extend(self.closed(closed));
+                works
             }
             Act::Back => {
                 if self.pages.len() > 1 && self.pages.last().is_some_and(|(page_id, _)| *page_id == id) {
-                    self.pages.pop();
+                    let mut works = match self.pages.pop() {
+                        Some((_, closed)) => self.closed(closed),
+                        None => Vec::new(),
+                    };
                     // The page under it is on the screen again, and may
                     // read anew what was changed above it.
                     let ctx = self.ctx.clone();
                     let (under, page) = self.top();
-                    return page.shown(&ctx).into_iter().map(|ask| (under, Work::Ask(ask))).collect();
+                    works.extend(page.shown(&ctx).into_iter().map(|ask| (under, Work::Ask(ask))));
+                    return works;
                 }
                 Vec::new()
             }

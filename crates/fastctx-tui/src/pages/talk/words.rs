@@ -542,4 +542,86 @@ impl Words {
     pub fn queue_key_move(&self) -> &'static str {
         self.pick("上移 下移", "move up, down")
     }
+
+    pub fn attach_title(&self) -> &'static str {
+        self.pick("附件", "Attached")
+    }
+
+    pub fn attach_add(&self) -> &'static str {
+        self.pick("添加附件", "Attach a file")
+    }
+
+    pub fn attach_remove(&self) -> &'static str {
+        self.pick("移除附件", "Take an attachment off")
+    }
+
+    pub fn attach_go(&self) -> &'static str {
+        self.pick("附上", "attach")
+    }
+
+    pub fn attach_path(&self) -> &'static str {
+        self.pick("文件", "File")
+    }
+
+    pub fn attach_path_hint(&self) -> &'static str {
+        self.pick(
+            "运行本界面的这台电脑上的路径，~ 表示主目录；也可以把路径直接粘贴到输入框。",
+            "A path on the computer this interface runs on, ~ for your own directory; a path can also be pasted into the place to type.",
+        )
+    }
+
+    pub fn attach_no_file(&self) -> &'static str {
+        self.pick("这个路径上没有文件（要写完整路径）", "No file is at this path (give it whole)")
+    }
+
+    pub fn attach_arriving(&self) -> &'static str {
+        self.pick("上传中", "arriving")
+    }
+
+    pub fn attach_sending(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("正在上传 {name}…"),
+            Lang::En => format!("Sending {name}…"),
+        }
+    }
+
+    pub fn attach_done(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("已附上 {name}，随下一句话发出"),
+            Lang::En => format!("{name} is attached, and goes with the next words"),
+        }
+    }
+
+    pub fn attach_none(&self) -> &'static str {
+        self.pick("没有附件", "Nothing is attached")
+    }
+
+    /// Attachments go through the shared input, which this conversation's
+    /// node does not keep.
+    pub fn attach_not_here(&self) -> &'static str {
+        self.pick("这段对话不能在这里附文件", "Files cannot be attached to this conversation from here")
+    }
+
+    pub fn attach_pasted_title(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("把 {name} 作为附件？"),
+            Lang::En => format!("Attach {name}?"),
+        }
+    }
+
+    pub fn mention_hint(&self) -> &'static str {
+        self.pick("输入文件名的一部分", "Type part of a file's name")
+    }
+
+    pub fn mention_searching(&self) -> &'static str {
+        self.pick("正在查找文件…", "Looking for files…")
+    }
+
+    pub fn mention_none(&self) -> &'static str {
+        self.pick("没有匹配的文件", "No file answers it")
+    }
+
+    pub fn mention_unsearched(&self) -> &'static str {
+        self.pick("这段对话的文件无法查找", "This conversation's files cannot be searched")
+    }
 }

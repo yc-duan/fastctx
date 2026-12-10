@@ -75,7 +75,7 @@ impl Page {
 
     pub fn paste(&mut self, ctx: &Ctx, text: String) -> Act {
         match self {
-            Page::Talk(page) => page.paste(text),
+            Page::Talk(page) => page.paste(ctx, text),
             Page::Form(page) => page.paste(text),
             Page::View(page) => page.paste(ctx, text),
             _ => Act::Stay,
@@ -167,6 +167,15 @@ impl Page {
     pub fn shown(&mut self, ctx: &Ctx) -> Vec<Ask> {
         match self {
             Page::View(page) => page.shown(ctx),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The page closes: what it leaves to be done.
+    pub fn left(&mut self, ctx: &Ctx) -> Vec<Ask> {
+        match self {
+            Page::Talk(page) => page.left(),
+            Page::View(page) => page.left(ctx),
             _ => Vec::new(),
         }
     }

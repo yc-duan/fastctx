@@ -227,6 +227,53 @@ impl World {
     }
 }
 
+/// A file of this computer as an upload names it: its name, its kind by
+/// the name's ending, its size and the SHA-256 of what it holds, read once
+/// through.
+pub async fn describe(path: &std::path::Path) -> std::io::Result<UploadFile> {
+    use sha2::{Digest as _, Sha256};
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .ok_or_else(|| std::io::Error::other("an attachment has no file name"))?;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut size = 0u64;
+    loop {
+        let read = file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        size += read as u64;
+    }
+    let sha256 = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(UploadFile { media_type: media_type_of(&name).to_string(), name, size, sha256 })
+}
+
+/// A file's kind by the ending of its name, for those an interface shows
+/// by kind; anything else is bytes.
+fn media_type_of(name: &str) -> &'static str {
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase()).unwrap_or_default();
+    match ending.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "html" | "htm" => "text/html",
+        _ => "application/octet-stream",
+    }
+}
+
 /// What is said beside a text attachment of long words: the words are in it.
 const IN_ATTACHMENT: &str = "(The full text is in the attached file.)";
 /// The name a text attachment of long words is given, as the input box names

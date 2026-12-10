@@ -166,7 +166,7 @@ impl TalkPage {
     }
 
     /// A change to the line asked of its node.
-    fn queue_change(&mut self, change: Change) -> Act {
+    pub(super) fn queue_change(&mut self, change: Change) -> Act {
         let (resident, machine) = self.target();
         Act::Ask(Ask::new(move |world| async move {
             let result = match fastctx_client::composer::watch_id() {
