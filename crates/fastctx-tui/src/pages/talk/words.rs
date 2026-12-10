@@ -624,4 +624,127 @@ impl Words {
     pub fn mention_unsearched(&self) -> &'static str {
         self.pick("这段对话的文件无法查找", "This conversation's files cannot be searched")
     }
+
+    /// Which of the items that hold the words looked for the caret is on.
+    pub fn find_found(&self, at: usize, of: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("第 {at} 处，共 {of} 处"),
+            Lang::En => format!("{at} of {of}"),
+        }
+    }
+
+    pub fn find_key_next(&self) -> &'static str {
+        self.pick("下一处、上一处", "next, previous")
+    }
+
+    // What a turn took.
+
+    /// A count of tokens, short: `812`, `52.2k`, `1.3M`.
+    pub fn tokens(&self, count: u64) -> String {
+        match count {
+            0..1_000 => count.to_string(),
+            1_000..1_000_000 => format!("{:.1}k", count as f64 / 1_000.0),
+            _ => format!("{:.1}M", count as f64 / 1_000_000.0),
+        }
+    }
+
+    /// An amount in millionths of a dollar.
+    pub fn cost(&self, micro: u64) -> String {
+        if micro < 10_000 {
+            self.pick("不到 $0.01", "under $0.01").to_string()
+        } else {
+            format!("${:.2}", micro as f64 / 1_000_000.0)
+        }
+    }
+
+    pub fn turn_took(&self, lasted: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("用时 {lasted}"),
+            Lang::En => format!("took {lasted}"),
+        }
+    }
+
+    /// The tokens a turn took in and gave out, in its closing line.
+    pub fn turn_tokens(&self, input: u64, output: u64) -> String {
+        match self.lang {
+            Lang::Zh => format!("输入 {} · 输出 {}", self.tokens(input), self.tokens(output)),
+            Lang::En => format!("in {} · out {}", self.tokens(input), self.tokens(output)),
+        }
+    }
+
+    /// Over everything a turn's host reported of it.
+    pub fn turn_info(&self) -> &'static str {
+        self.pick("这一轮", "This turn")
+    }
+
+    pub fn turn_key_info(&self) -> &'static str {
+        self.pick("这一轮的用量", "what it took")
+    }
+
+    pub fn turn_model(&self) -> &'static str {
+        self.pick("模型", "Model")
+    }
+
+    /// An effort its host was asked for, which its engine may have changed.
+    pub fn turn_requested(&self, effort: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{effort}（请求）"),
+            Lang::En => format!("{effort} (requested)"),
+        }
+    }
+
+    pub fn turn_took_label(&self) -> &'static str {
+        self.pick("用时", "Took")
+    }
+
+    pub fn turn_usage(&self) -> &'static str {
+        self.pick("用量", "Tokens")
+    }
+
+    pub fn turn_spent(&self, input: u64, cached: u64, output: u64, reasoning: u64) -> String {
+        let count = |count: u64| {
+            let digits = count.to_string();
+            let mut out = String::new();
+            for (index, digit) in digits.chars().enumerate() {
+                if index > 0 && (digits.len() - index).is_multiple_of(3) {
+                    out.push(',');
+                }
+                out.push(digit);
+            }
+            out
+        };
+        let mut parts = Vec::new();
+        match self.lang {
+            Lang::Zh => {
+                parts.push(format!("输入 {}", count(input)));
+                if cached > 0 {
+                    parts.push(format!("缓存命中 {}", count(cached)));
+                }
+                parts.push(format!("输出 {}", count(output)));
+                if reasoning > 0 {
+                    parts.push(format!("其中推理 {}", count(reasoning)));
+                }
+                parts.join("，")
+            }
+            Lang::En => {
+                parts.push(format!("in {}", count(input)));
+                if cached > 0 {
+                    parts.push(format!("{} from cache", count(cached)));
+                }
+                parts.push(format!("out {}", count(output)));
+                if reasoning > 0 {
+                    parts.push(format!("{} of it reasoning", count(reasoning)));
+                }
+                parts.join(", ")
+            }
+        }
+    }
+
+    pub fn turn_cost(&self) -> &'static str {
+        self.pick("花费", "Cost")
+    }
+
+    pub fn turn_limits(&self) -> &'static str {
+        self.pick("额度", "Limits")
+    }
 }

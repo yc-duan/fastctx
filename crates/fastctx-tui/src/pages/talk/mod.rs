@@ -6,6 +6,7 @@
 mod asks;
 mod attach;
 mod browse;
+mod find;
 mod goal;
 mod mention;
 mod menu;
@@ -13,6 +14,7 @@ mod model;
 mod queue;
 mod shared;
 mod slash;
+mod usage;
 mod words;
 
 use std::collections::VecDeque;
@@ -118,6 +120,10 @@ pub struct TalkPage {
     mention: mention::Mention,
     /// Its goal as last told, where it is followed.
     goal: Option<Box<fastctx_types::goals::View>>,
+    /// The words looked for in it.
+    find: find::Finding,
+    /// What its host counted of each request it made.
+    steps: usage::Steps,
 }
 
 enum Watching {
@@ -216,6 +222,8 @@ impl TalkPage {
             controls: std::collections::HashMap::new(),
             mention: mention::Mention::default(),
             goal: None,
+            find: find::Finding::default(),
+            steps: usage::Steps::default(),
         }
     }
 
@@ -292,6 +300,10 @@ impl TalkPage {
             self.over_paste(&text);
             return Act::Stay;
         }
+        if self.finding() {
+            self.find_paste(&text);
+            return Act::Stay;
+        }
         if self.gone.is_some() || self.cursor.is_some() {
             return Act::Stay;
         }
@@ -349,13 +361,16 @@ impl TalkPage {
             }
             Data::History(events) => {
                 self.watching = Watching::Live;
+                self.steps.clear();
                 for event in &events {
                     self.follow_state(&event.happened, event.at);
+                    self.steps.event(event);
                 }
                 self.transcript.history(events);
             }
             Data::Event(event) => {
                 self.follow_state(&event.happened, event.at);
+                self.steps.event(&event);
                 // The turn's end says how the stop came out; the note
                 // that it was asked for has done its work.
                 if let Happened::TurnEnded { .. } = event.happened
@@ -532,6 +547,10 @@ impl TalkPage {
             return self.over_key(ctx, &key);
         }
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Words being typed to look for have the keys.
+        if self.finding() {
+            return self.find_key(ctx, &key);
+        }
         // Deleted, it is read back and left: nothing more is said to it.
         if self.gone.is_some() && self.cursor.is_none() {
             match key.code {
@@ -861,7 +880,10 @@ impl TalkPage {
 
         // Above the box, what is going on: a note, or the turn at work.
         let status = at(box_top.saturating_sub(column.y + 1));
-        let status_line = if let Some(count) = pasting.filter(|_| self.over.is_none()) {
+        let finding = self.find_line(ctx);
+        let status_line = if let Some((line, _)) = &finding {
+            Some(line.clone())
+        } else if let Some(count) = pasting.filter(|_| self.over.is_none()) {
             Some(quiet(ctx, words.pasting(count)))
         } else if let Some(gone) = &self.gone {
             Some(quiet(ctx, gone.clone()))
@@ -1033,6 +1055,8 @@ impl TalkPage {
 
         if self.over.is_some() {
             self.draw_over(ctx, frame, area, pasting);
+        } else if let Some((_, caret)) = finding {
+            frame.set_cursor_position(Position::new(status.x + caret as u16, status.y));
         } else if !empty && self.picked.is_none() && self.cursor.is_none() && self.gone.is_none() {
             let row = caret.0.saturating_sub(first_shown) as u16;
             frame.set_cursor_position(Position::new(left + 4 + caret.1 as u16, box_top + 1 + row));

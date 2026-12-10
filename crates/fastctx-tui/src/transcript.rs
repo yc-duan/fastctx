@@ -9,6 +9,7 @@
 //! the same words in the same turn and the same item are shown once.
 
 pub mod commands;
+pub mod ended;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -1403,12 +1404,13 @@ fn tool_details(ctx: &Ctx, tool: &Tool, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// How a turn ended, when it did not complete.
+/// How a turn ended: what it took, where it completed and its host said;
+/// how it ended, where it did not.
 fn ended(ctx: &Ctx, end: &TurnEnd, width: usize) -> Option<Line<'static>> {
     let words = &ctx.words;
     let reason = end.reason.as_deref().map(text::first_line);
     let (said, role) = match &end.how {
-        TurnHow::Completed => return None,
+        TurnHow::Completed => (ended::line(ctx, end)?, Role::Faint),
         TurnHow::Failed => (words.turn_failed(reason.as_deref()), Role::Wrong),
         // Stopped by someone, not cut short by anything going wrong.
         TurnHow::Interrupted if reason.is_none() => (words.turn_stopped().to_string(), Role::Muted),

@@ -584,4 +584,73 @@ impl Words {
     pub fn where_mcp_unknown(&self) -> &'static str {
         self.pick("未知类型", "of an unknown kind")
     }
+
+    // What it uses.
+
+    pub fn usage_title(&self) -> &'static str {
+        self.pick("用量", "Usage")
+    }
+
+    pub fn usage_context(&self) -> &'static str {
+        self.pick("上下文", "Context")
+    }
+
+    pub fn usage_limits(&self) -> &'static str {
+        self.pick("额度", "Limits")
+    }
+
+    /// When the limits were last read.
+    pub fn usage_read(&self, ago: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("读于{ago}"),
+            Lang::En => format!("read {ago}"),
+        }
+    }
+
+    pub fn usage_resets(&self, at: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{at} 重置"),
+            Lang::En => format!("resets {at}"),
+        }
+    }
+
+    pub fn usage_cost(&self) -> &'static str {
+        self.pick("本对话花费", "Cost of this conversation")
+    }
+
+    pub fn usage_steps(&self) -> &'static str {
+        self.pick("每一步的上下文", "Context at each step")
+    }
+
+    pub fn usage_steps_none(&self) -> &'static str {
+        self.pick("宿主尚未报告任何一次请求的用量", "Its host has reported no request yet")
+    }
+
+    pub fn usage_col_time(&self) -> &'static str {
+        self.pick("时间", "Time")
+    }
+
+    pub fn usage_col_context(&self) -> &'static str {
+        self.pick("上下文", "Context")
+    }
+
+    pub fn usage_col_change(&self) -> &'static str {
+        self.pick("增减", "Change")
+    }
+
+    pub fn usage_col_hit(&self) -> &'static str {
+        self.pick("缓存命中", "Cached")
+    }
+
+    pub fn usage_col_output(&self) -> &'static str {
+        self.pick("输出", "Output")
+    }
+
+    pub fn usage_col_tools(&self) -> &'static str {
+        self.pick("此前完成的工具", "Tools finished before it")
+    }
+
+    pub fn usage_compacted(&self) -> &'static str {
+        self.pick("已压缩", "compacted")
+    }
 }

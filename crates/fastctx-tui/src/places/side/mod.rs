@@ -11,6 +11,7 @@ pub mod place;
 pub mod plan;
 pub mod running;
 pub mod team;
+pub mod usage;
 pub mod watch;
 mod words;
 

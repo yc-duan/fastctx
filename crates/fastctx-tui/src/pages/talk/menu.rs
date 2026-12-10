@@ -55,6 +55,8 @@ pub(super) enum Over {
     Detach(Menu<fastctx_types::NoticeId>),
     /// A path pasted whole: whether its file goes with the words.
     Pasted(Confirm, PathBuf),
+    /// Something said, to be read and closed: what a turn took.
+    Told(Menu<()>),
 }
 
 /// What came back of something the menu asked for.
@@ -130,12 +132,14 @@ impl TalkPage {
             }
         }
         // What stands beside it, each a page of its own.
+        items.push(Item::new(words.viewer_find(), "find").key('z'));
         items.push(Item::new(words.plan_title(), "plan").key('p'));
         items.push(Item::new(words.goal_title(), "goal").key('g'));
         items.push(Item::new(words.running_title(), "running").key('j'));
         items.push(Item::new(words.team_title(), "team").key('w'));
         items.push(Item::new(words.files_title(), "files").key('l'));
         items.push(Item::new(words.where_title(), "where").key('q'));
+        items.push(Item::new(words.usage_title(), "usage").key('y'));
         if crate::places::notes::offered(ctx) {
             items.push(Item::new(words.notes(), "notes").key('b'));
         }
@@ -242,6 +246,8 @@ impl TalkPage {
             "model" | "effort" | "speed" => return self.open_model(ctx, id),
             "attach-file" => self.ask_attach(ctx),
             "detach-file" => self.ask_detach(ctx),
+            "find" => self.find_open(),
+            "usage" => return self.open_usage(ctx),
             "plan" => {
                 let page = crate::places::side::plan::PlanPage::new(self.beside(ctx));
                 return Act::Push(Page::View(Box::new(page)));
@@ -404,7 +410,7 @@ impl TalkPage {
 
     pub(super) fn over_paste(&mut self, text: &str) {
         match &mut self.over {
-            Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_)) | None => {}
+            Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_) | Over::Told(_)) | None => {}
             Some(Over::Move(menu)) => menu.paste(text),
             Some(Over::Model(menu)) => menu.paste(text),
             Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
@@ -434,6 +440,11 @@ impl TalkPage {
                 Chose::Left => self.over = None,
                 Chose::Took(id) => return self.chosen(ctx, id),
             },
+            Over::Told(menu) => {
+                if !matches!(menu.key(key), Chose::Nothing) {
+                    self.over = None;
+                }
+            }
             Over::Move(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -636,6 +647,7 @@ impl TalkPage {
         match &mut self.over {
             None => {}
             Some(Over::Menu(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Told(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Move(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Model(menu) | Over::Effort(_, menu) | Over::Speed(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Rewind(confirm, ..)) => confirm.draw(ctx, frame, area),

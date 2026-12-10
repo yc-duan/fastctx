@@ -21,7 +21,7 @@ impl TalkPage {
     /// The rows the item at `index` takes, its blank line aside: the first
     /// and the last, as the conversation was last drawn; none for an item
     /// that shows nothing.
-    fn rows(&self, index: usize) -> Option<(usize, usize)> {
+    pub(super) fn rows(&self, index: usize) -> Option<(usize, usize)> {
         let (start, height, blank) = *self.laid.get(index)?;
         let lines = height - usize::from(blank);
         (lines > 0).then(|| (start + usize::from(blank), start + height - 1))
@@ -54,7 +54,7 @@ impl TalkPage {
     /// Brings the item the caret is on into view: its first row at the
     /// view's top where `from_start`, else its last row at the foot; an
     /// item that fits is shown whole.
-    fn reveal(&mut self, from_start: bool) {
+    pub(super) fn reveal(&mut self, from_start: bool) {
         let Some((first, last)) = self.cursor.and_then(|index| self.rows(index)) else { return };
         let (top, height) = (self.view_top(), self.last_height.max(1));
         if first >= top && last < top + height {
@@ -78,7 +78,7 @@ impl TalkPage {
     }
 
     /// What the item under the caret says, to be copied.
-    fn copyable(&self, index: usize) -> Option<String> {
+    pub(super) fn copyable(&self, index: usize) -> Option<String> {
         match self.transcript.seen(index) {
             Seen::Heard { text, .. } | Seen::Message { text, .. } | Seen::Thinking { text } | Seen::Plan { text } => {
                 (!text.trim().is_empty()).then(|| text.to_string())
@@ -220,6 +220,8 @@ impl TalkPage {
                 };
                 if opens {
                     self.transcript.toggle_open(at);
+                } else if matches!(self.transcript.seen(at), Seen::Ended { .. }) {
+                    self.open_turn(ctx, at);
                 }
             }
             // A fork takes nothing away: it is made at once, and opens.
@@ -252,6 +254,9 @@ impl TalkPage {
                 }
             }
             KeyCode::Char('.') => self.open_menu(ctx),
+            KeyCode::Char('/') => self.find_open(),
+            KeyCode::Char('n') => self.find_go(ctx, true),
+            KeyCode::Char('N') => self.find_go(ctx, false),
             _ => {}
         }
         Act::Stay
@@ -269,6 +274,7 @@ impl TalkPage {
                 Seen::Command { row, open } if commands::opens(row) => {
                     keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
                 }
+                Seen::Ended { .. } => keys.push(("Enter", words.turn_key_info())),
                 _ => {}
             }
             if self.copyable(at).is_some() {
@@ -284,6 +290,10 @@ impl TalkPage {
             if self.turn_for(at, true).is_some() {
                 keys.push(("f", words.key_fork_here()));
             }
+        }
+        keys.push(("/", words.viewer_find()));
+        if self.found_before() {
+            keys.push(("n N", words.find_key_next()));
         }
         keys.push(("[ ]", words.key_turns()));
         keys.push((".", words.key_menu()));

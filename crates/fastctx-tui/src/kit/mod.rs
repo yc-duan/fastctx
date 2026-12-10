@@ -2,6 +2,7 @@
 //! from the foot of the screen to be chosen from or answered, the fields of
 //! a form, finding among names, a text read and a text written.
 
+pub mod bar;
 pub mod copy;
 pub mod diff;
 pub mod doc;
