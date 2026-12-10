@@ -3,9 +3,11 @@
 //! that still runs, and where it is. Each is a page of its own, opened over
 //! the conversation's.
 
+pub mod agent;
 pub mod goal;
 pub mod plan;
 pub mod running;
+pub mod team;
 pub mod watch;
 mod words;
 

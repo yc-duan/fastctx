@@ -133,6 +133,7 @@ impl TalkPage {
         items.push(Item::new(words.plan_title(), "plan").key('p'));
         items.push(Item::new(words.goal_title(), "goal").key('g'));
         items.push(Item::new(words.running_title(), "running").key('j'));
+        items.push(Item::new(words.team_title(), "team").key('w'));
         if crate::places::notes::offered(ctx) {
             items.push(Item::new(words.notes(), "notes").key('b'));
         }
@@ -249,6 +250,10 @@ impl TalkPage {
             }
             "running" => {
                 let page = crate::places::side::running::RunningPage::new(self.beside(ctx));
+                return Act::Push(Page::View(Box::new(page)));
+            }
+            "team" => {
+                let page = crate::places::side::team::TeamPage::new(self.beside(ctx));
                 return Act::Push(Page::View(Box::new(page)));
             }
             "notes" => {

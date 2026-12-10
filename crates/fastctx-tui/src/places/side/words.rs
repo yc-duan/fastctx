@@ -391,4 +391,53 @@ impl Words {
             (Lang::En, false) => format!("Alarm: {tell}"),
         }
     }
+
+    // Those it works with.
+
+    pub fn team_title(&self) -> &'static str {
+        self.pick("协作", "Team")
+    }
+
+    pub fn team_colleagues(&self) -> &'static str {
+        self.pick("模型协作", "Colleagues")
+    }
+
+    pub fn team_agents(&self) -> &'static str {
+        self.pick("子代理", "Subagents")
+    }
+
+    pub fn team_none(&self) -> &'static str {
+        self.pick("暂无模型协作或子代理", "No colleagues or subagents yet")
+    }
+
+    pub fn team_unreadable(&self) -> &'static str {
+        self.pick("无法读取协作", "The team could not be read")
+    }
+
+    pub fn team_agent_unreadable(&self) -> &'static str {
+        self.pick("无法读取子代理的记录", "The subagent's record could not be read")
+    }
+
+    pub(super) fn team_standing(&self, standing: super::team::Standing) -> &'static str {
+        use super::team::Standing;
+        match standing {
+            Standing::Working => self.pick("工作中", "Working"),
+            Standing::Waiting => self.pick("等待回复", "Awaiting reply"),
+            Standing::Done => self.pick("已交回", "Handed back"),
+            Standing::Failed => self.pick("失败", "Failed"),
+            Standing::Stopped => self.pick("已停止", "Stopped"),
+            Standing::Unknown => self.pick("状态未知", "State unknown"),
+        }
+    }
+
+    pub fn team_at_work(&self, count: usize) -> String {
+        match self.lang {
+            Lang::Zh => format!("{count} 个工作中"),
+            Lang::En => format!("{count} at work"),
+        }
+    }
+
+    pub fn team_key_did(&self) -> &'static str {
+        self.pick("查看记录", "what it did")
+    }
 }

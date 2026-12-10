@@ -227,7 +227,7 @@ impl TalkPage {
 
     /// The conversation at `address`, known by no more than where it is:
     /// one just made, as a fork is.
-    pub(super) fn at(
+    pub(crate) fn at(
         address: Address,
         agent: String,
         town: Option<TownName>,
