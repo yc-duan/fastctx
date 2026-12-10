@@ -7,6 +7,7 @@ pub mod activity;
 pub mod agents;
 pub mod events;
 pub mod file;
+pub mod help;
 pub mod lines;
 pub mod machines;
 pub mod me;
@@ -19,6 +20,7 @@ pub mod settings;
 pub mod side;
 pub mod talks;
 mod words;
+mod words_help;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;

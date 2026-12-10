@@ -22,6 +22,7 @@ pub mod over;
 pub mod pages;
 pub mod paint;
 pub mod places;
+pub mod presence;
 #[cfg(feature = "preview")]
 pub mod preview;
 pub mod reach;
@@ -35,6 +36,7 @@ pub mod transcript;
 pub mod view;
 pub mod who;
 pub mod words;
+mod words_presence;
 
 use std::time::Duration;
 

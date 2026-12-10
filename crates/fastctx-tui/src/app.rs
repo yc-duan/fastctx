@@ -337,6 +337,10 @@ pub struct App {
     relooked: bool,
     /// What the program that ran the interface does once it closed.
     pub then: Option<crate::then::Then>,
+    /// What came into the World's view that is told of, and what of it is
+    /// still to be told.
+    presence: crate::presence::Presence,
+    told: Vec<(String, String)>,
 }
 
 impl App {
@@ -356,6 +360,8 @@ impl App {
             over: None,
             relooked: false,
             then: None,
+            presence: crate::presence::Presence::default(),
+            told: Vec::new(),
         }
     }
 
@@ -393,6 +399,8 @@ impl App {
 
     /// The World was told, at first or again as it changed.
     pub fn world(&mut self, world: Arc<WorldNow>) {
+        let told = self.presence.look(&self.ctx.words, &world, self.ctx.now);
+        self.told.extend(told);
         self.ctx.world = Some(world);
     }
 
@@ -412,9 +420,13 @@ impl App {
             .collect()
     }
 
-    /// Turns that ended in the conversations open, to tell the user of.
+    /// What to tell the user of: turns that ended in the conversations
+    /// open, and what came into the World's view (`crate::presence`).
     pub fn notices(&mut self) -> Vec<(String, String)> {
-        self.pages.iter_mut().filter_map(|(_, page)| page.take_notice()).collect()
+        let mut notices: Vec<(String, String)> =
+            self.pages.iter_mut().filter_map(|(_, page)| page.take_notice()).collect();
+        notices.append(&mut self.told);
+        notices
     }
 
     /// Whether anything on the screen is happening now, so it breathes.
@@ -470,6 +482,12 @@ impl App {
                 self.quit = true;
             }
             return Vec::new();
+        }
+        // The keys, from anywhere; asked again over its own page, it closes.
+        if key.code == KeyCode::F(1) && !matches!(self.pages.last(), Some((_, page)) if page.is_help()) {
+            let id = self.pages.last().map(|(id, _)| *id).unwrap_or(0);
+            let help = crate::places::help::HelpPage::default();
+            return self.apply(id, Act::Push(Page::View(Box::new(help))));
         }
         if key.code == KeyCode::Char('k') && key.modifiers == KeyModifiers::CONTROL {
             let here = self.pages.last().map(|(_, page)| page.menu(&ctx)).unwrap_or_default();

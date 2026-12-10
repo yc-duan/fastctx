@@ -173,6 +173,11 @@ pub trait View {
         false
     }
 
+    /// Whether this is the help, which F1 closes rather than opens again.
+    fn is_help(&self) -> bool {
+        false
+    }
+
     /// What can be done here, for the palette.
     fn menu(&self, _ctx: &Ctx) -> Vec<Offer> {
         Vec::new()

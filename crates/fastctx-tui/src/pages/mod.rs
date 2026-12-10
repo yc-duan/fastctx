@@ -123,6 +123,11 @@ impl Page {
         }
     }
 
+    /// Whether this is the help (`crate::places::help`).
+    pub fn is_help(&self) -> bool {
+        matches!(self, Page::View(page) if page.is_help())
+    }
+
     /// Whether the keys go to words being typed.
     pub fn typing(&self) -> bool {
         match self {
