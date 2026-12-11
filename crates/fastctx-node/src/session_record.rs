@@ -154,29 +154,50 @@ pub(crate) fn page_each(
     read.map_err(io::Error::other)
 }
 
+/// What `each` hands each event to; refusing one ends the reading with it.
+/// It runs within a page's reading of the database, so it must not wait on
+/// a write to it: that reading would stay open across the write.
+pub(crate) type Take<'a> = &'a mut dyn FnMut(SessionEvent) -> Result<(), String>;
+
+/// Each event of a conversation's record in order, handed to `take` as it
+/// is read and none held: the record read whole as `history` reads it, a
+/// page at a time (design §28.51 ⑥). One that cannot be read fails the
+/// reading wherever it stands, as it fails `history`.
+pub(crate) fn each(directory: &ConversationDir, take: Take<'_>) -> io::Result<()> {
+    each_through(directory, None, take).map(|_| ())
+}
+
+/// As `each`, read no further than `through` where given, else than the
+/// latest event when the reading began: the sequence it read through, with
+/// which a later reading reads the same record as of the same event.
+pub(crate) fn each_through(directory: &ConversationDir, through: Option<u64>, take: Take<'_>) -> io::Result<u64> {
+    let (mut after, mut through) = (0, through);
+    loop {
+        let (latest, next, count) = page_each(directory, after, through, 512, &mut |_, body| {
+            take(serde_json::from_slice(body).map_err(|error| error.to_string())?)
+        })?;
+        through = Some(latest);
+        if count == 0 || next >= latest {
+            return Ok(latest);
+        }
+        after = next;
+    }
+}
+
 /// The first event of a conversation's record that `found` takes, as of the
-/// whole record read (`history`): every event read, a page at a time and
-/// none held past `found` (design §28.51 ⑥) — one that cannot be read
-/// fails the reading wherever it stands, as it fails `history`.
+/// whole record read (`each`): every event read and none held past `found`.
 pub(crate) fn first<T>(
     directory: &ConversationDir,
     found: &mut dyn FnMut(SessionEvent) -> Option<T>,
 ) -> io::Result<Option<T>> {
-    let (mut after, mut through, mut first) = (0, None, None);
-    loop {
-        let (latest, next, count) = page_each(directory, after, through, 512, &mut |_, body| {
-            let event: SessionEvent = serde_json::from_slice(body).map_err(|error| error.to_string())?;
-            if first.is_none() {
-                first = found(event);
-            }
-            Ok(())
-        })?;
-        through = Some(latest);
-        if count == 0 || next >= latest {
-            return Ok(first);
+    let mut first = None;
+    each(directory, &mut |event| {
+        if first.is_none() {
+            first = found(event);
         }
-        after = next;
-    }
+        Ok(())
+    })?;
+    Ok(first)
 }
 
 pub(crate) fn latest(directory: &ConversationDir) -> io::Result<u64> {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use fastctx_hosts::claude::{exchange, transcript};
 use fastctx_types::ResidentId;
 use fastctx_types::ipc::Failure;
+use fastctx_types::layout::ConversationDir;
 use fastctx_types::session::{Happened, SessionChange, SessionEvent};
 
 use crate::Node;
@@ -101,32 +102,63 @@ pub(super) fn retained(
         .collect())
 }
 
-/// Seeds a fork's own record with what its source recorded; an Antigravity
-/// fork takes its source's record whole, as the World alone keeps it.
+/// Seeds a fork's own record with what its source recorded.
 pub(crate) fn seed(node: &Arc<Node>, resident: &ResidentId, recorded: &[SessionEvent]) -> Result<(), Failure> {
-    if !node.residents.knows(resident) {
-        return Err(Failure::new("unknown fork resident"));
-    }
-    let directory = node.world.conversation(resident);
+    let mut seeding = Seeding::new(node, resident)?;
     for event in recorded {
-        let key = serde_json::to_string(event).map_err(|error| Failure::new(error.to_string()))?;
-        crate::delivery::event(&directory, &format!("inherited:{key}"), event).map_err(failure)?;
+        seeding.take(event)?;
     }
-    let last = recorded.iter().rev().find_map(|event| match &event.happened {
-        Happened::TurnEnded { end, .. } => end.last_message.as_deref(),
-        _ => None,
-    });
-    let first = recorded.iter().find_map(|event| match &event.happened {
-        Happened::Heard { from: Some(fastctx_types::session::Speaker::User { .. }), text, .. } => Some(text.as_str()),
-        _ => None,
-    });
-    node.residents
-        .change_now(&node.world, resident, |now| {
-            now.last_said = last.map(|text| crate::turns::opening(text, fastctx_types::residents::LAST_SAID_CHARS));
-            now.first_words =
-                first.map(|text| crate::turns::opening(text, fastctx_types::residents::FIRST_WORDS_CHARS));
-        })
-        .map_err(failure)
+    seeding.finish()
+}
+
+/// A fork's own record seeded an event at a time, in its source's order, so
+/// that a record kept whole by the World alone (an Antigravity fork's) need
+/// not be held whole: of what it took, only what the fork's listing shows,
+/// the latest words said and the user's first.
+pub(crate) struct Seeding<'a> {
+    node: &'a Arc<Node>,
+    resident: &'a ResidentId,
+    directory: ConversationDir,
+    last: Option<String>,
+    first: Option<String>,
+}
+
+impl<'a> Seeding<'a> {
+    pub(crate) fn new(node: &'a Arc<Node>, resident: &'a ResidentId) -> Result<Self, Failure> {
+        if !node.residents.knows(resident) {
+            return Err(Failure::new("unknown fork resident"));
+        }
+        Ok(Self { node, resident, directory: node.world.conversation(resident), last: None, first: None })
+    }
+
+    pub(crate) fn take(&mut self, event: &SessionEvent) -> Result<(), Failure> {
+        let key = serde_json::to_string(event).map_err(|error| Failure::new(error.to_string()))?;
+        crate::delivery::event(&self.directory, &format!("inherited:{key}"), event).map_err(failure)?;
+        match &event.happened {
+            Happened::TurnEnded { end, .. } if end.last_message.is_some() => self.last.clone_from(&end.last_message),
+            Happened::Heard { from: Some(fastctx_types::session::Speaker::User { .. }), text, .. }
+                if self.first.is_none() =>
+            {
+                self.first = Some(text.clone());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<(), Failure> {
+        let (last, first) = (self.last, self.first);
+        self.node
+            .residents
+            .change_now(&self.node.world, self.resident, |now| {
+                now.last_said =
+                    last.as_deref().map(|text| crate::turns::opening(text, fastctx_types::residents::LAST_SAID_CHARS));
+                now.first_words = first
+                    .as_deref()
+                    .map(|text| crate::turns::opening(text, fastctx_types::residents::FIRST_WORDS_CHARS));
+            })
+            .map_err(failure)
+    }
 }
 
 fn turn(happened: &Happened) -> Option<&str> {

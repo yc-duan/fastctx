@@ -255,23 +255,6 @@ async fn select(
     }
 }
 
-/// Whether an event of its source belongs in a fork's record: what the
-/// source's turns said and did, not what was said of the source itself, as
-/// its forks, title, menus and context, nor a control of it under way.
-fn inherited(event: &SessionEvent) -> bool {
-    match &event.happened {
-        Happened::Heard { turn, .. } | Happened::Changed { turn, .. } | Happened::Health { turn, .. } => turn.is_some(),
-        Happened::TurnStarted { .. }
-        | Happened::TurnEnded { .. }
-        | Happened::Began { .. }
-        | Happened::Grew { .. }
-        | Happened::Updated { .. }
-        | Happened::Finished { .. }
-        | Happened::Steps { .. } => true,
-        _ => false,
-    }
-}
-
 /// A new conversation holding this one's history as it stands: Antigravity
 /// forks a session from its end alone.
 async fn fork(node: &Arc<Node>, source: &About, through: Option<String>, side: bool) -> Result<Controlled, Failure> {
@@ -368,24 +351,11 @@ async fn fork(node: &Arc<Node>, source: &About, through: Option<String>, side: b
         spec::write(node, &id, &child)?;
         // What the source's turns showed, as the World alone keeps it, the
         // fork shows too, its attachments still held for it.
-        let inherited: Vec<SessionEvent> = {
-            let directory = node.world.conversation(parent);
-            fastctx_platform::task::spawn_blocking(move || crate::delivery::history(&directory))
-                .await
-                .map_err(|error| Failure::new(error.to_string()))?
-                .map_err(|error| Failure::new(error.to_string()))?
-                .into_iter()
-                .filter(inherited)
-                .collect()
-        };
         {
-            let (seeding, source, child, inherited) = (node.clone(), parent.clone(), id.clone(), inherited);
-            fastctx_platform::task::spawn_blocking(move || {
-                crate::attachments::inherit(&seeding, &source, &child, &inherited)?;
-                crate::claude::fork_history::seed(&seeding, &child, &inherited)
-            })
-            .await
-            .map_err(|error| Failure::new(error.to_string()))??;
+            let (carrying, source, child) = (node.clone(), parent.clone(), id.clone());
+            fastctx_platform::task::spawn_blocking(move || super::fork_record::carry(&carrying, &source, &child))
+                .await
+                .map_err(|error| Failure::new(error.to_string()))??;
         }
         crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
         node.residents.set_instructed(&id, heard);

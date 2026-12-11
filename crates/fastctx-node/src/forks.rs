@@ -39,11 +39,16 @@ fn source(directory: &ConversationDir, about: &About) -> io::Result<Option<Addre
     if let Some(stored) = stored {
         return stored.map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other)).transpose();
     }
-    // Older forks recorded their origin in the durable event stream only.
-    Ok(crate::delivery::history(directory)?.into_iter().rev().find_map(|event| match event.happened {
-        Happened::Changed { change: SessionChange::Forked { source, .. }, .. } => Some(source),
-        _ => None,
-    }))
+    // Older forks recorded their origin in the durable event stream only:
+    // the latest one told, the record read through without holding it.
+    let mut origin = None;
+    crate::session_record::each(directory, &mut |event| {
+        if let Happened::Changed { change: SessionChange::Forked { source, .. }, .. } = event.happened {
+            origin = Some(source);
+        }
+        Ok(())
+    })?;
+    Ok(origin)
 }
 
 fn about(directory: &ConversationDir) -> io::Result<Option<About>> {

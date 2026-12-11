@@ -8,6 +8,7 @@
 pub(crate) mod calls;
 pub(crate) mod control;
 mod events;
+mod fork_record;
 mod input;
 mod launch;
 pub(crate) mod limits;

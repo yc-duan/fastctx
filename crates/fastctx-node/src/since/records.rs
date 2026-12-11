@@ -494,9 +494,19 @@ impl Scan<'_> {
             }
             Err(error) => self.issue(&source, error),
         }
-        match crate::delivery::history(directory) {
-            Ok(events) => {
-                for event in events {
+        // Of the record only turn ends and doubtful deliveries bear on this:
+        // it is read through a page at a time and only those are kept, while
+        // one event that cannot be read still fails the reading as a whole.
+        let mut told = Vec::new();
+        let read = crate::session_record::each(directory, &mut |event| {
+            if matches!(event.happened, Happened::TurnEnded { .. } | Happened::DeliveryUncertain { .. }) {
+                told.push(event);
+            }
+            Ok(())
+        });
+        match read {
+            Ok(()) => {
+                for event in told {
                     match event.happened {
                         Happened::TurnEnded { turn, end } => self.turn(
                             files,
