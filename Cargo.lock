@@ -1444,6 +1444,7 @@ dependencies = [
  "jiff",
  "jsonc-parser",
  "jsonschema",
+ "memchr",
  "roxmltree 0.21.1",
  "serde",
  "serde_json",

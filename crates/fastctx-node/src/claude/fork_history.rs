@@ -32,8 +32,7 @@ pub(super) fn retained(
     let path = exchange::transcript(&directory)
         .map_err(failure)?
         .ok_or_else(|| Failure::new("Claude did not identify the source history file"))?;
-    let read =
-        transcript::read_with_cuts(&path, &super::rewind::cuts(&directory).map_err(failure)?).map_err(failure)?;
+    let read = transcript::read_context(&path, &super::rewind::cuts(&directory).map_err(failure)?).map_err(failure)?;
     if !read.problems.is_empty() {
         return Err(Failure::new(read.problems.join("; ")));
     }

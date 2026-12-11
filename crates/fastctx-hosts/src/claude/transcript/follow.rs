@@ -403,7 +403,7 @@ fn taken_back(row: &super::Row) -> impl Iterator<Item = &str> {
 }
 
 /// The tool calls `row` makes and those it answers, by id.
-fn calls_of(row: &super::Row) -> impl Iterator<Item = (bool, &str)> {
+pub(super) fn calls_of(row: &super::Row) -> impl Iterator<Item = (bool, &str)> {
     let assistant = row.kind() == Some("assistant");
     let user = row.kind() == Some("user");
     row.blocks().into_iter().flatten().filter_map(move |block| match block.get("type").and_then(Value::as_str) {

@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use fastctx_types::session::{
@@ -17,9 +17,15 @@ use serde_json::{Value, json};
 
 use super::{content, subagents, tools};
 
+mod back;
 #[cfg(test)]
 mod before;
+mod file_rows;
 pub mod follow;
+mod latest;
+mod steady;
+
+pub use latest::{holds_any, read_context};
 
 /// What the host still stores, with unreadable records reported separately.
 #[derive(Debug)]
@@ -331,10 +337,13 @@ pub fn read_with_cuts(path: &Path, cuts: &[HistoryCut]) -> io::Result<Transcript
 /// and no context messages, though what tells of the context (its problems,
 /// tail, cuts) is made as ever. `SeamOnly`: no events at all, for a reading
 /// that takes only what a seam keeps (titles, problems, agents).
+/// `ContextOnly`: the context and what tells of it, its events let go as
+/// they are made (`read_context`).
 pub enum Output<'a> {
     Context,
     History(&'a mut dyn FnMut(SessionEvent) -> io::Result<()>),
     SeamOnly,
+    ContextOnly,
 }
 
 impl Output<'_> {
@@ -343,7 +352,7 @@ impl Output<'_> {
         match self {
             Output::Context => Ok(()),
             Output::History(sink) => events.drain(..).try_for_each(sink),
-            Output::SeamOnly => {
+            Output::SeamOnly | Output::ContextOnly => {
                 events.clear();
                 Ok(())
             }
@@ -380,7 +389,8 @@ pub fn read_history_kept(
     store: &mut dyn RowStore,
     sink: &mut dyn FnMut(SessionEvent) -> io::Result<()>,
 ) -> io::Result<Transcript> {
-    read_rows_in(Kept::new(store), path, cuts, None, earlier, true, Output::History(sink))
+    let file = fastctx_platform::file_read::open(path)?;
+    read_rows_in(Kept::new(store), file, path, cuts, None, earlier, true, Output::History(sink))
 }
 
 /// Reads a session that continues its conversation (`background::continue_args`):
@@ -585,54 +595,20 @@ pub(crate) fn scan<L: Keep>(
             taken.update(&line);
         }
         let row = Row { line: number, start, value };
-        if matches!(row.kind(), Some("custom-title" | "ai-title")) {
-            if let Err(error) = scanned.titles.row(&row.value) {
-                scanned.problem(&row, &error.to_string());
+        let uuid = match admitted(&row.value, agent) {
+            Admitted::Title => {
+                if let Err(error) = scanned.titles.row(&row.value) {
+                    scanned.problem(&row, &error.to_string());
+                }
+                continue;
             }
-            continue;
-        }
-        if !row.value.is_object() || row.kind().is_none() {
-            scanned.problem(&row, "expected an object with a string type");
-            continue;
-        }
-        if let Some(sidechain) = row.value.get("isSidechain")
-            && !sidechain.is_boolean()
-        {
-            scanned.problem(&row, "isSidechain is not a boolean");
-            continue;
-        }
-        if row.value.get("agentId").is_some_and(|id| !id.is_null() && !id.is_string()) {
-            scanned.problem(&row, "agentId is not a string or null");
-            continue;
-        }
-        let own = match agent {
-            None => row.value["isSidechain"] != true && row.value.get("agentId").is_none_or(Value::is_null),
-            Some(agent) => row.value.get("agentId").and_then(Value::as_str) == Some(agent),
+            Admitted::Unreadable(why) => {
+                scanned.problem(&row, why);
+                continue;
+            }
+            Admitted::Passed => continue,
+            Admitted::Kept(uuid) => uuid.map(|uuid| uuid.map(str::to_owned)),
         };
-        if !own {
-            continue;
-        }
-        if row.kind() == Some("progress")
-            && matches!(
-                row.value.pointer("/data/type").and_then(Value::as_str),
-                Some("agent_progress" | "skill_progress")
-            )
-        {
-            continue;
-        }
-        let kind = row.kind().expect("type checked");
-        if bookkeeping(kind) {
-            continue;
-        }
-        // Claude Code adds bookkeeping rows of new kinds with most releases. A
-        // row outside the conversation's tree, with no UUID, of a kind this
-        // reader does not take is one of them: it is left out, not reported as
-        // a damaged record that would leave the whole history unread.
-        if row.value.get("uuid").is_none()
-            && !matches!(kind, "user" | "assistant" | "attachment" | "system" | "queue-operation")
-        {
-            continue;
-        }
         // A message queued while a turn ran (a background task's notice, words
         // sent meanwhile) reaches the file as an attachment of its own UUID
         // that names the message's as its source (2.1.303).
@@ -643,23 +619,75 @@ pub(crate) fn scan<L: Keep>(
         {
             scanned.queued.insert(source.to_string(), scanned.rows.blocks_store())?;
         }
-        let uuid = match row.value.get("uuid") {
-            None => None,
-            Some(uuid) => match uuid.as_str().filter(|uuid| !uuid.is_empty()) {
-                Some(uuid) => Some(uuid.to_owned()),
-                None => {
-                    scanned.problem(&row, "uuid is not a nonempty string");
-                    continue;
-                }
-            },
+        let Ok(uuid) = uuid else {
+            scanned.problem(&row, "uuid is not a nonempty string");
+            continue;
         };
         scanned.rows.keep(uuid, row, &line)?;
     }
     Ok(())
 }
 
+/// How a reading of `agent`'s rows (the session's own where none) takes a
+/// row, as `scan` judges it, the problems it notes named (`admitted`).
+enum Admitted<'v> {
+    /// One of the session's titles.
+    Title,
+    /// A row it cannot make out, and why.
+    Unreadable(&'static str),
+    /// Not a row it keeps: another's, or bookkeeping.
+    Passed,
+    /// A row it keeps, under its UUID where it bears one; `Err` where that
+    /// is not a nonempty string, which leaves the row out as a problem.
+    Kept(Result<Option<&'v str>, ()>),
+}
+
+/// How a reading of `agent`'s rows takes the row `value` (`Admitted`).
+fn admitted<'v>(value: &'v Value, agent: Option<&str>) -> Admitted<'v> {
+    let kind = value.get("type").and_then(Value::as_str);
+    if matches!(kind, Some("custom-title" | "ai-title")) {
+        return Admitted::Title;
+    }
+    let Some(kind) = kind.filter(|_| value.is_object()) else {
+        return Admitted::Unreadable("expected an object with a string type");
+    };
+    if value.get("isSidechain").is_some_and(|sidechain| !sidechain.is_boolean()) {
+        return Admitted::Unreadable("isSidechain is not a boolean");
+    }
+    if value.get("agentId").is_some_and(|id| !id.is_null() && !id.is_string()) {
+        return Admitted::Unreadable("agentId is not a string or null");
+    }
+    let own = match agent {
+        None => value["isSidechain"] != true && value.get("agentId").is_none_or(Value::is_null),
+        Some(agent) => value.get("agentId").and_then(Value::as_str) == Some(agent),
+    };
+    if !own
+        || kind == "progress"
+            && matches!(value.pointer("/data/type").and_then(Value::as_str), Some("agent_progress" | "skill_progress"))
+        || bookkeeping(kind)
+    {
+        return Admitted::Passed;
+    }
+    // Claude Code adds bookkeeping rows of new kinds with most releases. A
+    // row outside the conversation's tree, with no UUID, of a kind this
+    // reader does not take is one of them: it is left out, not reported as
+    // a damaged record that would leave the whole history unread.
+    if value.get("uuid").is_none()
+        && !matches!(kind, "user" | "assistant" | "attachment" | "system" | "queue-operation")
+    {
+        return Admitted::Passed;
+    }
+    Admitted::Kept(match value.get("uuid") {
+        None => Ok(None),
+        Some(uuid) => uuid.as_str().filter(|uuid| !uuid.is_empty()).map(Some).ok_or(()),
+    })
+}
+
 /// Reads the record at `path` whole; `partial`: up to a line larger than
 /// World reads, else such a line fails the reading.
+/// A record longer than `file_rows::HELD_MOST` has its rows kept as where
+/// they are in the file (`file_rows::FileRows`), and is read whole only
+/// when no other such record is being read in this process.
 fn read_rows(
     path: &Path,
     cuts: &[HistoryCut],
@@ -668,12 +696,23 @@ fn read_rows(
     partial: bool,
     output: Output<'_>,
 ) -> io::Result<Transcript> {
-    read_rows_in(Held::default(), path, cuts, agent, &|uuid| Ok(earlier.contains(uuid)), partial, output)
+    let earlier = |uuid: &str| Ok(earlier.contains(uuid));
+    let file = fastctx_platform::file_read::open(path)?;
+    if file.metadata()?.len() <= file_rows::HELD_MOST {
+        return read_rows_in(Held::default(), file, path, cuts, agent, &earlier, partial, output);
+    }
+    let _one = file_rows::one_at_a_time();
+    let mut rows = file_rows::FileRows::new(file.try_clone()?);
+    read_rows_in(Kept::new(&mut rows), file, path, cuts, agent, &earlier, partial, output)
 }
 
-/// As `read_rows`, the rows scanned kept in `rows`.
+/// As `read_rows`, the rows scanned kept in `rows`, from `file`, the record
+/// at `path`. It reads as far as the file reached when it began
+/// (`steady`).
+#[allow(clippy::too_many_arguments)]
 fn read_rows_in<L: Keep>(
     rows: L,
+    file: File,
     path: &Path,
     cuts: &[HistoryCut],
     agent: Option<&str>,
@@ -681,28 +720,28 @@ fn read_rows_in<L: Keep>(
     partial: bool,
     output: Output<'_>,
 ) -> io::Result<Transcript> {
-    let file = File::open(path)?;
-    let before = file.metadata()?;
-    let mut reader = BufReader::new(file);
+    let began = fastctx_platform::file_read::snapshot(&file, &file.metadata()?)?;
+    let mut reader = BufReader::with_capacity(1 << 20, steady::Hashed::new((&file).take(began.size)));
     let mut scanned = Scanned::with(rows, 0, 0, super::titles::Titles::default(), Vec::new(), 0);
     scan(&mut reader, agent, true, &mut scanned, None)?;
     scanned.rows.scanned()?;
     if !partial && let Some(why) = scanned.refused() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, why.to_string()));
     }
-    // Claude Code can truncate and rewrite in place (verified 2026-10-04).
-    // Reject a mixed read instead of presenting it as a coherent transcript.
-    let after = reader.get_ref().metadata()?;
-    let named = path.metadata()?;
-    if before.len() != after.len()
-        || before.modified()? != after.modified()?
-        || after.len() != named.len()
-        || after.modified()? != named.modified()?
-    {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "Claude transcript changed while it was being read"));
+    // The file ended before where it reached as the reading began: cut
+    // short meanwhile, if only for a moment. A reading that stopped before
+    // a line larger than World reads took less by itself.
+    let taken = reader.get_ref();
+    if taken.count() != began.size && scanned.refused().is_none() {
+        return Err(steady::changed());
     }
+    steady::unchanged(&file, path, &began, 0, taken.count(), taken.digest())?;
     let beside = if agent.is_none() { subagents::beside(path) } else { subagents::Beside::default() };
-    project_asking(scanned, cuts, earlier, beside, HashMap::new(), output)
+    let transcript = project_asking(scanned, cuts, earlier, beside, HashMap::new(), output)?;
+    // Rows kept in the file are read again as the projection asks for
+    // them, each checked by its hash; the path still names the file read.
+    steady::same(&file, path, &began)?;
+    Ok(transcript)
 }
 
 /// The logical rows a projection reads (design §28.51 ⑤-3): each row once,
@@ -719,8 +758,8 @@ pub(crate) trait Rows {
     /// Each row in its order, with its number.
     fn each(&self, visit: &mut dyn FnMut(usize, &Row) -> io::Result<()>) -> io::Result<()>;
     /// Every UUID the rows bear, where they are held to be given whole: rows
-    /// kept in a store give none, the store answering for them
-    /// (`RowStore::index_of`).
+    /// kept in a store give what the store gives (`RowStore::uuids`), none
+    /// where it answers for them one at a time (`RowStore::index_of`).
     fn uuids(&self) -> io::Result<Vec<String>>;
     /// The store the rows are kept in, where the tool blocks a projection
     /// pairs are noted too (`Pairs`); none where the rows are held.
@@ -926,6 +965,13 @@ pub trait RowStore {
     fn clear(&mut self) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "this store is not cleared"))
     }
+    /// Every record id its rows bear, and the queued messages' sources
+    /// noted in it (`SET_QUEUED`), where it holds them to give whole (as
+    /// rows held do, `Rows::uuids`); none where it answers for them one at
+    /// a time (`index_of`, `is_member`).
+    fn uuids(&self) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// What looks at each row a store gives (`RowStore::each`): its number, its
@@ -1046,7 +1092,7 @@ impl Rows for Kept<'_> {
         visited
     }
     fn uuids(&self) -> io::Result<Vec<String>> {
-        Ok(Vec::new())
+        Ok(self.store.uuids().unwrap_or_default())
     }
     fn blocks_store(&self) -> Option<&dyn RowStore> {
         Some(&*self.store)
@@ -1354,7 +1400,7 @@ pub(crate) fn project_rows(
     };
     // The context's messages only where they are asked for: a history and a
     // seam use none of them.
-    if matches!(output, Output::Context) {
+    if matches!(output, Output::Context | Output::ContextOnly) {
         for &index in &context_order {
             let row = rows.row(index as usize)?;
             if !native_visible(&row)? || !super::context::projected(&row.value) {

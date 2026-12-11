@@ -185,7 +185,7 @@ pub fn policy(world: &Path, session: &str, messages: Option<usize>, after_compac
                         .map_err(io::Error::other)?;
                     transcript_watched = true;
                 }
-                match fastctx_hosts::claude::transcript::read(&path) {
+                match fastctx_hosts::claude::transcript::read_context(&path, &[]) {
                     Ok(mut read)
                         if after_compact.is_none_or(|parent| read.context_parent.as_deref() == Some(parent)) =>
                     {

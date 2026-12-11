@@ -59,6 +59,7 @@ crates/fastctx-node/src/lib.rs::run_prepared The start's one-shot settling of th
 crates/fastctx-bench/src/codex.rs::start Benchmark RSS sampler stopped and joined by grew_mib.
 crates/fastctx-bench/src/imports.rs::grown Benchmark RSS sampler stopped and joined after one work invocation.
 crates/fastctx-hosts/src/codex/drill.rs::spawn Test and benchmark response pump for one app-server. Its RPC calls have deadlines.
+crates/fastctx-hosts/examples/transcript_agree.rs::shake Comparison writer changing a copy while it is read, joined after each reading.
 crates/fastctx-node/src/record_payloads/drill.rs::run Payload collection drill writer stopped and joined by its harness.
 crates/fastctx-node/src/records/drill.rs::run Record drill worker runs 32 iterations and is joined by its harness.
 crates/fastctx-node/src/timeline/drill.rs::start Opt-in offline timeline drill probe.

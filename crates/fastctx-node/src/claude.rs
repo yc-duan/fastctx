@@ -537,8 +537,11 @@ fn prepare_policy(node: &Node, resident: &ResidentId, directory: &Path) -> std::
     let mut context_tail = None;
     let mut context_uuids = None;
     if let Some(transcript) = transcript {
+        // Only the context the session holds: its record from the last
+        // compaction on (`transcript::read_context`).
+        let mut interrupted = 0;
         loop {
-            match claude::transcript::read(&transcript) {
+            match claude::transcript::read_context(&transcript, &[]) {
                 Ok(read) => {
                     last_uuid = read.context_uuids.last().cloned();
                     context_tail = read.context_tail;
@@ -548,7 +551,12 @@ fn prepare_policy(node: &Node, resident: &ResidentId, directory: &Path) -> std::
                     break;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                // Rewritten as it was read: read again once the rewriting
+                // has had a moment.
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    interrupted += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100) * interrupted.min(10));
+                }
                 Err(error) => return Err(error),
             }
         }

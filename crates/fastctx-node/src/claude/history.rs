@@ -15,7 +15,7 @@ pub(crate) use follow::read_on;
 pub(crate) use follow::turns;
 pub(crate) use follow::{Accepting, Keep, Onward, PrefixIds, Stamp, key as left_key, onward, window};
 pub(crate) use placement::place;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -497,19 +497,42 @@ pub(super) async fn wait_stored(node: &Arc<Node>, session: &str) -> Result<(), S
                 .and_then(|registration| registration.process),
         )
     };
-    if kept.is_none() {
-        return Ok(());
-    }
+    let Some(kept) = kept else { return Ok(()) };
     let directory = exchange::sessions(node.world.path()).join(session);
-    let (read, whole) = read_whole(node, session, directory, kept, process, HashSet::new()).await?;
-    if !whole {
-        return Err(format!(
-            "Claude Code did not write the last of what it kept to its record within {} s",
-            WRITTEN_WITHIN.as_secs()
-        ));
+    let (cuts, path) = cuts_and_path(directory).await?;
+    match written(node, session, &path, &kept, process).await? {
+        Written::Held | Written::Ended(true) => {}
+        Written::GaveUp => {
+            return Err(format!(
+                "Claude Code did not write the last of what it kept to its record within {} s",
+                WRITTEN_WITHIN.as_secs()
+            ));
+        }
+        Written::Ended(false) => return Err(ENDED_SHORT.to_string()),
     }
+    // What the fork is to carry: the context its record holds now, read
+    // again a little later where the writing overtook the reading.
+    let mut overtaken = 0;
+    let read = loop {
+        let (reading, cuts) = (path.clone(), cuts.clone());
+        match fastctx_platform::task::spawn_blocking(move || transcript::read_context(&reading, &cuts))
+            .await
+            .map_err(|error| format!("reading it: {error}"))?
+        {
+            Ok(read) => break read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted && overtaken < OVERTAKEN_MOST => {
+                overtaken += 1;
+                tokio::time::sleep(Duration::from_millis(100) * overtaken.min(10)).await;
+            }
+            Err(error) => return Err(format!("reading it: {error}")),
+        }
+    };
     if read.problems.is_empty() { Ok(()) } else { Err(read.problems.join("; ")) }
 }
+
+/// What a session's record is noted with when the session ended before it
+/// held the last of what its mod saw kept.
+const ENDED_SHORT: &str = "its process ended before its file held the last of what it kept";
 
 /// A session the resident has been, as its mod registered it.
 struct Session {
@@ -551,8 +574,8 @@ fn sessions(node: &Node, resident: &ResidentId) -> (Vec<Session>, Vec<String>) {
 /// Reads a session's record once it holds `kept`, and whether it did.
 /// Claude Code writes its file a while after it keeps a record, with no
 /// bound on how long and no sign when it has (2.1.289): what was kept just
-/// before is waited for, read again at each change to the file, until it is
-/// there, or a record its mod saw kept since is, as the file holds them in
+/// before is waited for, looked for at each change to the file (`written`),
+/// until it is there, or a record its mod saw kept since is, as the file holds them in
 /// the order they were kept; until the session's process has ended; or for
 /// `WRITTEN_WITHIN` at most, as a record the mod saw may reach the file
 /// under another UUID or never.
@@ -581,18 +604,79 @@ async fn read_kept(
     process: Option<ProcessIdentity>,
     earlier: HashSet<String>,
 ) -> Result<(transcript::Transcript, bool), String> {
-    let (cuts, path) = {
-        let directory = directory.clone();
-        fastctx_platform::task::blocking(move || {
-            let cuts = super::rewind::cuts(&directory).map_err(|error| error.to_string())?;
-            let path = exchange::transcript(&directory)
-                .map_err(|error| format!("where it is kept could not be read: {error}"))?
-                .ok_or("the World's plugin never said where Claude Code keeps it")?;
-            Ok::<_, String>((cuts, path))
-        })
-        .await?
-    };
+    let (cuts, path) = cuts_and_path(directory).await?;
     let Some(kept) = kept else { return read_now(path, cuts, earlier).await.map(|read| (read, true)) };
+    // Whether a reading holds what was kept, or a record the mod saw kept
+    // since: looking for it from the file's end said so, and the record may
+    // have been written again before it was read.
+    let holds = |read: &transcript::Transcript| {
+        let latest = node.claude.state.lock().stored.get::<String>(session);
+        read.uuids.contains(&kept) || latest.is_some_and(|latest| read.uuids.contains(&latest))
+    };
+    match written(node, session, &path, &kept, process).await {
+        Ok(Written::Held) | Err(_) => {
+            let read = read_now(path, cuts, earlier).await?;
+            let whole = holds(&read);
+            Ok((read, whole))
+        }
+        // Waited for in vain: the readings after this take the file as it
+        // is, until the mod sees another record kept.
+        Ok(Written::GaveUp) => read_now(path, cuts, earlier).await.map(|read| (read, false)),
+        Ok(Written::Ended(_)) => {
+            let mut read = read_now(path, cuts, earlier).await?;
+            if !holds(&read) {
+                read.problems.push(ENDED_SHORT.to_string());
+            }
+            Ok((read, true))
+        }
+    }
+}
+
+/// The rewinds a session's record was cut by, and where the record is.
+async fn cuts_and_path(directory: PathBuf) -> Result<(Vec<transcript::HistoryCut>, PathBuf), String> {
+    fastctx_platform::task::blocking(move || {
+        let cuts = super::rewind::cuts(&directory).map_err(|error| error.to_string())?;
+        let path = exchange::transcript(&directory)
+            .map_err(|error| format!("where it is kept could not be read: {error}"))?
+            .ok_or("the World's plugin never said where Claude Code keeps it")?;
+        Ok::<_, String>((cuts, path))
+    })
+    .await
+}
+
+/// Whether a session's record came to hold what its mod saw it keep.
+enum Written {
+    /// It holds `kept`, or a record the mod saw kept since.
+    Held,
+    /// Not within `WRITTEN_WITHIN`.
+    GaveUp,
+    /// The session's process ended first; whether the record held it then.
+    Ended(bool),
+}
+
+/// Waits for the record at `path` to hold `kept`, or a record its mod saw
+/// kept since, looked for at each change to the file from its end
+/// (`transcript::holds_any`), not read whole each time; until the session's
+/// process has ended, or for `WRITTEN_WITHIN` at most.
+async fn written(
+    node: &Arc<Node>,
+    session: &str,
+    path: &Path,
+    kept: &str,
+    process: Option<ProcessIdentity>,
+) -> Result<Written, String> {
+    // Whether the file holds it, or a record the mod saw kept since; one
+    // that cannot be looked at is no sign it does.
+    async fn holds(path: &Path, kept: &str, latest: Option<String>) -> Result<bool, String> {
+        let (looking, id) = (path.to_path_buf(), kept.to_string());
+        fastctx_platform::task::spawn_blocking(move || {
+            let ids: Vec<&str> = std::iter::once(id.as_str()).chain(latest.as_deref()).collect();
+            transcript::holds_any(&looking, &ids)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("looking for {kept} in {}: {error}", path.display()))
+    }
     let _waiting = fastctx_platform::doing::waiting_outside(
         format!("Claude Code to write {kept} to session {session}'s record"),
         WRITTEN_WITHIN,
@@ -615,20 +699,17 @@ async fn read_kept(
         None => Box::pin(std::future::pending()),
     };
     loop {
-        let read = read_now(path.clone(), cuts.clone(), earlier.clone()).await?;
         let latest = node.claude.state.lock().stored.get::<String>(session);
-        if read.uuids.contains(&kept) || latest.is_some_and(|latest| read.uuids.contains(&latest)) {
-            return Ok((read, true));
+        if holds(path, kept, latest).await? {
+            return Ok(Written::Held);
         }
         tokio::select! {
             Some(()) = changes.recv() => {}
             () = tokio::time::sleep(Duration::from_secs(2)), if !watched => {}
             () = &mut gave_up => {
-                // Waited for in vain: the readings after this take the file as
-                // it is, until the mod sees another record kept.
                 {
                     let state = node.claude.state.lock();
-                    if state.stored.get::<String>(session).as_deref() == Some(kept.as_str()) {
+                    if state.stored.get::<String>(session).as_deref() == Some(kept) {
                         state.stored.remove(&session);
                     }
                 }
@@ -636,15 +717,11 @@ async fn read_kept(
                     "Claude Code did not write {kept} to session {session}'s record within {} s; it is read as its file holds it",
                     WRITTEN_WITHIN.as_secs()
                 ));
-                return Ok((read, false));
+                return Ok(Written::GaveUp);
             }
             result = &mut ended => {
                 result.map_err(|error| format!("observing Claude's process: {error}"))?;
-                let mut read = read_now(path.clone(), cuts.clone(), earlier.clone()).await?;
-                if !read.uuids.contains(&kept) {
-                    read.problems.push("its process ended before its file held the last of what it kept".to_string());
-                }
-                return Ok((read, true));
+                return Ok(Written::Ended(holds(path, kept, None).await?));
             }
         }
     }

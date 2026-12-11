@@ -137,7 +137,7 @@ pub(super) fn without(checkpoints: &mut Value, left_out: &HashSet<String>) {
 }
 
 async fn read(path: PathBuf) -> Result<transcript::Transcript, Failure> {
-    fastctx_platform::task::spawn_blocking(move || transcript::read_with_cuts(&path, &[]))
+    fastctx_platform::task::spawn_blocking(move || transcript::read_context(&path, &[]))
         .await
         .map_err(failure)?
         .map_err(failure)

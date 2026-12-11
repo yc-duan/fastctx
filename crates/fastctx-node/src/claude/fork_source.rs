@@ -58,7 +58,7 @@ pub(super) fn prefix(
     output.set_len(boundary).map_err(failure)?;
     output.sync_all().map_err(failure)?;
     drop(output);
-    let mut read = transcript::read(&path).map_err(failure)?;
+    let mut read = transcript::read_context(&path, &[]).map_err(failure)?;
     // A source resumed from its file holds none of the messages that said
     // nothing there; its checkpoints name the ones it holds.
     if read.context_uuids.len() != count

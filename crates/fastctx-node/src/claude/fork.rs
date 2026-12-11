@@ -182,10 +182,23 @@ pub async fn fork(
         let plugin = claude::plugin_dir(node.world.path());
         let world = node.world.path().to_path_buf();
         node.residents.active(resident)?;
-        let snapshot = checkpoint
-            .as_ref()
-            .map(|point| super::fork_source::prefix(node, &session, directory.path(), point, &mut checkpoints))
-            .transpose()?;
+        // The source's prefix is copied and read off the runtime's threads:
+        // a record of hundreds of MB takes a while.
+        let snapshot = match checkpoint.clone() {
+            Some(point) => {
+                let (working, source, folder) = (node.clone(), session.clone(), directory.path().to_path_buf());
+                let mut carried = checkpoints.take();
+                let (made, carried) = fastctx_platform::task::spawn_blocking(move || {
+                    let made = super::fork_source::prefix(&working, &source, &folder, &point, &mut carried);
+                    (made, carried)
+                })
+                .await
+                .map_err(|error| Failure::new(error.to_string()))?;
+                checkpoints = carried;
+                Some(made?)
+            }
+            None => None,
+        };
         let source_session = match &snapshot {
             Some(path) => {
                 path.to_str().ok_or_else(|| Failure::new("the fork source path is not valid Unicode"))?.to_owned()
