@@ -2,13 +2,14 @@
 //! hub do the same steps in the same order: stand idle, open a conversation,
 //! take a turn in it, write its plan, save a note of it, write a skill and
 //! change one of its files, have a machine connect again, stand idle again.
+//! An idle computer comes and goes and one conversation commits in bursts.
 //! Before and after each step the hub's own counts of what it wrote to each
 //! machine, by kind, are read, and each node's counts of what it asked and
 //! why (`net.asked.*`, `sync.round.*`, `replicas.all.*`, `goals.*`,
 //! `skills.copy.*`, `sync.succession.*`). Run against this build and against
 //! the release before (`--kernel`), the two tables tell what a change saved
 //! and where the rest goes. Nothing is held to a number: it is a
-//! measurement, and fails only where a step cannot be done.
+//! measurement. Each step must settle with matching feeds, streams and objects.
 //!
 //! `FASTCTX_DRILL_TRAFFIC` shapes it (`idle=6,followers=2,conversations=12`):
 //! the minutes each idle step lasts, how many machines follow the origin,
@@ -16,6 +17,9 @@
 //! does, and how many conversations the origin has before the first step,
 //! as what some costs grow with. The readings go to `traffic.json` in the
 //! drill's directory.
+mod agreement;
+mod visits;
+
 use super::*;
 use fastctx_types::history::{HistoryCall, Scope};
 use fastctx_types::skill_files::{Change, File, Reply, Request};
@@ -28,7 +32,7 @@ const ORIGIN: &str = "traffic-origin";
 const ALWAYS: [&str; 4] = ["pong", "presence", "afoot", "ack"];
 
 /// What each node counts that the table shows.
-const COUNTED: [&str; 6] = ["net.asked", "sync.round.", "replicas.all.", "goals.", "skills.copy.", "sync.succession."];
+const COUNTED: [&str; 5] = ["net.asked", "sync.", "replicas.", "goals.", "skills.copy."];
 
 struct Shape {
     idle: u64,
@@ -83,22 +87,22 @@ pub(super) async fn hub_kinds(base: &Path) -> Result<Kinds> {
     anyhow::bail!("the hub's health could not be read whole")
 }
 
-async fn node_counts(root: &Path) -> BTreeMap<String, u64> {
-    let Ok(reply) = ask(root, json!({"call": "doctor_readings"})).await else { return BTreeMap::new() };
-    reply["readings"]["counts"]
+async fn node_counts(root: &Path) -> Result<BTreeMap<String, u64>> {
+    let reply = ask(root, json!({"call": "doctor_readings"})).await?;
+    Ok(reply["readings"]["counts"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .context("the node did not give its counters")?
+        .iter()
         .filter_map(|count| Some((count["name"].as_str()?.to_string(), count["value"].as_u64()?)))
         .filter(|(name, _)| COUNTED.iter().any(|prefix| name.starts_with(prefix)))
-        .collect()
+        .collect())
 }
 
 async fn read(base: &Path, roots: &[PathBuf]) -> Result<Reading> {
     let hub = hub_kinds(base).await?;
     let mut nodes = Vec::new();
     for root in roots {
-        nodes.push(node_counts(root).await);
+        nodes.push(node_counts(root).await?);
     }
     Ok(Reading { hub, nodes })
 }
@@ -110,8 +114,7 @@ fn moving(kinds: &Kinds) -> u64 {
 
 /// How many reads three seconds apart what the hub writes must stand still
 /// over to be taken as settled: longer than the thirty seconds a node waits
-/// to come round after what moved was taken (`assets::session::Later`), so a
-/// step's own deferred round is counted in it.
+/// to report after taking a change. Count that report in its own step.
 const STILL_READS: u32 = 12;
 
 /// Waits `at_least`, then until what the hub writes besides heartbeats
@@ -192,8 +195,13 @@ impl Steps {
         at_least: Duration,
     ) -> Result<()> {
         let (after, settled) = settle(base, roots, at_least).await?;
-        let done = step(name, &self.before, &after, labels, settled, began.elapsed().as_secs_f64());
+        let mut done = step(name, &self.before, &after, labels, settled, began.elapsed().as_secs_f64());
         show(&done);
+        let compared = agreement::compare(base, roots);
+        let ok = settled && compared.is_ok();
+        let details = compared.unwrap_or_else(|error| json!({"error": format!("{error:#}")}));
+        record(&format!("after {name} all copies agree"), ok, details.clone());
+        done["compared"] = details;
         self.done.push(done);
         self.before = after;
         Ok(())
@@ -252,6 +260,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let (_device, world) = device(base, "traffic-phone", "owner", listen).await?;
     // Notes are off for an account until its user turns them on.
     world.history_switch_write(None, Some(name("owner")), true).await.context("turning notes on")?;
+    let visitor = visits::Visitor::join(base, listen).await?;
     let (origin, origin_node) = node(base, ORIGIN, "owner", listen).await?;
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
@@ -300,7 +309,13 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     for resident in &had {
         anyhow::ensure!(idle_after(&origin, resident.as_str(), None).await, "{resident} did not settle");
     }
-    let (before, _) = settle(base, &roots, Duration::from_secs(60)).await?;
+    let (before, settled) = settle(base, &roots, Duration::from_secs(60)).await?;
+    let starting = agreement::compare(base, &roots);
+    record(
+        "the starting copies agree",
+        settled && starting.is_ok(),
+        starting.unwrap_or_else(|error| json!({"error": format!("{error:#}")})),
+    );
     let mut steps = Steps { before, done: Vec::new() };
     let idle = Duration::from_secs(shape.idle * 60);
     let now = std::time::Instant::now;
@@ -309,6 +324,12 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let began = now();
     tokio::time::sleep(idle).await;
     steps.done(base, &roots, &labels, "idle", began, Duration::ZERO).await?;
+
+    let began = now();
+    for _ in 0..20 {
+        visitor.visit(&roots).await?;
+    }
+    steps.done(base, &roots, &labels, "20 unrelated connections", began, Duration::ZERO).await?;
 
     let began = now();
     let said = world
@@ -324,6 +345,16 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     world.talk(resident.clone(), Some(ORIGIN.parse()?), "TRAFFIC_TURN".into()).await?;
     anyhow::ensure!(idle_after(&origin, resident.as_str(), was).await, "the turn did not end");
     steps.done(base, &roots, &labels, "a turn", began, quick).await?;
+
+    let began = now();
+    for index in 0..12 {
+        let was = last_turn(&origin, resident.as_str());
+        let text = format!("TRAFFIC_COMMIT_{index} {}", "words ".repeat(if index == 0 { 12000 } else { 1 }));
+        world.talk(resident.clone(), Some(ORIGIN.parse()?), text).await?;
+        anyhow::ensure!(idle_after(&origin, resident.as_str(), was).await, "turn {index} did not end");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    steps.done(base, &roots, &labels, "12 consecutive turns", began, quick).await?;
 
     let began = now();
     world

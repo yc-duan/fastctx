@@ -34,7 +34,7 @@ fn of_ours(scope: &str, residents: &[String]) -> bool {
 }
 
 /// Every asset library under `dir`, however deep.
-fn libraries(dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+pub(super) fn libraries(dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {

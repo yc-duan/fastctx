@@ -86,6 +86,8 @@ ASSET_OPENERS = {
     # what the origin and the hub keep, its nodes stopped for the last read.
     "crates/fastctx-hub/tests/placement_drill/succession.rs",
     "crates/fastctx-hub/tests/placement_drill/succession_facts.rs",
+    # The traffic drill reads only its isolated machines and hub.
+    "crates/fastctx-hub/tests/placement_drill/traffic/agreement.rs",
 }
 ASSET_OPENING = re.compile(
     r"\b(?:Content|Objects|Library)\s*>?\s*::\s*open(?:_hub)?\b|\b(?:OBJECTS_DIRECTORY|OBJECTS_FILE|BYTES_FILE)\b"
