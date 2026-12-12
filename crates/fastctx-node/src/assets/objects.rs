@@ -284,14 +284,24 @@ fn answer_of(library: &Library, hash: &[u8; 32], size: u64, nonce: &[u8; 32]) ->
 /// The objects of `hub`'s scopes wanted now, at most `limit`: those the
 /// hub did not give lately wait, longer each time it did not, and never
 /// fill the place of those not yet asked.
-async fn wanted(assets: &Assets, hub: &HubId, limit: usize) -> Result<Vec<(String, ObjectRef)>, String> {
+async fn wanted(assets: &Assets, hub: &HubId, link: &Link, limit: usize) -> Result<Vec<(String, ObjectRef)>, String> {
     let waiting: Vec<[u8; 32]> = {
         let unreached = assets.unreached.lock();
-        unreached
-            .iter()
-            .filter(|((of, _), (at, failed))| of == hub && at.elapsed() < ASK_AGAIN * 2u32.pow((*failed).min(6)))
-            .map(|((_, hash), _)| *hash)
-            .collect()
+        let mut routes = std::collections::HashMap::new();
+        let mut waiting = Vec::new();
+        for ((of, hash), (at, failed, source)) in unreached.iter() {
+            if of != hub || at.elapsed() >= ASK_AGAIN * 2u32.pow((*failed).min(6)) {
+                continue;
+            }
+            if let Some((peer, tried)) = source {
+                let route = routes.entry(peer).or_insert_with(|| link.way_to(peer));
+                if route.is_some() && route != tried {
+                    continue;
+                }
+            }
+            waiting.push(*hash);
+        }
+        waiting
     };
     // What this hub's network's scopes want alone is asked of it, in one
     // look however many scopes it has; of those this machine takes nothing
@@ -311,18 +321,19 @@ fn unreached(assets: &Assets, hub: &HubId, object: &ObjectRef) {
     let mut unreached = assets.unreached.lock();
     // One a machine keeps (`direct`) waits no longer each time: the hub's
     // not having it says nothing of its machine giving it the next time.
-    let times = match assets.direct.is_kept_elsewhere(hub, &object.hash) {
-        true => 0,
-        false => unreached.get(&(hub.clone(), object.hash)).map_or(0, |(_, times)| times + 1),
+    let source = assets.direct.tried(hub, &object.hash);
+    let times = match &source {
+        Some(_) => 0,
+        None => unreached.get(&(hub.clone(), object.hash)).map_or(0, |(_, times, _)| times + 1),
     };
-    unreached.insert((hub.clone(), object.hash), (Instant::now(), times));
+    unreached.insert((hub.clone(), object.hash), (Instant::now(), times, source));
 }
 
 /// Fetches what the records taken refer to and this machine has not, under
 /// tickets, one at a time; what did not come, and why.
 pub(super) async fn fetch(assets: &Assets, hub: &HubId, link: &Arc<Link>) -> Vec<String> {
     let library = &assets.library;
-    let wanted = match wanted(assets, hub, FETCHED_AT_ONCE).await {
+    let wanted = match wanted(assets, hub, link, FETCHED_AT_ONCE).await {
         Ok(wanted) => wanted,
         Err(why) => return vec![format!("listing the objects wanted: {why}")],
     };
@@ -373,7 +384,7 @@ async fn fetch_alone(
 /// object. Where this machine stands is told the hub again once some came.
 pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
     let Some(assets) = node.assets.as_ref() else { return };
-    if !assets.fetching.lock().insert(hub.clone()) {
+    if assets.fetching.lock().insert(hub.clone(), true).is_some() {
         return;
     }
     let (weak, hub) = (Arc::downgrade(node), hub.clone());
@@ -384,30 +395,36 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
             let mut came = false;
             loop {
                 let Some(node) = weak.upgrade() else { return };
-                let Some(link) = node.link_of(&hub).filter(|link| link.keeps_asset_lines()) else { break };
+                let Some(assets) = node.assets.as_ref() else { return };
+                let Some(link) = node.link_of(&hub).filter(|link| link.keeps_asset_lines()) else {
+                    assets.fetching.lock().remove(&hub);
+                    break;
+                };
+                assets.fetching.lock().insert(hub.clone(), false);
                 let (fetched, failed) = round(&node, &hub, &link).await;
                 for failed in failed {
                     node.log.line(format_args!("assets with {hub}: {failed}; asked again later"));
                 }
                 came |= fetched > 0;
+                // An import can arrive while this lane is finding no
+                // work. Hand the lane back under the same lock as lane().
                 if fetched == 0 {
+                    let mut fetching = assets.fetching.lock();
+                    if fetching.get(&hub) == Some(&true) {
+                        continue;
+                    }
+                    fetching.remove(&hub);
                     break;
                 }
             }
             let Some(node) = weak.upgrade() else { return };
-            if let Some(assets) = node.assets.as_ref() {
-                assets.fetching.lock().remove(&hub);
-            }
-            // A skill's version may be whole here now (`skills::folder`).
             if came {
                 crate::skills::folder::poke(&node);
             }
-            // Where this machine stands is told the hub with the round that
-            // comes for what moved, not one more at once (`session::Later`).
             if came && node.earlier.moved_round_earlier() {
                 super::wake(&node, &hub, "objects_came");
-            } else if came {
-                super::session::wake_later(&node, &hub, super::session::Later::Taken);
+            } else if came && let Some(assets) = node.assets.as_ref() {
+                super::driver::later(assets, &hub, None);
             }
         }
     });
@@ -418,7 +435,7 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
 /// many came, and what did not and why.
 async fn round(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>) -> (usize, Vec<String>) {
     let Some(assets) = node.assets.as_ref() else { return (0, Vec::new()) };
-    let wanted = match wanted(assets, hub, FETCHED_A_ROUND).await {
+    let wanted = match wanted(assets, hub, link, FETCHED_A_ROUND).await {
         Ok(wanted) => wanted,
         Err(why) => return (0, vec![format!("listing the objects wanted: {why}")]),
     };
@@ -497,7 +514,7 @@ async fn from_machines(
             rest.push((scope, object));
             continue;
         };
-        elsewhere.push(object.hash);
+        elsewhere.push((object.hash, (machine.clone(), link.way_to(&machine))));
         // Its machine left alone for now, the hub is asked: it has what
         // went to it before conversations stayed on their machines.
         if !asked {

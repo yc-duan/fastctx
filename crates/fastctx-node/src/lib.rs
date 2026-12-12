@@ -1163,6 +1163,7 @@ pub async fn run_prepared(
                 .line(format_args!("on the hub {} ({}) as {}", membership.hub_name, membership.id, membership.name));
             world::start(&node, membership).context("starting a link to a hub")?;
         }
+        assets::commits::start(&node);
         assets::upkeep::start(&node);
         replicas::cleanup::start(&node);
         Ok::<_, anyhow::Error>(())

@@ -23,11 +23,108 @@ struct State {
     running: bool,
 }
 
+pub(crate) struct Effects {
+    pub records: bool,
+    pub holdings: bool,
+    pub sharing_changed: bool,
+}
+
+fn shared(view: &View) -> bool {
+    view.shares.iter().any(|share| share.machine == view.me)
+}
+
+impl Effects {
+    // Mirror the inputs to the hub's shares::basis. Pending shares also
+    // carry the revision a machine must acknowledge after clearing.
+    fn between(view: &View, old: &View) -> Self {
+        let mut fields = std::collections::BTreeSet::new();
+        let mut holdings = false;
+        macro_rules! compare {
+            ($new:expr, $old:expr, $held:expr, $($field:ident),+) => {
+                $(if $new.$field != $old.$field {
+                    fields.insert(stringify!($field));
+                    holdings |= $held;
+                })+
+            };
+        }
+        compare!(view, old, true, hub, me, asset_sync, assets_sealed);
+        compare!(
+            view,
+            old,
+            false,
+            synced,
+            forwarders,
+            trial,
+            hub_addresses,
+            direct_links,
+            lan_relays,
+            assist_direct,
+            background_rate,
+            machine_notices,
+            troubles,
+            history_switch,
+            project_deletions,
+            tokens,
+            hub_moves
+        );
+        let (now, was) = (&view.directory, &old.directory);
+        compare!(now, was, true, projects, assists, acting);
+        compare!(now, was, false, plans);
+        if now.shares.len() != was.shares.len() {
+            fields.insert("shares");
+            holdings = true;
+        }
+        for (a, b) in now.shares.iter().zip(&was.shares) {
+            if (&a.machine, &a.account, a.pending) != (&b.machine, &b.account, b.pending) {
+                fields.insert("shares");
+                holdings = true;
+            }
+        }
+        if now.accounts.len() != was.accounts.len() {
+            fields.insert("accounts");
+            holdings = true;
+        }
+        for (a, b) in now.accounts.iter().zip(&was.accounts).filter(|(a, b)| a != b) {
+            compare!(a, b, true, name, opened, level, locked);
+            compare!(a, b, false, profile, collab, history, promotion);
+        }
+        if now.members.len() != was.members.len() {
+            fields.insert("members");
+            holdings = true;
+        }
+        for (a, b) in now.members.iter().zip(&was.members).filter(|(a, b)| a != b) {
+            if a.name != b.name {
+                fields.insert("members");
+                holdings = true;
+                continue;
+            }
+            compare!(a, b, true, was, key, kind, home, logins, managed);
+            compare!(a, b, false, code, added, direct, relay, settled, group);
+        }
+        // Count a field once per view, even when many members changed.
+        // Keep ignored route changes visible alongside actual refreshes.
+        let records = view.records_changed(old);
+        if records && fields.is_empty() {
+            fields.insert("other");
+        }
+        for field in fields {
+            fastctx_platform::readings::counter_of("replicas.directory", field).add(1);
+        }
+        Self { records, holdings, sharing_changed: shared(view) != shared(old) }
+    }
+}
+
 impl Changes {
     /// Records the latest view, including when only its displayed fields changed.
-    pub(crate) fn changed(&self, view: Arc<View>) -> bool {
+    pub(crate) fn changed(&self, view: Arc<View>) -> Effects {
         let mut state = self.state.lock();
-        let changed = state.view.as_ref().is_none_or(|previous| view.records_changed(previous));
+        let changed = match state.view.as_ref() {
+            Some(previous) => Effects::between(&view, previous),
+            None => {
+                fastctx_platform::readings::counter_of("replicas.directory", "initial").add(1);
+                Effects { records: true, holdings: true, sharing_changed: shared(&view) }
+            }
+        };
         let importing = view.history_switch
             && view.accounts.iter().any(|account| {
                 account.history

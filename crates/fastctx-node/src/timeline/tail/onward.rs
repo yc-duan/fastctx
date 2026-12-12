@@ -832,7 +832,6 @@ pub(super) async fn advance(
         });
     let unread = kept.is_some() && !kept_here && kept != state.kept;
     let Some(placed) = assets::placed(node, about)? else { return leave("no scope") };
-    let (hub, scope) = (placed.hub.clone(), placed.scope.clone());
     let signer =
         node.assets.as_ref().map(|kept| kept.signer()).ok_or_else(|| Failure::new("no asset library is kept here"))?;
     let (written, mut window) = {
@@ -901,9 +900,6 @@ pub(super) async fn advance(
     window.stood = digest(&bytes);
     publish(library, name, bytes, epoch, producing).await?;
     let (written, gone, holds) = (written.written + refreshed, written.gone, written.holds);
-    if written + gone > 0 {
-        crate::assets::committed(node, &hub, &scope);
-    }
     readings::counter("timeline.onward.looks").add(1);
     if unread {
         short_of_kept();

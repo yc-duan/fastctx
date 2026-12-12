@@ -13,7 +13,7 @@
 //! Passes coalesce: a wake while one runs brings one more round. A pass
 //! that fails tries again later; leaving the hub ends the driver.
 
-use super::{Assets, Pinning};
+use super::{Assets, Pinning, driver};
 use crate::Node;
 use fastctx_content::v2::{EpochFact, Header, Holder, Imported, Library, Network, RawFrame, Receipt, Said};
 use fastctx_net::link::Link;
@@ -97,17 +97,37 @@ const GONE: &str = "never to be described: ";
 /// counted (`sync.round.woken.<why>`), however many wakings one round
 /// answers.
 pub(crate) fn wake(node: &Arc<Node>, hub: &HubId, why: &'static str) {
+    request(node, hub, why, false);
+}
+
+/// Recheck every account scope, including old project ledger streams
+/// whose visibility depends on the machines the account can use now.
+pub(crate) fn directory_changed(node: &Arc<Node>, hub: &HubId, sharing_changed: bool) {
+    request(node, hub, "directory_records", true);
+    // Sharing this machine also changes what it takes from other hubs.
+    if sharing_changed {
+        for link in node.links().iter().filter(|link| link.hub() != hub && link.membership_active()) {
+            wake(node, link.hub(), "sharing_elsewhere");
+        }
+    }
+}
+
+fn request(node: &Arc<Node>, hub: &HubId, why: &'static str, records: bool) {
     let Some(assets) = node.assets.as_ref() else { return };
     fastctx_platform::readings::counter_of("sync.round.woken", why).add(1);
     let started = {
         let mut drivers = assets.drivers.lock();
-        if let Some(wake) = drivers.get(hub) {
-            wake.notify_one();
+        if let Some(driver) = drivers.get(hub) {
+            if records {
+                driver.records.store(true, std::sync::atomic::Ordering::Release);
+            }
+            driver.wake.notify_one();
             None
         } else {
-            let wake = Arc::new(tokio::sync::Notify::new());
-            drivers.insert(hub.clone(), wake.clone());
-            Some(wake)
+            let driver = Arc::new(driver::Driver::default());
+            driver.records.store(records, std::sync::atomic::Ordering::Release);
+            drivers.insert(hub.clone(), driver.clone());
+            Some(driver)
         }
     };
     if let Some(wake) = started {
@@ -121,7 +141,13 @@ pub(crate) fn wake(node: &Arc<Node>, hub: &HubId, why: &'static str) {
 /// open session takes them off, under the pinned key.
 pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
     match push {
-        wire::Push::Moved { scope, stream, next } => moved(node, hub, scope, stream, next),
+        wire::Push::Moved { scope, stream, next } => {
+            if fastctx_platform::lab::often_at("miss-move") > 0 {
+                fastctx_platform::readings::counter("sync.lab.missed_move").add(1);
+                return;
+            }
+            moved(node, hub, scope, stream, next);
+        }
         wire::Push::Fact { .. } => wake(node, hub, "fact"),
         wire::Push::Revoked { scope } => {
             let Some(assets) = node.assets.as_ref() else { return };
@@ -190,10 +216,7 @@ pub(crate) fn pushed(node: &Arc<Node>, hub: &HubId, push: wire::Push) {
 /// A stream of a scope moved on the hub: with a hub that keeps asset
 /// lines, a replica's frames past what is here are taken at once, by
 /// themselves, as a pass catching up what changed would take them
-/// (`catch_up`) — a pass under way with other scopes holds them up no
-/// longer. The driver comes round all the same, for all a pass sees to
-/// besides: where this machine stands in the owner's library, and whatever
-/// could not be taken here.
+/// (`catch_up`). Only an incomplete transfer requires another pass.
 fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64) {
     let Some(assets) = node.assets.as_ref() else { return };
     assets.lively(&scope);
@@ -231,10 +254,9 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
             let left = match &taken {
                 // Left to the pass, which says why should it fail there too.
                 Err(why) => !why.starts_with(REVOKED),
-                // Taken as far as its machine stood when it was asked, a
-                // stream said meanwhile to stand further is the pass's to
-                // take (`direct`): no turn of the scope may be looking.
-                Ok(()) => owes(assets, &scope).await,
+                // Each push drives its own stream. A different stream of
+                // the same scope can still be in flight.
+                Ok(()) => false,
             };
             if left {
                 assets.relook.lock().insert(scope.clone());
@@ -251,14 +273,14 @@ fn moved(node: &Arc<Node>, hub: &HubId, scope: String, stream: String, next: u64
         if owed || node.earlier.moved_round_earlier() {
             return wake(&node, &hub, "moved");
         }
-        // All of it taken, what the frames refer to is fetched now, off the
-        // passes, and the round that tells where this machine stands in the
-        // library comes a while later, once for every stream that moves
-        // meanwhile: a conversation at work moves its streams several times a
-        // second, and a round is a handful of askings for each machine that
-        // follows it.
         super::objects::lane(&node, &hub);
-        wake_later(&node, &hub, Later::Taken);
+        let persisted = !super::direct::stays(&link, &scope, &stream);
+        if let Some(assets) = node.assets.as_ref() {
+            if !persisted {
+                assets.direct.taken(&scope, &stream, next);
+            }
+            driver::later(assets, &hub, persisted.then_some(&scope));
+        }
     });
 }
 
@@ -272,8 +294,8 @@ enum Held {
     Not,
     /// This machine orders it: it goes up, never down.
     Own,
-    /// Its scope is not pulled whole, or not all its epochs are here: the
-    /// pass takes it.
+    /// A scope still being pulled or a change of stream ownership
+    /// needs the driver's attention.
     Pass,
     /// Held in this holding period, this far.
     Take(i64, u64),
@@ -315,9 +337,14 @@ async fn taken_at_once(
         if library.orderer(&key_text, &stream_text)? == Some(device) {
             return Ok(Held::Own);
         }
-        // Not pulled whole yet, a scope is pulled by itself (I01); a stream
-        // whose epochs are not all here has them taken by the pass first.
-        if !library.is_pulled(&key_text)? || library.known_last_epoch(&key_text, &stream_text)?.is_none() {
+        // A new stream ordered by the hub (for example the first machine
+        // notice) gets its epochs in pull_stream. A new ledger stream
+        // can replace one no longer readable here, so check the scope.
+        // A machine's stream needs its epoch to locate the source first.
+        let independent = fastctx_content::v2::hub_orders(&stream_text) && !stream_text.starts_with("ledger/");
+        if !library.is_pulled(&key_text)?
+            || (!independent && library.known_last_epoch(&key_text, &stream_text)?.is_none())
+        {
             return Ok(Held::Pass);
         }
         let at =
@@ -342,104 +369,7 @@ async fn taken_at_once(
     pull_stream(assets, hub, link, key, scope, stream, holding, at, next, None, source.as_ref()).await
 }
 
-/// How long after records went up by themselves the driver comes round for
-/// them (`committed`): what a conversation at work commits several times a
-/// second is one round of the driver, not a round for each.
-const ROUND_AFTER: Duration = Duration::from_secs(3);
-
-/// How long after frames told moved were all taken by themselves the driver
-/// comes round for where this machine stands in their library (`moved`).
-const TAKEN_ROUND_AFTER: Duration = Duration::from_secs(30);
-
-/// Why the driver comes round a while from now.
-#[derive(Clone, Copy)]
-pub(super) enum Later {
-    /// Records went up by themselves (`committed`).
-    Committed,
-    /// Frames told moved were all taken by themselves (`moved`).
-    Taken,
-}
-
-impl Later {
-    fn after(self) -> Duration {
-        match self {
-            Later::Committed => ROUND_AFTER,
-            Later::Taken => TAKEN_ROUND_AFTER,
-        }
-    }
-
-    fn why(self) -> &'static str {
-        match self {
-            Later::Committed => "committed_later",
-            Later::Taken => "moved_later",
-        }
-    }
-
-    /// The hubs whose driver comes round so already.
-    fn waiting(self, assets: &Assets) -> &fastctx_platform::sync::Mutex<std::collections::BTreeSet<HubId>> {
-        match self {
-            Later::Committed => &assets.rounds_later,
-            Later::Taken => &assets.rounds_after_taken,
-        }
-    }
-}
-
-/// Brings the driver of `hub` round as `later` says, once for all that ask
-/// so meanwhile.
-pub(super) fn wake_later(node: &Arc<Node>, hub: &HubId, later: Later) {
-    let Some(assets) = node.assets.as_ref() else { return };
-    if !later.waiting(assets).lock().insert(hub.clone()) {
-        return;
-    }
-    let (node, hub) = (Arc::downgrade(node), hub.clone());
-    fastctx_platform::lasting::spawn(move || {
-        let (node, hub) = (node.clone(), hub.clone());
-        async move {
-            tokio::time::sleep(later.after()).await;
-            let Some(node) = node.upgrade() else { return };
-            if let Some(assets) = node.assets.as_ref() {
-                later.waiting(assets).lock().remove(&hub);
-            }
-            wake(&node, &hub, later.why());
-        }
-    });
-}
-
-/// This machine committed records of its own to `scope`: with a hub that
-/// keeps asset lines they go up at once, by themselves, a pass under way
-/// with other scopes holding them up no longer. The driver comes round all
-/// the same: at once for what did not go up so, a little later
-/// (`ROUND_AFTER`) for what did — its objects, and what else a round does.
-pub(crate) fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
-    let Some(assets) = node.assets.as_ref() else { return };
-    assets.lively(scope);
-    let session = assets.current.lock().get(hub).copied();
-    let (Some(link), Some((session, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session)
-    else {
-        return wake(node, hub, "committed_no_line");
-    };
-    let (node, hub, scope) = (node.clone(), hub.clone(), scope.to_string());
-    fastctx_platform::lasting::spawn(move || {
-        let (node, scope, hub, link) = (node.clone(), scope.clone(), hub.clone(), link.clone());
-        async move {
-            if let Some(assets) = node.assets.as_ref() {
-                let turning = assets.turn_of(&scope);
-                // A few scopes at once: one more than that is left to the pass.
-                if let Ok(_room) = assets.quick.clone().try_acquire_owned()
-                    && let Ok(_turn) = turning.try_lock()
-                {
-                    // What does not go up now is left to the pass, which says why.
-                    if upload(assets, &hub, &link, &key, session, &scope).await.is_ok() {
-                        return wake_later(&node, &hub, Later::Committed);
-                    }
-                }
-            }
-            wake(&node, &hub, "committed");
-        }
-    });
-}
-
-async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
+async fn run(node: std::sync::Weak<Node>, hub: HubId, driver: Arc<driver::Driver>) {
     let _doing = fastctx_platform::doing::doing(format!("synchronizing assets with {hub}"));
     let mut again = crate::again::Again::default();
     let mut previous: Option<String> = None;
@@ -459,7 +389,21 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
         let failed = match network {
             Ok(None) => {
                 if let Some(assets) = node.assets.as_ref() {
-                    assets.drivers.lock().remove(&hub);
+                    {
+                        let mut drivers = assets.drivers.lock();
+                        // A replacement link can have woken this driver
+                        // between the membership check and its retirement.
+                        if node.link_of(&hub).is_some_and(|link| link.membership_active()) {
+                            continue;
+                        }
+                        drivers.remove(&hub);
+                    }
+                    assets.lag.forget(&hub);
+                    for link in node.links().iter().filter(|link| link.hub() != &hub && link.membership_active()) {
+                        if waiting_revision(link).is_some() {
+                            wake(&node, link.hub(), "clear_after_leave");
+                        }
+                    }
                 }
                 return;
             }
@@ -468,14 +412,17 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
                 // what in it waits.
                 let _passing = fastctx_platform::doing::waiting_outside(format!("a pass with {hub}"), PASSED_WITHIN);
                 fastctx_platform::readings::counter_of("sync.round.began", began).add(1);
-                pass(&node, &hub, &link, &network).await.err()
+                pass(&node, &hub, &link, &network, &driver).await.err()
             }
             Ok(Some(_)) => None,
             Err(why) => Some(format!("joining the network's assets here: {why}")),
         };
         // A stream whose turn ended before it was caught up goes on at once,
         // and that is no failure (H05).
-        let more = node.assets.as_ref().is_some_and(|assets| assets.more.lock().remove(&hub));
+        let more = node.assets.as_ref().is_some_and(|assets| {
+            assets.lag.count();
+            assets.more.lock().remove(&hub)
+        });
         let failed = failed.filter(|error| !(more && error.contains(GOES_ON)));
         let wait = match &failed {
             Some(error) => {
@@ -500,7 +447,7 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
                 }
             }
         };
-        let mut ways = node.ways.subscribe();
+        let weak = Arc::downgrade(&node);
         drop(node);
         let slept = if failed.is_some() {
             "again"
@@ -509,11 +456,8 @@ async fn run(node: std::sync::Weak<Node>, hub: HubId, wake: Arc<tokio::sync::Not
         } else {
             "time"
         };
-        began = tokio::select! {
-            () = tokio::time::sleep(wait) => slept,
-            () = wake.notified() => "woken",
-            _ = ways.changed() => "ways",
-        };
+        let Some(why) = driver.wait(weak, &hub, wait, slept).await else { return };
+        began = why;
     }
 }
 
@@ -595,7 +539,13 @@ fn array(bytes: &Bytes, what: &str) -> Result<[u8; 32], String> {
 
 /// One pass with the hub, on its network under `network`'s term: a scope
 /// installed after the machine left it is not.
-async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network) -> Result<(), String> {
+async fn pass(
+    node: &Arc<Node>,
+    hub: &HubId,
+    link: &Arc<Link>,
+    network: &Network,
+    driver: &driver::Driver,
+) -> Result<(), String> {
     let assets = node.assets.as_ref().ok_or("the asset library is unavailable")?;
     let library = &assets.library;
     let session = assets.session();
@@ -676,6 +626,9 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     };
     let mut owners = stood.clone();
     let mut scopes = Vec::new();
+    // Consume this only when selecting scopes. A directory change during
+    // a scope's turn cannot be cleared by the turn that preceded it.
+    let records = driver.records.swap(false, std::sync::atomic::Ordering::AcqRel);
     // Each scope's owner library: one held here with no place in it kept yet
     // is asked where it stands every pass until it is (II01).
     let mut owner_of: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -692,7 +645,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         // still — access taken away shows so, and nowhere else (§28.1).
         let unlisted =
             listed.as_ref().is_some_and(|listed: &std::collections::BTreeSet<String>| !listed.contains(&scope));
-        let again = assets.relook.lock().contains(&scope);
+        let again = (records && scope.starts_with("a/")) || assets.relook.lock().contains(&scope);
         if whole || fresh || unlisted || again || pending.contains(&scope) || taken_over.contains(&scope) {
             scopes.push((scope, holding, fresh));
         }
@@ -730,6 +683,23 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     } else {
         (Vec::new(), None)
     };
+    if !marks.is_empty() {
+        let theirs = hub.to_string();
+        let before = blocking(library, move |library| library.feeds_of(&theirs))
+            .await?
+            .into_iter()
+            .map(|fed| (fed.owner, (fed.generation, fed.change)))
+            .collect::<std::collections::HashMap<_, _>>();
+        for (owner, generation, top, _) in &marks {
+            assets.lag.observe(
+                hub,
+                owner,
+                generation,
+                *top,
+                before.get(owner).map(|(known, at)| (known.as_str(), *at)),
+            );
+        }
+    }
     let told: std::collections::BTreeSet<&String> = marks.iter().map(|(owner, ..)| owner).collect();
     // Not told where they all stand, the look is not taken as made, so the
     // next pass asks again (HH02); a scope of a library not told where it
@@ -788,6 +758,7 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
         let theirs = hub.as_str().to_string();
         let mark = owner.clone();
         blocking(library, move |library| library.fed(&theirs, &owner, &generation, top, at)).await?;
+        assets.lag.caught_up(hub, &mark);
         super::standing::stood(assets, hub, &mark);
     }
     if !whole && isolated.is_none() {
@@ -842,9 +813,11 @@ async fn pass(node: &Arc<Node>, hub: &HubId, link: &Arc<Link>, network: &Network
     // The machines that order what this one holds of conversations are asked
     // where their streams stand, now and then (`direct`): a scope left
     // behind by a word of moving lost on the way is gone through at once.
-    if assets.direct.look_due(hub) {
+    let returned = assets.direct.take_returns(hub);
+    let due = assets.direct.look_due(hub);
+    if due || !returned.is_empty() {
         let _step = phase(hub, "asking the machines that keep conversations where they stand");
-        match super::direct::look(assets, hub, link).await {
+        match super::direct::look(assets, hub, link, (!due).then_some(&returned)).await {
             Ok(behind) if !behind.is_empty() => {
                 assets.relook.lock().extend(behind);
                 assets.more.lock().insert(hub.clone());
@@ -1248,9 +1221,8 @@ pub(super) async fn hub_scopes(library: &Library, hub: &HubId) -> Result<std::co
     Ok(blocking(library, move |library| library.described_of(&hub)).await?.into_iter().collect())
 }
 
-/// The scopes of `hub` with something of this machine's own committed and
-/// perhaps not uploaded yet: those the library says were committed to since
-/// they were last taken, and those an upload of did not finish.
+/// Scopes with local writes awaiting a sender, including work recovered
+/// at startup and uploads left unfinished (`commits`).
 async fn uploads_of(assets: &Assets, hub: &HubId) -> Result<std::collections::BTreeSet<String>, String> {
     let library = &assets.library;
     // The first pass since the node started finds on the disk what was
@@ -1276,12 +1248,7 @@ async fn uploads_of(assets: &Assets, hub: &HubId) -> Result<std::collections::BT
             }
         }
     }
-    let committed = library.committed();
-    let pending: Vec<String> = {
-        let mut uploads = assets.uploads.lock();
-        uploads.extend(committed);
-        uploads.iter().cloned().collect()
-    };
+    let pending: Vec<String> = assets.uploads.lock().iter().cloned().collect();
     let mut theirs = std::collections::BTreeSet::new();
     for scope in pending {
         let key = scope.clone();
@@ -1368,6 +1335,7 @@ async fn unmoved(
         else {
             continue;
         };
+        assets.lag.observe(hub, &owner, &generation, top, Some((&was, change)));
         if !generation.is_empty() && was == generation && top <= change {
             still.insert(owner);
         }
@@ -1379,7 +1347,7 @@ async fn unmoved(
 /// machine last stood in it (design §28.1): newest first, a page at a time,
 /// and by the classes of streams, small state first, when there is more
 /// than a page; where it stands moves only once all of it is caught up.
-async fn feed(
+pub(super) async fn feed(
     assets: &Assets,
     hub: &HubId,
     link: &Arc<Link>,
@@ -1401,6 +1369,7 @@ async fn feed(
     else {
         return Err("the hub did not say what changed".into());
     };
+    assets.lag.observe(hub, owner, &generation, top, stood.as_ref().map(|(known, at)| (known.as_str(), *at)));
     // The hub was put back since: its numbers start again, and so does this;
     // what was taken in the generation before counts no more, from wherever
     // it stood (LL02, MM08).
@@ -1458,6 +1427,7 @@ async fn feed(
     }
     let (theirs, owned) = (hub.as_str().to_string(), owner.to_string());
     blocking(library, move |library| library.fed(&theirs, &owned, &generation, top, top_at)).await?;
+    assets.lag.caught_up(hub, owner);
     super::standing::stood(assets, hub, owner);
     Ok(())
 }
@@ -2093,7 +2063,7 @@ async fn discover(
 
 /// The frames of this machine's own streams of `scope` past what the hub
 /// has.
-async fn upload(
+pub(super) async fn upload(
     assets: &Assets,
     hub: &HubId,
     link: &Arc<Link>,

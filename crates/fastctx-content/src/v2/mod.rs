@@ -264,7 +264,9 @@ impl Library {
         self.0.moved.send_modify(|count| *count = count.wrapping_add(1));
     }
 
-    pub(super) fn watch_moves(&self) -> tokio::sync::watch::Receiver<u64> {
+    /// Subscribe to changes of the library. The signal coalesces and
+    /// includes replica imports. Use `committed` for local writes alone.
+    pub fn watch_moves(&self) -> tokio::sync::watch::Receiver<u64> {
         self.0.moved.subscribe()
     }
 

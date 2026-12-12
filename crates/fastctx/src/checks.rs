@@ -7,7 +7,7 @@ mod days;
 
 use fastctx_client::World;
 use fastctx_types::access::Written;
-use fastctx_types::checks::{Checks, Tally};
+use fastctx_types::checks::{Checks, LAGGING_LIBRARIES, Tally};
 use fastctx_types::{Call, Reply};
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -142,6 +142,7 @@ fn exceptions(checks: &Checks) -> Vec<String> {
         ("locks left by a panic", faults.locks_left),
         ("usage indexes unlike their ledgers", faults.usage_index_differed),
         ("gates held over a wait outside", checks.broken.get("held-outside").copied().unwrap_or_default()),
+        ("asset libraries behind for 10 min", checks.broken.get(LAGGING_LIBRARIES).copied().unwrap_or_default()),
         ("starts faulted", checks.start.faults),
         ("reconcilers found", checks.reconcilers.found.values().sum()),
         ("told apart from the ledger", told),
@@ -161,7 +162,7 @@ fn summary(checks: &Checks) -> String {
     let others: std::collections::BTreeMap<String, u64> = checks
         .broken
         .iter()
-        .filter(|(kind, _)| kind.as_str() != "held-outside")
+        .filter(|(kind, _)| !matches!(kind.as_str(), "held-outside" | LAGGING_LIBRARIES))
         .map(|(k, v)| (k.clone(), *v))
         .collect();
     if !others.is_empty() {

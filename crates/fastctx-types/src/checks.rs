@@ -13,6 +13,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// A current check among `broken`, omitted at zero. Unlike event counts,
+/// the number of lagging libraries is never added across processes.
+pub const LAGGING_LIBRARIES: &str = "sync.libraries_behind_10m";
+
 /// Of the latest findings and disagreements, how many are told.
 pub const LATEST: usize = 20;
 /// Of the logins of a machine, how many are told.

@@ -1255,7 +1255,7 @@ async fn produce_step(
     } else {
         None
     };
-    let (signer, hub) = (kept.signer(), placed.hub.clone());
+    let signer = kept.signer();
     let written_to = placed.scope.clone();
     // What a Codex window written on from inside its running turn stands on,
     // where this reading read the thread through a place there.
@@ -1721,9 +1721,6 @@ async fn produce_step(
         })
         .await
         .map_err(failure)?;
-    }
-    if wrote.written + wrote.gone > 0 {
-        crate::assets::committed(node, &hub, &written_to);
     }
     // From the place this reading read the record through, the timeline is
     // written on while only the record grows (`onward`).

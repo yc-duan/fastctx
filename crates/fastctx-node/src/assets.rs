@@ -10,9 +10,12 @@
 //! (design §6.1).
 
 mod apart;
+pub(crate) mod commits;
 pub(crate) mod copies;
 pub(crate) mod direct;
+mod driver;
 mod hand_back;
+mod lag;
 pub(crate) mod lazy;
 mod lines;
 pub(crate) mod logs;
@@ -28,7 +31,7 @@ pub(crate) mod undescribed;
 pub(crate) mod upkeep;
 mod vouch;
 
-pub(crate) use session::{Proposal, committed, pushed, shared_elsewhere, wake};
+pub(crate) use session::{Proposal, directory_changed, pushed, shared_elsewhere, wake};
 
 /// Puts `objects`, held in this machine's library, to the hub of `link`
 /// under `scope`: what a request naming them by their digests needs there
@@ -107,7 +110,7 @@ fn grow(lineage: &mut Vec<fastctx_types::assets::Rotation>, rotations: &[fastctx
 
 /// Each object a hub did not give, when it last did not and how many times
 /// in a row.
-pub(crate) type Unreached = HashMap<(HubId, [u8; 32]), (std::time::Instant, u32)>;
+pub(crate) type Unreached = HashMap<(HubId, [u8; 32]), (std::time::Instant, u32, Option<direct::Attempt>)>;
 
 pub(crate) struct Assets {
     pub(crate) library: Library,
@@ -119,7 +122,7 @@ pub(crate) struct Assets {
     /// restarts too (they start from the clock).
     sessions: AtomicU64,
     /// Each hub's driver, by the wake that brings it round again.
-    pub(crate) drivers: Mutex<HashMap<HubId, Arc<Notify>>>,
+    pub(crate) drivers: Mutex<HashMap<HubId, Arc<driver::Driver>>>,
     /// Each hub's open session and the service key it is under: what a
     /// checkpoint the hub tells of unasked is taken in.
     pub(crate) current: Mutex<HashMap<HubId, (u64, PublicKey)>>,
@@ -165,6 +168,7 @@ pub(crate) struct Assets {
     /// hub of where it stands (`standing`).
     pub(crate) taken: Mutex<HashMap<(String, String), (String, u64)>>,
     pub(crate) received: Mutex<standing::Received>,
+    pub(crate) lag: lag::Lag,
     pub(crate) reported: Mutex<HashMap<HubId, (fastctx_types::sync_status::SyncReport, std::time::Instant)>>,
     /// The hubs a pass of which left a stream to go on with at once (H05).
     pub(crate) more: Mutex<std::collections::BTreeSet<HubId>>,
@@ -182,7 +186,7 @@ pub(crate) struct Assets {
     pub(crate) adopting: Mutex<std::collections::BTreeSet<String>>,
     /// The hubs whose wanted objects are being fetched off the passes
     /// (`objects::lane`).
-    pub(crate) fetching: Mutex<std::collections::BTreeSet<HubId>>,
+    pub(crate) fetching: Mutex<HashMap<HubId, bool>>,
     /// Each scope's turn: one goes through a scope at a time, a pass or what
     /// a push or a commit begins by itself (`session`).
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -196,17 +200,10 @@ pub(crate) struct Assets {
     /// How many times this machine began to clear so: an object asked for
     /// before the last of them is not kept after it.
     pub(crate) cleared_times: std::sync::atomic::AtomicU64,
-    /// The room for records going up by themselves as they are committed
-    /// (`session::committed`): a few scopes at once, the rest left to the
-    /// pass, so that what waits for a line holds no frames meanwhile.
+    /// At most a few scopes upload independently at once.
     pub(crate) quick: Arc<tokio::sync::Semaphore>,
-    /// The hubs whose driver comes round a little later for what went up by
-    /// itself (`session::committed`): asked again meanwhile, it is one round.
-    pub(crate) rounds_later: Mutex<std::collections::BTreeSet<HubId>>,
-    /// The hubs whose driver comes round a while later for where this
-    /// machine stands, frames told moved all taken by themselves
-    /// (`session::moved`).
-    pub(crate) rounds_after_taken: Mutex<std::collections::BTreeSet<HubId>>,
+    /// Each scope being uploaded and whether another commit arrived.
+    pub(crate) committing: Mutex<HashMap<String, bool>>,
     /// Whether each account's copies of conversations living elsewhere are
     /// taken in here (`copies`).
     pub(crate) copies: copies::Copies,
@@ -349,20 +346,20 @@ impl Assets {
             seeded: Mutex::new(std::collections::BTreeSet::new()),
             taken: Mutex::new(HashMap::new()),
             received: Mutex::new(standing::Received::default()),
+            lag: lag::Lag::default(),
             reported: Mutex::new(HashMap::new()),
             more: Mutex::new(std::collections::BTreeSet::new()),
             unreleased: Mutex::new(std::collections::BTreeSet::new()),
             taken_over: Mutex::new(Vec::new()),
             proofs: proofs::Proofs::default(),
             adopting: Mutex::new(std::collections::BTreeSet::new()),
-            fetching: Mutex::new(std::collections::BTreeSet::new()),
+            fetching: Mutex::default(),
             turns: Mutex::new(HashMap::new()),
             lively: Mutex::new(HashMap::new()),
             clearing: tokio::sync::RwLock::new(()),
             cleared_times: std::sync::atomic::AtomicU64::new(0),
             quick: Arc::new(tokio::sync::Semaphore::new(2)),
-            rounds_later: Mutex::new(std::collections::BTreeSet::new()),
-            rounds_after_taken: Mutex::new(std::collections::BTreeSet::new()),
+            committing: Mutex::default(),
             copies: copies::Copies::open(&dir),
             lazy: lazy::Wanted::new(&dir),
             direct: direct::Direct::default(),

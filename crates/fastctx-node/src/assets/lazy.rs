@@ -142,9 +142,9 @@ pub(crate) fn held(node: &Node, scope: &fastctx_content::v2::HeldScope, stream: 
     // and it is taken once one does.
     if let Some(link) =
         node.links().into_iter().find(|link| Some(link.membership().id.as_str()) == scope.hub.as_deref())
-        && let Some(wake) = assets.drivers.lock().get(&link.membership().id)
+        && let Some(driver) = assets.drivers.lock().get(&link.membership().id)
     {
-        wake.notify_one();
+        driver.wake.notify_one();
     }
     false
 }

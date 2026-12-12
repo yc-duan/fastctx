@@ -63,6 +63,9 @@ struct Kept {
 struct Running {
     written: Timestamp,
     counts: Counts,
+    // Snapshot only. A library can catch up, or leave with its network.
+    #[serde(default)]
+    lagging_libraries: u64,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -197,7 +200,8 @@ fn write(world: &Path) -> std::io::Result<()> {
         }
     }
     let readings = fastctx_platform::readings::snapshot();
-    kept.running.insert(key.clone(), Running { written: now, counts: Counts::of(&readings) });
+    let lagging_libraries = fastctx_platform::readings::gauge(fastctx_types::checks::LAGGING_LIBRARIES).get() as u64;
+    kept.running.insert(key.clone(), Running { written: now, counts: Counts::of(&readings), lagging_libraries });
     let mut measured = MEASURED.lock();
     days::add(&mut kept.days, measured.as_ref(), &readings, &days::today());
     kept.bounds_us.clone_from(&readings.bounds_us);
@@ -228,6 +232,9 @@ pub(crate) fn start(node: &Arc<Node>) {
             loop {
                 {
                     let Some(node) = node.upgrade() else { return };
+                    if let Some(assets) = &node.assets {
+                        assets.lag.count();
+                    }
                     let world = node.world.path().to_path_buf();
                     let written = fastctx_platform::task::spawn_blocking(move || write(&world)).await;
                     if let Ok(Err(error)) = written {
@@ -255,6 +262,12 @@ fn here(node: &Node) -> Checks {
         }
     }
     counts.add(&Counts::of(&readings));
+    if let Some(assets) = &node.assets {
+        let behind = assets.lag.count();
+        if behind > 0 {
+            counts.broken.insert(fastctx_types::checks::LAGGING_LIBRARIES.into(), behind);
+        }
+    }
     let mut held_outside = counts.held_outside;
     held_outside.truncate(LATEST);
     // What this process gained since it last wrote is told with the rest.

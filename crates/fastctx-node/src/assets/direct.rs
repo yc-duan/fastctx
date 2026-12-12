@@ -88,8 +88,13 @@ struct Stall {
 /// Where a stream stood as the hub was told, and in which epoch.
 type Stood = (u64, u64);
 
+/// A source machine and the route tried for an object.
+pub(crate) type Attempt = (MachineName, Option<fastctx_net::link::Way>);
+
 /// What this machine keeps of taking from, and giving to, other machines.
 pub(crate) struct Direct {
+    /// Sources to check again even when the periodic look is not due.
+    returned: Mutex<HashMap<HubId, BTreeSet<MachineName>>>,
     /// The hub's word that this machine holds a scope, by hub and scope.
     permits: Mutex<HashMap<(HubId, String), Arc<Permit>>>,
     /// The machines that gave nothing when asked, and since when.
@@ -112,7 +117,7 @@ pub(crate) struct Direct {
     looked: Mutex<HashMap<HubId, Instant>>,
     /// The objects wanted now that a machine keeps: the hub's not having
     /// one says nothing of whether its machine gives it the next time.
-    kept_elsewhere: Mutex<HashSet<(HubId, [u8; 32])>>,
+    kept_elsewhere: Mutex<HashMap<(HubId, [u8; 32]), Attempt>>,
     /// The room for machines being given what is kept here.
     pub(super) giving: Arc<tokio::sync::Semaphore>,
 }
@@ -122,6 +127,7 @@ impl Default for Direct {
         Self {
             permits: Mutex::default(),
             left_alone: Mutex::default(),
+            returned: Mutex::default(),
             lines: Mutex::default(),
             clocks: Mutex::default(),
             told: Mutex::default(),
@@ -153,6 +159,25 @@ impl Direct {
     /// streams kept here is told again, and begun again where it lost that.
     pub(super) fn put_back(&self, hub: &HubId) {
         self.told.lock().retain(|(of, _, _), _| of != hub);
+    }
+
+    /// The push's own target is satisfied. A later push can already be
+    /// waiting for a turn of the same scope.
+    pub(super) fn taken(&self, scope: &str, stream: &str, next: u64) {
+        let key = (scope.to_string(), stream.to_string());
+        let mut heard = self.heard.lock();
+        if heard.get(&key).is_some_and(|(target, _)| *target <= next) {
+            heard.remove(&key);
+        }
+    }
+
+    pub(super) fn returned(&self, hub: &HubId, machine: &MachineName) {
+        self.left_alone.lock().remove(&(hub.clone(), machine.clone()));
+        self.returned.lock().entry(hub.clone()).or_default().insert(machine.clone());
+    }
+
+    pub(super) fn take_returns(&self, hub: &HubId) -> BTreeSet<MachineName> {
+        self.returned.lock().remove(hub).unwrap_or_default()
     }
 
     fn is_left_alone(&self, hub: &HubId, machine: &MachineName) -> bool {
@@ -229,15 +254,14 @@ impl Direct {
     }
 
     /// The objects wanted of `hub` now that a machine keeps are `kept`.
-    pub(super) fn keeps_elsewhere(&self, hub: &HubId, kept: impl IntoIterator<Item = [u8; 32]>) {
+    pub(super) fn keeps_elsewhere(&self, hub: &HubId, kept: impl IntoIterator<Item = ([u8; 32], Attempt)>) {
         let mut elsewhere = self.kept_elsewhere.lock();
-        elsewhere.retain(|(of, _)| of != hub);
-        elsewhere.extend(kept.into_iter().map(|hash| (hub.clone(), hash)));
+        elsewhere.retain(|(of, _), _| of != hub);
+        elsewhere.extend(kept.into_iter().map(|(hash, attempt)| ((hub.clone(), hash), attempt)));
     }
 
-    /// Whether the object `hash`, wanted of `hub`, is one a machine keeps.
-    pub(super) fn is_kept_elsewhere(&self, hub: &HubId, hash: &[u8; 32]) -> bool {
-        self.kept_elsewhere.lock().contains(&(hub.clone(), *hash))
+    pub(super) fn tried(&self, hub: &HubId, hash: &[u8; 32]) -> Option<Attempt> {
+        self.kept_elsewhere.lock().get(&(hub.clone(), *hash)).cloned()
     }
 }
 
@@ -631,11 +655,15 @@ async fn exchange<T>(
     }
     let mut once_more = true;
     loop {
+        let route = link.way_to(to);
         let (mut line, kept) = line(assets, hub, link, to).map_err(|why| format!("{UNREACHED}{why}"))?;
         let began = Instant::now();
         let done = asked_on(&line, to, quiet, &job).await;
         match &done {
-            Ok(_) => assets.direct.lines.lock().entry((hub.clone(), to.clone())).or_default().push(line),
+            Ok(_) => {
+                super::driver::reached(assets, hub, to, &route);
+                assets.direct.lines.lock().entry((hub.clone(), to.clone())).or_default().push(line);
+            }
             // One that refused this ask answers others: only one that did
             // not answer, or is busy, is left alone a while.
             Err(why) if why.starts_with(REFUSED) => {}
@@ -654,7 +682,10 @@ async fn exchange<T>(
             // The hub with no room for it now is asked again in the next
             // pass; the machine is not left alone for it.
             Err(_) if hub_busy(&mut line).await => {}
-            Err(_) => assets.direct.leave_alone(hub, to),
+            Err(_) => {
+                assets.direct.leave_alone(hub, to);
+                super::driver::missed(assets, hub, to, route);
+            }
         }
         return done.map_err(|why| format!("{UNREACHED}{to}: {why}"));
     }
@@ -946,7 +977,12 @@ pub(super) async fn announce(
 /// stands further there than here, to be gone through again. What catches a
 /// word of moving lost on the way, a few asks however many scopes there
 /// are.
-pub(super) async fn look(assets: &Assets, hub: &HubId, link: &Arc<Link>) -> Result<BTreeSet<String>, String> {
+pub(super) async fn look(
+    assets: &Assets,
+    hub: &HubId,
+    link: &Arc<Link>,
+    only: Option<&BTreeSet<MachineName>>,
+) -> Result<BTreeSet<String>, String> {
     let mut behind = BTreeSet::new();
     if link.asset_version() < DIRECT {
         return Ok(behind);
@@ -987,7 +1023,11 @@ pub(super) async fn look(assets: &Assets, hub: &HubId, link: &Arc<Link>) -> Resu
         for (scope, orderers, streams) in held {
             for orderer in orderers {
                 let Some(member) = view.by_key(&PublicKey::from_bytes(orderer)) else { continue };
-                by_machine.entry(member.name.clone()).or_default().push(scope.clone());
+                if only.is_none_or(|wanted| {
+                    wanted.contains(&member.name) || member.was.iter().any(|name| wanted.contains(name))
+                }) {
+                    by_machine.entry(member.name.clone()).or_default().push(scope.clone());
+                }
             }
             here.insert(scope, streams);
         }

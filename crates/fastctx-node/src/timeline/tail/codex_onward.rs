@@ -361,7 +361,6 @@ pub(super) async fn advance(
         Err(_) => return leave("a thread not read"),
     };
     let Some(placed) = assets::placed(node, about)? else { return leave("no scope") };
-    let (hub, scope) = (placed.hub.clone(), placed.scope.clone());
     let signer =
         node.assets.as_ref().map(|kept| kept.signer()).ok_or_else(|| Failure::new("no asset library is kept here"))?;
     let (written, window) = {
@@ -424,9 +423,6 @@ pub(super) async fn advance(
     let stood = onward::digest(&bytes);
     publish(library, name, bytes, epoch, producing).await?;
     let (written, gone) = (wrote.written + refreshed, wrote.gone);
-    if written + gone > 0 {
-        crate::assets::committed(node, &hub, &scope);
-    }
     fastctx_platform::readings::counter("timeline.onward.looks").add(1);
     let produced = Produced {
         written,

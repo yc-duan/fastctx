@@ -63,6 +63,7 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
     if anew {
         // A new term is looked at whole from the first, and the timelines
         // made here are written into it again.
+        assets.lag.forget(hub);
         assets.looked.lock().remove(hub);
         assets.forget_listing(hub);
         assets.proofs.forget_hub(hub);
@@ -80,6 +81,7 @@ pub(crate) async fn joined(node: &Arc<Node>, hub: &HubId, anew: bool) -> Result<
 pub(crate) async fn left(node: &Arc<Node>, hub: &HubId, link: Option<&Link>) {
     let Some(assets) = node.assets.as_ref() else { return };
     assets.networks.lock().remove(hub);
+    assets.lag.forget(hub);
     // Joined again, its scopes are looked at whole from the first.
     assets.looked.lock().remove(hub);
     assets.forget_listing(hub);
@@ -92,6 +94,12 @@ pub(crate) async fn left(node: &Arc<Node>, hub: &HubId, link: Option<&Link>) {
         // The library has the network still on: the upkeep finds its scopes
         // held while no membership stands and leaves it again.
         Err(why) => node.log.line(format_args!("left {hub}: letting go of its assets here: {why}; tried again")),
+    }
+    // The asset driver no longer wakes on every route change. Tell it
+    // explicitly when its membership ends so another hub need not wait
+    // for its periodic pass to finish clearing a pending share.
+    if let Some(driver) = assets.drivers.lock().get(hub) {
+        driver.wake.notify_one();
     }
     super::upkeep::wake(node);
 }
