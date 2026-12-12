@@ -83,7 +83,6 @@ __FASTCTX_OBSERVATIONS__
 __FASTCTX_USAGE__
 __FASTCTX_FAILURES__
 __FASTCTX_TURN_FAILURES__
-__FASTCTX_GOAL__
 
 // Names reports, registrations and moments in the order they happen: a
 // clock that never goes back and a count within its millisecond. Every
@@ -264,12 +263,7 @@ function event($, context, kind, fields) {
   const { id: name, at } = reserved()
   const pending = [...context.unwritten.keys()].map((name) => name + '.json')
   const body = JSON.stringify({ kind, at, ...fields, pending, floor: floor(context, name) })
-  const goalStop = kind === 'turn_complete' && (fields.aborted === true || fields.reason === 'aborted') && context.goal?.active === true
-  if (goalStop) {
-    context.goalStopping = true
-    context.goalStopReport = name + '.json'
-  }
-  context.unwritten.set(name, { body, goalStop })
+  context.unwritten.set(name, { body })
   const written = context.writing.then(() => writePending($, context, name))
   // A failed report fails its caller; it never counts as an acknowledgment.
   context.writing = written.catch(() => {
@@ -281,7 +275,6 @@ function event($, context, kind, fields) {
 
 async function writePending($, context, name) {
   const report = context.unwritten.get(name)
-  if (report.goalStop) await $.fs.write(context.dir + '/goal-stop.json', JSON.stringify({ report: name + '.json' }))
   // Handed to the node on the channel, it is applied as it would be read
   // from its file, and the node keeps the batch's watermark below.
   if (await channelReport($, context, name, report)) {
@@ -430,7 +423,6 @@ async function submit($, context, deliveries, prompt, beside = []) {
   // and whether the submission waits for its turn.
   let besideKept = false, besideOwed = false, accepted = false
   try {
-    if (!(await goalPermitsAll($, context, deliveries))) return deliveries
     if ((await $.session.id()) !== context.sessionId) return deliveries
     for (const delivery of deliveries) {
       await $.fs.write(context.dir + '/attempts/' + delivery.id, JSON.stringify({ at: stamp(), turn: context.turn, state: 'submitting' }))
@@ -446,12 +438,6 @@ async function submit($, context, deliveries, prompt, beside = []) {
       return await refused(deliveries)
     }
     besideKept = true
-    if (!(await goalPermitsAll($, context, deliveries))) {
-      // The row beside the prompt is kept: the next turn takes what it holds.
-      context.alongTaken.push(...beside)
-      besideOwed = true
-      return await refused(deliveries.filter((delivery) => !beside.includes(delivery)))
-    }
     // Its row and turn can come before the call answers.
     context.accepted.push(deliveries)
     accepted = true
@@ -513,15 +499,13 @@ async function submitted($, context, deliveries, acceptedTurn) {
 // in is held again, before anything held since.
 async function flush($, context) {
   if (context.closed || context.busy || waiting(context)) return
-  await readGoal($, context)
-  if (context.closed || context.busy || waiting(context)) return
   // What rides with the next turn starts none: it waits for one.
-  const ready = context.held.filter((delivery) => delivery.along === undefined && goalPermits(context, delivery))
+  const ready = context.held.filter((delivery) => delivery.along === undefined)
   const own = ready.filter((delivery) => delivery.as_user === true)
   if (ready.length === 0) return
   // What an append threw for once is not given again in a new turn, nor
   // beside its prompt.
-  const thrown = context.held.filter((delivery) => context.appendThrew.has(delivery.id) && goalPermits(context, delivery))
+  const thrown = context.held.filter((delivery) => context.appendThrew.has(delivery.id))
   if (thrown.length > 0) {
     for (const delivery of thrown) context.held.splice(context.held.indexOf(delivery), 1)
     await givenUp($, context, thrown)
@@ -574,7 +558,7 @@ const STOPPED = 'The user stopped your previous turn on purpose. A tool call it 
 // submission brings with its prompt. Taken as it is read; `keep` puts back
 // what did not go in.
 function alongNext(context, beside = []) {
-  const along = context.held.filter((delivery) => delivery.along !== undefined && goalPermits(context, delivery))
+  const along = context.held.filter((delivery) => delivery.along !== undefined)
   for (const delivery of along) context.held.splice(context.held.indexOf(delivery), 1)
   const stopped = context.toldStopped
   context.toldStopped = []
@@ -592,7 +576,6 @@ function alongNext(context, beside = []) {
 // (`startTurn`), and the model reads both in the one request. Returns
 // whether the row was kept, or there was none to keep.
 async function alongBefore($, context, beside = []) {
-  await readGoal($, context)
   const { along, texts, keep, stopped } = alongNext(context, beside)
   if (texts.length === 0) return true
   let appended
@@ -620,7 +603,6 @@ async function alongBefore($, context, beside = []) {
 async function alongPrompt($, context, e, next) {
   if (e.turnId !== undefined || e.command !== undefined || context.closed) return next(e)
   await accountAgentsBeforeSubmit($, context)
-  await readGoal($, context)
   const { along, texts, keep, stopped } = alongNext(context)
   if (texts.length === 0) return next(e)
   let result
@@ -769,7 +751,6 @@ async function staleTurn($, context, turn) {
 
 async function looked($, context) {
   await settle($, context)
-  await readGoal($, context)
   // What has a receipt was handed over already, perhaps before this mod
   // loaded again. Without knowing which, anything handed over could repeat.
   const receipts = await listing($, context, 'receipts')
@@ -1085,9 +1066,6 @@ async function completeTurn($, context, e, next) {
     context.plain = false
     context.since.clear()
     if (context.spentBefore?.turn === e.turnId) context.spentBefore = null
-    // Whether a goal is on decides how the end is told (`goalStop`): read
-    // first, briefly.
-    await within($, readGoal($, context), 300)
     const completed = turnCompleted($, context, e, null)
     await within($, Promise.all([completed, activity($, context)]))
     await afterEnd($, context, e)
@@ -1120,7 +1098,6 @@ async function completeTurn($, context, e, next) {
     await observeAgents($, context)
     return next(e)
   }
-  await within($, readGoal($, context))
   try {
     await within($, context.shown.end(reports($, context), e.turnId))
   } catch (error) {
@@ -1167,8 +1144,8 @@ function turnCompleted($, context, e, spent) {
 }
 
 // What follows a stopped turn's end once it is told: its controls, its
-// presentation's end, the goal and the session's figures, each let go of
-// past `within` should it hang.
+// presentation's end and the session's figures, each let go of past
+// `within` should it hang.
 async function afterEnd($, context, e) {
   try {
     await within($, completeControlTurn($, e))
@@ -1337,12 +1314,9 @@ async function openOnce($, context) {
   context.contextFresh = false
   await contextCurrent($, context)
   if (await stopping($, context)) return
-  await readGoal($, context)
   const acceptedTurn = context.turn
   if (!context.busy || acceptedTurn === null) return
-  const deliveries = context.held.filter((delivery) => goalPermits(context, delivery) && !afterStop(context, delivery))
-  // What a paused goal holds back waits on the goal, not on an opening.
-  for (const delivery of context.held) if (!goalPermits(context, delivery)) context.since.delete(delivery.id)
+  const deliveries = context.held.filter((delivery) => !afterStop(context, delivery))
   if (deliveries.length === 0) return
   const selected = new Set(deliveries)
   for (let i = context.held.length - 1; i >= 0; i--) if (selected.has(context.held[i])) context.held.splice(i, 1)
@@ -1356,7 +1330,7 @@ async function openOnce($, context) {
   }
   // The step's next request may have begun meanwhile, for an opening a look
   // came back to: what is held waits for the next one.
-  if (!(await goalPermitsAll($, context, deliveries)) || !context.busy || context.turn !== acceptedTurn || !context.open) {
+  if (!context.busy || context.turn !== acceptedTurn || !context.open) {
     await heldAgain($, context, deliveries)
     return
   }

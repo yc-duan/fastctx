@@ -619,8 +619,9 @@ async fn apply(
     let (mut acknowledged, mut floor) = (0_u32, None::<String>);
     let mut applied_reports = Vec::new();
     let mut failed = false;
-    // A turn ended stopped: what the mod holds behind the stop goes once it
-    // reads the stop let go of, which it does only when it looks again.
+    // A turn ended stopped: what a mod of an earlier version holds behind the
+    // stop goes once it reads the stop let go of, which it does only when it
+    // looks again.
     let mut stopped = false;
     for report in reported {
         let declared = report.floor.clone();

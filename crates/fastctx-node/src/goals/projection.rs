@@ -47,8 +47,9 @@ fn project_live(node: &Node, id: &ResidentId, exchange: Option<&Path>) -> io::Re
             written = exchange.file_name().and_then(|name| name.to_str()).map(str::to_string);
         }
         if local::projected(&directory, version)? {
-            // What the goal held, let go of by this, goes once the mod looks:
-            // woken only for the state that stands, never one passed since.
+            // What a mod of an earlier version held for the goal, let go of
+            // by this, goes once it looks: woken only for the state that
+            // stands, never one passed since.
             if let Some(session) = written {
                 crate::claude::channel::wake(node, &session);
             }

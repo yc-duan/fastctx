@@ -188,8 +188,8 @@ pub(super) fn install(
         // user's own stop, or a pause after one such, freezes what waits as
         // any pause does, and the goal's earlier use pause, applied again
         // before the account takes that stop, leaves it frozen. Current mods
-        // let the user's words through whatever is frozen; the list still
-        // binds a mod an earlier version loaded into a host that runs on.
+        // hold nothing back for a goal; the pause and the list bind only a
+        // mod an earlier version loaded into a host that runs on.
         let use_paused = !refreeze
             && match &view.pending {
                 Some(pending) => pending.reason == super::words::USE_PAUSED,

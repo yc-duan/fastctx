@@ -231,8 +231,7 @@ pub fn write_plugin(world: &Path) -> io::Result<PathBuf> {
         .replace("__FASTCTX_OBSERVATIONS__", include_str!("observations.js"))
         .replace("__FASTCTX_USAGE__", include_str!("accounting.js"))
         .replace("__FASTCTX_FAILURES__", include_str!("failure.js"))
-        .replace("__FASTCTX_TURN_FAILURES__", include_str!("turn_failures.js"))
-        .replace("__FASTCTX_GOAL__", include_str!("goal.js"));
+        .replace("__FASTCTX_TURN_FAILURES__", include_str!("turn_failures.js"));
     let refusal = "Use the conversation goal in Fastctx; first enable Goals in the account settings under Watchers.";
     let module =
         module.replace("__FASTCTX_NATIVE_GOAL_REFUSAL__", &serde_json::to_string(refusal).expect("strings serialize"));

@@ -91,8 +91,8 @@ fn names(directory: &Path) -> io::Result<Vec<String>> {
     }
 }
 
-/// The report the mod is waiting to see applied before it hands anything
-/// more over (`goal.js`): it looks for that very marker.
+/// The report a mod of an earlier version waits to see applied before it
+/// hands anything more over: it looks for that very marker.
 fn awaited(directory: &Path) -> io::Result<Result<Option<String>, ()>> {
     #[derive(Deserialize)]
     struct Stop {
