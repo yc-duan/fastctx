@@ -683,13 +683,14 @@ async fn pass(
     } else {
         (Vec::new(), None)
     };
-    if !marks.is_empty() {
-        let theirs = hub.to_string();
-        let before = blocking(library, move |library| library.feeds_of(&theirs))
-            .await?
-            .into_iter()
-            .map(|fed| (fed.owner, (fed.generation, fed.change)))
-            .collect::<std::collections::HashMap<_, _>>();
+    // Only the lag check reads these. A failed read must not end the pass
+    // after it took the directory's request for its scopes above.
+    let theirs = hub.to_string();
+    if !marks.is_empty()
+        && let Ok(fed) = blocking(library, move |library| library.feeds_of(&theirs)).await
+    {
+        let before: std::collections::HashMap<_, _> =
+            fed.into_iter().map(|fed| (fed.owner, (fed.generation, fed.change))).collect();
         for (owner, generation, top, _) in &marks {
             assets.lag.observe(
                 hub,

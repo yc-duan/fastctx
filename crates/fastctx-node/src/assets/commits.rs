@@ -85,9 +85,11 @@ fn committed(node: &Arc<Node>, hub: &HubId, scope: &str) {
 }
 
 async fn send(node: &Arc<Node>, assets: &Assets, hub: &HubId, scope: &str) -> Result<(), &'static str> {
+    // Room before the scope's turn: a sender waiting behind slow uploads of
+    // other scopes holds no turn, so a pass or a report never waits on it.
+    let _room = assets.quick.acquire().await.map_err(|_| "committed")?;
     let turning = assets.turn_of(scope);
     let _turn = turning.lock().await;
-    let _room = assets.quick.acquire().await.map_err(|_| "committed")?;
     let session = assets.current.lock().get(hub).copied();
     let (Some(link), Some((session, key))) = (node.link_of(hub).filter(|link| link.keeps_asset_lines()), session)
     else {
