@@ -30,6 +30,9 @@ impl Words {
         match (self.lang, section) {
             (Lang::Zh, Section::Claude) => "Claude 的模型与偏好".into(),
             (Lang::En, Section::Claude) => "Claude's model and preferences".into(),
+            (_, Section::Antigravity) => {
+                self.pick("Antigravity 的模型与偏好", "Antigravity model and preferences").into()
+            }
             (Lang::Zh, Section::Codex) => "Codex 的模型与偏好".into(),
             (Lang::En, Section::Codex) => "Codex's model and preferences".into(),
             (_, Section::PromptClaude) => Family::Claude.file().into(),
@@ -48,6 +51,9 @@ impl Words {
 
     pub(crate) fn settings_about(&self, section: Section) -> &'static str {
         match section {
+            Section::Antigravity => {
+                self.pick("新对话的模型、思考强度和模式", "Model, thinking level and mode for new conversations")
+            }
             Section::Claude | Section::Codex => {
                 self.pick("新对话的默认模型、强度、上下文与其他偏好", "what a new conversation starts with")
             }
@@ -149,6 +155,7 @@ impl Words {
             Line::Summaries => self.pick("思考摘要", "Thinking summaries"),
             Line::Git => self.pick("Git 内置指引", "Built-in Git instructions"),
             Line::Attribution => self.pick("提交与 PR 署名", "Signing commits and PRs"),
+            Line::Mode => self.pick("启动模式", "Startup mode"),
             Line::ReasoningSummary => self.pick("推理摘要", "Reasoning summaries"),
             Line::Verbosity => self.pick("回答详略", "Verbosity"),
             Line::HideReasoning => self.pick("隐藏推理过程", "Hide reasoning"),

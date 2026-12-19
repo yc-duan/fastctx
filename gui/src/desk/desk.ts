@@ -194,6 +194,7 @@ export class Desk implements Page {
   /** Shows `address`: in focus where it is on the desk, else in the place
    *  of the one in focus. */
   show(address: Address): void {
+    const entering = this.away || !this.find(keyOf(address)) || this.focusKey !== keyOf(address);
     this.wake();
     if (this.noteAsked && this.noteAsked.key !== keyOf(address)) this.noteAsked = null;
     let pane = this.find(keyOf(address));
@@ -204,6 +205,7 @@ export class Desk implements Page {
         pane = focused;
       } else pane = this.insert(address, focused ? this.panes.indexOf(focused) + 1 : this.panes.length, false);
     }
+    if (entering) pane.talk?.page.enterLatest();
     this.focus(pane, false);
   }
 
@@ -243,7 +245,9 @@ export class Desk implements Page {
   /** Brings a turn of a conversation shown into view, once it is drawn. */
   reach(address: Address, turn: string): void {
     const talk = this.find(keyOf(address))?.talk;
-    if (talk?.reach) queueMicrotask(() => talk.reach!(turn));
+    if (talk?.reach) queueMicrotask(() => {
+      if (!this.away && this.find(keyOf(address))?.talk === talk) talk.reach!(turn);
+    });
   }
 
   /** Reads a document of the histories of a conversation shown, in its

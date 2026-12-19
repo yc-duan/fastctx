@@ -30,7 +30,7 @@
   padding-inline: var(--space-2);
   border-radius: var(--radius-m);
   color: var(--text-2);
-  font: var(--size-under) / 1.4 var(--font-reading);
+  font: var(--size-text) / 1.4 var(--font-reading);
   transition: background var(--hover) var(--ease);
 }
 .task-choice svg {
@@ -38,7 +38,7 @@
 }
 .task-choice small {
   color: var(--text-3);
-  font: var(--size-fine) / 1.4 var(--font-reading);
+  font: inherit;
 }
 .task-choice.task-on small {
   color: var(--accent-bright);
@@ -157,6 +157,6 @@
   display: block;
   padding-top: var(--space-1);
   color: var(--text-2);
-  font-size: var(--size-fine);
+  font-size: inherit;
   line-height: var(--leading-prose);
 }

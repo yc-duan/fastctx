@@ -1,5 +1,5 @@
-//! Keep limits on actual background turns, not on input notifications.
-//! Reserve before the host request and settle only observed token deltas.
+//! Activity follows durable edits and source checkpoints. Usage comes
+//! from the host and never determines how long a task may run.
 
 use super::{Library, Node};
 use fastctx_net::memories;
@@ -8,9 +8,10 @@ use fastctx_types::{
     session::TurnTokens,
 };
 use jiff::{SignedDuration, Timestamp};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 pub(super) struct Report {
+    child: Option<tokio::sync::mpsc::Sender<fastctx_types::memories::Activity>>,
     version: Option<u64>,
     attempted: bool,
     pub status: Status,
@@ -19,35 +20,58 @@ pub(super) struct Report {
 impl Report {
     pub async fn open(library: &Library) -> Result<Self, String> {
         let (version, status) = memories::status(&library.link, &library.account().account).await?;
-        let mut report = Self { version, status, attempted: false };
+        let mut report = Self { version, status, attempted: false, child: None };
+        report.status.active_agents.clear();
         report.renew();
         if report.status.settings != library.revision {
             report.status.retry = None;
             report.status.problem = None;
-            report.status.failed_turns = 0;
+            report.status.failures = 0;
         }
         Ok(report)
+    }
+
+    pub fn child(tx: tokio::sync::mpsc::Sender<fastctx_types::memories::Activity>) -> Self {
+        Self { version: None, attempted: false, status: Status::default(), child: Some(tx) }
+    }
+
+    pub fn include(&mut self, other: &Self) {
+        self.renew();
+        let incoming = &other.status;
+        if self.status.day == incoming.day {
+            self.status.requests = self.status.requests.saturating_add(incoming.requests);
+            self.status.input = self.status.input.saturating_add(incoming.input);
+            self.status.cached = self.status.cached.saturating_add(incoming.cached);
+            self.status.output = self.status.output.saturating_add(incoming.output);
+        }
+        if incoming.model.is_some() {
+            self.status.model = incoming.model.clone();
+        }
     }
 
     fn renew(&mut self) {
         let today = Timestamp::now().strftime("%Y-%m-%d").to_string();
         if self.status.day != today {
             self.status.day = today;
-            self.status.runs = 0;
             self.status.requests = 0;
-            self.status.joined = 0;
             self.status.input = 0;
             self.status.cached = 0;
             self.status.output = 0;
-            self.status.unreported = 0;
-            self.status.retry = None;
         }
     }
 
     pub async fn save(&mut self, library: &Library, stage: Stage) -> Result<(), String> {
+        if let Some(tx) = &self.child {
+            for activity in self.status.recent.drain(..) {
+                tx.send(activity).await.map_err(|_| "the organizer dispatcher closed")?;
+            }
+            return Ok(());
+        }
         if !matches!(stage, Stage::Running) {
             self.status.active = None;
+            self.status.work = None;
         }
+        self.status.can_message = true;
         self.status.at = Some(Timestamp::now());
         self.status.stage = stage;
         self.status.settings = library.revision;
@@ -57,11 +81,18 @@ impl Report {
         Ok(())
     }
 
-    /// The hub checks the same assignment and the last receipt together.
-    /// Losing either reply only repeats this handshake, never a model turn.
+    /// Persist the organizer's decision before asking the hub to switch.
+    /// A disconnect between the writes resumes the handshake, not the model.
+    pub async fn accepted(&mut self, library: &Library) -> Result<(), String> {
+        self.status.import_complete = true;
+        self.status.awaiting_completion = false;
+        self.status.completed = Some(Timestamp::now());
+        self.status.failures = 0;
+        self.save(library, Stage::Ready).await
+    }
+
     pub async fn finish_import(&mut self, library: &Library) -> Result<(), String> {
         self.status.import_complete = true;
-        self.status.waiting_source = false;
         self.status.problem = None;
         self.status.retry = None;
         self.save(library, Stage::Ready).await?;
@@ -78,25 +109,12 @@ impl Report {
         Ok(())
     }
 
-    pub fn limited(&mut self, library: &Library) -> Option<Duration> {
-        self.renew();
-        let now = Timestamp::now();
-        if self.status.runs < library.settings.daily {
-            return None;
-        }
-        let left = 86400 - now.as_second().rem_euclid(86400);
-        self.status.retry = Some(now + SignedDuration::from_secs(left));
-        Some(Duration::from_secs(left as u64))
-    }
-
-    /// A persistent model failure must not consume the entire allowance.
-    /// Transport errors before a model turn do not count against this limit.
+    /// Back off real faults, independently of work volume.
     pub async fn failed(&mut self, library: &Library, error: &str) -> Result<(), String> {
         if self.attempted {
-            self.status.failed_turns = self.status.failed_turns.saturating_add(1);
+            self.status.failures = self.status.failures.saturating_add(1);
         }
         let reason = match error {
-            "the archivist left a wake unacknowledged" => problems::UNCONFIRMED,
             "the selected Codex login is not installed" | "the Codex login is not available" | problems::LOGIN => {
                 problems::LOGIN
             }
@@ -106,25 +124,32 @@ impl Report {
             _ => problems::UNFINISHED,
         };
         self.status.problem = Some(reason.into());
-        self.status.retry = (self.status.failed_turns < problems::MAX_FAILED_TURNS)
-            .then(|| Timestamp::now() + SignedDuration::from_secs(300));
+        self.status.retry =
+            (self.status.failures < problems::MAX_FAILURES).then(|| Timestamp::now() + SignedDuration::from_secs(300));
         self.save(library, Stage::Failed).await
     }
 
     pub fn completed(&mut self) {
         self.attempted = false;
-        self.status.failed_turns = 0;
+        self.status.failures = 0;
         self.status.completed = Some(Timestamp::now());
     }
 
-    pub async fn reserve(&mut self, library: &Library) -> Result<(), String> {
-        self.status.runs += 1;
+    pub async fn working(&mut self, library: &Library) -> Result<(), String> {
         self.status.retry = None;
         self.status.problem = None;
-        self.status.unreported += 1;
+        self.status.awaiting_completion = false;
+        self.status.work = Some(Default::default());
         self.save(library, Stage::Running).await?;
         self.attempted = true;
         Ok(())
+    }
+
+    pub fn activity(&mut self, activity: fastctx_types::memories::Activity) {
+        self.status.changed = activity.added + activity.updated + activity.removed;
+        self.status.recent.insert(0, activity);
+        self.status.recent.truncate(fastctx_types::memories::Activity::KEPT);
+        self.status.failures = 0;
     }
 
     pub async fn settle(
@@ -133,21 +158,17 @@ impl Report {
         library: &Library,
         answer: fastctx_hosts::codex::background::Answer,
     ) -> Result<(), String> {
-        let mut measured = false;
+        self.renew();
         self.status.model = Some(answer.model.clone());
         for charge in &answer.charges {
             self.status.requests = self.status.requests.saturating_add(1);
             if let Some(TurnTokens::Codex { input_tokens, output_tokens, cached_input_tokens, .. }) =
                 charge.tokens.as_ref()
             {
-                measured = true;
                 self.status.input = self.status.input.saturating_add(*input_tokens);
                 self.status.cached = self.status.cached.saturating_add(*cached_input_tokens);
                 self.status.output = self.status.output.saturating_add(*output_tokens);
             }
-        }
-        if measured {
-            self.status.unreported = self.status.unreported.saturating_sub(1)
         }
         let (writing, who, dir) = (node.clone(), library.account().clone(), library.settings.runner.dir.clone());
         fastctx_platform::task::blocking(move || {

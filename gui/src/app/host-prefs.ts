@@ -26,10 +26,10 @@ import { alignChoices } from "./profile-menu";
 import { PreferenceWrites, readEditor } from "./profile-writes";
 import type { ProfileWords } from "./profile-words";
 import { detailOf } from "./problem";
-import { hostContext, type HostContext } from "./host-context";
+import { hostContext } from "./host-context";
 import { waiting } from "./waiting";
 
-export type Host = "claude" | "codex";
+export type Host = "claude" | "codex" | "antigravity";
 type Table = Record<string, unknown>;
 
 export interface HostPrefsOptions {
@@ -86,10 +86,11 @@ const SAID_MS = 2400;
 const EFFORTS: Record<Host, string[]> = {
   claude: ["low", "medium", "high", "xhigh"],
   codex: ["low", "medium", "high", "xhigh"],
+  antigravity: [],
 };
 /** The setting each host keeps a model and an effort in. */
-const MODEL_KEY: Record<Host, string> = { claude: "model", codex: "model" };
-const EFFORT_KEY: Record<Host, string> = { claude: "effortLevel", codex: "model_reasoning_effort" };
+const MODEL_KEY: Record<Host, string> = { claude: "model", codex: "model", antigravity: "model" };
+const EFFORT_KEY: Record<Host, string> = { claude: "effortLevel", codex: "model_reasoning_effort", antigravity: "thought_level" };
 
 export class HostPrefs {
   /** The tab's body, scrolling on its own. */
@@ -100,7 +101,6 @@ export class HostPrefs {
   readonly status: HTMLElement;
   private readonly choice: AccountChoice;
   private readonly sections: Section[];
-  private readonly context: HostContext;
   private readonly sliders = new Map<string, EffortSlider>();
   private state: State = { kind: "none" };
   private shownLogin: Login | null = null;
@@ -120,19 +120,30 @@ export class HostPrefs {
   constructor(private readonly options: HostPrefsOptions) {
     const { words, agent } = options;
     const p = words.prefs;
-    this.context = hostContext(agent, options.english, p, (table) => this.model(table));
-    this.sections = [
-      { title: p.modelSection, rows: [{ kind: "model", id: "model", label: p.model, key: MODEL_KEY[agent] }, this.effortRow()] },
-      { title: p.contextSection, rows: [this.context.window, this.context.compact] },
-      {
-        title: p.otherSection,
-        rows: [
-          { kind: "link" as const, id: "prompt", label: words.prompt.named[agent] },
-          ...(options.subagents ? [{ kind: "link" as const, id: "subagents", label: words.subagents.agents }] : []),
-          ...otherRows(agent, p),
-        ],
-      },
-    ];
+    const primary: Section = {
+      title: p.modelSection,
+      rows: [{ kind: "model", id: "model", label: p.model, key: MODEL_KEY[agent] }, this.effortRow()],
+    };
+    this.sections = [primary];
+    if (agent === "antigravity") {
+      primary.rows.push({
+        kind: "choices", id: "mode", key: "mode", label: options.english ? "Startup mode" : "启动模式",
+        choices: [[undefined, options.english ? "Use login setting" : "随登录"], ["default", options.english ? "Default" : "常规"], ["plan", options.english ? "Plan" : "计划"]],
+      });
+    } else {
+      const context = hostContext(agent, options.english, p, (table) => this.model(table));
+      this.sections.push(
+        { title: p.contextSection, rows: [context.window, context.compact] },
+        {
+          title: p.otherSection,
+          rows: [
+            { kind: "link", id: "prompt", label: words.prompt.named[agent] },
+            ...(options.subagents ? [{ kind: "link" as const, id: "subagents", label: words.subagents.agents }] : []),
+            ...otherRows(agent, p),
+          ],
+        },
+      );
+    }
     this.choice = new AccountChoice(words, (login) => void this.load(login));
     this.account = this.choice.element;
     this.status = document.createElement("span");
@@ -172,7 +183,7 @@ export class HostPrefs {
   /** The tab is shown: what it shows is read the first time. */
   /** This agent's prompt on its row: its first line, or that it has none. */
   private promptLine(): string {
-    if (this.state.kind !== "ready") return "";
+    if (this.state.kind !== "ready" || this.options.agent === "antigravity") return "";
     const line = promptOf(this.state.view.profile, this.options.agent).split("\n").map((one) => one.trim()).find(Boolean);
     return line ?? this.options.words.prompt.none;
   }
@@ -216,7 +227,9 @@ export class HostPrefs {
   private model(table: Table): AgentModel | null {
     const models = this.models ?? [];
     const chosen = table[MODEL_KEY[this.options.agent]];
-    return models.find((model) => model.model === chosen) ?? models.find((model) => model.is_default) ?? null;
+    const match = models.find((model) => model.model === chosen);
+    if (this.options.agent === "antigravity" && chosen) return match ?? null;
+    return match ?? models.find((model) => model.is_default) ?? null;
   }
 
   private effortRow(): Slid {
@@ -224,7 +237,7 @@ export class HostPrefs {
     const key = EFFORT_KEY[agent];
     const steps = (table: Table): EffortStep[] => {
       const offered = this.model(table)?.reasoning_efforts.map((effort) => effort.effort) ?? [];
-      const efforts = offered.length ? offered.filter((effort) => EFFORTS[agent].includes(effort) || agent === "codex") : EFFORTS[agent];
+      const efforts = offered.length ? offered.filter((effort) => agent !== "claude" || EFFORTS[agent].includes(effort)) : EFFORTS[agent];
       return efforts.map((value) => ({ value, label: effortLabel(value, this.options.english) }));
     };
     return {
@@ -269,8 +282,9 @@ export class HostPrefs {
     try {
       const view = await readEditor(this.options.calls, login);
       if (!this.choice.current(login)) return;
-      this.state = view.kept ? { kind: "ready", view } : { kind: "older" };
-      if (view.kept) {
+      const supported = view.kept && (this.options.agent !== "antigravity" || view.antigravity_preferences);
+      this.state = supported ? { kind: "ready", view } : { kind: "older" };
+      if (supported) {
         this.writes = new PreferenceWrites(this.options.calls, login, this.options.agent, view.profile,
           signedIn(this.options.store, login),
           (profile, busy, error) => {
@@ -380,13 +394,17 @@ export class HostPrefs {
           const slider = this.sliders.get(row.id)!;
           const steps = row.steps(table);
           const value = row.get(table);
+          const line = slider.element.closest<HTMLElement>(".hp-row")!;
+          line.hidden = steps.length === 0 && value === null;
+          slider.element.hidden = steps.length === 0;
           if (value !== null && steps.some((step) => step.value === value)) slider.set(steps, value);
-          else {
+          else if (steps.length) {
             const rest = row.resting(table);
             slider.unset(steps, rest.at, rest.label);
           }
           slider.element.title = row.tip(table);
           const reset = this.element.querySelector<HTMLElement>(`[data-hp-reset="${row.id}"]`)!;
+          reset.textContent = !steps.length && value ? `${value} → ${words.prefs.standard}` : words.prefs.standard;
           reset.classList.toggle("chosen", value === null);
           reset.setAttribute("aria-pressed", String(value === null));
           break;
@@ -464,7 +482,11 @@ export class HostPrefs {
     if (pick) {
       this.menu?.popover.hide();
       const value = pick.dataset.hpPick || undefined;
-      this.save("model", (table) => put(table, MODEL_KEY[this.options.agent], value));
+      const agent = this.options.agent;
+      this.save("model", (table) => {
+        const next = put(table, MODEL_KEY[agent], value);
+        return agent === "antigravity" && table.model !== value ? put(next, EFFORT_KEY[agent], undefined) : next;
+      });
       return;
     }
     if (target.closest("[data-hp-model]")) this.openModels();

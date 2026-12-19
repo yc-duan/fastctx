@@ -14,7 +14,7 @@
 }
 .hb-package .glyph { color:var(--text-2); }
 .hb-package b { color: var(--text-strong); font-family:var(--font-emphasis); font-weight:400; }
-.hb-package > span { color:var(--text-2); font-size:var(--size-fine); }
+.hb-package > span { color:var(--text-2); }
 .hb-package p { margin: var(--space-1) 0 0; }
 .hb-excludes, .hb-progress {
   line-height: var(--leading-prose);

@@ -27,7 +27,7 @@
   color: var(--text-strong);
 }
 .mem-desk h2, .mem-desk .mem-book .mem-project {
-  font: 400 var(--size-head) / var(--leading-heading) var(--font-emphasis);
+  font: 400 var(--size-h2) / var(--leading-heading) var(--font-emphasis);
   color: var(--text-strong);
 }
 .mem-muted,
@@ -110,7 +110,7 @@
 }
 .mem-cost {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) fit-content(55%);
   margin-block: var(--space-3);
   gap: var(--space-1);
   font-variant-numeric: tabular-nums;
@@ -218,7 +218,6 @@
 }
 .mem-sources > blockquote > div {
   color: var(--text-2);
-  font-size: var(--size-fine);
   margin-bottom: 4px;
 }
 .mem-sources > blockquote a,

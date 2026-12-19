@@ -123,6 +123,7 @@ fn choose(who: &Who) {
 pub enum Section {
     Claude,
     Codex,
+    Antigravity,
     PromptClaude,
     PromptCodex,
     /// Claude's subagents.
@@ -191,6 +192,7 @@ impl SettingsPage {
             sections.extend([
                 Section::Claude,
                 Section::Codex,
+                Section::Antigravity,
                 Section::PromptClaude,
                 Section::PromptCodex,
                 Section::Subagents,
@@ -258,6 +260,7 @@ impl SettingsPage {
         let crumbs = vec![words.settings().to_string()];
         let page: Box<dyn View> = match (section, who(ctx)) {
             (Section::Claude, Some(who)) => Box::new(prefs::PrefsPage::new(crumbs, who, prefs::Host::Claude)),
+            (Section::Antigravity, Some(who)) => Box::new(prefs::PrefsPage::new(crumbs, who, prefs::Host::Antigravity)),
             (Section::Codex, Some(who)) => Box::new(prefs::PrefsPage::new(crumbs, who, prefs::Host::Codex)),
             (Section::PromptClaude, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Claude)),
             (Section::PromptCodex, Some(who)) => Box::new(prompt::page(ctx, crumbs, who, prompt::Family::Codex)),
@@ -462,6 +465,11 @@ impl View for SettingsPage {
                     Some(Ok(view)) if !view.kept => (words.settings_older_hub().to_string(), Role::Caution),
                     Some(Ok(view)) => (
                         match section {
+                            Section::Antigravity if !view.antigravity_preferences => {
+                                words.settings_older_hub().to_string()
+                            }
+                            Section::Antigravity => words
+                                .settings_set_count(view.profile.antigravity.as_ref().map_or(0, |table| table.len())),
                             Section::Claude => words.settings_set_count(view.profile.claude.len()),
                             Section::Codex => words.settings_set_count(view.profile.codex.len()),
                             Section::PromptClaude => {

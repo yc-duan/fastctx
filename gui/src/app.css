@@ -871,14 +871,29 @@
   background: var(--hairline);
 }
 
-.attach-progress {
+/* Upload and verification share one continuous treatment. Keep the
+   label, preview and remove action readable even on a light photograph. */
+.attach-item.sending {
+  isolation: isolate;
+}
+.attach-item.sending::after {
+  content: "";
   position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  width: 0;
-  background: var(--accent);
-  transition: width var(--hover) var(--linear);
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(108deg, transparent 27%, color-mix(in srgb, var(--text) 9%, transparent) 50%, transparent 73%)
+    100% 0 / 240% 100% no-repeat, color-mix(in srgb, var(--text-2) 8%, transparent);
+  animation: attach-working var(--breath) var(--ease) infinite;
+}
+.attach-item.sending :is(.attach-text, .attach-remove) { z-index: 1; }
+.attach-item.sending .attach-fact { color: var(--text-2); }
+@keyframes attach-working {
+  to { background-position: 0 0; }
+}
+:root[data-reduced] .attach-item.sending::after {
+  animation: none;
+  background-position: center;
 }
 
 .composer-attach {

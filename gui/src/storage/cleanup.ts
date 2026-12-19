@@ -52,8 +52,8 @@ export function cacheLimits(ctx: Context) {
   const sheet = edit(ctx, {
     title: t("历史缓存上限", "History cache limits"),
     text: t(
-      "在各设备上分别执行，只清理超出该设备同步范围的历史。单独保留的对话和长期保存电脑不受影响。",
-      "Applies separately on each device, only to histories outside its sync selection. Pinned histories and the dedicated history computer are exempt."
+      "只清理同步范围外的缓存。单独保留的对话和长期保存电脑不受影响。",
+      "Only copies outside the sync range are cleared. Pinned chats and the dedicated history computer are exempt."
     ),
     fields:
       scale(
@@ -74,7 +74,7 @@ export function cacheLimits(ctx: Context) {
         ],
         mib ? String(mib) : ""
       ) +
-      `<p class="stg-help">${t("达到任一条件时，从最久没有活动的对话开始清理。", "When either limit is reached, the least recently active conversations go first.")}</p>`,
+      `<p class="stg-help">${t("达到任一上限，先清理闲置最久的缓存。", "At either limit, clear the least recently active caches first.")}</p>`,
     apply: () =>
       ctx.change((policy) => {
         policy.cache_days = Number(value(sheet, "age")) || null;

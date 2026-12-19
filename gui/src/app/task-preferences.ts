@@ -32,16 +32,16 @@ function feature(role: Role, t: Words): string {
   const plan = role === "plan";
   const text = plan
     ? t(
-        "回到长对话时，看一张卡片就知道智能体在做什么、做到了哪一步、接下来要做什么。Codex 会把最新计划概括成最多五个步骤。可以只看文字，也可以让它配图。",
-        "Catch up on a long conversation with one card. It shows the goal, what’s done and what’s next. Codex condenses the plan into up to five steps, with or without an illustration.",
+        "Codex 把最新计划概括成最多五步，标出当前进度和下一步。可选纯文字或配图。",
+        "See progress and next steps at a glance. Codex summarizes the plan in up to five steps, with an optional illustration.",
       )
     : t(
-        "目标模式让智能体持续工作，直到任务完成、遇到阻碍或目标暂停。你不用每轮都说「继续」。开启复核后，若智能体中途停下，另一个 Codex 会对照目标和工作记录，建议它下一步怎么做。",
-        "With a goal, your agent keeps working until it finishes, gets stuck or the goal is paused. If it stops early, an optional Codex reviewer checks the work against your goal and suggests what the agent can still do.",
+        "目标模式让智能体持续工作，直到完成、受阻或暂停。开启复核后，另一个 Codex 会在它停下时检查遗漏，建议下一步。",
+        "Your agent pursues a goal until it finishes, gets stuck or pauses. If it stops early, a separate Codex reviewer can spot gaps and suggest next steps.",
       );
   const where = plan
-    ? t("保存新版计划后，卡片会在原位更新。完整计划在对话侧栏里。", "The card updates only when the plan changes. Open Plan in the side panel to read or edit it.")
-    : t("点输入框旁的小旗或输入 /goal 即可设定目标，无需开启复核。", "Use the flag by the message box or type /goal to set a goal. Review is optional.");
+    ? t("保存计划后卡片会更新，全文在侧栏。", "Saving updates the card. Read the full plan in the sidebar.")
+    : t("用小旗或 /goal 设定目标，复核可选。", "Set a goal with the flag or /goal. Review is optional.");
   return `<section class="tp-feature" data-role="${role}">
     <figure aria-hidden="true">${plan ? checklist : goal}</figure>
     <header><h2>${taskLabel(role, t)}</h2><span role="status"></span></header>
@@ -117,7 +117,7 @@ export class TaskPreferences implements Page {
     note.textContent = problem;
     for (const role of roles) this.render(role, null, problem ? null : undefined);
     if (problem || !reader) return;
-    note.textContent = t(`两项分别配置，适用于 ${reader.account}@${reader.hub} 的所有对话。后台请求使用所选 Codex 登录的额度。`,
+    note.textContent = t(`两项可分别开启，对 ${reader.account}@${reader.hub} 的所有对话生效，使用所选 Codex 登录的额度。`,
       `Configured separately for all conversations of ${reader.account}@${reader.hub}. Requests use the selected Codex login’s allowance.`);
     const source = this.source = options.sample?.(reader) ?? accountTasks(reader, key);
     this.release = source.follow((role, view, issue) => {

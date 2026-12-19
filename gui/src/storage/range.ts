@@ -48,11 +48,11 @@ export function selectHistory(ctx: Context, devices: Device[], done?: () => void
   const sheet = edit(ctx, {
     title,
     text: defaults
-      ? t("未单独设置的设备也会跟随这个选择。", "Devices with no individual setting will also follow this choice.")
+      ? t("适用于未单独设置的设备。", "Applies to devices without a custom range.")
       : changed.length === devices.length
         ? t(
-            "所有设备都能查看对话列表。选择要自动保存在本地的内容。",
-            "Every device sees the conversation list. Choose which histories to keep locally."
+            "此范围只影响本地保存，不影响对话列表。",
+            "This only affects local copies. The chat list stays the same."
           )
         : t(
             "长期保存电脑始终接收全部历史，其余设备按新设置执行。",
@@ -68,9 +68,9 @@ export function selectHistory(ctx: Context, devices: Device[], done?: () => void
           [3, 7, 30, 90].map((n) => [String(n), t(`${n} 天`, `${n} days`)]),
           String(history.mode === "recent" ? history.days : 7)
         )}</div>
-        <p data-for="on_demand" ${history.mode === "on_demand" ? "" : "hidden"}>${t("打开对话时读取所需内容，减少空间和流量占用。可单独保留常用对话。", "Load pages as you open them to save space and data. Keep individual conversations for offline reading.")}</p>
-        <p data-for="all" ${history.mode === "all" ? "" : "hidden"}>${t("自动保存所有可读对话的历史。第一次同步可能需要一些时间。", "Keep all readable history locally. The first sync may take some time.")}</p>
-      </section>${coverage ? '<p class="stg-reach" data-coverage aria-live="polite"></p>' : ""}<p class="stg-help">${t("调整范围不会删除对话。范围外的副本可作为缓存清理。", "Changing this setting deletes no conversations. Other local copies become eligible for cleanup.")}</p>`,
+        <p data-for="on_demand" ${history.mode === "on_demand" ? "" : "hidden"}>${t("打开时再读取，常用对话可单独保留。", "Load chats when opened. Pin individual chats to keep them offline.")}</p>
+        <p data-for="all" ${history.mode === "all" ? "" : "hidden"}>${t("保存全部可读历史，首次同步可能较慢。", "Keep all readable history. The first sync may take a while.")}</p>
+      </section>${coverage ? '<p class="stg-reach" data-coverage aria-live="polite"></p>' : ""}<p class="stg-help">${t("范围外的副本可清理，对话本身会保留。", "Copies outside this range can be cleared. The chats are kept.")}</p>`,
     apply: () =>
       editPolicy((p) => {
         const choice = setting();

@@ -16,7 +16,7 @@ export const zhTalkSettings: TalkSettingsWords = {
   narrowTitle: "对话设置",
   short: { collab: "协作" },
   tabs: { skills: "技能", mcp: "MCP", models: "模型", tasks: "目标与计划", collab: "模型协作" },
-  agents: { claude: "Claude Code", codex: "Codex" },
+  agents: { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" },
 };
 
 export const enTalkSettings: TalkSettingsWords = {
@@ -24,5 +24,5 @@ export const enTalkSettings: TalkSettingsWords = {
   narrowTitle: "Settings",
   short: { collab: "Collab" },
   tabs: { skills: "Skills", mcp: "MCP", models: "Models", tasks: "Goals & plans", collab: "Collaboration" },
-  agents: { claude: "Claude Code", codex: "Codex" },
+  agents: { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" },
 };

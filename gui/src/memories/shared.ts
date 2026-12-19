@@ -56,7 +56,9 @@ export function reason(error: unknown, t: Words): string {
   if (/timeline/i.test(msg)) return t("等待原对话的记录同步完成。", "Waiting for the source conversation to finish syncing.");
   if (/GPT cited|GPT returned|attributed|protected memory/i.test(msg)) return t("GPT 的结果未通过来源校验，原记忆已保留。", "The result failed verification. Your memories are unchanged.");
   if (/workbench is closed|no longer installed/i.test(msg)) return t("所选登录不可用。请检查登录、工作台和暂停状态。", "Check the selected login, workbench and pauses.");
-  if (/did not confirm all input/i.test(msg)) return t("模型没有确认读完这批资料，本轮尚未提交的改动已丢弃。", msg);
+  if (/did not confirm the source/i.test(msg)) return t("有资料尚未确认，已保存的改动会保留。", msg);
+  if (/16 unanswered/i.test(msg)) return t("尚有 16 条消息等待回复，请稍后再发。", msg);
+  if (/did not confirm all input/i.test(msg)) return t("模型没有确认读完资料，已保存的改动会保留。", msg);
   if (/collection is full/i.test(msg)) return t("记忆空间已满。请先导出，再移除不需要的内容。", msg);
   if (/Codex login needs attention/i.test(msg)) return t("请检查所选 Codex 账号是否仍在登录。", msg);
   if (/cannot use the selected GPT/i.test(msg)) return t("这个登录不支持所选型号或推理强度，请重新选择。", msg);

@@ -166,12 +166,10 @@
 @media (max-width: 440px) {
   .dc-stage-buttons .text-button { padding-inline: var(--space-1); }
   .dc-stage-buttons .sheet-go, .dc-stage-buttons .removal-button { padding-inline: var(--space-3); }
-  .dc-stage-report { font-size: var(--size-fine); }
   .dc-stage-stages:has(li:nth-child(4)) .dc-stage-join { display: none; }
 }
 @media (max-width: 390px) {
   .dc-stage-report:has(.dc-stamp) .agent-change-stampmark { display: none; }
-  .dc-stage-report .dc-stamp { font-size: var(--size-fine); }
 }
 /* The longest state determines the space reserved before connecting.
    Large English labels need a full line above the two completion actions. */

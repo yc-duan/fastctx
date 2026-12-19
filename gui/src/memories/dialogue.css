@@ -1,0 +1,64 @@
+/* The workspace transcript and composer own the layout. The memory page
+   stays mounted behind the conversation so returning preserves the reader. */
+.mem-navigation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.mem-contact { white-space: nowrap; color: var(--text-strong); padding-inline-end: 0; }
+.mem-contact.mc-live, .mc-talk .mc-live { color: var(--accent-bright); }
+.features-page.memory-page:has(> .mc-talk) > :is(.page-head, .features-body, .cset-rail),
+.mem-page:has(> .mc-talk) > .mem-desk { display: none; }
+.memory-page > .mc-talk { flex: 1; min-height: 0; width: 100%; }
+.mc-talk .mc-readout {
+  color: var(--text-2);
+  margin-inline: var(--gutter);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  padding: var(--space-1) 0 var(--space-2);
+  max-height: 18cqh;
+  overflow-y: auto;
+}
+.mc-talk .mc-readout.mc-live { color: var(--accent-bright); }
+.mc-talk .mc-welcome:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: min(62cqh, 26em);
+  padding: var(--space-3);
+  color: var(--text-2);
+  text-wrap: balance;
+  gap: var(--space-3);
+  text-align: center;
+}
+.mc-welcome .mem-scene { width: min(64%, 16em); }
+.mc-welcome p { margin: 0; max-width: 24em; }
+.mc-talk .mc-pick {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(48cqi, 24em);
+  min-width: 0;
+  min-height: 34px;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-m);
+}
+.mc-pick .glyph { flex: none; }
+.mc-pick span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.mc-pick:hover { background: var(--fill); color: var(--text-strong); }
+@container memories (max-width: 35em) {
+  .mem-navigation { gap: var(--space-1); }
+  .mem-navigation .mem-contact { margin-inline-start: auto; min-height: 36px; }
+}
+@container talk (max-width: 32em) {
+  .mc-talk .page-back span { display: none; }
+  .mc-talk .page-back { min-width: 38px; padding: 0; justify-content: center; }
+  .mc-talk .mc-pick { max-width: 42cqi; }
+}
+@container talk (max-height: 500px) {
+  .mc-talk .mc-welcome .mem-scene { display: none; }
+  .mc-talk .mc-welcome:not([hidden]) { min-height: 0; }
+}

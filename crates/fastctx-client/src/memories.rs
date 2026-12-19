@@ -2,6 +2,7 @@
 
 #[cfg(feature = "replica")]
 mod copies;
+mod dialogue;
 mod lookup;
 mod pages;
 #[cfg(feature = "replica")]
@@ -52,15 +53,31 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
         Action::Overview => Ok(Answer::Overview { view: Box::new(reader.overview().await?) }),
         Action::Logins => Ok(Answer::Logins { choices: reader.logins().await? }),
         Action::Directory { key } => reader.collection(&key).await,
+        Action::Dialogue { key } => reader.dialogue(key).await,
+        Action::Tell { key, expected, id, text } => reader.tell(key, expected, id, text).await,
         Action::Page { key, ids, version } => reader.page(&key, ids, version).await,
-        Action::Configure { expected, runner, daily } => {
-            let settings = Settings { on: true, runner, daily, since: Timestamp::now(), requested: None, import: None };
+        Action::Configure { expected, runner } => {
+            let settings = Settings {
+                on: true,
+                runner,
+                legacy_allowance: fastctx_types::memories::compat_daily(),
+                since: Timestamp::now(),
+                requested: None,
+                import: None,
+            };
             settings.validate().map_err(Error::Other)?;
             reader.write(SETTINGS, expected, &settings).await
         }
-        Action::Migrate { runner, daily } => {
+        Action::Migrate { runner } => {
             let now = Timestamp::now();
-            let settings = Settings { on: true, runner, daily, since: now, requested: None, import: Some(now) };
+            let settings = Settings {
+                on: true,
+                runner,
+                legacy_allowance: fastctx_types::memories::compat_daily(),
+                since: now,
+                requested: None,
+                import: Some(now),
+            };
             settings.validate().map_err(Error::Other)?;
             reader.write(SETTINGS, None, &settings).await
         }
@@ -232,6 +249,14 @@ impl Reader<'_> {
         let Response::Listed { entries } = listed else {
             return Err(Error::Unexpected("expected the memory index".into()));
         };
+        let dialogues = entries
+            .iter()
+            .filter_map(|e| {
+                let key = fastctx_types::memories::dialogue::scope(&e.key)?;
+                self.project(key).ok()?;
+                Some(Summary { key: key.into(), version: e.version, at: e.at })
+            })
+            .collect();
         let collections = entries
             .into_iter()
             .filter(|e| fastctx_types::memories::scope_key(&e.key))
@@ -246,7 +271,15 @@ impl Reader<'_> {
         } else {
             None
         };
-        Ok(Overview { version, settings, status: state.1, collections, projects: self.projects().collect(), intake })
+        Ok(Overview {
+            version,
+            settings,
+            status: state.1,
+            collections,
+            dialogues,
+            projects: self.projects().collect(),
+            intake,
+        })
     }
 
     async fn logins(&self) -> Result<Vec<Choice>, Error> {

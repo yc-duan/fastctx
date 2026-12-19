@@ -14,6 +14,7 @@ mod launch;
 pub(crate) mod limits;
 pub(crate) mod models;
 pub(crate) mod open;
+mod preferences;
 pub(crate) mod program;
 pub(crate) mod schemas;
 pub(crate) mod sign_in;
@@ -123,13 +124,16 @@ pub(crate) async fn wake(node: &Arc<Node>, about: &About) -> Result<Arc<Conversa
     // What was chosen for it through the World stands over what the session
     // came back with; a choice it no longer takes gives way to what it runs.
     let mut gave_way = false;
-    for (option, chosen) in [("model", &mut spec.model), ("thought_level", &mut spec.effort)] {
+    for (option, chosen) in [("model", &mut spec.model), ("thought_level", &mut spec.effort), ("mode", &mut spec.mode)]
+    {
         let Some(wanted) = chosen.clone() else { continue };
         let current = fastctx_hosts::acp::selected(&conversation.options(), option);
         if current.as_ref().and_then(|value| value.as_str()) == Some(wanted.as_str()) {
             continue;
         }
-        if let Err(error) = conversation.set_option(option, json!(wanted)).await {
+        let options = conversation.options();
+        let key = preferences::identifier(&options, option);
+        if let Err(error) = conversation.set_option(key, json!(wanted)).await {
             node.log.line(format_args!("setting {option} {wanted} on {}'s Antigravity session: {error}", about.id));
             *chosen = fastctx_hosts::acp::selected(&conversation.options(), option)
                 .and_then(|value| value.as_str().map(str::to_string));
@@ -140,6 +144,7 @@ pub(crate) async fn wake(node: &Arc<Node>, about: &About) -> Result<Arc<Conversa
         && let Err(failure) = spec::update(node, &about.id, |kept| {
             kept.model = spec.model.clone();
             kept.effort = spec.effort.clone();
+            kept.mode = spec.mode.clone();
         })
     {
         node.log.line(format_args!("keeping what {}'s Antigravity session runs on: {}", about.id, failure.message));

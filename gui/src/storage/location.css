@@ -261,9 +261,6 @@
   .stg-pick-row > .film-picture {
     width: 34px;
   }
-  .stg-method-name {
-    font-size: var(--size-under);
-  }
   .stg-method-name .glyph {
     display: none;
   }

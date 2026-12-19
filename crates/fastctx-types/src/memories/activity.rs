@@ -16,6 +16,8 @@ pub struct Intake {
 pub struct WorkSource {
     pub project: Option<TownId>,
     pub kind: SourceKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

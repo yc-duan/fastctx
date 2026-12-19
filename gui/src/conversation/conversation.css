@@ -815,6 +815,13 @@
   line-clamp: 2;
 }
 
+.fan-chosen {
+  margin-top: var(--space-2);
+  position: relative;
+  padding-inline-end: 40px;
+}
+.fan-chosen > button { position: absolute; inset: 0 0 auto auto; }
+.fan-tile[aria-pressed="true"],
 .fan-tile:hover {
   background: var(--surface-header);
   color: var(--text);

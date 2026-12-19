@@ -83,7 +83,7 @@
 .stg-page small,
 .stg-sheet small {
   font-family: var(--font-reading);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
   color: var(--stg-muted);
 }
 .stg-page h2 small {
@@ -198,6 +198,7 @@
 .stg-empty-line {
   color: var(--stg-hint);
   line-height: 1.58;
+  text-wrap: pretty;
 }
 .stg-page .stg-empty-line {
   padding: var(--space-8) 0;
@@ -253,7 +254,6 @@
   margin-top: var(--space-2);
   max-height: 8em;
   overflow: auto;
-  font-size: var(--size-fine);
 }
 .stg-page .stg-message {
   position: absolute;
@@ -346,7 +346,6 @@
   margin-bottom: var(--space-4);
 }
 .stg-sheet .stg-help {
-  font-size: var(--size-fine);
   margin-top: var(--space-3);
 }
 .stg-field {
@@ -404,11 +403,6 @@
 }
 .stg-sheet .fm-scale input + span span {
   line-height: 1.3;
-}
-@media (max-width: 450px) {
-  .stg-sheet .fm-scale label > span {
-    font-size: var(--size-fine);
-  }
 }
 .stg-mode-info {
   min-height: 5.1em;
@@ -547,9 +541,13 @@
   }
 }
 @container storage (max-width:360px) {
+  .stg-page .stg-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
   .stg-page .stg-tabs .segment {
-    font-size: var(--size-under);
-    flex: auto;
+    flex: 1 0 auto;
+    padding-inline: 2px;
   }
   .stg-page .stg-heading {
     flex-wrap: wrap;
@@ -572,7 +570,6 @@
     display: none;
   }
   .stg-page .stg-history-foot .text-button {
-    font-size: var(--size-under);
     padding-inline: 3px;
   }
 }

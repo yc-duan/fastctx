@@ -1,8 +1,9 @@
 //! The worker sees only one project and the owner's personal collection.
-//! All mutations are staged until the host acknowledges the entire turn.
+//! Each accepted article is durable independently of the host lifetime.
 
 mod directory;
 mod edit;
+mod intake;
 mod read;
 mod tools;
 
@@ -12,16 +13,15 @@ use fastctx_net::memories;
 use fastctx_types::memories::{Activity, Book, Change, Entry, PERSONAL, Project};
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) fn instructions(project: bool, migrating: bool) -> String {
-    let scope = if project {
-        "Update only this project's archive. Personal topics (p...) are read-only references. Keep their contents out of project records."
+    let scope = if migrating {
+        "Migrate the owner’s classic notes as a single assignment. Keep the archives of different projects separate."
+    } else if project {
+        "You start in a project archive. Personal topics are references until you select the personal archive."
     } else {
-        "Update the personal archive. Keep unrelated activities separate, even when they use the same names."
+        "You start in the owner’s personal archive."
     };
     let import = if migrating { include_str!("organize/migration.txt") } else { "" };
     format!("{scope}\n{import}{}", include_str!("organize/instructions.txt"))
@@ -37,17 +37,15 @@ pub(super) struct Archive {
     pub project: Option<Project>,
     removed: u64,
     loaded: BTreeMap<String, Entry>,
-    read: BTreeSet<String>,
-    parts: BTreeMap<String, BTreeSet<usize>>,
-    restore: BTreeMap<u64, usize>,
     pub received: Vec<Received>,
-    attempts: usize,
+    pub activity: Option<Activity>,
+    pub publication_error: bool,
+    pub history: Vec<Value>,
+    pub research: super::research::Research,
 }
 
 pub(super) struct Received {
     pub wake: Wake,
-    number: u64,
-    first: u64,
     pub done: bool,
 }
 
@@ -80,12 +78,12 @@ impl Archive {
             global,
             project,
             removed: library.removed.load(std::sync::atomic::Ordering::Acquire),
-            read: BTreeSet::new(),
             loaded: BTreeMap::new(),
-            parts: BTreeMap::new(),
-            restore: BTreeMap::new(),
             received: Vec::new(),
-            attempts: 0,
+            activity: None,
+            publication_error: false,
+            history: Vec::new(),
+            research: Default::default(),
         })
     }
 
@@ -102,7 +100,7 @@ impl Archive {
             && self.received.iter().all(|r| r.wake.valid(node, library))
     }
 
-    fn key(&self) -> &str {
+    pub(super) fn key(&self) -> &str {
         self.project.as_ref().map_or(PERSONAL, |p| p.id.as_str())
     }
 
@@ -135,7 +133,7 @@ impl Archive {
         let title = &entry.title[..entry.title.floor_char_boundary(600)];
         json!({"topic":name,"title":title,"description":entry.description,"section":entry.section,
             "terms":entry.terms,"category":entry.category,
-            "locked":entry.pinned || (self.project.is_some() && name.starts_with('p')),"date":entry.changed,"note":entry.supplemental()})
+            "locked":self.project.is_some() && name.starts_with('p'),"date":entry.changed,"note":entry.supplemental()})
     }
 
     pub fn stamps(&self) -> BTreeMap<String, String> {
@@ -158,24 +156,46 @@ impl Archive {
         }
     }
 
-    fn pending(&self) -> Vec<u64> {
-        self.received.iter().filter_map(|r| (!r.done).then_some(r.number)).collect()
+    pub(in crate::memories) async fn select(
+        &mut self,
+        library: &Arc<Library>,
+        key: &str,
+        directory: &mut Directory,
+    ) -> Result<String, String> {
+        let project = if key == PERSONAL {
+            None
+        } else {
+            let view = library.link.view();
+            Some(
+                memories::projects(&view, &library.account().account)
+                    .find(|p| p.id.as_str() == key)
+                    .ok_or("choose a listed project id")?,
+            )
+        };
+        let mut destination = Self::load(library, project).await?;
+        destination.research = std::mem::take(&mut self.research);
+        destination.history = std::mem::take(&mut self.history);
+        destination.received = std::mem::take(&mut self.received);
+        *self = destination;
+        directory.committed(BTreeMap::new());
+        Ok(json!({"selected":key,"read":"use read({}) for this archive's directory"}).to_string())
     }
 
-    pub fn complete(&self) -> bool {
-        !self.received.is_empty() && self.received.iter().all(|r| r.done)
-    }
-
-    pub async fn publish(&self, node: &Node, library: &Library) -> Result<Activity, String> {
-        if !self.complete() {
-            return Err("the archivist left a wake unacknowledged".into());
-        }
+    async fn publish(&mut self, node: &Node, library: &Library) -> Result<Activity, String> {
         if !self.valid(node, library) {
             return Err("the memory assignment or source changed".into());
         }
         let mut result = Activity {
             at: Timestamp::now(),
-            source: self.received[0].wake.activity(),
+            source: fastctx_types::memories::WorkSource {
+                project: self.project.as_ref().map(|p| p.id.clone()),
+                kind: if library.settings.import.is_some() {
+                    fastctx_types::memories::SourceKind::Note
+                } else {
+                    fastctx_types::memories::SourceKind::Conversation
+                },
+                direct: self.owner_id().is_some(),
+            },
             added: 0,
             updated: 0,
             removed: 0,
@@ -196,7 +216,11 @@ impl Archive {
         let payload = json!({"changes":change});
         let version =
             memories::write(&library.link, &library.account().account, self.key(), self.version, &payload).await?;
-        library.books.published(version, self.current.directory(), epoch);
+        let headings = self.current.directory();
+        library.books.published(version, headings.clone(), epoch);
+        self.version = Some(version);
+        self.current = Arc::new(headings);
+        self.original = self.current.clone();
         Ok(result)
     }
 }

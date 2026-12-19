@@ -17,7 +17,6 @@ export interface AttachmentRow {
   why?: string | null;
   retry?: string | null;
   remove: string;
-  progress?: number | null;
 }
 
 interface Card {
@@ -28,7 +27,6 @@ interface Card {
   fact: HTMLElement;
   retry: HTMLButtonElement;
   remove: HTMLButtonElement;
-  progress: HTMLElement;
   preview: string | null;
   image: boolean;
   digest: string | null;
@@ -85,10 +83,8 @@ export class AttachmentRows {
     remove.title = this.words.remove;
     remove.setAttribute("aria-label", this.words.remove);
     remove.innerHTML = glyph("close", 14);
-    const progress = document.createElement("span");
-    progress.className = "attach-progress";
-    element.append(picture, text, retry, remove, progress);
-    return { element, picture, name, text, fact, retry, remove, progress, preview: null, image: !row.image, digest: null };
+    element.append(picture, text, retry, remove);
+    return { element, picture, name, text, fact, retry, remove, preview: null, image: !row.image, digest: null };
   }
 
   private update(card: Card, row: AttachmentRow): void {
@@ -126,8 +122,7 @@ export class AttachmentRows {
     if (row.retry) card.retry.dataset.retry = row.retry;
     else delete card.retry.dataset.retry;
     card.remove.dataset.remove = row.remove;
-    card.progress.hidden = row.progress == null;
-    if (row.progress != null) card.progress.style.width = `${Math.max(0, Math.min(100, row.progress))}%`;
+    card.element.setAttribute("aria-busy", String(row.state === "sending"));
     if (card.digest !== (row.digest ?? null)) {
       card.digest = row.digest ?? null;
       this.sized(card);

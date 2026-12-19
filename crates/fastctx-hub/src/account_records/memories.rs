@@ -19,6 +19,7 @@ pub(super) fn reader(directory: &Directory, account: &AccountName, from: &Machin
 }
 
 pub(super) fn visible(directory: &Directory, account: &AccountName, key: &str) -> bool {
+    let key = fastctx_types::memories::dialogue::scope(key).unwrap_or(key);
     progress_key(key)
         || matches!(key, SETTINGS | STATUS | PERSONAL)
         || TownId::try_from(key.to_owned()).is_ok_and(|id| directory.in_project(account, &id))
@@ -47,12 +48,17 @@ pub(super) fn read(
             source.project.as_ref().is_none_or(|id| directory.in_project(account, id))
         };
         status.active = status.active.filter(readable);
+        status.active_agents.retain(readable);
+        if status.active.is_none() {
+            status.work = None;
+        }
         status.recent.retain(|row| readable(&row.source));
         record.body = serde_json::to_value(status).map_err(|e| e.to_string())?;
         return Ok(());
     }
     if !record.metadata.deleted
         && !progress_key(&record.metadata.key)
+        && fastctx_types::memories::dialogue::scope(&record.metadata.key).is_none()
         && !matches!(record.metadata.key.as_str(), SETTINGS | STATUS)
     {
         let mut book: Book = serde_json::from_value(record.body.take()).map_err(|e| e.to_string())?;
@@ -156,7 +162,10 @@ impl Access<'_> {
             let status: Status = serde_json::from_value(body.clone()).map_err(|e| e.to_string())?;
             authorize(status.settings)?;
             use fastctx_types::memories::Activity;
-            if status.recent.len() > Activity::KEPT || status.recent.iter().any(|v| v.topics.len() > Activity::LINKS) {
+            if status.active_agents.len() > Activity::KEPT
+                || status.recent.len() > Activity::KEPT
+                || status.recent.iter().any(|v| v.topics.len() > Activity::LINKS)
+            {
                 return Err("too many memory activity entries".into());
             }
             return Ok(None);
@@ -167,6 +176,34 @@ impl Access<'_> {
             }
             Ok(Some(storage::read(&slot.path(KIND, key))?.body))
         };
+        if fastctx_types::memories::dialogue::scope(key).is_some() {
+            use fastctx_types::memories::dialogue::{Dialogue, Update};
+            let update: Update = serde_json::from_value(body.take()).map_err(|e| e.to_string())?;
+            match &update {
+                Update::Send { settings, .. } => {
+                    let (version, assignment) = active()?;
+                    if !assignment.on || version != *settings {
+                        return Err("the automatic memory assignment changed".into());
+                    }
+                    let status: Status = serde_json::from_value(storage::read(&slot.path(KIND, STATUS))?.body)
+                        .map_err(|e| e.to_string())?;
+                    if status.settings != version || !status.can_message {
+                        return Err("update the hub and the computer running Codex to message the organizer".into());
+                    }
+                }
+                Update::Receive { settings, .. } | Update::Reply { settings, .. } => authorize(*settings)?,
+            }
+            let mut dialogue = previous()?
+                .map(serde_json::from_value::<Dialogue>)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            if !dialogue.apply(update, jiff::Timestamp::now())? {
+                return Ok(records.entries.get(&(KIND.into(), key.into())).map(|r| r.metadata.clone()));
+            }
+            *body = serde_json::to_value(dialogue).map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
         if progress_key(key) {
             let update: Progress = serde_json::from_value(body.take()).map_err(|e| e.to_string())?;
             authorize(update.settings)?;

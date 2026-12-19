@@ -31,7 +31,7 @@
   justify-content: space-between;
   gap: var(--space-3);
 }
-.tp-feature h2 { font: var(--size-head)/var(--leading-heading) var(--font-emphasis); color: var(--text-strong); margin: 0; }
+.tp-feature h2 { font: var(--size-h2)/var(--leading-heading) var(--font-emphasis); color: var(--text-strong); margin: 0; }
 .tp-feature p { margin: 0; line-height: var(--leading-prose); }
 .tp-feature [role=status], .tp-where, .tp-note, .tp-choose small { color: var(--text-2); }
 .tp-feature [role=status].is-on { color: var(--accent-bright); }
@@ -45,11 +45,10 @@
   text-align: start;
 }
 .tp-choose span { min-width: 0; }
-.tp-choose small { display: block; font-size: var(--size-fine); padding-top: var(--space-1); }
+.tp-choose small { display: block; font-size: inherit; padding-top: var(--space-1); }
 .tp-choose .glyph { flex: none; rotate: 180deg; }
 .tp-choose:disabled { color: var(--text-3); }
 .tp-choose:not(:disabled):hover { background: var(--fill-strong); }
-.tp-where { font-size: var(--size-fine); }
 .tp-note { margin: var(--space-8) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--rule); }
 
 @container cset (max-width: 45em) {
@@ -59,6 +58,5 @@
   .tp-feature figure { grid-row: 2; grid-column: 2; height: auto; margin: 0; align-self: center; }
   .tp-feature figure svg { width: 100%; height: auto; }
   .tp-body { padding-top: var(--space-1); }
-  .tp-feature h2 { font-size: var(--size-h2); }
   .tp-choose { min-height: 44px; padding-block: 10px; }
 }

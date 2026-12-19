@@ -115,6 +115,7 @@ pub(crate) struct Begun {
     events: tokio::sync::mpsc::UnboundedReceiver<fastctx_hosts::acp::Event>,
     pub session: String,
     pub model: Option<String>,
+    mode: Option<String>,
     cwd: std::path::PathBuf,
     words: String,
 }
@@ -153,13 +154,14 @@ pub(crate) async fn begin(
             return Err(super::sign_in::or_signed_out(node, &conversation, home, Failure::new(error)));
         }
     };
-    for (option, chosen) in [("model", &options.model), ("thought_level", &options.reasoning_effort)] {
-        let Some(chosen) = chosen else { continue };
-        if let Err(error) = conversation.set_option(option, serde_json::json!(chosen)).await {
+    let defaults = crate::profile::session::get(node, acting).antigravity;
+    let mode = match super::preferences::apply(node, &conversation, options, defaults.as_ref()).await {
+        Ok(mode) => mode,
+        Err(failure) => {
             conversation.kill();
-            return Err(Failure::not_run(format!("Antigravity did not take {option} {chosen}: {error}")));
+            return Err(failure);
         }
-    }
+    };
     if let Some(dir) = home
         .map(std::path::Path::to_path_buf)
         .or_else(|| fastctx_platform::user_home().ok().map(|user| user.join(".gemini")))
@@ -168,7 +170,7 @@ pub(crate) async fn begin(
     }
     let model = fastctx_hosts::acp::selected(&conversation.options(), "model")
         .and_then(|model| model.as_str().map(str::to_string));
-    Ok(Begun { conversation, events, session, model, cwd, words: instructions.words })
+    Ok(Begun { conversation, events, session, model, mode, cwd, words: instructions.words })
 }
 
 impl Begun {
@@ -179,8 +181,10 @@ impl Begun {
         let spec = Spec {
             cwd: self.cwd,
             instructions: self.words,
-            model: options.model.clone(),
-            effort: options.reasoning_effort.clone(),
+            model: self.model.or_else(|| options.model.clone()),
+            effort: super::preferences::current(&options_told, "thought_level")
+                .or_else(|| options.reasoning_effort.clone()),
+            mode: self.mode,
             options: options_told,
             commands,
             counted: 0,

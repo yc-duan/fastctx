@@ -5,6 +5,7 @@
 mod activity;
 mod archive;
 mod catalog;
+pub mod dialogue;
 pub use activity::{Activity, Intake, SourceKind, WorkSource};
 pub mod directory;
 pub use catalog::{INDEX_BYTES, Manual, PAGE_ENTRIES, Reference, TOPIC_BYTES, topic_key};
@@ -46,13 +47,19 @@ pub struct Runner {
 pub struct Settings {
     pub on: bool,
     pub runner: Runner,
-    /// Earlier messages are never included when enabling or resuming.
+    /// Only new activity schedules work. Research has its own source checks.
     pub since: Timestamp,
-    pub daily: u16,
+    /// Required by beta.33 hubs at the account-record boundary only.
+    #[serde(default = "compat_daily", rename = "daily")]
+    pub legacy_allowance: u16,
     pub requested: Option<Timestamp>,
-    /// The owner explicitly elected to include pre-existing plans and notes.
+    /// The owner elected to import pre-existing classic notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<Timestamp>,
+}
+
+pub fn compat_daily() -> u16 {
+    120
 }
 
 impl Runner {
@@ -74,11 +81,7 @@ impl Runner {
 
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
-        self.runner.validate()?;
-        if !(1..=2000).contains(&self.daily) {
-            return Err("choose between 1 and 2000 memory turns a day".into());
-        }
-        Ok(())
+        self.runner.validate()
     }
 }
 
@@ -91,10 +94,10 @@ pub fn gpt(model: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
     #[default]
+    #[serde(alias = "limited")]
     Ready,
     Running,
     Waiting,
-    Limited,
     Failed,
 }
 
@@ -108,23 +111,18 @@ pub struct Status {
     pub requested: Option<Timestamp>,
     pub retry: Option<Timestamp>,
     pub problem: Option<String>,
-    /// Consecutive reserved turns that failed to commit. A new assignment
+    /// Stop automatic retries after persistent failures. A new assignment
     /// or an explicit retry starts a fresh series, even on another device.
-    pub failed_turns: u8,
+    #[serde(alias = "failed_turns")]
+    pub failures: u8,
     pub day: String,
-    pub runs: u16,
     pub input: u64,
     pub cached: u64,
     /// Requests reported by the host. Steering can interrupt an in-flight
     /// response before the host counts it.
     pub requests: u32,
-    pub joined: u32,
     pub import: Option<Timestamp>,
-    pub imported: u32,
-    pub remaining: u32,
-    pub skipped: u32,
     pub output: u64,
-    pub unreported: u16,
     pub model: Option<String>,
     pub changed: u32,
     pub pending: u32,
@@ -133,10 +131,16 @@ pub struct Status {
     pub recent: Vec<Activity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<WorkSource>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub active_agents: Vec<WorkSource>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_message: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<dialogue::Work>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_complete: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub waiting_source: bool,
+    pub awaiting_completion: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,7 +192,7 @@ pub struct Entry {
     pub terms: Vec<String>,
     pub changed: Timestamp,
     pub expires: Option<Timestamp>,
-    /// A manual entry or correction is never modified by the organizer.
+    /// Whether the latest revision came from its owner (wire name from beta.33).
     pub pinned: bool,
     pub evidence: Vec<Evidence>,
 }
@@ -233,9 +237,6 @@ impl Book {
             {
                 return Err("a memory needs a unique id, a title and text".into());
             }
-            if e.reference.is_none() && !e.pinned && e.evidence.is_empty() {
-                return Err("automatic memories require evidence".into());
-            }
         }
         if crate::json_size(&self.directory()).map_err(|e| e.to_string())? > INDEX_BYTES {
             return Err("this collection is full; export it or remove old memories before continuing".into());
@@ -252,11 +253,13 @@ pub enum Action {
     Overview,
     Logins,
     Directory { key: String },
+    Dialogue { key: String },
+    Tell { key: String, expected: u64, id: String, text: String },
     Page { key: String, ids: Vec<u64>, version: u64 },
-    Configure { expected: Option<u64>, runner: Runner, daily: u16 },
+    Configure { expected: Option<u64>, runner: Runner },
     Enable { expected: u64, on: bool },
     Run { expected: u64 },
-    Migrate { runner: Runner, daily: u16 },
+    Migrate { runner: Runner },
     Save { key: String, expected: Option<u64>, id: Option<u64>, title: String, text: String },
     Delete { key: String, expected: u64, id: u64 },
     Clear { key: String, expected: u64 },
@@ -284,6 +287,8 @@ pub struct Overview {
     pub settings: Option<Settings>,
     pub status: Option<Status>,
     pub collections: Vec<Summary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogues: Vec<Summary>,
     #[serde(default)]
     pub intake: Option<Intake>,
 }
@@ -323,5 +328,6 @@ pub enum Answer {
     Logins { choices: Vec<Choice> },
     Overview { view: Box<Overview> },
     Collection { collection: Collection },
+    Dialogue { key: String, dialogue: dialogue::Dialogue },
     Saved,
 }

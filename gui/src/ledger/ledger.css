@@ -691,6 +691,18 @@
   overflow-wrap: anywhere;
 }
 .lg-reminder > button { flex: none; }
+.lg-wait-switch {
+  display: block;
+  width: 9em;
+  height: 36px;
+  border-radius: var(--radius-m);
+  background: var(--hairline);
+  animation: wait-in var(--settle) var(--ease-out) var(--wait-delay) both;
+}
+.lg-quota .lg-cell {
+  min-block-size: calc(2lh + 2px);
+  align-content: start;
+}
 .lg-unknown {
   color: var(--text-2);
   white-space: normal;
@@ -769,7 +781,7 @@
     column-gap: 12px;
     white-space: normal;
     overflow-wrap: anywhere;
-    align-items: baseline;
+    align-items: start;
   }
   :is(.lg, .lg-app) .lg-quota .lg-row > .lg-cell::before {
     content: attr(data-head);

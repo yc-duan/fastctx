@@ -7,7 +7,7 @@
 
 import { followState, UPDATE, type Following } from "../world/topics";
 import { signal, type Signal } from "./signals";
-import { compareVersions, majorOf, type FailureReason, type Manifest, type UpdateSeam, type UpdateSettings, type UpdateStage, type UpdateState } from "../world/updates";
+import { compareVersions, majorOf, type FailureReason, type Fetching, type Manifest, type UpdateSeam, type UpdateSettings, type UpdateStage, type UpdateState } from "../world/updates";
 import { failureOf, Retry, retryable } from "./update-retry";
 import type { RepairReport } from "../world/repair";
 
@@ -18,7 +18,7 @@ export interface Offered {
   size: number | null;
   stage:
     | { kind: "offered" }
-    | { kind: "fetching"; received: number; total: number | null; network: boolean }
+    | { kind: "fetching"; received: number; total: number | null; via: Fetching["via"] | null }
     | { kind: "ready" }
     /** With automatic updates on: ready, waiting for what is under way. */
     | { kind: "waiting" }
@@ -292,11 +292,11 @@ export class Updates {
     if (fetching && fetching.version === manifest.version && fetching.target === target) {
       return {
         ...base,
-        stage: { kind: "fetching", received: fetching.received, total: fetching.total ?? pack.size ?? null, network: fetching.via === "network" },
+        stage: { kind: "fetching", received: fetching.received, total: fetching.total ?? pack.size ?? null, via: fetching.via },
       };
     }
     if (this.requesting === manifest.version) {
-      return { ...base, stage: { kind: "fetching", received: 0, total: pack.size ?? null, network: false } };
+      return { ...base, stage: { kind: "fetching", received: 0, total: pack.size ?? null, via: null } };
     }
     const failed = failureOf(state, manifest.version);
     if (this.failed?.version === manifest.version) {

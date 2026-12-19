@@ -14,8 +14,7 @@ export interface AccountDefaults {
 }
 
 const FRESH_MS = 60_000;
-const MODEL = { claude: "model", codex: "model" } as const;
-const EFFORT = { claude: "effortLevel", codex: "model_reasoning_effort" } as const;
+const EFFORT = { claude: "effortLevel", codex: "model_reasoning_effort", antigravity: "thought_level" } as const;
 
 export class ProfileDefaults {
   private readonly kept = new Map<string, { at: number; profile: Profile | null }>();
@@ -39,11 +38,9 @@ export class ProfileDefaults {
       void this.read(login, key, target);
     }
     const kind = agentKind(agent);
-    // An account's preferences name models for Claude Code and Codex alone.
-    if (kind === "antigravity") return null;
     const table = held?.profile?.[kind];
     if (!table) return null;
-    const model = table[MODEL[kind]];
+    const model = table.model;
     const effort = table[EFFORT[kind]];
     return { model: typeof model === "string" ? model : null, effort: typeof effort === "string" ? effort : null };
   }

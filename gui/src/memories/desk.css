@@ -47,10 +47,6 @@
   margin-top: var(--space-2);
   min-height: 42px;
 }
-.mem-desk .mem-welcome h2,
-.mem-desk .mem-stage h2 {
-  font-size: max(var(--size-head), var(--size-title));
-}
 .mem-start-art .mem-transfer {
   width: 100%;
 }
@@ -87,7 +83,7 @@
   text-align: center;
 }
 .mem-tally dd {
-  font-size: var(--size-figure);
+  font-size: var(--size-h2);
   font-variant-numeric: tabular-nums;
   margin: 0;
 }
@@ -95,49 +91,92 @@
   max-width: 19em;
   margin: 0 auto var(--space-6);
 }
-.mem-stage h2 {
-  margin-bottom: var(--space-4);
-}
-.mem-stage p {
-  margin-block: var(--space-2);
-}
-.mem-tracking {
-  margin-bottom: var(--space-4);
-  font-variant-numeric: tabular-nums;
-}
-.mem-tracking progress {
-  display: block;
-  width: 100%;
-  height: 6px;
-  overflow: hidden;
-  margin-block: var(--space-1) var(--space-2);
-  background: var(--fill-strong);
-  border: 0;
-  border-radius: var(--radius-full);
-  color: var(--accent);
-  accent-color: var(--accent);
-}
-.mem-tracking progress::-webkit-progress-bar {
-  background: var(--fill-strong);
-}
-.mem-tracking progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: inherit;
-}
-.mem-tracking progress::-moz-progress-bar {
-  background: var(--accent);
-  border-radius: inherit;
-}
+.mem-progress-head,
+.mem-explain summary,
 .mem-resume {
   display: flex;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
 }
-.mem-resume .text-button:first-child {
-  padding-inline-start: 0;
+.mem-progress-head {
+  margin-bottom: var(--space-4);
+}
+.mem-progress-head h2 {
+  flex: 1 1 min-content;
+  min-width: 0;
+  text-wrap: balance;
+}
+.mem-progress-head button {
+  flex: none;
+  min-height: var(--touch-target);
+}
+.mem-progress-head button:disabled {
+  opacity: 0.6;
+}
+.mem-progress-head .text-button {
+  padding-inline-end: 0;
+}
+.mem-explain {
+  font-variant-numeric: tabular-nums;
+}
+.mem-present {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--text-strong);
+}
+.mem-present::before {
+  content: "";
+  width: .48em;
+  height: .48em;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.mem-explain,
+.mem-resume {
+  color: var(--text-2);
+}
+.mem-explain summary {
+  cursor: pointer;
+  list-style: none;
+  min-height: var(--touch-target);
+  padding-block: var(--space-1);
+}
+.mem-explain summary::-webkit-details-marker {
+  display: none;
+}
+.mem-explain summary > :last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+.mem-explain summary:hover > :last-child {
+  color: var(--text-strong);
+}
+.mem-explain:not([open]) .glyph {
+  rotate: -90deg;
+}
+.mem-explain[open] {
+  padding-bottom: var(--space-2);
+}
+.mem-explain p + p {
+  margin-top: var(--space-2);
+}
+.mem-stage > p {
+  margin-block: var(--space-2);
+}
+.mem-resume .text-button {
+  padding-inline: 0;
+}
+.mem-process {
+  min-width: 0;
 }
 .mem-desk[data-phase="working"] {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   row-gap: var(--space-5);
 }
 .mem-desk[data-phase="working"] .mem-process {
@@ -200,6 +239,11 @@
   color: var(--text-strong);
   font: inherit;
   font-family: var(--font-emphasis);
+}
+@container memories (max-width: 22em) {
+  .mem-explain summary { column-gap: var(--space-2); }
+  .mem-explain summary > span + span { margin-inline-start: auto; }
+  .mem-progress-head .sheet-go { padding-inline: var(--space-3); }
 }
 @container memories (max-width: 46em) {
   .mem-desk {

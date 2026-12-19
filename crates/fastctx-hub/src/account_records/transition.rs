@@ -76,7 +76,6 @@ impl Access<'_> {
             .of_kind(fastctx_types::history::RECORD_KIND)
             .filter(|row| active_note(self.records, row))
             .count();
-        let plans = self.records.of_kind(fastctx_types::plan::KIND).filter(|row| !row.metadata.deleted).count();
         let mut projects = 0;
         for batch in index.projects_by_account(self.account).chunks(64) {
             let ledgers = self.hub.ledgers.lock();
@@ -97,7 +96,7 @@ impl Access<'_> {
         let used_classic = account.history
             || notes != 0
             || (check_prior && crate::store::log_store::used_classic(&store.shelf.0, self.account, self.opened)?);
-        Ok(Intake { notes: notes.try_into().unwrap_or(u32::MAX), plans: plans as u32, projects, used_classic })
+        Ok(Intake { notes: notes.try_into().unwrap_or(u32::MAX), plans: 0, projects, used_classic })
     }
 
     pub(super) fn settings(&self, value: &mut serde_json::Value) -> Result<(), String> {
@@ -132,7 +131,6 @@ impl Access<'_> {
                     || status.settings != prior.metadata.version
                     || status.import != old.import
                     || !status.import_complete
-                    || status.remaining != 0
                     || status.stage != Stage::Ready
                 {
                     return Err("the first memory migration is not complete".into());

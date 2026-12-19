@@ -18,7 +18,7 @@
   height: 76px;
   margin-bottom: var(--space-2);
 }
-.at-path small { color: var(--text-2); font-size: var(--size-fine); }
+.at-path small { color: var(--text-2); font-size: inherit; }
 .at-path strong {
   font-family: var(--font-emphasis);
   font-weight: 400;
@@ -73,13 +73,14 @@
 }
 .at-command button { flex: none; color: var(--text-2); min-height: 38px; }
 .at-command button:hover { color: var(--text-strong); }
-.at-check-foot { justify-content: space-between; gap: var(--space-5); margin-top: var(--space-4); }
-.at-check-foot > span { color: var(--text-2); font-size: var(--size-fine); line-height: 1.55; }
+.at-check-foot { justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); }
+.at-check-foot:not(:has(button)):has(> span:empty) { display: none; }
+.at-check-foot > span { color: var(--text-2); font-size: inherit; line-height: 1.55; }
 .at-check-foot button { flex: none; }
 .at-result { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
 .at-result strong { display: flex; gap: var(--space-2); align-items: center; font: inherit; color: var(--text-strong); }
 .at-result strong .glyph { color: var(--accent); }
-.at-result span { font-size: var(--size-fine); color: var(--text-2); user-select: text; }
+.at-result span { font-size: inherit; color: var(--text-2); user-select: text; }
 .at-result.issue strong { color: var(--wrong); }
 @media (max-width: 760px) {
   .at-check .sheet-body { width: 100vw; max-height: calc(100dvh - var(--safe-top) - 8px); }

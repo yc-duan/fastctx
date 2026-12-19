@@ -20,6 +20,7 @@ impl Link {
             profile: found.profile.clone().unwrap_or_default(),
             kept: view.profiles,
             families: view.family_prompts,
+            antigravity_preferences: view.antigravity_preferences,
         })
     }
 
@@ -30,6 +31,11 @@ impl Link {
         }
         if profile.prompts.is_some() && !current.families && profile.prompts != current.profile.prompts {
             return Err(format!("upgrade hub {} to give each family a prompt of its own", self.hub_name()));
+        }
+        if profile.antigravity.is_none() {
+            profile.antigravity = current.profile.antigravity;
+        } else if !current.antigravity_preferences && profile.antigravity != current.profile.antigravity {
+            return Err(format!("upgrade hub {} to set Antigravity defaults", self.hub_name()));
         }
         profile.subagents = current.profile.subagents;
         profile.memory = current.profile.memory;

@@ -56,6 +56,34 @@ impl Libraries {
         Some(library)
     }
 
+    /// During import the foreground has no archive. Only the selected
+    /// organizer can request source pages under its current assignment.
+    pub(super) fn for_source(
+        &self,
+        node: &Node,
+        acting: &Acting,
+        from: &fastctx_types::MachineName,
+    ) -> Option<Arc<Library>> {
+        if let Some(library) = self.for_actor(node, acting) {
+            return Some(library);
+        }
+        let Acting::Accounts { accounts } = acting else {
+            return None;
+        };
+        let [one] = accounts.as_slice() else {
+            return None;
+        };
+        let library = self.0.lock().get(&one.hub)?.clone();
+        if !library.current(node)
+            || !library.permits(&library.link.view().me, acting)
+            || memories::runner(&library.link.view(), &one.account, &library.settings.runner.device)
+                .is_none_or(|m| m.name != *from)
+        {
+            return None;
+        }
+        Some(library)
+    }
+
     fn close(&self, link: &Arc<Link>) {
         let mut all = self.0.lock();
         if all.get(link.hub()).is_some_and(|v| Arc::ptr_eq(&v.link, link)) {

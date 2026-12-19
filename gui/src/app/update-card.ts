@@ -132,7 +132,9 @@ export class UpdateCard {
     const { manifest, stage } = offered;
     const beta = manifest.version.includes("-");
     const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
-    const facts = [offered.size ? words.size(megabytes(offered.size)) : "", stage.kind === "fetching" && stage.network ? words.viaNetwork : ""]
+    const via = stage.kind === "fetching" ? stage.via : null;
+    const source = via === "network" ? words.viaNetwork : via === "github" ? "GitHub" : "";
+    const facts = [offered.size ? words.size(megabytes(offered.size)) : "", source]
       .filter(Boolean)
       .join(" ");
     const percent =

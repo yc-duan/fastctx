@@ -175,7 +175,7 @@ impl Journal {
             } else if changed(row) {
                 event.name.clone()
             } else if event.count > 1 {
-                format!("{} · {} {}", event.name, event.count, w.pick("轮未改动", "unchanged"))
+                format!("{} · {} {}", event.name, event.count, w.pick("条未改动", "unchanged"))
             } else {
                 format!("{} · {}", event.name, w.pick("未改动", "unchanged"))
             };

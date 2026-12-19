@@ -1,5 +1,6 @@
-// One command sent to many machines. Open a tile on that step alone.
+// Selecting a machine reveals its output below the grid.
 import type { StepEnd } from "../../world/run-facts";
+import { t } from "../../labels";
 import { glyph } from "../glyphs";
 import { escape } from "../prose";
 import { handOnAtEdge } from "../../scroll-handoff";
@@ -20,14 +21,30 @@ export function fanCard(deed: FanDeed, words: DeedWords, inspect: (step: string)
       const state = step.ended === undefined ? " going" : troubled(step.end) ? " troubled" : "";
       const mark = step.ended === undefined ? `<span class="pulse" aria-hidden="true"></span>` : glyph("machine", 14);
       const how = step.end ? words.ended(step.end) : "";
-      return `<button class="fan-tile${state}" type="button" aria-haspopup="dialog" data-fan="${escape(step.id)}" title="${escape([step.to, how].filter(Boolean).join("\n"))}">${mark}<span class="fan-name">${escape(step.to)}</span></button>`;
+      return `<button class="fan-tile${state}" type="button" aria-pressed="false" data-fan="${escape(step.id)}" title="${escape([step.to, how].filter(Boolean).join("\n"))}">${mark}<span class="fan-name">${escape(step.to)}</span></button>`;
     })
-    .join("")}</div></div>`;
+    .join("")}</div><div class="fan-chosen" hidden></div></div>`;
+  const shown = holder.querySelector<HTMLElement>(".fan-chosen")!;
   holder.addEventListener("click", (event) => {
-    const tile = (event.target as HTMLElement).closest<HTMLElement>("[data-fan]");
+    const target = event.target as HTMLElement;
+    const expand = target.closest<HTMLElement>("[data-step-window]");
+    if (expand) {
+      event.stopPropagation();
+      inspect(expand.dataset.stepWindow!);
+      return;
+    }
+    const tile = target.closest<HTMLElement>("[data-fan]");
     if (!tile) return;
     event.stopPropagation();
-    inspect(tile.dataset.fan!);
+    const show = tile.getAttribute("aria-pressed") !== "true";
+    for (const other of holder.querySelectorAll<HTMLElement>("[data-fan]")) {
+      other.setAttribute("aria-pressed", String(show && other === tile));
+    }
+    const step = deed.steps.find((one) => one.id === tile.dataset.fan);
+    shown.hidden = !show || !step;
+    if (shown.hidden || !step) return shown.replaceChildren();
+    const label = t("在终端中查看", "View in terminal");
+    shown.innerHTML = `<button type="button" class="icon-button" data-step-window="${escape(step.id)}" aria-haspopup="dialog" aria-label="${label}" title="${label}">${glyph("expand", 15)}</button>${sentHtml(step.command, step.tail ?? null, step.end ?? null, words)}`;
   });
   handOnAtEdge(holder.querySelector<HTMLElement>(".fan-grid")!);
   return holder;

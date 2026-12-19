@@ -25,6 +25,8 @@ pub(crate) struct Spec {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// Its session's options (ACP `configOptions`), as last told.
     #[serde(default)]
     pub options: serde_json::Value,

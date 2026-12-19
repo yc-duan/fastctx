@@ -72,11 +72,11 @@ class ExportSheet {
       ? choiceField("notes", t("笔记来源", "Notes from"))
       : `<b>${escape(title)}</b>`;
     const detail = project
-      ? t("项目说明、须知、机器和地址簿，以及已保存的笔记。", "Project description, instructions, computers, paths and saved notes.")
-      : t("每篇笔记保留原有的 Markdown 格式和文件名。", "Each note keeps its Markdown, header and filename.");
+      ? t("项目说明、须知、机器、地址簿和已保存的笔记。", "Project description, instructions, computers, paths and saved notes.")
+      : t("保留原文件名和 Markdown 格式。", "Each note keeps its Markdown, header and filename.");
     const excludes = project
-      ? t("只含你能看到的资料。对话、自动记忆和路径里的文件不随包导出。", "Only visible records are included. Conversations, automatic memories and files at those paths stay separate.")
-      : t("只导出已保存的当前版本，不含已撤下的笔记和草稿。", "Only saved, current versions are included. Retired notes and drafts stay separate.");
+      ? t("仅导出可见资料，不含对话、自动记忆和路径下的文件。", "Only visible records are exported. Chats, automatic memories and files at those paths are excluded.")
+      : t("仅导出当前已保存的版本，不含草稿和已撤下的笔记。", "Only saved, current versions are included. Retired notes and drafts stay separate.");
     const demo = import.meta.env.DEV && !inShell();
     this.sheet.body.innerHTML = `${this.sheet.head(heading,t("关闭","Close"))}
       <div class="hb-package">

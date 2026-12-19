@@ -51,7 +51,7 @@ export function retention(ctx: Context): Sheet {
   const list = () => {
     serial++;
     sheet.body.onsubmit = (event) => event.preventDefault();
-    sheet.body.innerHTML = `${header}<p class="stg-explain">${t("按对话运行的位置设置。到期后会从所有设备删除对话，默认关闭。", "Choose where conversations run. Expiration deletes them on every device. Off by default.")}</p>
+    sheet.body.innerHTML = `${header}<p class="stg-explain">${t("按运行对话的电脑设置，默认关闭。到期后从所有设备删除对话。", "Set a limit per host computer. Off by default. Expired chats are deleted on every device.")}</p>
     ${devices.length > 8 ? searchBox(t("查找电脑", "Find a computer"), "") : ""}
     <div class="stg-choose scroller">${devices.length ? devices.map((d, i) => `<button type="button" data-machine="${i}" ${d.online ? "" : "disabled"}>${deviceMark(ctx.view.devices.find((device) => device.name === d.name))}<span>${escape(d.name)}</span>${d.online ? glyph("chevron", 15) : t("离线", "Offline")}</button>`).join("") : t("没有可设置的电脑", "No computers available")}</div>`;
     filterRows(sheet.body, "[data-machine]", t);

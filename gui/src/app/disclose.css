@@ -208,8 +208,7 @@
 
 .dc-more {
   margin: var(--space-1) 0 0;
-  color: var(--text-3);
-  font-size: var(--size-fine);
+  color: var(--text-2);
 }
 
 .dc-commands {

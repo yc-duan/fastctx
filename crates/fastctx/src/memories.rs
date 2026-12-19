@@ -30,18 +30,24 @@ pub struct Args {
 enum Command {
     /// Show the assignment, last update and measured usage.
     Status,
-    /// Recent organizer turns and topic ids in the personal archive or selected project.
+    /// Recent organizer activity and topic ids in the personal archive or selected project.
     Activity {
         /// Include all visible projects and personal memories.
         #[arg(long, conflicts_with = "project")]
         all: bool,
-        /// Include only turns that changed the archive.
+        /// Include only events that changed the archive.
         #[arg(long)]
         changes: bool,
     },
+    /// Read your organizer correspondence or send a message as the signed-in owner.
+    Organizer {
+        /// Message to the organizer in the selected project, or your personal organizer.
+        #[arg(long)]
+        send: Option<String>,
+    },
     /// List eligible Codex logins and GPT models.
     Logins,
-    /// Send new private workbench messages, visible replies and plans to the model provider through this Codex login.
+    /// Organize private workbench messages and visible replies through this Codex login. The organizer can consult current plans on demand.
     Configure {
         machine: MachineName,
         #[arg(long)]
@@ -50,13 +56,10 @@ enum Command {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
-        /// Start with existing notes and plans. Required when classic notes exist.
+        /// Start with existing notes. Required when classic notes exist.
         /// Starting migration permanently replaces classic notes on this account.
         #[arg(long)]
         migrate: bool,
-        /// Maximum organizer turns per UTC day.
-        #[arg(long, default_value_t = 120)]
-        daily: u16,
     },
     /// Resume processing from now on.
     On,
@@ -81,7 +84,7 @@ enum Command {
         page: Option<std::num::NonZeroU32>,
         words: Vec<String>,
     },
-    /// Add a personal note or correct an existing memory permanently.
+    /// Add a personal note or revise an existing memory.
     Save {
         title: String,
         #[arg(long)]
@@ -166,19 +169,30 @@ async fn manage(args: Args) -> Result<()> {
     let action = match args.command {
         Command::Activity { all, changes } => return activity::show(&view, &key, all, changes),
         Command::Status => {
-            println!("{}", serde_json::to_string_pretty(&view)?);
+            let mut status = serde_json::to_value(&view)?;
+            if let Some(fields) = status["settings"].as_object_mut() {
+                fields.remove("daily");
+            }
+            if let Some(fields) = status["intake"].as_object_mut() {
+                fields.remove("plans");
+            }
+            println!("{}", serde_json::to_string_pretty(&status)?);
             return Ok(());
+        }
+        Command::Organizer { send: None } => Action::Dialogue { key },
+        Command::Organizer { send: Some(text) } => {
+            let id = fastctx_net::sign::random::<16>().map_err(|_| anyhow::anyhow!("could not create a message id"))?;
+            let id = id.iter().map(|b| format!("{b:02x}")).collect();
+            Action::Tell { key, expected: expected()?, id, text }
         }
         Command::Logins => Action::Logins,
         Command::Note { .. } => bail!("leave a note from a conversation"),
-        Command::Configure { machine, home, model, effort, daily, migrate } => {
+        Command::Configure { machine, home, model, effort, migrate } => {
             if migrate && view.version.is_some() {
                 bail!("migration was already requested or memory was enabled; see fastctx memory status");
             }
             if !migrate && view.intake.as_ref().is_some_and(|i| i.notes > 0) {
-                bail!(
-                    "use --migrate to organize existing notes and plans first; originals are kept, activation is permanent"
-                );
+                bail!("use --migrate to organize existing notes first; originals are kept, activation is permanent");
             }
             let Answer::Logins { choices } = ask(Action::Logins).await? else { bail!("missing Codex logins") };
             let choice = choices
@@ -186,11 +200,7 @@ async fn manage(args: Args) -> Result<()> {
                 .find(|c| c.runner.machine == machine && c.runner.dir == home)
                 .ok_or_else(|| anyhow::anyhow!("choose an online workbench login listed by fastctx memory logins"))?;
             let runner = choice.select(model, effort).map_err(anyhow::Error::msg)?;
-            if migrate {
-                Action::Migrate { runner, daily }
-            } else {
-                Action::Configure { expected: view.version, runner, daily }
-            }
+            if migrate { Action::Migrate { runner } } else { Action::Configure { expected: view.version, runner } }
         }
         Command::On => Action::Enable { expected: expected()?, on: true },
         Command::Off => Action::Enable { expected: expected()?, on: false },

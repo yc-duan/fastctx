@@ -26,13 +26,11 @@ impl Memories {
             paragraph(&mut rows, &format!("{line} · {state}"), Role::Text);
             if intake.notes > 0 {
                 let counts = format!(
-                    "{} {} · {} {} · {} {}",
+                    "{} {} · {} {}",
                     intake.notes,
                     w.pick("篇笔记", "notes"),
                     intake.projects,
                     w.pick("个项目", "projects"),
-                    intake.plans,
-                    w.pick("份计划", "plans")
                 );
                 paragraph(&mut rows, &counts, Role::Muted);
             }
@@ -42,13 +40,13 @@ impl Memories {
         paint::open_section(&mut rows, paint::section(heading, &ctx.look));
         let text = if migrating {
             w.pick(
-                "Codex 会先整理已有笔记和计划，完成后再整理新对话。可以暂停，原件仍可导出。",
-                "Codex processes existing notes and plans before new chats. You can pause and export the originals.",
+                "Codex 会先整理已有笔记，完成后再整理新对话。可以暂停，原件仍可导出。",
+                "Codex processes existing notes before new chats. You can pause and export the originals.",
             )
         } else {
             w.pick(
-                "让 Codex 整理对话和计划。智能体可按需查阅个人及项目记忆，你可以核对出处、修订或删除。",
-                "Codex organizes chats and plans. Your agents can look up personal and project memories. You can check sources, edit or delete any topic.",
+                "让 Codex 整理对话。智能体可按需查阅个人及项目记忆，你可以核对出处、修订或删除。",
+                "Codex organizes chats. Your agents can look up personal and project memories. You can check sources, edit or delete any topic.",
             )
         };
         paragraph(&mut rows, text, Role::Text);

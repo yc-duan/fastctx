@@ -1,0 +1,41 @@
+.mem-desk[data-phase=library] .mem-agents {
+  min-height: 0;
+  min-width: 0;
+  padding: var(--space-3) 2px var(--space-5);
+}
+.mem-agents section + section { margin-top: var(--space-5); }
+.mem-agents section h2 { margin-bottom: var(--space-3); }
+.mc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18em), 1fr));
+  gap: var(--space-3);
+}
+.mc-card {
+  display: grid;
+  grid-template-columns: clamp(62px, 22%, 96px) minmax(0,1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: start;
+  min-height: 7em;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-l);
+  background: var(--fill);
+  transition: background-color var(--hover) var(--ease);
+}
+.mc-card:hover { background: var(--fill-strong); }
+.mc-card .mc-drawing { display: block; width: 100%; }
+.mc-card > .glyph { color: var(--text-2); }
+.mc-card-words { display: grid; gap: var(--space-1); min-width: 0; }
+.mc-card-words > :first-child {
+  font-family: var(--font-emphasis);
+  overflow-wrap: anywhere;
+  color: var(--text-strong);
+}
+.mc-card-words > :last-child { color: var(--text-2); }
+.mc-card.mem-running .mc-card-words > :last-child, .mc-card:hover > .glyph { color: var(--accent-bright); }
+.mem-short-name { display:none; }
+@container memories (max-width: 30em) {
+  .mem-chapters button > span:first-child { display: none; }
+  .mem-chapters .mem-short-name { display: inline; }
+  .mc-card { min-height: 6em; padding: var(--space-2) var(--space-3); }
+}

@@ -121,6 +121,8 @@ The execution machine keeps job summaries, outcomes and file changes. **The 90-d
 
 Enable the Workbench on a Codex, Claude Code or Antigravity CLI login under **Agents**. From a terminal, preview the additional settings and permissions with `fastctx apply --target codex --workbench --dry-run`. Repeat without `--dry-run` to proceed, then run `fastctx ui`.
 
+Under **Conversation settings → Models**, set the model, thinking level and startup mode for new Antigravity chats. Available models and levels come from the login after you open a conversation. Explicit choices take precedence. From a terminal, `fastctx profile --antigravity '{"mode":"plan"}'` replaces your preferences with Plan mode. Pass `'{}'` to clear them.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/workbench-dark.png">
   <img src="docs/readme/en/workbench-light.png" alt="An example Workbench conversation about e-book bookmarks, with an illustrated summary and the full plan side by side" width="100%">
@@ -167,21 +169,21 @@ In a terminal, see `fastctx plan summary configure --help` and `fastctx goal rev
 
 ### Memory
 
-Memory is off by default. Open **Memory** in the Workbench sidebar. Choose a computer you own, a Codex login with Workbench enabled, a GPT model and the reasoning effort. The daily limit counts background turns per UTC day. One turn may make several model requests, all charged to that login. You can keep working while the selected computer is offline.
+Memory is off by default. In the Workbench sidebar, open **Memory**. Choose a computer you own, a Codex login with Workbench enabled, a GPT model and a reasoning effort. Migration, ongoing work and replies to your messages use that login’s allowance. You can keep working while the selected computer is offline.
 
-**If you have classic notes, choose whether to migrate.** You can keep using classic notes or leave both features off. Choose **Migrate to memory** to review the sources and select a computer and login. **Start migration** makes the switch permanent. The originals remain available for export. Other project members make their own choice.
+**If you have classic notes, choose whether to migrate.** You can keep using classic notes or leave both features off. **Start migration** makes the switch permanent. The originals remain available for export. Other project members make their own choice. New accounts without classic notes see only memory.
 
-Codex organizes accessible notes and plans first. The migration page shows which originals have been checked, which were skipped and what’s pending. You can leave the page, pause or resume. Until migration finishes, neither collection is supplied to your agents and regular processing stays off.
+One organizer handles the migration. It chooses how to review the notes, combine topics and revise articles. Plans are excluded. Open the chat on the migration page to give the organizer guidance. You can pause and resume without losing saved articles. Once the organizer marks the assignment complete, regular processing starts and your workbench agents can consult memory.
 
-New accounts with no history of classic notes see only memory. You can turn memory off at any time without bringing back classic notes. In a terminal, check `fastctx memory status` and `fastctx memory logins`, then see `fastctx memory configure --help` for setup and `--migrate`.
+Personal work and each project have separate memory agents. **Memory agents** shows who is working. Open a card to talk to an agent, even when it is idle. Notifications point to changed conversations. Agents can search earlier and current private Workbench conversations for your messages, public progress updates and final replies. They can look up the current plan on demand. They do not receive an archive of plan revisions.
 
-New messages, saved plans and the end of a turn trigger work on eligible private conversations. The computer hosting the conversation selects your words, the main agent’s visible progress updates and final answer, and saved plans. It excludes tool calls, command output, internal reasoning and attachment contents. **The selected computer sends these excerpts to the model provider.** Messages may quote files or command results. Assisted conversations and computers shared with another account are excluded.
+**The selected computer sends the text it retrieves to the model provider.** Assisted conversations, computers shared with another account, tool calls, command output, internal reasoning and attachment contents are excluded. Messages may quote files or command results.
 
-- Browse the **Archive** by project or category, check the original wording and make corrections. From a source conversation, choose **Back to memory** in the header to return to the article.
-- **Activity** shows recent changes by day. Select a date to jump to that day or open an article from its title. Under **Settings**, you can change the login and daily limit. Migration and regular processing both use the selected login’s allowance.
-- Codex maintains articles with sources in the background. Your main agent gets a directory of personal and current project topics and chooses what to open. Large directories show titles or sections. The agent can leave an important finding with `fastctx memory note "one short fact"`.
-- Run `fastctx memory search` to browse topics, add `--page 2` to continue, or search text and quotations with `fastctx memory search WORDS`. In a Workbench conversation, `fastctx memory search '#p42'` opens a personal topic and `'#t42'` opens a project topic. Add `--source 1` for messages around the first citation when the original conversation is still accessible. The agent can name another accessible project with `--project NAME`. Lookups do not call a model.
-- Summaries can be wrong. Check sources, correct and pin an entry, or delete it. Switching memory off stops processing and agent access while keeping your entries. Resuming skips conversations from the time it was off. Deleting a memory leaves the original conversation, notes and plans intact. It cannot retract text that already reached a conversation.
+- Browse the **Archive** by project or category. When a source is available, check the original wording and choose **Back to memory** to return to the article. **Activity** lists recent changes by date.
+- Memory agents can create, revise, merge and delete articles, including entries you edited. The main agent gets a directory of personal and current project topics and chooses what to open. Large directories show titles or sections. Record an important finding with `fastctx memory note "one short fact"`.
+- In a terminal, check `fastctx memory status` and `fastctx memory logins`, then see `fastctx memory configure --help` for setup and migration. As the signed-in owner, run `fastctx memory organizer` to read the chat, add `--project NAME` to select a project and `--send "message"` to write to the agent.
+- Run `fastctx memory search` to browse topics, add `--page 2` to continue, or search text and quotations with `fastctx memory search WORDS`. In a Workbench conversation, `fastctx memory search '#p42'` opens a personal topic and `'#t42'` opens a project topic. Add `--source 1` for messages around the first citation when the original conversation is accessible. Lookups do not call a model.
+- Summaries can be wrong. You can correct or delete entries. Switching memory off stops processing and agent access while keeping your entries. Deleting a memory leaves the original conversation, notes and plans intact. It cannot retract text that already reached a conversation.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/memory-dark.png">

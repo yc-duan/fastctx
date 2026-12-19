@@ -47,7 +47,7 @@ export function editor(ctx: Account, book: Collection, entry?: Entry): Sheet {
   const edit = form(ctx, entry ? t("修订记忆", "Edit memory") : t("添加记忆", "Add a memory"),
     `<label>${t("主题", "Topic")}<input type="text" required name="title" value="${escape(entry?.title ?? "")}" autocomplete="off"></label>
      <label>${t("内容", "Memory")}<textarea required rows="6" name="text">${escape(entry?.text ?? "")}</textarea></label>
-     <p class="mem-muted">${t("你保存的内容会固定保留，GPT 不会改写。", "Your text stays pinned. GPT cannot replace it.")}</p>`,
+     <p class="mem-muted">${t("整理智能体可以继续修订或删除这篇记忆。", "The organizer can later revise or remove this article.")}</p>`,
     t("保存", "Save"), async (sheet) => {
       const title = sheet.body.querySelector<HTMLInputElement>("input")!.value.trim();
       const text = sheet.body.querySelector<HTMLTextAreaElement>("textarea")!.value.trim();

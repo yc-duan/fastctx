@@ -1,10 +1,11 @@
-// The running list keeps stop and confirmation local. A command opens
-// the same read-only window as a command in the transcript or on Home.
-
+// Keep the running list compact. Full scripts and output belong to the
+// terminal, so hovering over a long command never obscures nearby jobs.
+import { t } from "../labels";
+import { scriptSaid } from "./deeds/script";
+import "./jobs-panel.css";
 import type { Terminal } from "../terminal/dialog";
 import type { Job } from "../terminal/job";
 import { Popover } from "./popover";
-import { Steady } from "../app/steady";
 import { glyph } from "./glyphs";
 import { escape } from "./prose";
 
@@ -37,7 +38,7 @@ export class JobsPanel {
   private readonly rows = new Map<string, Row>();
   private readonly popover: Popover;
   private readonly list: HTMLUListElement;
-  private readonly steady: Steady;
+  private readonly count: HTMLElement;
   private terminal: Terminal | null = null;
 
   constructor(
@@ -45,10 +46,19 @@ export class JobsPanel {
     pop: HTMLElement,
     private readonly options: JobsPanelOptions,
   ) {
-    pop.innerHTML = `<p class="jobs-title">${escape(options.words.title)}</p><ul class="jobs-list"></ul>`;
+    pop.setAttribute("aria-label", options.words.title);
+    button.setAttribute("aria-haspopup", "dialog");
+    pop.innerHTML = `<header class="jobs-heading"><span class="jobs-mark" aria-hidden="true">${glyph("terminal", 19)}</span>
+      <h2>${escape(options.words.title)}</h2><span class="jobs-total"></span>
+      <button class="icon-button" type="button" data-dismiss aria-label="${t("关闭","Close")}">${glyph("close", 17)}</button>
+    </header><ul class="jobs-list scroller"></ul>`;
+    this.count = pop.querySelector(".jobs-total")!;
     this.list = pop.querySelector("ul")!;
-    this.steady = new Steady(pop);
-    this.popover = new Popover(pop, button, () => this.steady.free());
+    this.popover = new Popover(pop, button);
+    pop.querySelector("[data-dismiss]")!.addEventListener("click", () => {
+      this.show(false);
+      button.focus({ preventScroll: true });
+    });
     button.addEventListener("click", () => this.show(!this.popover.open));
     pop.addEventListener("click", (event) => void this.act(event));
   }
@@ -56,7 +66,7 @@ export class JobsPanel {
   private show(shown: boolean): void {
     if (!shown) return this.popover.hide();
     this.popover.show();
-    this.steady.hold();
+    this.list.scrollTop = 0;
   }
 
   /** Its page is let go. */
@@ -83,15 +93,14 @@ export class JobsPanel {
         this.rows.set(key, row);
         this.list.append(row.element);
       }
+      if (row.job.command !== job.command) row.element.querySelector(".job-command")!.textContent = commandName(job);
       row.job = job;
-      const where = escape(`${job.machine} ${words.lasted(now.getTime() - Date.parse(job.started_at))}`);
-      const shown = row.element.querySelector<HTMLElement>(".job-where")!;
-      if (shown.dataset.drawn !== where) {
-        shown.dataset.drawn = where;
-        shown.innerHTML = where;
-      }
+      const elapsed = words.lasted(Math.max(0, now.getTime() - Date.parse(job.started_at)));
+      const clock = row.element.querySelector("time")!;
+      if (clock.textContent !== elapsed) clock.textContent = elapsed;
     }
-    const count = jobs.length;
+    const count = this.rows.size;
+    if (this.count.textContent !== String(count)) this.count.textContent = String(count);
     this.button.hidden = this.rows.size === 0;
     if (!this.rows.size) this.show(false);
     this.button.title = words.title;
@@ -105,13 +114,14 @@ export class JobsPanel {
     const element = document.createElement("li");
     element.className = "job-item";
     element.dataset.job = job.job;
-    const command = job.command.split("\n")[0] ?? "";
-    const what = `<code class="job-command">${escape(command)}</code><span class="job-where"></span>`;
-    element.innerHTML = `<div class="job-row"><span class="pulse" aria-hidden="true"></span>${
-      this.options.open
-        ? `<button class="job-what" type="button" data-open aria-haspopup="dialog" title="${escape(job.command)}">${what}</button>`
-        : `<span class="job-what" title="${escape(job.command)}">${what}</span>`
-    }${this.options.stop ? `<button class="icon-button job-stop" type="button" data-stop title="${escape(words.stop)}" aria-label="${escape(words.stop)}">${glyph("stop", 14)}</button>` : ""}</div>`;
+    const what = `<code class="job-command">${escape(commandName(job))}</code>
+      <span class="job-where">${glyph("machine", 15)}<span>${escape(job.machine)}</span><span class="job-number">${escape(job.job)}</span></span>`;
+    const stop = escape(`${words.stop} ${job.job}`);
+    element.innerHTML = `<div class="job-row">${this.options.open
+        ? `<button class="job-what" type="button" data-open aria-haspopup="dialog">${what}</button>`
+        : `<span class="job-what">${what}</span>`}
+      <time datetime="${escape(job.started_at)}"></time>${this.options.stop
+        ? `<button class="icon-button job-stop" type="button" data-stop title="${escape(words.stop)}" aria-label="${stop}">${glyph("stop", 17)}</button>` : ""}</div>`;
     return element;
   }
 
@@ -137,12 +147,16 @@ export class JobsPanel {
           "afterend",
           `<div class="jobs-confirm"><span>${escape(words.stopAsk)}</span><button class="ask-button" type="button" data-cancel>${escape(words.cancel)}</button><button class="ask-button ask-primary" type="button" data-confirm>${escape(words.stop)}</button></div>`,
         );
+      const cancel = row.element.querySelector<HTMLElement>("[data-cancel]")!;
+      cancel.focus({ preventScroll: true });
+      cancel.closest(".jobs-confirm")?.scrollIntoView({ block: "nearest" });
       return;
     }
     const confirm = target.closest<HTMLElement>(".jobs-confirm");
     if (!confirm) return;
     if (target.dataset.cancel !== undefined) {
       confirm.remove();
+      row.element.querySelector<HTMLElement>("[data-stop]")?.focus({ preventScroll: true });
       return;
     }
     if (target.dataset.confirm !== undefined && this.options.stop) {
@@ -161,4 +175,12 @@ export class JobsPanel {
       }
     }
   }
+}
+
+function commandName(job: Job): string {
+  const first = job.command.trim().split("\n")[0] ?? "";
+  const primary = scriptSaid(job.command, job.machine)?.trim();
+  if (primary && primary !== "…" && primary !== "__FX_DATA__") return primary;
+  if (!first || /^(echo __FX_DATA__|(?:export |[A-Za-z_]\w*=).+ …$)/.test(first)) return t("Shell 脚本", "Shell script");
+  return first;
 }

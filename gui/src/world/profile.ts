@@ -89,6 +89,7 @@ export interface Profile {
   claude?: Record<string, unknown>;
   /** Codex settings, of `CODEX_SETTINGS` alone. */
   codex?: Record<string, unknown>;
+  antigravity?: Record<string, unknown>;
   servers?: Record<string, Entry>;
 }
 
@@ -102,6 +103,7 @@ export interface ProfileView {
   /** Whether it keeps each family's own prompt; an older one writes it
    *  away. */
   families?: boolean;
+  antigravity_preferences?: boolean;
 }
 
 /** The prompt the agents of `agent`'s family are given. */

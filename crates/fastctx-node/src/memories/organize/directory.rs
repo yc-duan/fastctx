@@ -3,14 +3,12 @@
 //! its view before it can edit an article from an earlier context.
 
 use super::{Archive, Entry, Received, Value, Wake, json};
-use fastctx_types::memories::source::Passage;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::memories) struct Directory {
     pub(super) versions: BTreeMap<String, String>,
     listed: BTreeSet<String>,
-    next_wake: u64,
-    next_passage: u64,
+    fresh: bool,
     budget: usize,
     restored: bool,
 }
@@ -20,14 +18,11 @@ impl Directory {
         // Count serialized bytes, allowing even a byte per token for
         // unusual identifiers. Leave room for input, tools and output.
         let budget = (window.unwrap_or(128_000).min(1_048_576) / 2) as usize;
-        Self {
-            versions: BTreeMap::new(),
-            listed: BTreeSet::new(),
-            next_wake: 0,
-            next_passage: 0,
-            budget,
-            restored: false,
-        }
+        Self { versions: BTreeMap::new(), listed: BTreeSet::new(), fresh: true, budget, restored: false }
+    }
+
+    pub(in crate::memories) fn fresh(&self) -> bool {
+        self.fresh || self.restored
     }
 
     pub(in crate::memories) fn compacted(&mut self) {
@@ -58,7 +53,7 @@ impl Archive {
         if !entry.terms.is_empty() {
             row["terms"] = json!(entry.terms);
         }
-        if entry.pinned || (self.project.is_some() && name.starts_with('p')) {
+        if self.project.is_some() && name.starts_with('p') {
             row["locked"] = json!(true);
         }
         if entry.supplemental() {
@@ -67,22 +62,17 @@ impl Archive {
         row
     }
 
-    fn changes(&self, directory: &mut Directory, mut wake: Option<&mut Wake>) -> Value {
+    fn changes(&self, directory: &mut Directory) -> Value {
         let mut rows = Vec::new();
         let mut left = directory.budget;
         let mut total = 0;
         let mut next = None;
-        let mut notes = Vec::new();
         // Keep the ordinary read order so the first omitted row is a
-        // valid read({start}) cursor. A note must carry its own passage.
+        // valid read({start}) cursor.
         for (name, entry) in self.topics() {
             let index = total;
             total += 1;
             if directory.listed.contains(&name) {
-                continue;
-            }
-            if entry.supplemental() && wake.is_some() {
-                notes.push((index, name, entry));
                 continue;
             }
             if left == 0 {
@@ -100,27 +90,6 @@ impl Archive {
             rows.push(row);
             directory.listed.insert(name);
         }
-        // Supplements have a separate small allowance so that even the
-        // last one in a long collection is considered for absorption.
-        let mut allowance = 24_000;
-        for (index, name, entry) in notes {
-            let row = self.heading(&name, entry);
-            let size = row.to_string().len() + json!(entry.text).to_string().len() + 1;
-            if size > allowance {
-                next = Some(next.map_or(index, |n| n.min(index)));
-                continue;
-            }
-            allowance -= size;
-            if let Some(proof) = entry.evidence.first()
-                && let Some(source) = &mut wake
-            {
-                let mut origin = proof.clone();
-                origin.quote.clear();
-                source.passages.push(Passage { evidence: origin, text: entry.text.clone() });
-            }
-            rows.push(row);
-            directory.listed.insert(name);
-        }
         json!({
             "scope": self.project.as_ref().map_or("personal",|p|p.name.as_str()),
             "directory_changes":rows, "directory_size":total,
@@ -128,53 +97,29 @@ impl Archive {
         })
     }
 
-    pub(super) fn passage(id: u64, passage: &Passage, text: &str) -> Value {
-        let e = &passage.evidence;
-        json!({"passage":id,"source":e.source(),"origin":e.origin,
-            "at":e.at,"speaker":Self::speaker(e),"text":text})
-    }
-
-    pub(in crate::memories) fn accept(&mut self, mut wake: Wake, directory: &mut Directory) -> String {
-        directory.next_wake += 1;
-        let number = directory.next_wake;
-        let mut body = self.changes(directory, Some(&mut wake));
-        let first = directory.next_passage + 1;
-        let passages = wake
-            .passages
-            .iter()
-            .map(|p| {
-                directory.next_passage += 1;
-                Self::passage(directory.next_passage, p, &p.text)
-            })
-            .collect::<Vec<_>>();
-        body["wake"] = json!(number);
-        body["reason"] = json!(wake.reason);
-        body["passages"] = Value::Array(passages);
-        body["continued"] = json!(wake.ticket.more);
-        self.received.push(Received { wake, number, first, done: false });
-        body["pending_wakes"] = json!(self.pending());
+    pub(in crate::memories) fn accept(&mut self, wake: Wake, directory: &mut Directory) -> String {
+        let mut body = self.changes(directory);
+        body["notice"] = Self::notice(&wake);
+        if directory.fresh() && !self.history.is_empty() {
+            body["previous_correspondence"] = json!(self.history);
+        }
+        directory.fresh = false;
+        if !wake.importing {
+            if let Some(source) = &wake.source {
+                self.received.retain(|r| r.wake.source.as_ref().is_none_or(|s| s.address != source.address));
+            }
+            self.received.push(Received { wake, done: false });
+        }
         body.to_string()
-    }
-
-    pub(in crate::memories) fn restoring(&self) -> bool {
-        !self.restore.is_empty()
     }
 
     pub(in crate::memories) fn refresh(&mut self, directory: &mut Directory) -> String {
         directory.compacted();
-        self.restate(directory)
-    }
-
-    pub(in crate::memories) fn restate(&mut self, directory: &mut Directory) -> String {
-        self.read.clear();
-        self.parts.clear();
-        self.restore = self.pending().into_iter().map(|wake| (wake, 0)).collect();
-        directory.listed.clear();
-        let mut body = self.changes(directory, None);
-        body["pending_wakes"] = json!(self.pending());
-        body["after_compaction"] = json!(
-            "Resume pending wakes only. Call read with each pending wake, following next_start until the end. Reread related topics before revising. Changes already staged are reflected here."
-        );
+        let mut body = self.changes(directory);
+        body["notices"] = json!(self.received.iter().map(|r| Self::notice(&r.wake)).collect::<Vec<_>>());
+        body["previous_correspondence"] = json!(self.history);
+        body["destination"] = json!(self.key());
+        body["after_compaction"] = json!("Continue from the saved archive. Look up any sources you need.");
         body.to_string()
     }
 }

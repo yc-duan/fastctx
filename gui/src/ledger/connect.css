@@ -88,7 +88,7 @@
   color: var(--text-strong);
 }
 .at-computers .at-list { max-height: min(46dvh, 420px); overflow: auto; scrollbar-width: thin; }
-.at-list-label, .at-list p { overflow-wrap: anywhere; margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--size-fine); color: var(--text-2); }
+.at-list-label, .at-list p { overflow-wrap: anywhere; margin: 0; padding: var(--space-2) var(--space-3); color: var(--text-2); }
 .at-computers button span { flex: 1; text-align: start; }
 .at-computers button.at-offline { color: var(--text-3); }
 .at-computers button[aria-checked="true"] { color: var(--text-strong); background: var(--fill); }
@@ -108,7 +108,7 @@
   margin-bottom: var(--space-4);
 }
 .at-welcome h2 {
-  font: 400 var(--size-title)/1.35 var(--font-emphasis);
+  font: 400 var(--size-h2)/1.35 var(--font-emphasis);
   margin: 0;
   color: var(--text-strong);
 }
@@ -120,7 +120,6 @@
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
-.at-welcome > small { font-size: var(--size-fine); }
 .at-primary { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-4); max-width: 100%; }
 .at-primary > .sheet-go { height: auto; padding-inline: var(--space-5); justify-content: center; }
 .at-searching { width: min(100%,22em); }
@@ -139,7 +138,7 @@
 }
 .at-ready .at-connection { width: 118px; }
 .at-ready > div { flex: 1; }
-.at-ready p { margin-top: var(--space-1); font-size: var(--size-fine); }
+.at-ready p { margin-top: var(--space-1); }
 .at-ready .at-action { color: var(--text-strong); }
 .at-warning { color: var(--wrong); overflow-wrap: anywhere; }
 .at-group { margin-top: var(--space-6); }
@@ -160,7 +159,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  font: 400 var(--size-h3)/1.4 var(--font-emphasis);
+  font: 400 var(--size-h2)/1.4 var(--font-emphasis);
   color: var(--text-strong);
   overflow-wrap: anywhere;
 }
@@ -216,7 +215,7 @@
   .at-end .at-action { padding-inline: 4px; }
   .at-group .at-columns { padding-block: 2px; min-height: 32px; }
   .at-group .at-columns .at-workbench { font-size: var(--size-fine); }
-  .at-login .at-info, .at-location { font-size: var(--size-fine); padding-left: 26px; }
+  .at-login .at-info, .at-location { padding-left: 26px; }
   .at-login:not(.at-columns) { grid-template-rows: auto auto; }
   .at-meta {
     grid-area: 2 / 1;
@@ -237,7 +236,6 @@
   .at-folder { grid-template-columns: minmax(0,1fr) auto; }
   .at-folder > h2, .folder-row > span { grid-column: 1; }
   .at-folder button { grid-row: 1 / 3; }
-  .folder-row > span { font-size: var(--size-fine); }
 }
 @container ledger (max-width: 385px) {
   .at-ready .at-connection { width: 51px; }
@@ -247,7 +245,6 @@
   .at-login .at-owner { gap: var(--space-1); }
   .at-meta { padding-left: 22px; }
   .at-columns .at-workbench { justify-self: center; }
-  .at-ready strong { font-size: var(--size-fine); }
 }
 @container ledger (max-width: 333px) {
   .at-ready { grid-template-columns: minmax(0,1fr) auto; }

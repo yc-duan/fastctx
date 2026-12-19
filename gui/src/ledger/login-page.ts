@@ -397,10 +397,10 @@ function settings(login: Login): string {
     ${autoRow(login, set)}
     ${claude ? set(t("周额度", "Weekly allowance"), expectLine(login, (days?.weeks ?? []).map((week) => week.value)), word("expect", t("编辑","Edit"))) : ""}
     ${claude ? set(t("Fable 倍率", "Fable multiplier"), `× ${FABLE_TIMES}　${t("其他型号按 API 价计","Other models use API prices")}`, "") : login.family === "antigravity" ? set(t("计量", "Billing"), t("只记 Antigravity 自己报的用量，不估价", "Reported usage only. Antigravity does not provide prices."), "") : set(t("计量", "Billing"), t("按 Codex 报告的 token 数计量", "Token counts reported by Codex."), "")}
-    ${claude ? set(t("重置用量", "Reset usage"), t("厂商重置或部分重置额度后，将本周用量调至相应比例", "Adjust this week’s usage after a full or partial provider reset."), word("reset-usage", t("重置","Reset"))) : ""}
+    ${claude ? set(t("重置用量", "Reset usage"), t("按厂商实际重置的比例调整本周用量", "Adjust this week’s usage after a full or partial provider reset."), word("reset-usage", t("重置","Reset"))) : ""}
     ${resets ? `<div class="lg-set lg-set-fold"><div class="lg-set-what"><b>${t("重置记录","Resets")}</b><small>${resets[0] ? `${t("最近","Latest")} ${escape(resets[0].at)}　${escape(resets[0].how)}` : t("暂无记录", "No records")}</small></div><span class="lg-set-end">${resets.length ? `<button type="button" class="lg-word" data-act="show-resets">${state.editing === "resets" ? t("收起", "Hide") : t("查看", "View")}</button>` : ""}</span>${history}</div>` : ""}
     ${set(t("额度读数", "Reported limits"), login.readAt ? `${t("最近读取","Last read")} ${escape(login.readAt)}` : t("尚未读取", "Not read yet"), word("reread", t("重新读取","Refresh")))}
-    ${login.family === "antigravity" ? set(t("Google 账号", "Google account"), t("以 Google 账号登录或更换账号；登录保存在系统的凭据存储中，这台机器上同一用户的 Antigravity 登录共用", "Sign in or switch Google accounts. Antigravity shares the system sign-in for this user on this computer."), word("sign-in", t("登录…","Sign in…"))) : ""}
+    ${login.family === "antigravity" ? set(t("Google 账号", "Google account"), t("更换账号会影响本机同一用户的所有 Antigravity 登录。凭据由系统保存。", "Switching accounts affects every Antigravity login for this user on this computer. The system stores the credentials."), word("sign-in", t("登录…","Sign in…"))) : ""}
     ${set(t("目录", "Folder"), escape(login.dir), word("copy-dir", t("复制","Copy")))}
     ${login.program ? set(t("程序", "Program"), escape(login.program), "") : ""}
   </div></div>`;

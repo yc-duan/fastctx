@@ -121,11 +121,11 @@ export function whereFiles(ctx: Context): Sheet {
         ? t("原来的电脑已不可用，请重新选择。", "The previous computer is unavailable. Choose another.")
         : t("请先在一台自己的电脑上登录。", "Sign in on one of your computers first.")
       : !computer.online
-        ? t(`${computer.name} 离线，传到这里的文件需等它上线后重试。`, `${computer.name} is offline. Retry uploads to it when it returns.`)
+        ? t(`${computer.name} 已离线，请在上线后重试上传。`, `${computer.name} is offline. Retry uploads to it when it returns.`)
         : id === ""
-          ? t("自动选择优先使用可直连的在线电脑。", "Automatic prefers an online computer with a direct connection.")
-          : t("原件只保存一份。", "Only one original is stored.");
-    hint(sheet, location + t("已有原件可在「文件」中移动。", " Move existing originals under Files."));
+          ? t("优先选择可直连的在线电脑。", "Automatic prefers an online computer with a direct connection.")
+          : t("此设置仅适用于新文件。", "This applies to new files only.");
+    hint(sheet, computer?.online ? location + t("已有原件可在「文件」中移动。", " Move existing originals under Files.") : location);
   });
   return sheet;
 }
@@ -163,7 +163,7 @@ export function archive(ctx: Context): Sheet {
       passage(conversation, t("全部可读对话", "All readable chats")) +
       `<fieldset class="stg-field" aria-label="${t("长期保存电脑", "History computer")}">${choices(t, list, view.policy.archive, none)}</fieldset>
        <p class="stg-help" data-hint aria-live="polite"></p>
-       <p class="stg-help">${t("仅保存对话历史，不含附件原件和完整命令输出。删除对话或失去权限时，副本也会移除。", "File originals and full command output stay separate. Copies are removed when conversations are deleted or access ends.")}</p>`,
+       <p class="stg-help">${t("不含附件原件和完整命令输出。删除对话或失去权限会移除副本。", "Excludes original attachments and full command output. Deleting a chat or losing access removes its copy.")}</p>`,
     apply: () => ctx.change((p) => (p.archive = value(sheet, "computer") || null)),
   });
   connect(sheet);
@@ -177,13 +177,13 @@ export function archive(ctx: Context): Sheet {
         ? id === null
           ? t("原来的电脑已不可用，请重新选择。", "The previous computer is unavailable. Choose another.")
           : t(
-              "按各设备自己的范围保存。缩小范围不会删除对话。",
+              "按各设备的范围保存，不删除对话。",
               "Use each device’s history range. Reducing it does not delete conversations."
             )
         : computer?.online
           ? t(
-              `${name} 会持续保存全部可读历史，已保存的部分可离线阅读。`,
-              `${name} keeps all readable history. Synced pages can be read offline.`
+              `${name} 会自动同步，已保存的对话可离线阅读。`,
+              `${name} syncs automatically. Saved chats are available offline.`
             )
           : t(`${name} 离线，上线后才会继续同步。`, `${name} is offline. Sync will continue when it returns.`)
     );

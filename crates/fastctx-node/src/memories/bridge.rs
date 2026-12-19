@@ -1,4 +1,4 @@
-//! One bounded rendezvous with the active turn. The opaque grant is
+//! Independent inboxes for active organizers. Each opaque grant is
 //! process-local and has no authority once the registration is dropped.
 
 use super::{Library, Node};
@@ -14,24 +14,20 @@ pub(super) struct Invocation {
     pub reply: oneshot::Sender<Result<String, String>>,
 }
 
-struct Binding {
-    grant: String,
-    sender: mpsc::Sender<Invocation>,
-}
-
 #[derive(Default)]
-pub(super) struct Inbox(Mutex<Option<Binding>>);
+pub(super) struct Inbox(Mutex<std::collections::BTreeMap<String, mpsc::Sender<Invocation>>>);
 
 pub(super) struct Open {
     library: Arc<Library>,
+    grant: String,
     sender: mpsc::Sender<Invocation>,
     pub receive: mpsc::Receiver<Invocation>,
 }
 impl Drop for Open {
     fn drop(&mut self) {
         let mut current = self.library.inbox.0.lock();
-        if current.as_ref().is_some_and(|binding| binding.sender.same_channel(&self.sender)) {
-            *current = None;
+        if current.get(&self.grant).is_some_and(|sender| sender.same_channel(&self.sender)) {
+            current.remove(&self.grant);
         }
     }
 }
@@ -39,18 +35,19 @@ impl Drop for Open {
 impl Inbox {
     pub fn bind(library: &Arc<Library>, grant: &str) -> Open {
         let (sender, receive) = mpsc::channel(4);
-        *library.inbox.0.lock() = Some(Binding { grant: grant.to_owned(), sender: sender.clone() });
-        Open { library: library.clone(), sender, receive }
+        library.inbox.0.lock().insert(grant.to_owned(), sender.clone());
+        Open { library: library.clone(), grant: grant.to_owned(), sender, receive }
     }
 
     pub fn accepts(&self, grant: &str) -> bool {
-        self.0.lock().as_ref().is_some_and(|b| b.grant == grant)
+        self.0.lock().contains_key(grant)
     }
 }
 
 pub(crate) async fn tool(node: &Arc<Node>, grant: String, name: String, input: Value) -> Result<String, Failure> {
-    let closed = || Failure::refused("this memory turn has ended");
-    if grant.len() != 64
+    let closed = || Failure::refused("this organizer is no longer active");
+    if name == "run"
+        || grant.len() != 64
         || !fastctx_types::memories::TOOLS.contains(&name.as_str())
         || fastctx_types::json_size(&input).map_or(true, |size| size > 64 * 1024)
     {
@@ -63,8 +60,8 @@ pub(crate) async fn tool(node: &Arc<Node>, grant: String, name: String, input: V
     let (reply, answer) = oneshot::channel();
     {
         let guard = library.inbox.0.lock();
-        let binding = guard.as_ref().filter(|b| b.grant == grant).ok_or_else(closed)?;
-        binding.sender.try_send(Invocation { name, input, reply }).map_err(|_| closed())?;
+        let sender = guard.get(&grant).ok_or_else(closed)?;
+        sender.try_send(Invocation { name, input, reply }).map_err(|_| closed())?;
     }
     let text = tokio::time::timeout(Duration::from_secs(45), answer)
         .await

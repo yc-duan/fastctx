@@ -349,6 +349,7 @@ impl NewTalkPage {
         let table = match login.facts.agent.as_str() {
             "claude" => &profile.claude,
             "codex" => &profile.codex,
+            "antigravity" => profile.antigravity.as_ref()?,
             _ => return None,
         };
         table.get(key)?.as_str().map(str::to_string)
@@ -375,6 +376,7 @@ impl NewTalkPage {
         let agent = login.facts.agent.as_str();
         let key = match agent {
             "claude" => "effortLevel",
+            "antigravity" => "thought_level",
             _ => "model_reasoning_effort",
         };
         let takes = |effort: &String| model.reasoning_efforts.iter().any(|one| one.effort == *effort);

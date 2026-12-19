@@ -1,0 +1,214 @@
+//! A single subscription routes notifications to independent project
+//! contexts. The dispatcher is the only writer of account-wide activity.
+use super::{
+    Library, Node,
+    agent::{Pool, Runner},
+    feed::Feed,
+    import::Import,
+    progress::Tracker,
+    report::Report,
+    work::{self, Wake},
+    worker::{Assignment, enabled},
+};
+use fastctx_types::memories::{Activity, Stage, WorkSource, problems};
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
+
+struct Active {
+    source: WorkSource,
+    mail: watch::Sender<()>,
+}
+
+struct Retry {
+    failures: u8,
+    at: Option<Instant>,
+}
+
+async fn candidate(
+    node: &Arc<Node>,
+    library: &Arc<Library>,
+    feed: &mut Feed,
+    tracker: &mut Tracker,
+    blocked: &BTreeSet<String>,
+) -> Result<Option<Wake>, String> {
+    while let Some(key) = feed.mail.available(blocked) {
+        if let Some(wake) = feed.mail.next(library, Some(&key)).await? {
+            return Ok(Some(wake));
+        }
+    }
+    while let Some(candidate) = feed.matching(|s| !blocked.contains(s)) {
+        let source = candidate.source.clone();
+        match work::current(node, library, tracker, candidate, None).await {
+            Ok(Some(wake)) => return Ok(Some(wake)),
+            Ok(None) => feed.done(&source, false),
+            Err(_) => feed.defer(&source),
+        }
+    }
+    Ok(None)
+}
+
+async fn run(
+    node: &Arc<Node>,
+    library: &Arc<Library>,
+    mut pool: Pool,
+    mut feed: Feed,
+    change: Wake,
+    tx: mpsc::Sender<Activity>,
+) -> (String, Pool, Report, Result<bool, String>) {
+    let mut report = Report::child(tx);
+    let key = change.key().to_owned();
+    let mut tracker = Tracker::default();
+    let mut imports = Import::default();
+    let mut runner =
+        Runner { node, library, feed: &mut feed, tracker: &mut tracker, imports: &mut imports, report: &mut report };
+    let result = pool.process(&mut runner, change).await;
+    (key, pool, report, result)
+}
+
+pub(super) async fn serve(
+    node: &Arc<Node>,
+    library: &Arc<Library>,
+    selected: &mut Assignment,
+    report: &mut Report,
+) -> Result<(), String> {
+    let mut feed = Feed::open(node, library, false).await?;
+    let mut pool = Pool::default();
+    let mut tracker = Tracker::default();
+    let mut active = BTreeMap::<String, Active>::new();
+    let mut retry = BTreeMap::<String, Retry>::new();
+    let (tx, mut rx) = mpsc::channel(32);
+    let mut tasks = FuturesUnordered::new();
+    let mut dirty =
+        !report.status.can_message || report.status.settings != library.revision || report.status.stage != Stage::Ready;
+    report.status.awaiting_completion = false;
+    while library.current(node) && library.runner() {
+        pool.expire(library);
+        let now = Instant::now();
+        for (key, item) in &mut retry {
+            if item.at.is_some_and(|t| t <= now) {
+                item.at = None;
+                if feed.mail.known(key) {
+                    feed.mail.retry(key);
+                }
+                for id in feed
+                    .sources
+                    .values()
+                    .filter(|s| s.key() == key)
+                    .map(|s| s.address.resident.clone())
+                    .collect::<Vec<_>>()
+                {
+                    feed.renew(id);
+                }
+            }
+        }
+        // Scope serialization protects a conversation from being submitted
+        // twice, while unrelated projects can progress during a long read.
+        while tasks.len() < 4 {
+            let blocked = active
+                .keys()
+                .chain(
+                    retry
+                        .iter()
+                        .filter(|(_, r)| r.at.is_some() || r.failures >= problems::MAX_FAILURES)
+                        .map(|(k, _)| k),
+                )
+                .cloned()
+                .collect();
+            let Some(wake) = candidate(node, library, &mut feed, &mut tracker, &blocked).await? else {
+                break;
+            };
+            if !enabled(node, library) {
+                if !library.current(node) {
+                    return Ok(());
+                }
+                report.status.problem = Some(problems::WORKBENCH.into());
+                report.status.retry = Some(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(60));
+                report.save(library, Stage::Waiting).await?;
+                return Ok(());
+            }
+            let key = wake.key().to_owned();
+            let (local, mail) = feed.branch(&key);
+            let source = wake.activity();
+            active.insert(key.clone(), Active { source, mail });
+            tasks.push(Box::pin(run(node, library, pool.take(&key), local, wake, tx.clone())));
+            dirty = true;
+        }
+        let pending = feed.len() as u32;
+        if dirty || report.status.pending != pending {
+            report.status.pending = pending;
+            report.status.active_agents = active.values().map(|a| a.source.clone()).collect();
+            report.status.active = report.status.active_agents.first().cloned();
+            report.status.work = None;
+            report.status.failures = retry.values().map(|r| r.failures).max().unwrap_or(0);
+            let next = retry.values().filter_map(|r| r.at).min();
+            report.status.retry = next.map(|at| {
+                jiff::Timestamp::now()
+                    + jiff::SignedDuration::from_secs(at.saturating_duration_since(Instant::now()).as_secs() as i64)
+            });
+            let stage = if !active.is_empty() {
+                Stage::Running
+            } else if retry.is_empty() {
+                Stage::Ready
+            } else {
+                Stage::Failed
+            };
+            if retry.is_empty() {
+                report.status.problem = None;
+            }
+            report.save(library, stage).await?;
+            dirty = false;
+        }
+        let until = retry.values().filter_map(|r| r.at).min().map(|t| t.saturating_duration_since(Instant::now()));
+        let sleep = match (until, pool.timeout()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        tokio::select! {
+            changed=selected.changed()=>{
+                if changed.is_err() || !library.current(node) || !library.runner() {return Ok(());}
+            }
+            ()=async {if let Some(delay)=sleep {tokio::time::sleep(delay).await} else {std::future::pending().await}}=>{}
+            result=feed.signal()=>{
+                feed.update(node,library,result?).await;
+                for (key,job) in &active {
+                    if feed.mail.forward(key) {job.mail.send_replace(());}
+                }
+            }
+            Some(activity)=rx.recv()=>{report.activity(activity);dirty=true;}
+            Some((key,finished,usage,result))=tasks.next(),if !tasks.is_empty()=>{
+                active.remove(&key);
+                report.include(&usage);
+                while let Ok(activity)=rx.try_recv(){report.activity(activity);}
+                tracker=Tracker::default();
+                if feed.mail.known(&key) {feed.mail.retry(&key);}
+                match result {
+                    Ok(true)=>{
+                        pool.keep(finished);
+                        report.completed();
+                        retry.remove(&key);
+                    }
+                    Ok(false)=>{
+                        retry.insert(key,Retry{at:Some(Instant::now()+Duration::from_secs(1)),failures:0});
+                    }
+                    Err(error)=>{
+                        node.log.line(format_args!("memory organizer stopped: {}",error.chars().take(200).collect::<String>()));
+                        report.status.problem=Some(problems::UNFINISHED.into());
+                        let count=retry.get(&key).map_or(1,|r|r.failures.saturating_add(1));
+                        let at=(count<problems::MAX_FAILURES).then(||Instant::now()+Duration::from_secs(300));
+                        retry.insert(key,Retry{failures:count,at});
+                    }
+                }
+                dirty=true;
+            }
+        }
+    }
+    Ok(())
+}

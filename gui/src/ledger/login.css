@@ -19,7 +19,7 @@
 .lg-sets .lg-set-end .choice-options { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .lg-sets .lg-set-what { flex: 1 1 15em; min-width: min(14em, 100%); }
 .lg-sets .lg-set { row-gap: var(--space-2); }
-.lg-sets .lg-set-what small { line-height: 1.55; user-select: text; color: var(--text-2); }
+.lg-sets .lg-set-what small { font-size: inherit; line-height: 1.55; user-select: text; color: var(--text-2); }
 .lg-sets .lg-set-what b { font-family:var(--font-emphasis); }
 .lg-sets .lg-set-end:has(.choice-options) { max-width:100%; }
 .lg-set .lg-word, .lg-set .lg-switch { min-height: 36px; }
@@ -82,7 +82,6 @@
   :is(.lg, .lg-app) .lg-head-login .segment { padding-inline: 3px; font-size:var(--size-under); }
   .lg-sets .lg-set { column-gap:var(--space-2); }
   .lg-sets .lg-set-what { min-width:0; flex-basis: 12em; }
-  .lg-sets .lg-set-what small { font-size:var(--size-fine); }
   .lg-sets .lg-set .lg-set-end .choice { padding-inline:6px; }
 }
 @container ledger (max-width: 20em) {

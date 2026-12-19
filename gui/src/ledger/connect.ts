@@ -34,7 +34,7 @@ function start(device: Machine): string {
     : t("把 run 接入你的智能体", "Connect run to your agent");
   const body = busy ? t("正在检查常用的安装位置和配置目录。","Looking in the usual installation and configuration folders.")
     : device.scanFailed ? escape(device.scanFailed)
-    : searched ? t("已检查常用位置。如果登录保存在其他目录，可以选择相应文件夹。","The usual locations were checked. If your login is elsewhere, select its folder.")
+    : searched ? t("常用位置没有找到登录。请选择登录所在的文件夹。","Select the login folder if it’s outside the usual locations.")
     : t("让智能体在本机和其他电脑上运行命令、读写文件。", "Use the agent you already know to work on this computer and others.");
   return `<div class="lg-body lg-sheet at-first${busy ? " scanning" : ""}">
     <div class="at-welcome">
@@ -45,7 +45,7 @@ function start(device: Machine): string {
           <button type="button" class="sheet-go" data-act="${searched ? "add-folder" : "scan"}">${glyph(searched ? "folder" : "scan",18)}<span>${searched ? t("选择文件夹","Choose a folder") : label}</span></button>
           ${searched ? "" : `<button type="button" class="at-action" data-act="add-folder">${t("指定文件夹","Select a folder")}</button>`}
         </div>`}
-      ${!busy && !searched ? `<small>${t("扫描不会更改设置。接入前可预览每项改动。", "Scanning leaves settings untouched. Review every change before connecting.")}</small>` : ""}
+      ${!busy && !searched ? `<small>${t("扫描不改设置，接入前可预览改动。", "Scanning changes nothing. Preview edits before connecting.")}</small>` : ""}
     </div>
   </div>`;
 }
@@ -58,11 +58,11 @@ function toolStatus(rows: Login[]): string {
   const claim = hasTools ? t(`${count} 个登录已接入`, count === 1 ? "1 connected login" : `${count} connected logins`) :
     t("选择要接入的登录", "Choose a login to connect");
   const body = !hasTools
-    ? t("接入后，智能体可通过 run 执行命令和读写文件。确认前可预览改动。", "Give an agent the run tool for commands and files. Review changes before you connect.")
+    ? t("接入后可用 run 执行命令、读写文件。确认前可预览改动。", "Give an agent the run tool for commands and files. Review changes before you connect.")
     : enabled
-      ? t("工作台已开启，可在 Fastctx 中新建对话。", "Workbench is on. You can start a chat in Fastctx.")
+      ? t("工作台已开启，可直接新建对话。", "Workbench is on. You can start a chat in Fastctx.")
       : available
-        ? t("在智能体中新开会话即可使用 run。开启工作台后，也能在 Fastctx 中对话。", "Start a new agent session to use run. Turn on Workbench to chat in Fastctx.")
+        ? t("新会话可用 run。开启工作台后也能在 Fastctx 中对话。", "New agent sessions can use run. Enable Workbench to chat in Fastctx.")
         : t("在智能体中新开会话即可使用 run。", "Start a new agent session to use run.");
   return `<div class="at-ready">
     ${connected}

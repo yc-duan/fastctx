@@ -74,7 +74,7 @@
 .la-saving {
   color: var(--text-2);
   font-family: inherit;
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
 }
 
 .la-term {
@@ -102,7 +102,7 @@
 
 .la-meter .lg-cell small {
   color: var(--text-2);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -170,7 +170,6 @@
 
 .la-sheet .lg-edit-note {
   margin: var(--space-1) 0 0;
-  font-size: var(--size-fine);
   line-height: var(--leading-prose);
   color: var(--text-2);
 }
@@ -251,7 +250,6 @@
   .la-row > .lg-mark-end { grid-area: arrow; }
   .la-meter > span:first-child { display: inline-block; }
   .la-options { grid-template-columns: minmax(0, 1fr); }
-  .la-sheet .la-term { font-size: var(--size-fine); }
   .la-term > span { overflow-wrap: anywhere; white-space: normal; text-align: right; }
 }
 
@@ -284,9 +282,6 @@
   }
   .lg-head-login .lg-ident .lg-title {
     font-size: var(--body-size);
-  }
-  .lg-head-login .lg-ident p {
-    font-size: var(--size-fine);
   }
 }
 

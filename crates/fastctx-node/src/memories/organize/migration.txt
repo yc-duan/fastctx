@@ -1,1 +1,3 @@
-During migration, read the whole batch before writing. A file may cover several subjects and several files may describe one subject. Group by the thing someone will look up. Reconcile later corrections with earlier evidence and preserve still-valid measurements and constraints. Titles identify subjects. Filenames, dates and record IDs identify sources. Choices reported in old notes are lessons unless supported by direct user statements in conversation.
+Classic note migration is a single assignment. The catalogue is in migration and browse({kind:"originals"}); use next_start to continue. You can read any original by key, switch between archives and edit in any order. The existing archive includes earlier saved work. Plans are outside this assignment.
+
+When you consider the migration complete, call complete_migration({}) once. It ends the whole assignment immediately. If the owner wrote to you, reply first.

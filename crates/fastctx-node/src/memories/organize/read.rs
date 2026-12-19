@@ -7,7 +7,6 @@ use serde::Deserialize;
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Read {
-    wake: Option<u64>,
     topics: Vec<String>,
     terms: Vec<String>,
     start: usize,
@@ -15,9 +14,6 @@ pub(super) struct Read {
 
 impl Read {
     pub(super) fn checked(mut self) -> Result<Self, String> {
-        if self.wake.is_some() && self.full() {
-            return Err("request a wake separately from directory topics".into());
-        }
         if self.topics.len() > 12 || self.terms.len() > 12 || self.terms.iter().any(|t| t.len() > 256 || t.is_empty()) {
             return Err("read up to twelve topics or search terms".into());
         }
@@ -136,48 +132,9 @@ impl Archive {
         chunks
     }
 
-    fn source_passages(&mut self, wake: u64, start: usize) -> Result<String, String> {
-        let record =
-            self.received.iter().find(|r| r.number == wake && !r.done).ok_or("choose a pending wake from this turn")?;
-        let mut at = 0;
-        let mut rows = Vec::new();
-        let mut bytes = 0;
-        let mut next = None;
-        'sources: for (offset, item) in record.wake.passages.iter().enumerate() {
-            let mut rest = item.text.as_str();
-            while !rest.is_empty() {
-                let (text, after) = rest.split_at(part_bytes(rest));
-                rest = after;
-                if at >= start {
-                    let mut row = Self::passage(record.first + offset as u64, item, text);
-                    row["continued"] = json!(!rest.is_empty());
-                    bytes += row.to_string().len() + 1;
-                    if bytes > 30_000 && !rows.is_empty() {
-                        next = Some(at);
-                        break 'sources;
-                    }
-                    rows.push(row);
-                }
-                at += 1;
-            }
-        }
-        if self.restore.get(&wake) == Some(&start) {
-            if let Some(offset) = next {
-                self.restore.insert(wake, offset);
-            } else {
-                self.restore.remove(&wake);
-            }
-        }
-        Ok(json!({"wake":wake,"passages":rows,"next_start":next}).to_string())
-    }
-
     pub(super) fn read(&mut self, request: Read) -> Result<String, String> {
-        if let Some(wake) = request.wake {
-            return self.source_passages(wake, request.start);
-        }
         let mut rows = Vec::new();
         let mut bytes = 0;
-        let mut presented = Vec::new();
         let mut skip = request.start;
         let mut next = None;
         'topics: for (handle, topic) in self.topics().filter(|(k, t)| request.matches(k, t)) {
@@ -195,8 +152,7 @@ impl Archive {
                 };
                 self.pieces(&handle, item)
             };
-            let count = group.len();
-            for (i, row) in group.into_iter().enumerate() {
+            for row in group {
                 if skip > 0 {
                     skip -= 1;
                     continue;
@@ -209,17 +165,7 @@ impl Archive {
                     next = Some(request.start + rows.len());
                     break 'topics;
                 }
-                if request.full() {
-                    presented.push((handle.clone(), i, count));
-                }
                 rows.push(row);
-            }
-        }
-        for (handle, part, count) in presented {
-            let seen = self.parts.entry(handle.clone()).or_default();
-            seen.insert(part);
-            if seen.len() == count {
-                self.read.insert(handle);
             }
         }
         Ok(json!({"topics":rows,"next_start":next}).to_string())

@@ -36,8 +36,7 @@ pub(crate) fn remember(node: &Node, dir: &Path, options: &Value) {
     }
 }
 
-/// The models of the login `dir`, each with the thinking levels its session
-/// listed, as last told.
+/// ACP reports thinking levels for the selected model only.
 pub(crate) fn of(node: &Node, dir: &Path) -> Vec<AgentModel> {
     let Some((_, options)) = all(node).into_iter().find(|(known, _)| crate::homes::same_dir(known, dir)) else {
         return Vec::new();
@@ -69,12 +68,13 @@ pub(crate) fn of(node: &Node, dir: &Path) -> Vec<AgentModel> {
         .map(|(value, name)| AgentModel {
             id: value.clone(),
             is_default: value == current,
-            model: value,
+            model: value.clone(),
             display_name: name,
             description: String::new(),
-            default_reasoning_effort: level.to_string(),
+            default_reasoning_effort: if value == current { level.to_string() } else { String::new() },
             reasoning_efforts: levels
                 .iter()
+                .filter(|_| value == current)
                 .map(|(effort, name)| ReasoningEffort { effort: effort.clone(), description: name.clone() })
                 .collect(),
             context_window: None,

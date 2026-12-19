@@ -73,6 +73,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 jiff.workspace = true
 notify = "8"
 quick-xml = "0.42"
+regex = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"

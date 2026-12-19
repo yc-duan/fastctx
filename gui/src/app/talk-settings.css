@@ -59,7 +59,7 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font: 400 var(--size-head) / var(--leading-heading) var(--font-emphasis);
+  font: 400 var(--size-h2) / var(--leading-heading) var(--font-emphasis);
   color: var(--text-strong);
 }
 .cset-card .prof-account {
@@ -103,8 +103,15 @@
   }
 }
 
-/* Keep both sections in the reading order on a narrow page. The link
-   beside a sticky heading jumps to the other section without hiding it. */
+@container cset (min-width: 74em) {
+  .cset-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(28px, 3cqi, 52px);
+    padding-inline: max(var(--gutter), calc((100% - 91rem) / 2));
+  }
+}
+
+/* Cycle through sticky headings on a narrow screen. */
 @container cset (max-width: 56em) {
   .cset-cards {
     grid-template-columns: minmax(0, 1fr);
@@ -122,7 +129,14 @@
     gap: 0 var(--space-2);
     padding-block: 2px;
   }
-  .cset-card-name { flex: 1 0 auto; font-size: var(--size-h2); }
+  .cset-card-name { flex: 1 0 auto; }
+  .cset-card .prof-status {
+    position: absolute;
+    inset-block-start: calc(100% + var(--space-2));
+    inset-inline-end: 0;
+    background: var(--bg);
+    padding-inline: var(--space-2);
+  }
   .cset-card .prof-status:empty,
   .cset-card .prof-account:empty { display: none; }
   .cset-jump {
@@ -135,7 +149,7 @@
     color: var(--text-2);
     border-radius: var(--radius-s);
   }
-  .cset-card:not([data-first]) .cset-jump .glyph { rotate: 180deg; }
+  .cset-card:last-child .cset-jump .glyph { rotate: 180deg; }
   .cset-jump:hover { color: var(--text-strong); background: var(--fill); }
   .cset-card .host-prefs > .hp-board > .home-section:first-child { margin-top: var(--space-3); }
 }
@@ -167,5 +181,9 @@
 @container cset (max-width: 24em) {
   .cset-tabs { gap: 1px; }
   .cset-tabs .segment { padding-inline: 2px; }
-  .cset-tabs:lang(en) .segment { font-size: min(var(--body-size), 4.45cqi); }
+  .cset-tabs:lang(en) .segment {
+    white-space: normal;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
 }

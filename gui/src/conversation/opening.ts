@@ -4,11 +4,11 @@ export type Opening = "waiting" | "unconfirmed";
 
 export function openingMessage(stage: Opening, english: boolean): string {
   if (stage === "waiting") return english
-    ? "Still waiting for the conversation to open. You can leave this page while we check the same request."
-    : "新对话还没确认。可以先离开此页，Fastctx 会继续等这次请求的结果。";
+    ? "Waiting for the chat to open. You can leave this page."
+    : "正在等待新对话打开。离开此页后仍会继续等待。";
   return english
-    ? "The conversation may have opened. Check recent conversations before sending the first message again."
-    : "还不能确认对话是否已创建。请先查看最近的对话，避免重复发送第一条消息。";
+    ? "The chat may have opened. Check recent chats before resending."
+    : "新对话可能已创建。重发前请先查看最近的对话。";
 }
 
 export function unconfirmed(error: unknown): error is { unconfirmed: true; message: string } {

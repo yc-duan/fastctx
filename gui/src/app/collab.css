@@ -217,7 +217,7 @@
 .ps-sheet .ps-text {
   max-height: 30vh;
   font-family: var(--font-reading);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
   line-height: var(--leading-prose);
 }
 

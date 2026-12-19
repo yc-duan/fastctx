@@ -6,7 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const TOOLS: [&str; 3] = ["read", "revise", "finish"];
+pub const TOOLS: [&str; 8] =
+    ["read", "revise", "remove", "reply", "browse", "run", "select_archive", "complete_migration"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -86,15 +87,15 @@ impl Change {
         let mut old = book.entries.iter().map(|e| (e.id, e)).collect::<BTreeMap<_, _>>();
         let mut changed = BTreeSet::new();
         for id in &self.remove {
-            if old.remove(id).is_none_or(|e| e.pinned) || !changed.insert(*id) {
-                return Err("a protected or missing memory cannot be retired".into());
+            if old.remove(id).is_none() || !changed.insert(*id) {
+                return Err("the selected memory has already been removed".into());
             }
         }
         for item in &self.put {
             if item.pinned
                 || item.reference.is_some()
                 || !changed.insert(item.id)
-                || (item.id <= book.next && old.get(&item.id).is_none_or(|e| e.pinned))
+                || (item.id <= book.next && !old.contains_key(&item.id))
             {
                 return Err("a memory was removed or corrected".into());
             }

@@ -1039,6 +1039,9 @@ pub struct View {
     /// earlier one writes it away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub family_prompts: bool,
+    /// The hub preserves Antigravity preferences across profile updates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub antigravity_preferences: bool,
     /// The hub keeps the presets of model collaboration (`Callee::preset`,
     /// `Collab::shelved`); an earlier one writes them away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1174,6 +1177,7 @@ impl View {
             storage: false,
             subagents: false,
             family_prompts: false,
+            antigravity_preferences: false,
             collab_presets: false,
             versions: false,
             package_progress: false,

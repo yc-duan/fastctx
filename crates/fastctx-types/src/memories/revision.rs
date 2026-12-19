@@ -121,46 +121,17 @@ impl Book {
         self.forgotten.clear();
     }
 
-    /// Entries corrected while the organizer was running win. Source time
-    /// takes precedence over arrival order across computers.
-    pub fn remember(&mut self, mut incoming: Entry) -> Result<bool, String> {
-        let title = identity(&incoming.title);
-        let body = identity(&incoming.text);
-        if incoming.evidence.is_empty()
-            || self.excluded(&incoming.title)
-            || self.excluded(&incoming.text)
-            || incoming.evidence.iter().any(|e| self.excluded(&e.quote))
-        {
-            return Ok(false);
-        }
-        let same = self.entries.iter().position(|e| e.title_hash() == title || e.text_hash() == body);
-        let index = if incoming.id == 0 {
-            same
-        } else {
-            let Some(i) = self.entries.iter().position(|e| e.id == incoming.id) else { return Ok(false) };
-            if same.is_some_and(|other| other != i) {
-                return Ok(false);
-            }
-            Some(i)
-        };
+    /// An explicit id names the only article this edit may replace.
+    /// The ledger checks its expected version against concurrent human edits.
+    pub fn remember(&mut self, mut incoming: Entry) -> Result<(), String> {
         incoming.pinned = false;
-        if let Some(i) = index {
-            let old = &self.entries[i];
-            if old.pinned || old.changed > incoming.changed {
-                return Ok(false);
-            }
-            if old.has_user_evidence() && !incoming.has_user_evidence() {
-                return Ok(false);
-            }
-            incoming.id = old.id;
-            if old.accepts(&incoming) {
-                return Ok(false);
-            }
-            self.entries[i] = incoming;
-        } else {
+        if incoming.id == 0 {
             incoming.id = self.reserve()?;
             self.entries.push(incoming);
+        } else {
+            let old = self.entries.iter_mut().find(|e| e.id == incoming.id).ok_or("this article has been removed")?;
+            *old = incoming;
         }
-        Ok(true)
+        Ok(())
     }
 }

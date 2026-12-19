@@ -77,16 +77,16 @@ impl Memories {
                         w.pick("暂停迁移并保留进度。", "Pause migration and keep progress.")
                     } else {
                         w.pick(
-                            "继续用所选 Codex 迁移笔记和计划，跳过已整理的原件。",
-                            "Resume migration with Codex and skip completed versions.",
+                            "继续用所选 Codex 迁移笔记，保留已有记忆。",
+                            "Resume migration with Codex with the existing archive.",
                         )
                     }
                 } else if settings.on {
                     w.pick("保留已有内容，停止整理和引用。", "Stop organization and recall. Keep existing memories.")
                 } else {
                     w.pick(
-                        "Codex 将把新的对话文字和计划发给模型服务商，使用所选登录的额度。",
-                        "Codex sends new chat excerpts and plans to the model provider using this login's allowance.",
+                        "Codex 按需读取私人对话和当前计划，使用所选登录的额度。",
+                        "Codex can consult private chats and current plans using this login's allowance.",
                     )
                 };
                 Over::Confirm(Action::Enable { expected: version, on: !settings.on }, Confirm::new(go, text, go))
@@ -138,13 +138,13 @@ impl Memories {
                 Over::Form(
                     Edit::Entry(prior.map(|e| e.id), book.version),
                     Form::new(
-                        w.pick("固定记忆", "Pin memory"),
+                        w.pick("编辑记忆", "Edit memory"),
                         w.pick("保存", "Save"),
                         vec![
                             Field::text("title", w.pick("主题", "Topic"), prior.map_or("", |e| &e.title)).needed(),
                             Field::lines("text", w.pick("内容", "Text"), prior.map_or("", |e| &e.text))
                                 .needed()
-                                .hint(w.pick("手动保存后 GPT 不会改写。", "GPT cannot replace your edits.")),
+                                .hint(w.pick("整理智能体可以继续修订。", "The organizer can revise this later.")),
                         ],
                     ),
                 )
@@ -225,22 +225,16 @@ impl Memories {
                     }
                     let fields = vec![
                         Field::choice("model", "GPT", choices, model).hint(w.pick(
-                            "新消息、计划变更和轮末，Codex 会把本人对话文字和计划发给模型服务商，使用所选登录的额度。工具与附件不参与。",
-                            "Codex sends private chat text and plans to the provider on new messages, plan changes and turn endings. It uses this login's allowance. Tools and attachments stay out.",
+                            "Codex 按需向模型服务商发送私人对话文字及当前计划，使用所选登录的额度。工具与附件不参与。",
+                            "Codex sends private chat text and current plans to the provider on demand. It uses this login's allowance. Tools and attachments stay out.",
                         )),
                         Field::choice("effort",w.pick("推理强度","Reasoning effort"),efforts,effort),
-                        Field::text(
-                            "daily",
-                            w.pick("每日轮数上限（UTC）", "Turns per UTC day"),
-                            &prior.map_or(120, |s| s.daily).to_string(),
-                        )
-                        .needed(),
                     ];
                     self.form = Some(Over::Form(
                         Edit::Configure(choice, reading.view.version, migrate),
                         Form::new(
                             if migrate {
-                                w.pick("迁移笔记和计划，保留原文。开始后无法切回经典笔记。","Migrate notes and plans. Originals are kept. Starting migration permanently replaces classic notes.")
+                                w.pick("迁移笔记，保留原文。开始后无法切回经典笔记。","Migrate notes. Originals are kept. Starting migration permanently replaces classic notes.")
                             } else if reading.view.intake.as_ref().is_some_and(|i| i.used_classic) {
                                 w.pick(
                                     "开启记忆后无法切回经典笔记。",
@@ -280,10 +274,6 @@ impl Memories {
                         None
                     }
                     Edit::Configure(choice, expected, migrate) => {
-                        let Ok(daily @ 1..=2000) = form.text("daily").parse::<u16>() else {
-                            form.wrong("daily", w.pick("使用 1 到 2000 的整数", "Use an integer from 1 to 2000"));
-                            return Act::Stay;
-                        };
                         let mut runner = choice.runner.clone();
                         let model = form.text("model");
                         let effort = form.text("effort");
@@ -303,9 +293,9 @@ impl Memories {
                         runner.model = (!model.is_empty()).then_some(model);
                         form.working(ctx);
                         Some(if *migrate {
-                            Action::Migrate { runner, daily }
+                            Action::Migrate { runner }
                         } else {
-                            Action::Configure { expected: *expected, runner, daily }
+                            Action::Configure { expected: *expected, runner }
                         })
                     }
                     Edit::Entry(id, expected) => {

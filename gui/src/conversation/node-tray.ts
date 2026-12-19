@@ -244,7 +244,7 @@ export class NodeTray {
       return why != null ? { state: "failed" as const, fact: this.words.failed(why), retry: upload?.key ?? null, why }
         : { state: "sending" as const, retry: null, why: null,
             fact: upload ? transferText(this.words, upload.checking, upload.sent, upload.size) : this.words.sending,
-            progress: upload?.size ? 100 * upload.sent / upload.size : null };
+          };
     };
     const open = (file: File | null | undefined) => file?.type.startsWith("text/plain")
       ? () => { void import("./text-preview").then(({ previewText }) => previewText(file, this.words.text)); } : undefined;

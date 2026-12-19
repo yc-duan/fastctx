@@ -45,6 +45,7 @@ const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 pub enum Host {
     Claude,
     Codex,
+    Antigravity,
 }
 
 impl Host {
@@ -52,6 +53,7 @@ impl Host {
         match self {
             Host::Claude => "claude",
             Host::Codex => "codex",
+            Host::Antigravity => "antigravity",
         }
     }
 
@@ -59,6 +61,10 @@ impl Host {
         match self {
             Host::Claude => &view.profile.claude,
             Host::Codex => &view.profile.codex,
+            Host::Antigravity => {
+                static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
+                view.profile.antigravity.as_ref().unwrap_or(&EMPTY)
+            }
         }
     }
 
@@ -70,6 +76,7 @@ impl Host {
         match self {
             Host::Claude => "effortLevel",
             Host::Codex => "model_reasoning_effort",
+            Host::Antigravity => "thought_level",
         }
     }
 
@@ -77,6 +84,7 @@ impl Host {
         match self {
             Host::Claude => "autoCompactWindow",
             Host::Codex => "model_context_window",
+            Host::Antigravity => unreachable!("ACP has no context size control"),
         }
     }
 }
@@ -97,6 +105,7 @@ pub enum Line {
     Verbosity,
     HideReasoning,
     RawReasoning,
+    Mode,
 }
 
 impl Line {
@@ -113,6 +122,7 @@ impl Line {
                 Line::Git,
                 Line::Attribution,
             ],
+            Host::Antigravity => &[Line::Model, Line::Effort, Line::Mode],
             Host::Codex => &[
                 Line::Model,
                 Line::Effort,
@@ -129,6 +139,7 @@ impl Line {
     /// The key of a line that is one key of the host's table, set or not.
     fn key(self) -> Option<&'static str> {
         Some(match self {
+            Line::Mode => "mode",
             Line::Language => "language",
             Line::OutputStyle => "outputStyle",
             Line::Summaries => "showThinkingSummaries",
@@ -235,6 +246,7 @@ fn compact_of(host: Host, table: &Map<String, Value>, model: Option<&AgentModel>
                 _ => Compact::Standard,
             }
         }
+        Host::Antigravity => Compact::Standard,
         Host::Codex => codex_share(table, model).map_or(Compact::Standard, Compact::Share),
     }
 }
@@ -253,7 +265,12 @@ fn put(table: &mut Map<String, Value>, key: &str, value: Option<Value>) {
 /// Makes `edit` to a host's table.
 fn apply(host: Host, table: &mut Map<String, Value>, edit: &Edit, models: &[AgentModel]) {
     match edit {
-        Edit::Key(key, value) => put(table, key, value.clone()),
+        Edit::Key(key, value) => {
+            if host == Host::Antigravity && *key == "model" && table.get(*key) != value.as_ref() {
+                table.remove("thought_level");
+            }
+            put(table, key, value.clone());
+        }
         Edit::Window(size) => {
             // Codex's compaction point keeps its share of the new window.
             let kept = (host == Host::Codex).then(|| codex_share(table, chosen(table, models))).flatten();
@@ -346,6 +363,10 @@ impl PrefsPage {
         }
     }
 
+    fn supported(&self, view: &ProfileView) -> bool {
+        view.kept && (self.host != Host::Antigravity || view.antigravity_preferences)
+    }
+
     fn table(&self) -> Option<&Map<String, Value>> {
         self.view.as_deref().map(|view| self.host.table(view))
     }
@@ -363,6 +384,7 @@ impl PrefsPage {
             .unwrap_or_default();
         let told: Vec<String> = match self.host {
             Host::Claude => told.into_iter().filter(|effort| EFFORTS.contains(&effort.as_str())).collect(),
+            Host::Antigravity => return told,
             Host::Codex => told,
         };
         if told.is_empty() { EFFORTS.iter().map(|effort| (*effort).to_string()).collect() } else { told }
@@ -411,6 +433,11 @@ impl PrefsPage {
                 }
                 choices
             }
+            Line::Mode => vec![
+                (words.pick("跟随登录", "Use login setting").to_string(), Edit::Key("mode", None)),
+                key("mode", words.pick("常规", "Default"), "default".into()),
+                key("mode", words.pick("计划", "Plan"), "plan".into()),
+            ],
             Line::Language => Vec::new(),
             Line::OutputStyle => vec![
                 (standard, Edit::Key("outputStyle", None)),
@@ -500,6 +527,7 @@ impl PrefsPage {
                     (_, Compact::Never) => return (said, words.prefs_never_tip().to_string()),
                     (Host::Claude, Compact::Share(share)) => claude_compacts(window, Some(share)),
                     (Host::Claude, _) => claude_compacts(window, None),
+                    (Host::Antigravity, _) => return Default::default(),
                     (Host::Codex, _) => table
                         .get("model_auto_compact_token_limit")
                         .and_then(Value::as_u64)
@@ -520,6 +548,7 @@ impl PrefsPage {
                 let table = match host {
                     Host::Claude => &mut profile.claude,
                     Host::Codex => &mut profile.codex,
+                    Host::Antigravity => profile.antigravity.get_or_insert_default(),
                 };
                 apply(host, table, &edit, &models);
             })
@@ -625,7 +654,7 @@ impl View for PrefsPage {
             KeyCode::Enter => {
                 let Some(line) = lines.get(self.list.selected).copied() else { return Act::Stay };
                 // An older hub keeps no profile, and takes no change to one.
-                if !self.view.as_ref().is_some_and(|view| view.kept) {
+                if !self.view.as_ref().is_some_and(|view| self.supported(view)) {
                     return Act::Stay;
                 }
                 if line == Line::Language {
@@ -656,7 +685,7 @@ impl View for PrefsPage {
         let lines = Line::of(self.host);
         let mut rows = Vec::new();
         match (&self.view, &self.failed) {
-            (Some(view), _) if !view.kept => rows.push(Row::new(quiet(ctx, words.settings_older_hub()))),
+            (Some(view), _) if !self.supported(view) => rows.push(Row::new(quiet(ctx, words.settings_older_hub()))),
             (Some(_), _) => {
                 let label = lines.iter().map(|line| text::width(words.prefs_line(*line))).max().unwrap_or(0) + 3;
                 for (item, line) in lines.iter().enumerate() {
@@ -684,7 +713,7 @@ impl View for PrefsPage {
             (None, None) => rows.push(Row::new(quiet(ctx, words.lines_reading()))),
         }
         self.list.clamp(lines.len());
-        let editable = self.view.as_ref().is_some_and(|view| view.kept);
+        let editable = self.view.as_ref().is_some_and(|view| self.supported(view));
         let mut keys = Vec::new();
         if editable {
             keys.push(("Enter", words.kit_change()));

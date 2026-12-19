@@ -197,6 +197,13 @@ export interface PageOptions {
   };
   /** Where the words being written are kept between visits. */
   draftKey?: string;
+  /** A private correspondent with a receipt-based mailbox. It accepts
+   * messages while working and owns its draft outside the resident queue. */
+  direct?: {
+    draft(): string;
+    keep(text: string): void;
+    enabled(): boolean;
+  };
   /** Where this device keeps which view the conversation was last read
    *  in (`world-voice.md`, 两种看法). */
   viewKey?: string;
@@ -1022,7 +1029,25 @@ export class ConversationPage {
   /** Back to the newest: at once, however far, and following it from
    *  there, as the reader asked, until they move the view again. */
   private latestRead = 0;
+  /** A normal navigation must choose the tail before the first layout.
+   * A retained page may still have an anchor and an outstanding history lookup. */
+  enterLatest(): void {
+    this.latestRead++;
+    this.wantedTurn = null;
+    this.place = null;
+    this.placeUntil = 0;
+    this.readAt = -Infinity;
+    this.steering = this.pointerPaging = false;
+    this.glide?.stop();
+    this.following = true;
+    this.unhold();
+    this.forgetGaps();
+    this.shownAgain();
+    this.update({read:true});
+  }
+
   private toLatest(): void {
+    this.wantedTurn = null;
     this.latestRead += 1;
     this.following = true;
     // A view held still while the reader's place is read again is let go
@@ -1440,7 +1465,9 @@ export class ConversationPage {
       return;
     }
     if (!turn) return;
+    const visit = this.latestRead;
     void this.options.conversation.reachTurn(turn).then((reached) => {
+      if (visit !== this.latestRead || this.suspended || this.left) return;
       this.render();
       if (!reached || !this.view.restore(place)) this.say(this.options.words.english ? "The requested position could not be found." : "暂时找不到请求的位置。");
     });
@@ -1512,6 +1539,7 @@ export class ConversationPage {
 
   private bringTurn(): void {
     const turn = this.wantedTurn;
+    const visit = this.latestRead;
     if (!turn || !this.element.isConnected) return;
     const conversation = this.options.conversation;
     const first = () => conversation.blocks().find((block) => this.turnOf(block.key) === turn);
@@ -1527,14 +1555,14 @@ export class ConversationPage {
     if (held) return bring(held.key);
     this.say(this.options.words.english ? "Finding this turn…" : "正在查找这个回合…", "", false, true);
     void conversation.reachTurn(turn).then((reached) => {
-      if (this.wantedTurn !== turn) return;
+      if (this.wantedTurn !== turn || this.latestRead !== visit || this.suspended || this.left) return;
       const found = reached ? first() : undefined;
       if (found) bring(found.key);
       else {
         this.wantedTurn = null;
         this.say(this.options.words.english ? "The requested turn is not in the currently readable history." : "当前可读的历史里暂时找不到这个回合。");
       }
-    }).catch((error) => { if (this.wantedTurn === turn) this.wantedTurn = null; this.say(String(error)); });
+    }).catch((error) => { if (visit === this.latestRead && this.wantedTurn === turn) this.wantedTurn = null; this.say(String(error)); });
   }
 
   /** The turn a block is in. */
@@ -2051,8 +2079,28 @@ export class ConversationPage {
     return this.session ? !!this.nodeTray?.uploading : !!(this.tray?.sending || this.tray?.failed || (this.openingComposer && this.tray?.count));
   }
 
+  private delivering = false;
+
+  private async deliverDirect(text: string): Promise<void> {
+    if (!text || this.delivering || !this.options.direct?.enabled()) return;
+    this.delivering = true;
+    this.say("");
+    this.placeSent();
+    this.drawAction();
+    try {
+      const result = await this.options.send(text, { refs: [], shown: [] });
+      if (!this.left && result !== "failed" && this.input.value.trim() === text) this.clear();
+    } catch (error) {
+      if (!this.left) this.say(String(error), "", true);
+    } finally {
+      this.delivering = false;
+      if (!this.left) this.drawAction();
+    }
+  }
+
   private submit(): void {
     const typed = this.input.value.trim();
+    if (this.options.direct) { void this.deliverDirect(typed); return; }
     const picked = this.picked;
     // A command picked from the menu runs with the words typed after it.
     if (picked && !picked.account && this.options.controls) {
@@ -2114,6 +2162,7 @@ export class ConversationPage {
   /** Sends what waits: the first, once a turn has ended as it should and
    *  nothing else is on its way; a turn stopped or failed holds them. */
   private releaseQueued(): void {
+    if (this.options.direct) return;
     // The node releases what waits in a shared input.
     if (this.session) return;
     const conversation = this.options.conversation;
@@ -2262,6 +2311,7 @@ export class ConversationPage {
   }
 
   private draft(): string | null {
+    if (this.options.direct) return this.options.direct.draft();
     if (!this.options.draftKey) return null;
     try {
       return localStorage.getItem(this.options.draftKey);
@@ -2271,6 +2321,7 @@ export class ConversationPage {
   }
 
   private keepDraft(): void {
+    if (this.options.direct) { this.options.direct.keep(this.input.value); return; }
     if (!this.options.draftKey || this.session) return;
     try {
       if (this.input.value) localStorage.setItem(this.options.draftKey, this.input.value);
@@ -3475,7 +3526,12 @@ export class ConversationPage {
   private drawAction(): void {
     const { words, conversation } = this.options;
     const typed = this.input.value.trim() !== "" || !!this.picked || ((this.session ? this.nodeTray?.count : this.tray?.count) ?? 0) > 0;
-    const busy = this.underWay();
+    const direct = this.options.direct;
+    const busy = !direct && this.underWay();
+    if (direct) {
+      this.input.readOnly = this.delivering;
+      this.action.setAttribute("aria-busy", String(this.delivering));
+    }
     if (!conversation.halting()) this.calledOff();
     const stop = !typed && busy;
     this.action.innerHTML = glyph(stop ? "stop" : "send", 18);
@@ -3487,7 +3543,7 @@ export class ConversationPage {
     this.action.setAttribute("aria-label", label);
     this.action.title = label;
     this.action.classList.toggle("stop", stop);
-    this.action.disabled = !typed && !stop;
+    this.action.disabled = (!typed && !stop) || !!(direct && (this.delivering || !direct.enabled()));
     if (held) this.action.setAttribute("aria-disabled", "true");
     else this.action.removeAttribute("aria-disabled");
   }

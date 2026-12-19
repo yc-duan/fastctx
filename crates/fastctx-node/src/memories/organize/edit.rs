@@ -1,9 +1,9 @@
 //! Archive edits are scoped to the current project. Only original passages
-//! and numbered quotations from fully read topics can supply evidence.
+//! and verified quotations from existing topics can supply evidence.
 
 use super::Archive;
 use crate::memories::evidence;
-use fastctx_types::memories::{Category, Entry, Evidence, Origin, TOPIC_BYTES};
+use fastctx_types::memories::{Category, Entry, Evidence, TOPIC_BYTES};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -12,8 +12,8 @@ use std::sync::Arc;
 #[serde(deny_unknown_fields)]
 pub(super) struct Revision {
     topic: Option<String>,
-    category: Category,
-    title: String,
+    category: Option<Category>,
+    title: Option<String>,
     description: Option<String>,
     section: Option<String>,
     text: Option<String>,
@@ -51,6 +51,12 @@ struct Inheritance {
     quotes: Vec<usize>,
 }
 
+impl Revision {
+    pub(super) fn targets(&self) -> impl Iterator<Item = &str> {
+        self.topic.iter().chain(&self.absorb).chain(self.inherit.iter().map(|v| &v.topic)).map(String::as_str)
+    }
+}
+
 fn append(proof: &mut Vec<Evidence>, item: &Evidence) {
     if !proof.contains(item) {
         proof.push(item.clone());
@@ -76,10 +82,11 @@ impl Revision {
     fn article(&self, prior: Option<&Entry>) -> Result<String, String> {
         let text = match (&self.text, &self.patch, prior) {
             (Some(s), None, _) => s.clone(),
+            (None, None, Some(entry)) => entry.text.clone(),
             (None, Some(p), Some(entry)) if !p.before.is_empty() && entry.text.matches(&p.before).count() == 1 => {
                 entry.text.replacen(&p.before, &p.after, 1)
             }
-            _ => return Err("supply text, or one patch matching exactly once in a topic you have read".into()),
+            _ => return Err("supply text, or one patch matching exactly once in the selected article".into()),
         };
         let text = text.trim();
         if text.is_empty() || text.len() > TOPIC_BYTES || evidence::private(text) {
@@ -91,22 +98,20 @@ impl Revision {
     /// Classification alone is never authority to expire a topic. A
     /// separate source can change a location without moving its deadline.
     fn expire(&self, anchor: Option<Timestamp>, prior: Option<&Entry>) -> Result<Option<Timestamp>, String> {
-        if self.category != Category::Handoff {
+        if self.category.or_else(|| prior.map(|e| e.category)).unwrap_or(Category::Lesson) != Category::Handoff {
             if self.days.unwrap_or(0) != 0 || self.expires_from.is_some() {
                 return Err("omit days and expires_from for permanent knowledge".into());
             }
             return Ok(None);
         }
-        if let Some(old) = prior {
-            if old.expires.is_none() {
-                return Err("keep durable facts in this article and make a separate temporary handoff".into());
-            }
-            if self.days.is_none() && self.expires_from.is_none() {
-                return Ok(old.expires);
-            }
+        if self.days.is_none() && self.expires_from.is_none() {
+            return Ok(prior.and_then(|old| old.expires));
         }
-        let (Some(days @ 1..=3650), Some(start)) = (self.days, anchor) else {
-            return Err("use lesson for durable knowledge. For a time-limited handoff give days and expires_from, the cited passage number that specifies its lifetime".into());
+        let days = self.days.ok_or("supply the number of days for this temporary arrangement")?;
+        let start = if self.expires_from.is_some() {
+            anchor.ok_or("choose an expiry source among the supplied citations")?
+        } else {
+            Timestamp::now()
         };
         let until =
             start.checked_add(SignedDuration::from_hours(24 * i64::from(days))).map_err(|_| "invalid expiry")?;
@@ -119,16 +124,10 @@ impl Revision {
 
 impl Archive {
     fn cite(&self, citation: &Citation) -> Result<Evidence, String> {
-        let source = self
-            .received
-            .iter()
-            .filter(|r| !r.done)
-            .find_map(|r| {
-                let at = citation.passage.checked_sub(r.first)?;
-                r.wake.passages.get(usize::try_from(at).ok()?)
-            })
-            .ok_or("cite a passage delivered in an unfinished wake")?;
-        evidence::cite(source, &citation.quote).ok_or_else(|| "a quotation must exactly match its source".into())
+        if let Some(passage) = self.research.citable(citation.passage) {
+            return evidence::cite(passage, &citation.quote).ok_or_else(|| "use exact text from the source".into());
+        }
+        Err("use a passage number from a recent source query".into())
     }
 
     fn writable(&self, name: &str) -> Result<&Entry, String> {
@@ -138,11 +137,8 @@ impl Archive {
             .iter()
             .find(|e| self.handle(e.id) == name)
             .ok_or("the topic is outside this archive")?;
-        if heading.pinned {
-            return Err("a human correction cannot be changed".into());
-        }
-        if !heading.current(Timestamp::now()) || !self.read.contains(name) {
-            return Err("read all parts of the current topic first".into());
+        if !heading.current(Timestamp::now()) {
+            return Err("this topic has expired".into());
         }
         if heading.reference.is_none() {
             return Ok(heading);
@@ -161,21 +157,9 @@ impl Archive {
             if old.id == id || absorbed.contains(&old.id) {
                 return Err("absorb a separate topic once".into());
             }
-            if old.supplemental() {
-                if !proof
-                    .iter()
-                    .any(|p| p.origin == Origin::Note && p.address == old.evidence[0].address && p.at == old.changed)
-                {
-                    return Err("cite each agent note being absorbed".into());
-                }
-            } else {
-                let earlier = self.writable(handle)?;
-                if change.category == Category::Handoff && earlier.expires.is_none() {
-                    return Err("keep durable topics separate from a temporary handoff".into());
-                }
-                for p in &earlier.evidence {
-                    append(proof, p);
-                }
+            let earlier = self.writable(handle)?;
+            for p in &earlier.evidence {
+                append(proof, p);
             }
             absorbed.push(old.id);
         }
@@ -184,7 +168,7 @@ impl Archive {
 
     pub(super) fn revise(&mut self, change: Revision) -> Result<String, String> {
         let prior = change.topic.as_deref().map(|name| self.writable(name)).transpose()?;
-        let title = change.title.trim();
+        let title = change.title.as_deref().or_else(|| prior.map(|e| e.title.as_str())).unwrap_or_default().trim();
         let description =
             change.description.as_deref().or_else(|| prior.map(|e| e.description.as_str())).unwrap_or_default().trim();
         let section =
@@ -196,12 +180,8 @@ impl Archive {
             || !safe_label(section, 120)
             || terms.len() > 12
             || terms.iter().any(|t| !safe_label(t, 160))
-            || change.absorb.len() > 12
-            || change.inherit.len() > 12
-            || change.evidence.len() > 128
-            || change.keep_quotes.as_ref().is_some_and(|n| n.len() > 128)
         {
-            return Err("use short, non-sensitive headings, up to twelve terms and exact original citations".into());
+            return Err("use a title, a concise description and up to twelve search terms".into());
         }
         let text = change.article(prior)?;
         let id = prior.map_or(0, |e| e.id);
@@ -214,7 +194,6 @@ impl Archive {
             }
             append(&mut proof, &original);
         }
-        let newest = proof.iter().map(|p| p.at).max();
         if let Some(numbers) = &change.keep_quotes {
             if !numbers.is_empty() {
                 retain(&mut proof, prior.ok_or("only an existing topic has earlier quotes")?, numbers)?;
@@ -225,28 +204,17 @@ impl Archive {
             }
         }
         for inherited in &change.inherit {
-            if inherited.quotes.is_empty() || inherited.quotes.len() > 128 {
+            if inherited.quotes.is_empty() {
                 return Err("select original citations by number".into());
             }
             retain(&mut proof, self.writable(&inherited.topic)?, &inherited.quotes)?;
         }
         let absorbed = self.merge(&change, id, &mut proof)?;
-        if proof.is_empty() || proof.len() > 128 {
-            return Err("cite at least one original passage; split subjects with more than 128 citations".into());
-        }
-        if matches!(change.category, Category::Preference | Category::Decision)
-            && !proof.iter().any(|p| p.user && p.origin == Origin::Conversation)
-        {
-            return Err("preferences and decisions require the person's direct words. Use lesson for durable facts from notes, plans and assistant reports".into());
-        }
-        let changed = newest
-            .or_else(|| prior.map(|e| e.changed))
-            .or_else(|| proof.iter().map(|p| p.at).max())
-            .ok_or("missing source date")?;
+        let changed = Timestamp::now();
         let expires = change.expire(anchor, prior)?;
         let incoming = Entry {
             id,
-            category: change.category,
+            category: change.category.or_else(|| prior.map(|e| e.category)).unwrap_or(Category::Lesson),
             title: title.into(),
             description: description.into(),
             section: section.into(),
@@ -260,29 +228,20 @@ impl Archive {
         };
         let mut next = (*self.current).clone();
         next.entries.retain(|e| !absorbed.contains(&e.id));
-        let original = next.next;
-        if !next.remember(incoming)? {
-            return Err("No change. This record is already current, protected, newer than the source, absent or forgotten. Do not retry or rephrase this edit. Process other facts or finish.".into());
-        }
-        if id == 0 && original == next.next {
-            return Err("this topic already exists; read it and use its existing handle".into());
-        }
+        next.remember(incoming)?;
         next.settings = None;
         next.validate(self.key())?;
-        // The hub commits a turn atomically. Reject an oversized edit at
-        // the tool, while earlier staged changes can still be saved.
+        // Each edit is an atomic account publication.
         let delta = super::Change::between(&self.original, &next, u64::MAX);
         let size = fastctx_types::json_size(&delta).map_err(|e| e.to_string())?;
         if size + br#"{"changes":}"#.len() > fastctx_types::memories::EDIT_BYTES {
-            return Err("This edit would exceed the turn's publication limit. Keep the earlier staged edits and use a shorter revision.".into());
+            return Err("This edit exceeds the publication limit. Submit a smaller revision.".into());
         }
         let handle = self.handle(if id == 0 { next.next } else { id });
         for name in change.absorb.iter().chain(std::iter::once(&handle)) {
-            self.read.remove(name);
-            self.parts.remove(name);
             self.loaded.remove(name);
         }
         self.current = Arc::new(next);
-        Ok(format!("{handle} staged until the wakes are finished"))
+        Ok(handle)
     }
 }

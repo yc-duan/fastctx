@@ -1,19 +1,20 @@
-/* Navigation by recorded day, alongside the corresponding chronology.
-   The schedule and daily limit stay separate from this bounded history. */
+/* Navigation by day alongside a short page of archive activity. */
 .mem-desk[data-phase=library] > .mem-activity {
   display: grid;
   grid-template-columns: minmax(17em, 34%) minmax(0, 1fr);
   column-gap: var(--mem-gap);
-  align-items: start;
-  align-content: start;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
   flex: 1;
   padding-block: var(--space-3) var(--space-6);
 }
 .ma-overview, .ma-chronicle, .ma-summary { min-width: 0; }
 .ma-empty { grid-column: 1/-1; width: min(100%, 40em); margin-inline: auto; }
 .ma-overview {
-  position: sticky;
-  top: var(--space-2);
+  min-height: 0;
+  overflow: auto;
 }
 .ma-summary p, .ma-from, .ma-read, .ma-day time { color: var(--text-2); }
 .ma-summary p { padding-top: var(--space-1); }
@@ -30,7 +31,7 @@
 }
 .ma-book {
   display: grid;
-  flex: 1 0 48px;
+  flex: 1 0 max(48px, 3.5em);
   justify-items: center;
   max-width: 5.5rem;
   min-height: 100px;
@@ -41,38 +42,15 @@
   transition: background-color var(--hover) var(--ease);
 }
 .ma-book > :first-child { font-family: var(--font-emphasis); }
-.ma-book > :last-child { font-size: var(--size-fine); color: var(--text-2); }
+.ma-book > :last-child { color: var(--text-2); }
 .ma-book:hover, .ma-book[aria-current] { background: var(--fill); }
 .ma-book:focus-visible { outline-offset: -2px; }
 .ma-stack { width: 48px; height: 84px; }
 .ma-overview .mem-delivered { margin-top: var(--space-4); }
 .ma-day { scroll-margin-top: var(--space-3); outline: none; }
-.ma-day + .ma-day { margin-top: var(--space-6); }
-.mem-desk .ma-day h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  font-size: var(--size-h2);
-  line-height: var(--leading-heading);
-  margin-bottom: var(--space-3);
-}
-.ma-day h3 span {
-  order: 1;
-  font: 400 var(--size-fine) / var(--leading-heading) var(--font-reading);
-  color: var(--text-2);
-}
-.ma-day h3::after {
-  content: "";
-  flex: 1;
-  height: 5px;
-  background: var(--pen-rule);
-  -webkit-mask: var(--pen-rule-2) 0 50% / 100% 100% no-repeat;
-  mask: var(--pen-rule-2) 0 50% / 100% 100% no-repeat;
-}
-.mem-desk .ma-day:focus h3 { color: var(--accent-bright); }
 .ma-day ol { list-style: none; margin: 0; padding: 0; }
 .ma-day li {
-  --ma-time: 3em;
+  --ma-time: 3.2em;
   --ma-gap: var(--space-3);
   --ma-mark: 36px;
   display: grid;
@@ -91,18 +69,24 @@
   width: 1px;
   background: var(--pen-trace);
 }
-.ma-day time { font-size: var(--size-fine); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ma-day time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ma-day li > time { line-height: var(--ma-mark); text-align: end; }
 .ma-mark { width: var(--ma-mark); height: var(--ma-mark); }
 .ma-result { display: flex; flex-direction: column; align-items: start; min-width: 0; }
-.ma-source, .ma-quiet { display: flex; align-items: center; min-height: var(--ma-mark); }
+.ma-source, .ma-quiet, .ma-delta { display: flex; align-items: center; min-height: var(--ma-mark); }
 .ma-source { color: var(--text-strong); font-family: var(--font-emphasis); }
+.ma-day h4.ma-source {
+  margin: 0 0 var(--space-1);
+  font-size: inherit;
+  font-weight: 400;
+}
+.ma-day .ma-shared li:not(:last-child) { padding-bottom: var(--space-2); }
+.ma-delta { font-variant-numeric: tabular-nums; }
 .ma-from, .ma-quiet {
   display: flex;
   flex-wrap: wrap;
   column-gap: var(--space-3);
 }
-.ma-quiet > :last-child { font-size: var(--size-fine); }
 .ma-topic {
   display: inline-flex;
   gap: var(--space-2);
@@ -120,7 +104,6 @@
 .ma-topic .glyph { flex: none; color: var(--accent-bright); }
 .ma-topic:hover { background: var(--fill); }
 .ma-from {
-  font-size: var(--size-fine);
   font-variant-numeric: tabular-nums;
   column-gap: var(--space-4);
 }
@@ -136,23 +119,32 @@
 .ma-unchanged summary::-webkit-details-marker { display: none; }
 .ma-unchanged summary:hover { color: var(--text-strong); }
 .ma-unchanged[open] summary .glyph { rotate: 180deg; }
-.ma-unchanged > div { display: flex; gap: var(--space-3); padding-block: var(--space-1); font-size: var(--size-fine); }
+.ma-unchanged > div { display: flex; gap: var(--space-3); padding-block: var(--space-1); }
 @container memories (max-width: 45em) {
   .mem-desk[data-phase=library] > .mem-activity {
     grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--space-5);
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: var(--space-3);
     padding-top: var(--space-1);
     padding-inline: var(--space-1);
   }
-  .ma-overview { position: static; }
+  .ma-overview { max-height: min(28dvh, 12em); }
   .ma-days { padding-block: var(--space-2); }
   .ma-book { min-height: 0; }
   .ma-stack { width: 35px; height: 61px; }
   .ma-topic, .ma-unchanged summary { min-height: var(--touch-target); }
   .ma-topic:first-child, .ma-unchanged summary { margin-block: calc((var(--ma-mark) - var(--touch-target)) / 2); }
   .ma-from { margin-top: var(--space-1); column-gap: var(--space-3); }
-  .ma-day li { --ma-time: 2.6em; --ma-gap: var(--space-2); --ma-mark: 32px; }
+  .ma-day li { --ma-time: 3.1em; --ma-gap: var(--space-2); --ma-mark: 32px; }
 }
 @media (max-height: 610px) {
-  .ma-overview { position: static; }
+  .ma-overview { max-height: 23dvh; }
+  .ma-stack { height: 42px; }
+  .ma-days { padding-block: var(--space-1); }
+}
+
+@container memories (max-width: 45em) {
+  .ma-summary { display: none; }
+  .ma-overview .mem-delivered { display: none; }
+  .mem-desk[data-phase=library] .ma-empty { grid-row: 1 / -1; overflow: auto; }
 }

@@ -43,7 +43,7 @@
 }
 .stg-used {
   color: var(--text-strong);
-  font-size: clamp(30px, 4cqw, 42px);
+  font-size: var(--size-h2);
   font-family: var(--font-emphasis);
   line-height: 1.3;
 }
@@ -60,11 +60,10 @@
 .stg-page .stg-device-columns h2 {
   margin: 0 0 var(--space-3);
   font-family: var(--font-emphasis);
-  font-size: var(--size-head);
+  font-size: var(--size-h2);
 }
 .stg-device-columns .stg-help {
   margin-top: var(--space-3);
-  font-size: var(--size-fine);
 }
 .stg-measures {
   display: flex;
@@ -96,7 +95,6 @@
   gap: 4px;
   align-items: center;
   color: var(--stg-hint);
-  font-size: var(--size-under);
 }
 .stg-verb .glyph {
   rotate: -90deg;
@@ -120,9 +118,6 @@ button.stg-disk-row:not(:disabled):is(:hover, :focus-visible) .stg-verb {
 }
 .stg-life .fm-scale + .fm-scale {
   margin-top: var(--space-3);
-}
-.stg-life .fm-scale input + span {
-  font-size: var(--size-under);
 }
 .stg-life[inert] {
   opacity: 0.7;
@@ -167,7 +162,6 @@ button.stg-disk-row:not(:disabled):is(:hover, :focus-visible) .stg-verb {
 }
 .stg-errors p {
   white-space: pre-wrap;
-  font-size: var(--size-fine);
 }
 .stg-chooser .stg-choose {
   min-height: min(36dvh, 330px);
@@ -296,13 +290,6 @@ button.stg-disk-row:not(:disabled):is(:hover, :focus-visible) .stg-verb {
   .stg-device-top .film-machine {
     width: 55px;
   }
-  .stg-device-top .stg-secondary,
-  .stg-device-top > small span {
-    font-size: var(--size-fine);
-  }
-  .stg-life .fm-scale input + span {
-    font-size: var(--size-fine);
-  }
 }
 @container storage (max-width: 380px) {
   .stg-device-top .film-machine {
@@ -313,9 +300,6 @@ button.stg-disk-row:not(:disabled):is(:hover, :focus-visible) .stg-verb {
   }
   .stg-disk-row {
     padding-inline: 4px;
-  }
-  .stg-disk-row:lang(en) {
-    font-size: var(--size-under);
   }
   .stg-life .fm-scale > div {
     overflow-x: auto;

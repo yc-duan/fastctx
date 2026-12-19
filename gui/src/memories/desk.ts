@@ -2,6 +2,8 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Collection, Overview } from "../world/memories";
 import { activity, chapters, type Chapter } from "./activity";
+import { agentCards } from "./agent-cards";
+import { ActivityPages } from "./activity-pages";
 import { controls, legacyMemory } from "./controls";
 import { firstUse, migration, phase } from "./migration";
 import { icon, type Words } from "./shared";
@@ -13,7 +15,9 @@ export function structure(t: Words): string {
   return `<div class="mem-account"></div>
     <div class="mem-alerts"><div class="mem-problem mem-error" role="alert"></div>
       <div class="mem-result" role="status"></div></div>
-    <nav class="mem-chapters segmented" role="tablist" aria-label="${t("记忆视图", "Memory views")}"></nav>
+    <div class="mem-navigation">
+      <nav class="mem-chapters segmented" role="tablist" aria-label="${t("记忆视图", "Memory views")}"></nav>
+    </div>
     <div class="mem-introductory"></div>
     <div class="mem-process"></div>
     <section class="mem-options" id="mem-config">
@@ -21,6 +25,7 @@ export function structure(t: Words): string {
       <div class="mem-classic"></div>
       <div class="mem-classic-error mem-error" role="alert"></div>
     </section>
+    <section class="mem-agents" id="mem-agents"></section>
     <section class="mem-activity" id="mem-activity"></section>
     <section class="mem-book" id="mem-archive">
       <div class="mem-directory">
@@ -46,6 +51,7 @@ export function structure(t: Words): string {
  *  An archive revocation must also remove the hidden chapter's contents. */
 export class Desk {
   chapter: Chapter = "archive";
+  readonly pages = new ActivityPages();
   private last = new Map<string, string>();
 
   constructor(
@@ -61,10 +67,29 @@ export class Desk {
       (item) => item.dataset.keep ?? item.className));
     const focused = document.activeElement;
     const old = focused instanceof HTMLElement && pane.contains(focused) ? focused : null;
+    const summary = old?.closest("summary")?.parentElement?.dataset.keep;
+    const list = pane.querySelector<HTMLElement>(".ma-scroll");
+    const strip = pane.querySelector<HTMLElement>(".ma-days");
+    const top = list?.scrollTop ?? 0;
+    const left = strip?.scrollLeft ?? 0;
     pane.innerHTML = html;
     this.last.set(selector, html);
     for (const item of pane.querySelectorAll("details")) {
       if (expanded.has(item.dataset.keep ?? item.className)) item.open = true;
+      if (summary && summary === item.dataset.keep) item.querySelector("summary")?.focus({ preventScroll: true });
+    }
+    const next = pane.querySelector<HTMLElement>(".ma-scroll");
+    if (next && next.dataset.position === list?.dataset.position) next.scrollTop = top;
+    const days = pane.querySelector<HTMLElement>(".ma-days");
+    if (days) {
+      days.scrollLeft = left;
+      const chosen = days.querySelector<HTMLElement>("[aria-current]");
+      if (chosen && list?.dataset.position !== next?.dataset.position) {
+        const rect = chosen.getBoundingClientRect();
+        const edge = days.getBoundingClientRect();
+        if (rect.left < edge.left) days.scrollLeft += rect.left - edge.left;
+        else if (rect.right > edge.right) days.scrollLeft += rect.right - edge.right;
+      }
     }
     if (old?.dataset.mem) {
       const same = Array.from(pane.querySelectorAll<HTMLElement>("[data-mem]")).find(
@@ -82,10 +107,11 @@ export class Desk {
   paint(view: Overview | null, book: Collection | null, offline: boolean, saving: boolean): void {
     const { t, root } = this;
     const kind = !this.supported ? "old" : phase(view);
-    if (root.dataset.phase === "working" && kind === "library") this.turn("activity");
+    if (root.dataset.phase === "working" && kind === "library") this.turn("agents");
     root.dataset.phase = kind;
     root.dataset.chapter = this.chapter;
     const library = kind === "library";
+    if (!view) this.pages.reset();
     const working = kind === "working";
     const intro = this.supported && !working && !library;
     this.put(".mem-introductory", intro ? firstUse(view, t, saving) : "");
@@ -93,11 +119,14 @@ export class Desk {
     this.put(".mem-controls", kind === "old" ? legacyMemory(t) : working || (library && this.chapter === "config")
       ? controls(t, view, offline, saving) : "");
     this.put(".mem-chapters", library ? chapters(t, this.chapter) : "");
-    this.put(".mem-activity", working || (library && this.chapter === "activity") ? activity(view!, book, t, working, offline) : "");
+    const nav = root.querySelector<HTMLElement>(".mem-navigation")!;
+    nav.hidden = !library;
+    this.put(".mem-agents", library && this.chapter === "agents" ? agentCards(view!, offline, t) : "");
+    this.put(".mem-activity", working || (library && this.chapter === "activity") ? activity(view!, book, t, working, offline, this.pages) : "");
     root.classList.toggle("shows-classic", kind === "old" || !!view?.intake?.used_classic);
-    for (const chapter of ["archive", "activity", "config"]) {
+    for (const chapter of ["archive", "agents", "activity", "config"]) {
       const panel = root.querySelector<HTMLElement>(`#mem-${chapter}`)!;
-      panel.hidden = library ? chapter !== this.chapter : chapter === "archive";
+      panel.hidden = library ? chapter !== this.chapter : chapter === "archive" || chapter === "agents";
       panel.classList.toggle("scroller", library && chapter !== "archive");
       if (library) {
         panel.setAttribute("role", "tabpanel");

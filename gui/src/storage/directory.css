@@ -72,7 +72,6 @@
 .stg-file-labels,
 .stg-history-labels {
   color: var(--stg-hint);
-  font-size: var(--size-fine);
   position: sticky;
   top: 0;
   z-index: 1;
@@ -204,7 +203,6 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-2);
-  font-size: var(--size-fine);
 }
 
 .stg-history-foot {
@@ -257,7 +255,6 @@
   color: var(--stg-hint);
 }
 .stg-paging {
-  font-size: var(--size-fine);
   color: var(--stg-hint);
   text-align: center;
 }
@@ -266,7 +263,6 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  font-size: var(--size-fine);
   color: var(--stg-hint);
 }
 
@@ -371,12 +367,6 @@
   .stg-ident {
     grid-column: 1 / -1;
     grid-row: 1;
-  }
-  .stg-origin,
-  .stg-where,
-  .stg-at,
-  .stg-size {
-    font-size: var(--size-fine);
   }
   .stg-file-row .stg-origin {
     padding-left: 32px;

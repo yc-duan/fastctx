@@ -18,6 +18,7 @@
   min-width: 0;
   border-radius: var(--radius-m);
 }
+.mem-engine > * { min-width: 0; overflow-wrap: anywhere; }
 .mem-engine span {
   color: var(--text-strong);
   font-family: var(--font-emphasis);
@@ -27,7 +28,7 @@
 .mem-route:hover { background: var(--fill-strong); }
 .mem-desk small, .mem-login-info {
   color: color-mix(in srgb, var(--text-2) 80%, var(--text));
-  font-size: var(--size-fine);
+  font-size: inherit;
   font-family: var(--font-reading);
 }
 .mem-head .mem-status { margin-right: var(--space-1); }
@@ -52,18 +53,7 @@
   rotate: -90deg;
 }
 .mem-meter[open] summary > .glyph { rotate: 0deg; }
-.mem-line {
-  flex: 1;
-  background: var(--fill-strong);
-  height: 5px;
-  border-radius: var(--radius-full);
-}
-.mem-line i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-}
+.mem-total { margin-inline-start: auto; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .mem-cost { margin-inline: var(--space-2); gap: var(--space-1) var(--space-3); }
 .mem-cost span:nth-child(even) { text-align: right; color: var(--text); }
 .mem-last {
@@ -112,15 +102,6 @@
   word-break: break-all;
   user-select: text;
 }
-.mem-form .mem-limit {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.mem-limit span:last-child { white-space: nowrap; color: var(--text-2); }
-.mem-form .mem-limit input { width: 6em; margin-inline-end: var(--space-2); }
 .mem-disclosure {
   border-top: 1px solid var(--rule);
   padding-block: var(--space-3) var(--space-1);
@@ -135,7 +116,7 @@
   }
 }
 @container memories (max-width: 24em) {
-  .mem-route { grid-template-columns: 31% minmax(0, 1fr) auto; gap: var(--space-2); }
+  .mem-route { grid-template-columns: 29% minmax(0, 1fr) auto; gap: var(--space-2); }
   .mem-meter summary { gap: var(--space-2); }
   .mem-import-go { gap: var(--space-2); }
 }

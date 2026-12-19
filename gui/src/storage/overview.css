@@ -24,7 +24,7 @@
   flex-wrap: wrap;
   gap: 4px var(--space-3);
   font-family: var(--font-emphasis);
-  font-size: var(--size-head);
+  font-size: var(--size-h2);
 }
 .stg-page .stg-map-group > h2 {
   margin-bottom: var(--space-3);
@@ -282,17 +282,12 @@
     grid-template-columns: minmax(0, 0.85fr) minmax(32px, 13%) minmax(0, 1.25fr);
     --pitch: 58px;
   }
-  .stg-page .stg-map-group > h2,
-  .stg-page .stg-devices .stg-heading h2 {
-    font-size: var(--size-h1);
-  }
   .stg-source,
   .stg-essentials,
   .stg-place {
     gap: 6px;
   }
   .stg-source {
-    font-size: var(--size-under);
     white-space: nowrap;
   }
   .stg-source .film-machine {
@@ -308,9 +303,6 @@
   }
   .stg-receiver .film-machine {
     width: 36px;
-  }
-  .stg-branches .stg-place small {
-    font-size: var(--size-fine);
   }
   .stg-device-row {
     padding-inline: 4px;
@@ -341,20 +333,26 @@
     flex-direction: column;
     padding: 0;
     gap: 0;
-    font-size: var(--size-fine);
   }
   .stg-branches {
     grid-template-columns: 25% 11% minmax(0, 1fr);
   }
+  .stg-branches:lang(en) {
+    --pitch: calc(3em + 24px);
+  }
   .stg-branches .stg-place:lang(en) {
     padding-inline: 6px 3px;
-    gap: 3px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px var(--space-1);
   }
   .stg-branches .stg-place:lang(en) .stg-caption {
-    font-size: var(--size-under);
+    margin-inline-start: 0;
+    text-align: start;
   }
-  .stg-branches .stg-place:lang(en) small {
-    font-size: var(--size-fine);
+  .stg-branches .stg-place:lang(en) > .glyph {
+    grid-column: 2;
+    grid-row: 1 / 3;
   }
   .stg-essentials .film-pages {
     width: 36px;
@@ -362,16 +360,30 @@
   .stg-essentials .stg-place {
     gap: 2px;
     padding-inline: 6px;
-    font-size: var(--size-under);
   }
   .stg-essentials .film-join {
     min-width: 8px;
   }
-  .stg-essentials:lang(zh) > span:first-of-type {
-    white-space: nowrap;
-  }
   .stg-essentials > span:first-of-type {
-    font-size: var(--size-under);
+    min-width: 0;
+    text-wrap: balance;
+  }
+}
+
+@container storage (max-width: 22em) {
+  .stg-source {
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+  }
+  .stg-paths:not(.stg-branches) {
+    --pitch: max(58px, 3.4em);
+  }
+  .stg-branches {
+    grid-template-columns: 20% 10% minmax(0, 1fr);
+  }
+  .stg-essentials .film-pages {
+    width: 1.5em;
   }
 }
 
@@ -404,7 +416,6 @@
   gap: 10px;
   align-items: center;
   color: var(--stg-hint);
-  font-size: var(--size-fine);
   padding: 2px 30px 2px 12px;
 }
 .stg-legend:has(+ .stg-find) {

@@ -83,8 +83,8 @@ fn models(options: &Value, window: Option<u64>) -> Vec<ModelOffer> {
                 default: id == current,
                 name: choice["name"].as_str().map(str::to_string),
                 description: choice["description"].as_str().map(str::to_string),
-                efforts: efforts.clone(),
-                default_effort: default_effort.clone(),
+                efforts: if id == current { efforts.clone() } else { Vec::new() },
+                default_effort: if id == current { default_effort.clone() } else { None },
                 service_tiers: Vec::new(),
                 input_modalities: Vec::new(),
                 default_service_tier: None,
@@ -97,7 +97,7 @@ fn models(options: &Value, window: Option<u64>) -> Vec<ModelOffer> {
 
 /// An option's choices, its groups opened (ACP select options come plain or
 /// grouped).
-fn flatten(choices: &Value) -> Vec<Value> {
+pub(super) fn flatten(choices: &Value) -> Vec<Value> {
     choices
         .as_array()
         .into_iter()
@@ -223,7 +223,9 @@ async fn select(
     if let Some(conversation) = node.antigravity.live(&about.id) {
         for (option, chosen) in [("model", &model), ("thought_level", &effort)] {
             let Some(chosen) = chosen else { continue };
-            if let Err(error) = conversation.set_option(option, json!(chosen)).await {
+            let offered = conversation.options();
+            let key = super::preferences::identifier(&offered, option);
+            if let Err(error) = conversation.set_option(key, json!(chosen)).await {
                 refused = Some(format!("Antigravity did not take {option} {chosen}: {error}"));
                 break;
             }
@@ -233,12 +235,22 @@ async fn select(
                 taken_effort = Some(chosen.clone());
             }
         }
-        options = Some(conversation.options());
+        let actual = conversation.options();
+        if taken_model.is_some() || taken_effort.is_some() {
+            taken_effort = super::preferences::current(&actual, "thought_level").or(taken_effort);
+            if let Some(dir) = super::login_dir(about) {
+                super::models::remember(node, &dir, &actual);
+            }
+        }
+        options = Some(actual);
     } else {
         (taken_model, taken_effort) = (model.clone(), effort.clone());
     }
     let kept = spec::update(node, &about.id, |kept| {
         if let Some(model) = taken_model {
+            if kept.model.as_ref() != Some(&model) {
+                kept.effort = None;
+            }
             kept.model = Some(model);
         }
         if let Some(effort) = taken_effort {

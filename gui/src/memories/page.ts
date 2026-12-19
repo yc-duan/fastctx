@@ -14,6 +14,7 @@ import { readHistorySwitch, writeHistorySwitch } from "../world/history-switch";
 import { ask, watch, type Ask, type Collection, type Edit, type Entry, type Piece, type Reader } from "../world/memories";
 import { scopeOf, type Visible } from "./access";
 import { classic } from "./controls";
+import { OrganizerChat } from "./dialogue";
 import { Desk, structure } from "./desk";
 import { phase } from "./migration";
 import type { Chapter } from "./activity";
@@ -90,6 +91,7 @@ class Page implements Account {
   private saving = false;
   private seenOnline: string[] = [];
   private readonly desk: Desk;
+  private readonly chat: OrganizerChat;
   private filter: Filter = "all";
   private related: number | null = null;
   private readonly archive: Archive;
@@ -115,9 +117,10 @@ class Page implements Account {
     this.root.className = "mem-desk";
     this.root.innerHTML = structure(t);
     this.desk = new Desk(this.root, t, supported);
+    this.chat = new OrganizerChat(this.root, reader, api.ask, t, () => this.refresh());
     if (import.meta.env.DEV && !visit?.returning && !api.watch) {
       const chapter = new URLSearchParams(location.search).get("chapter");
-      if (chapter === "activity" || chapter === "config") this.desk.turn(chapter);
+      if (chapter === "activity" || chapter === "agents" || chapter === "config") this.desk.turn(chapter);
     }
     holder.replaceChildren(this.root);
     this.archive = new Archive(this.find(".mem-book"), t, () => this.list());
@@ -275,6 +278,7 @@ class Page implements Account {
   leave(): void {
     this.authority++;
     this.active = false;
+    this.chat.clear();
     this.archive.destroy();
     this.articles?.dispose();
     this.articles = null;
@@ -299,7 +303,10 @@ class Page implements Account {
         return;
       }
       if (piece.kind === "reload") this.fresh = true;
-      if (piece.kind === "changed" && piece.key !== "settings" && piece.key !== "status" && piece.key !== this.project) return;
+      if (piece.kind === "changed") {
+        if (piece.key.startsWith("dialogue/")) this.chat.changed(piece.key);
+        else if (piece.key !== "settings" && piece.key !== "status" && piece.key !== this.project) return;
+      }
       this.refresh();
     }, (error) => this.problem(reason(error, this.t)));
   }
@@ -422,12 +429,18 @@ class Page implements Account {
     if (!this.current() || this.saving) throw new Error(this.t("正在保存其他更改", "Another change is still saving"));
     this.saving = true;
     window.clearTimeout(this.timeout);
-    this.find(".mem-result").textContent = this.t("正在保存…", "Saving…");
+    const switching = edit.action === "enable" && !!this.overview?.settings?.import;
+    const control = switching ? this.root.querySelector<HTMLButtonElement>('[data-mem="continue"]') : null;
+    if (control) {
+      control.disabled = true;
+      control.setAttribute("aria-busy", "true");
+    }
+    this.find(".mem-result").textContent = switching ? "" : this.t("正在保存…", "Saving…");
     try {
       const result = await this.api.ask(this.reader, edit);
       if (result.kind !== "saved") throw new Error(this.t("没有收到保存回执", "No save receipt"));
       if (authority !== this.authority || !this.current()) return;
-      this.find(".mem-result").textContent = edit.action === "run" || edit.action === "migrate"
+      this.find(".mem-result").textContent = switching || edit.action === "run" || edit.action === "migrate"
         ? ""
         : this.t("已保存", "Saved");
       this.timeout = window.setTimeout(() => { this.find(".mem-result").textContent = ""; }, 3000);
@@ -437,6 +450,10 @@ class Page implements Account {
       throw error;
     } finally {
       if (authority === this.authority) {
+        if (control) {
+          control.disabled = false;
+          control.removeAttribute("aria-busy");
+        }
         this.saving = false;
         this.refresh();
       }
@@ -446,7 +463,9 @@ class Page implements Account {
   private draw(): void {
     const view = this.overview;
     const machine = view?.settings?.runner.machine;
-    this.desk.paint(view, this.book, !!machine && !this.seenOnline.includes(machine), this.saving);
+    const offline = !!machine && !this.seenOnline.includes(machine);
+    this.desk.paint(view, this.book, offline, this.saving);
+    this.chat.update(view, offline);
     this.find(".mem-introductory").hidden = this.blocked;
     const legacy = this.find(".mem-classic");
     if (!this.supported || view?.intake?.used_classic) {
@@ -536,6 +555,7 @@ class Page implements Account {
       return;
     }
     if (!view) return;
+    if (act === "organizer") { this.chat.open(button.dataset.go ?? "personal"); return; }
     if (act === "setup") { this.sheet = setup(this, view); return; }
     if (act === "auto" && view.version !== null) {
       const expected = view.version;
@@ -551,14 +571,21 @@ class Page implements Account {
       void this.save({ action: "enable", expected, on }).catch((error) => this.problem(reason(error, t)));
       return;
     }
-    if (act === "day") {
-      const key = button.dataset.id!;
-      const section = this.root.querySelector<HTMLElement>(`.ma-day[data-day="${key}"]`);
-      if (!section) return;
-      for (const day of this.root.querySelectorAll(".ma-book")) day.removeAttribute("aria-current");
-      button.setAttribute("aria-current", "date");
-      section.focus({ preventScroll: true });
-      section.scrollIntoView({ block: "start", behavior: document.documentElement.hasAttribute("data-reduced") ? "instant" : "smooth" });
+    if (act === "choose-day" || act === "pick-change") {
+      const dates = act === "choose-day";
+      const pages = this.desk.pages;
+      menu.open(button, dates ? t("选择日期", "Choose a date") : t("筛选记录", "Filter activity"),
+        dates ? pages.dates(t) : pages.filters(t), key => {
+          if (!this.active || !this.root.contains(button)) return;
+          if (dates) pages.move("day", Number(key));
+          else pages.filter(key);
+          this.draw();
+        });
+      return;
+    }
+    if (act === "older" || act === "newer" || act === "day") {
+      this.desk.pages.move(act, Number(button.dataset.id));
+      this.draw();
       return;
     }
     if (act === "chapter") {

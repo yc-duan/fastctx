@@ -40,14 +40,13 @@ impl Memories {
             rows.push(Row::blank());
             let label = if migration && !on {
                 w.pick("迁移已暂停", "Migration paused")
-            } else if view.status.as_ref().is_some_and(|s| s.waiting_source && Some(s.settings) == view.version) {
-                w.pick("等待来源电脑上线", "Waiting for source computer")
+            } else if view.status.as_ref().is_some_and(|s| s.awaiting_completion && Some(s.settings) == view.version) {
+                w.pick("等待整理器确认完成", "Awaiting organizer confirmation")
             } else if !on {
                 w.kit_off()
             } else {
                 match view.status.as_ref().filter(|s| Some(s.settings) == view.version).map(|s| &s.stage) {
                     Some(Stage::Ready) => w.kit_on(),
-                    Some(Stage::Limited) => w.pick("已达今日上限", "Daily limit reached"),
                     Some(Stage::Failed) => w.pick("上次未完成", "Last run failed"),
                     Some(Stage::Running) => w.pick("正在整理", "Organizing"),
                     Some(Stage::Waiting) if view.status.as_ref().is_some_and(|s| s.problem.is_none()) => {
@@ -69,37 +68,15 @@ impl Memories {
                     )));
                     if let Some(status) = &view.status {
                         let total = status.input.saturating_add(status.output);
-                        rows.push(Row::new(quiet(
-                            ctx,
-                            format!("{} UTC · {} / {} · {total} tokens", status.day, status.runs, settings.daily),
-                        )));
+                        rows.push(Row::new(quiet(ctx, format!("{} UTC · {total} tokens", status.day))));
                         let requests = w.pick("已报告请求", "Reported calls");
                         let cached = w.pick("缓存输入", "Cached input");
                         rows.push(Row::new(quiet(
                             ctx,
                             format!("{requests} {} · {cached} {}", status.requests, status.cached),
                         )));
-                        if settings.import.is_some() || status.import_complete {
-                            let details = if status.import == settings.import || status.import_complete {
-                                format!(
-                                    "{} {} · {} {} · {} {}",
-                                    w.pick("已处理", "Processed"),
-                                    status.imported,
-                                    w.pick("待处理", "Pending"),
-                                    status.remaining,
-                                    w.pick("已跳过", "Skipped"),
-                                    status.skipped
-                                )
-                            } else {
-                                w.pick("已提交导入", "Import requested").to_string()
-                            };
-                            rows.push(Row::new(quiet(ctx, details)));
-                        }
-                        if status.unreported > 0 {
-                            rows.push(Row::new(quiet(
-                                ctx,
-                                format!("{} · {}", w.pick("用量未返回", "Usage not reported"), status.unreported),
-                            )));
+                        if status.import_complete {
+                            rows.push(Row::new(quiet(ctx, w.pick("迁移完成", "Migration complete").to_string())));
                         }
                         if on
                             && Some(status.settings) == view.version
@@ -108,7 +85,7 @@ impl Memories {
                             let reason = match issue {
                                 problems::WORKBENCH => w.pick("请检查 Codex 登录和工作台开关。", problems::WORKBENCH),
                                 problems::UNCONFIRMED => {
-                                    w.pick("模型未确认读完整批资料，本轮未提交的改动已丢弃。", problems::UNCONFIRMED)
+                                    w.pick("有资料尚未确认，已保存的改动会保留。", problems::UNCONFIRMED)
                                 }
                                 problems::UNFINISHED => {
                                     w.pick("整理未完成，请检查 Codex 登录、型号和来源电脑。", problems::UNFINISHED)
@@ -119,7 +96,7 @@ impl Memories {
                                 problems::FULL => w.pick("记忆已满。请先导出，再移除过期内容。", problems::FULL),
                                 _ => issue,
                             };
-                            if status.failed_turns >= problems::MAX_FAILED_TURNS {
+                            if status.failures >= problems::MAX_FAILURES {
                                 rows.push(Row::new(quiet(
                                     ctx,
                                     w.pick("已停自动重试，按 o 继续", "Retries stopped. Press o to retry."),
@@ -165,7 +142,7 @@ impl Memories {
                     rows.push(Row::new(quiet(ctx, format!("/ {}", self.query))));
                 }
                 for (index, entry) in visible.iter().enumerate() {
-                    let mark = if entry.pinned { w.pick("已固定", "Pinned") } else { "" };
+                    let mark = if entry.pinned { w.pick("手动编辑", "Edited by you") } else { "" };
                     rows.push(
                         Row::new(Span::styled(entry.title.clone(), normal))
                             .right(Line::from(Span::styled(mark, muted)))

@@ -348,7 +348,9 @@ fn apply(
             profile.subagents = current.subagents.clone();
             profile.memory = current.memory;
             profile.layer = current.layer;
-            // A client from before each family's prompt sends none.
+            if profile.antigravity.is_none() {
+                profile.antigravity = current.antigravity.clone();
+            }
             if profile.prompts.is_none() {
                 profile.prompts = current.prompts.clone();
             }

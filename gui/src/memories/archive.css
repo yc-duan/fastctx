@@ -11,7 +11,7 @@
   white-space: nowrap;
 }
 .mem-account .glyph, .mem-project .glyph { flex: none; }
-.features-body.mem-page:has(.mem-desk[data-phase=library]) {
+.memory-page:not(:has(> .mc-talk)) > .features-body.mem-page:has(.mem-desk[data-phase=library]) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -27,7 +27,7 @@
   flex: 1;
   padding-top: var(--space-4);
 }
-.mem-desk[data-phase=library] .mem-chapters {
+.mem-desk[data-phase=library] .mem-navigation {
   flex: none;
   max-width: 100%;
   order: -1;
@@ -85,7 +85,6 @@
 }
 .mem-count, .mem-place, .mem-pages, .mem-topic time, .mem-meta {
   color: var(--text-2);
-  font-size: var(--size-fine);
   font-variant-numeric: tabular-nums;
 }
 .mem-count {
@@ -99,7 +98,6 @@
 .mem-scan:empty, .mem-pages:empty { display: none; }
 .mem-scan {
   color: var(--text-2);
-  font-size: var(--size-fine);
   margin-bottom: var(--space-2);
   max-height: 28%;
   overflow: auto;
@@ -137,7 +135,7 @@
   align-items: baseline;
   color: var(--text-2);
 }
-.mem-description > :first-child { flex: none; font-size: var(--size-fine); }
+.mem-description > :first-child { flex: none; }
 .mem-pages, .mem-read-nav, .mem-entry > header, .mem-meta {
   display: flex;
   align-items: center;
@@ -145,6 +143,7 @@
 }
 .mem-pages {
   flex: none;
+  flex-wrap: wrap;
   border-top: 1px solid var(--rule);
   padding-top: var(--space-1);
   margin-top: var(--space-1);
@@ -208,7 +207,6 @@
   .mem-directory .mem-finding .mem-action > :first-child { display: block; }
   .mem-directory .mem-finding .mem-action > :not(:first-child) { display: none; }
   .mem-directory .mem-search { padding-inline: var(--space-2); gap: var(--space-1); }
-  .mem-directory .mem-project { font-size: var(--size-h2); }
 }
 @container memories (max-width: 35em) {
   .mem-desk[data-phase=library] { padding-top: var(--space-2); gap: var(--space-3); }

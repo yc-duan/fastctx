@@ -5,9 +5,9 @@ import type { Address } from "./wire";
 export interface Reader { hub: string; account: string }
 export interface Runner { device: string; machine: string; dir: string; model: string | null; effort?: string | null }
 export interface Choice { runner: Runner; name: string | null; models: string[]; efforts?: Record<string, string[]> }
-export interface Settings { on: boolean; runner: Runner; daily: number; since: string; requested: string | null; import?: string | null }
-export interface Intake { used_classic: boolean; notes: number; projects: number; plans: number }
-export interface WorkSource { project: string | null; kind: "conversation" | "plan" | "note" }
+export interface Settings { on: boolean; runner: Runner; since: string; requested: string | null; import?: string | null }
+export interface Intake { used_classic: boolean; notes: number; projects: number }
+export interface WorkSource { direct?: boolean; project: string | null; kind: "conversation" | "plan" | "note" }
 export interface Activity {
   at: string;
   source: WorkSource;
@@ -18,28 +18,25 @@ export interface Activity {
 }
 export interface Status {
   active?: WorkSource | null;
+  active_agents?: WorkSource[];
+  can_message?: boolean;
+  work?: { revisions: number } | null;
   recent?: Activity[];
-  waiting_source?: boolean;
+  awaiting_completion?: boolean;
   import_complete?: boolean;
   settings: number;
-  stage: "ready" | "running" | "waiting" | "limited" | "failed";
+  stage: "ready" | "running" | "waiting" | "failed";
   at: string | null;
   completed: string | null;
   requested: string | null;
   retry: string | null;
   problem: string | null;
   day: string;
-  runs: number;
   input: number;
   output: number;
-  unreported: number;
   cached: number;
-  joined: number;
   requests: number;
   import: string | null;
-  imported: number;
-  remaining: number;
-  skipped: number;
   model: string | null;
   changed: number;
   pending: number;
@@ -51,8 +48,18 @@ export interface Overview {
   projects: Project[];
   settings: Settings | null;
   status: Status | null;
+  dialogues?: { key: string; at: string; version: number }[];
   collections: { key: string; at: string; version: number }[];
 }
+
+export interface Letter {
+  id: string;
+  text: string;
+  sent: string;
+  received: string | null;
+  reply: { text: string; at: string } | null;
+}
+export interface Dialogue { letters: Letter[]; earlier: boolean }
 
 export interface Evidence {
   address?: Address;
@@ -78,18 +85,21 @@ export interface Entry {
 }
 export interface Collection { key: string; version: number | null; project: Project | null; entries: Entry[] }
 export type Edit =
-  | { action: "configure"; expected: number | null; runner: Runner; daily: number }
+  | { action: "configure"; expected: number | null; runner: Runner }
   | { action: "enable"; expected: number; on: boolean }
   | { action: "run"; expected: number }
-  | { action: "migrate"; runner: Runner; daily: number }
+  | { action: "migrate"; runner: Runner }
   | { action: "save"; key: string; expected: number | null; id: number | null; title: string; text: string }
   | { action: "delete"; key: string; expected: number; id: number }
   | { action: "clear"; key: string; expected: number };
 export type Action = Edit | { action: "overview" } | { action: "logins" }
+  | { action: "dialogue"; key: string }
+  | { action: "tell"; key: string; expected: number; id: string; text: string }
   | { action: "directory"; key: string }
   | { action: "page"; key: string; ids: number[]; version: number };
 export type Answer =
   | { kind: "overview"; view: Overview }
+  | { kind: "dialogue"; key: string; dialogue: Dialogue }
   | { kind: "collection"; collection: Collection }
   | { kind: "logins"; choices: Choice[] }
   | { kind: "saved" };

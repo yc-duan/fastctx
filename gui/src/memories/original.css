@@ -13,7 +13,6 @@
 .mem-original-meta {
   color: var(--text-2);
   margin: 0 var(--space-5) var(--space-3);
-  font-size: var(--size-under);
 }
 .mem-original-place {
   flex: 1;

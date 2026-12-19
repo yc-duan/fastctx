@@ -3,7 +3,7 @@
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
-import type { HostPrefs } from "./host-prefs";
+import type { Host, HostPrefs } from "./host-prefs";
 import { link, type Place } from "./places";
 import type { Page } from "./shell";
 import { effect } from "./signals";
@@ -11,10 +11,10 @@ import type { Store } from "./store";
 import type { TalkSettingsWords } from "./talk-settings-words";
 
 export type SettingsTab = "skills" | "mcp" | "models" | "tasks" | "collab";
-export type Host = "claude" | "codex";
+export type { Host } from "./host-prefs";
 
 const TABS: SettingsTab[] = ["skills", "mcp", "models", "tasks", "collab"];
-const HOSTS: Host[] = ["claude", "codex"];
+const HOSTS: Host[] = ["claude", "codex", "antigravity"];
 const KEPT_TAB = "talk.settings";
 
 /** The part of the settings a place shows; none where it is no part of them. */
@@ -100,14 +100,16 @@ export class ModelPrefsPage implements Page {
     this.title = words.title;
     this.element = document.createElement("div");
     this.element.className = "agents-page cset-models";
+    const order = [options.initial, ...HOSTS.filter((agent) => agent !== options.initial)];
+    const next = (agent: Host) => order[(order.indexOf(agent) + 1) % order.length]!;
     this.element.innerHTML = `${settingsHead(options.head, words, "models")("")}
       <div class="cset-cards scroller">${HOSTS.map(
         (agent) => `<section class="cset-card" data-agent="${agent}"${agent === options.initial ? " data-first" : ""}>
           <header class="cset-card-head">
             <span class="cset-card-mark" aria-hidden="true">${glyph(agent, 22)}</span>
             <h2 class="cset-card-name" tabindex="-1">${escape(words.agents[agent])}</h2>
-            <button type="button" class="cset-jump" data-reach="${agent === "claude" ? "codex" : "claude"}">
-              ${escape(words.agents[agent === "claude" ? "codex" : "claude"])}${glyph("chevron", 14)}
+            <button type="button" class="cset-jump" data-reach="${next(agent)}">
+              ${escape(words.agents[next(agent)])}${glyph("chevron", 14)}
             </button>
             <span class="cset-card-account"></span>
             <span class="cset-card-status"></span>
@@ -117,7 +119,7 @@ export class ModelPrefsPage implements Page {
     const cards = this.element.querySelector<HTMLElement>(".cset-cards")!;
     cards.addEventListener("click", (event) => {
       const agent = (event.target as HTMLElement).closest<HTMLElement>("[data-reach]")?.dataset.reach;
-      if (agent !== "codex" && agent !== "claude") return;
+      if (!HOSTS.some((host) => host === agent)) return;
       const section = cards.querySelector<HTMLElement>(`[data-agent="${agent}"]`)!;
       section.querySelector<HTMLElement>(".cset-card-name")!.focus({ preventScroll: true });
       const top = cards.scrollTop + section.getBoundingClientRect().top - cards.getBoundingClientRect().top;

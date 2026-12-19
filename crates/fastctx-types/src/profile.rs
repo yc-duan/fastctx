@@ -45,6 +45,9 @@ pub struct Profile {
     /// Codex configuration from `CODEX_SETTINGS` alone.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub codex: Map<String, Value>,
+    /// An absent table is preserved when an older client edits another setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antigravity: Option<Map<String, Value>>,
     /// Its MCP servers, by the name its sessions list them under.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub servers: BTreeMap<String, Entry>,
@@ -185,6 +188,7 @@ impl Default for Profile {
             prompts: None,
             claude: Map::new(),
             codex: Map::new(),
+            antigravity: None,
             servers: BTreeMap::new(),
             subagents: None,
         }
@@ -234,6 +238,19 @@ impl Profile {
         settings(&self.claude, CLAUDE_SETTINGS, "Claude Code")?;
         claude_env(&self.claude)?;
         settings(&self.codex, CODEX_SETTINGS, "Codex")?;
+        if let Some(preferences) = &self.antigravity {
+            settings(preferences, &["model", "thought_level", "mode"], "Antigravity")?;
+            for (key, value) in preferences {
+                let Some(text) =
+                    value.as_str().filter(|s| !s.trim().is_empty() && s.len() <= 512 && !s.contains(char::is_control))
+                else {
+                    return Err(format!("Antigravity {key} must be a non-empty option identifier"));
+                };
+                if key == "mode" && !matches!(text, "default" | "plan") {
+                    return Err("Antigravity startup mode must be default or plan".into());
+                }
+            }
+        }
         if self.servers.len() > SERVERS_MOST {
             return Err(format!("{} MCP servers; at most {SERVERS_MOST}", self.servers.len()));
         }

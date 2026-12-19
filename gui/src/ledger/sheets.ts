@@ -241,8 +241,8 @@ on("add-grant", () => {
       <span class="as-label">${t("额度","Limits")}</span>
       <div>
         <div class="as-modes">
-          ${limitable ? `<button type="button" class="as-mode chosen" data-mode="limit"><b>${t("份额","Set a share")}</b><small>${t("对方仅可见本人额度","Only their own allowance is visible")}</small></button>` : ""}
-          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? t("共管", "Manager") : t("不设上限", "No limit")}</b><small>${limitable ? t("可见整个号的额度，可调整各人份额", "View total usage and change everyone’s shares") : t("Codex 不按人计额度，可用通用限制里的 5 小时额度暂停协助", "Codex has a shared five-hour limit instead of individual allowances.")}</small></button>
+          ${limitable ? `<button type="button" class="as-mode chosen" data-mode="limit"><b>${t("份额","Set a share")}</b><small>${t("对方仅可见本人额度","See only their share")}</small></button>` : ""}
+          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? t("共管", "Manager") : t("不设上限", "No limit")}</b><small>${limitable ? t("查看总额度，调整所有人的份额", "See all usage and edit shares") : t("Codex 共享额度，可按 5 小时额度暂停协助", "Codex shares the allowance. Use the five-hour limit to pause access.")}</small></button>
         </div>
         <div class="as-swap">
           <div class="as-percent${limitable ? "" : " off"}"></div>
@@ -253,7 +253,7 @@ on("add-grant", () => {
       ${untilRow()}
       ${login.ownMachine && login.allowsDirect ? `<span class="as-label">${t("直连","Direct link")}</span>${choices("as-direct", [["on", t("允许", "Allow")], ["off", t("不允许", "Block")]], "on")}` : ""}
     </div>
-    <p class="as-warn">${glyph("shield", 16)}<span>${t(`使用此登录的订阅额度。任务在 ${escape(login.machine)} 上运行，可随时查看与停止。`,`Uses this login’s allowance. Tasks run on ${escape(login.machine)}. You can view and stop them.`)}</span></p>
+    <p class="as-warn">${glyph("shield", 16)}<span>${t(`任务在 ${escape(login.machine)} 上运行，使用此登录的额度。可随时查看或停止。`,`Uses this login’s allowance. Tasks run on ${escape(login.machine)}. You can view and stop them.`)}</span></p>
     <footer class="cs-foot"><button type="button" class="sheet-go" data-do disabled>${t("添加","Add")}</button></footer>`;
   wireUntil(sheet, (value) => (until = value));
   // Whether their machines link with this one directly, where it takes

@@ -34,19 +34,6 @@
   padding-top: var(--space-2);
 }
 
-/* Another look asked for, what comes fades in; a reading that only brings
-   what changed is put in place as it is. */
-.ay-body.ay-in > .ay-sheet {
-  opacity: var(--shown);
-  animation: ay-fade var(--enter) var(--fold-easing) both;
-}
-
-@keyframes ay-fade {
-  from {
-    --shown: 0;
-  }
-}
-
 .ay-pick { display: none; }
 .ay-overview {
   display: flex;

@@ -1506,6 +1506,9 @@
           "codex": {
             "model_verbosity": "low"
           },
+          "antigravity": {
+            "mode": "plan"
+          },
           "servers": {
             "docs": {
               "kind": "remote",
@@ -1592,6 +1595,9 @@
           "codex": {
             "model_verbosity": "low"
           },
+          "antigravity": {
+            "mode": "plan"
+          },
           "servers": {
             "docs": {
               "kind": "remote",
@@ -1607,7 +1613,8 @@
           }
         },
         "kept": true,
-        "families": true
+        "families": true,
+        "antigravity_preferences": true
       },
       {
         "reply": "profile_written",

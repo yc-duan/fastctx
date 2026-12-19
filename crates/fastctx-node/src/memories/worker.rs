@@ -1,6 +1,5 @@
-//! The assigned private computer consumes user deliveries, plan revisions
-//! and turn endings. Idle time never starts a model turn. Retries reread
-//! outstanding receipts, not entire conversation or archive snapshots.
+//! Activity and correspondence wake the same organizer. A change is settled
+//! when the organizer acknowledges its source, independently of host lifetime.
 
 use super::{
     Library, Node,
@@ -9,14 +8,13 @@ use super::{
     import::Import,
     progress::Tracker,
     report::Report,
-    work,
 };
 use fastctx_types::memories::{Stage, problems};
 use jiff::{SignedDuration, Timestamp};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
 
-type Assignment = watch::Receiver<Option<Arc<Library>>>;
+pub(super) type Assignment = watch::Receiver<Option<Arc<Library>>>;
 
 pub(super) async fn serve(node: Arc<Node>, mut selected: Assignment) {
     loop {
@@ -53,7 +51,7 @@ pub(super) fn enabled(node: &Node, library: &Library) -> bool {
 
 async fn run(node: &Arc<Node>, library: &Arc<Library>, selected: &mut Assignment) -> Result<(), String> {
     let mut report = Report::open(library).await?;
-    if report.status.failed_turns >= problems::MAX_FAILED_TURNS {
+    if library.settings.import.is_some() && report.status.failures >= problems::MAX_FAILURES {
         wait(selected, None).await;
         return Ok(());
     }
@@ -65,7 +63,11 @@ async fn run(node: &Arc<Node>, library: &Arc<Library>, selected: &mut Assignment
             return Ok(());
         }
     }
-    let result = follow(node, library, selected, &mut report).await;
+    let result = if library.settings.import.is_some() {
+        follow(node, library, selected, &mut report).await
+    } else {
+        super::daily::serve(node, library, selected, &mut report).await
+    };
     if let Err(why) = &result
         && library.current(node)
         && library.runner()
@@ -91,85 +93,35 @@ async fn follow(
     selected: &mut Assignment,
     report: &mut Report,
 ) -> Result<(), String> {
-    let importing = library.settings.import.is_some();
-    let mut feed = Feed::open(node, library, importing).await?;
+    let mut feed = Feed::open(node, library, true).await?;
     let mut tracker = Tracker::default();
-    let mut imports = Import::open(library, &mut feed, &mut tracker, report).await?;
+    let mut imports = Import::open(library, report).await?;
     let mut pool = Pool::default();
-    let mut dirty = report.status.settings != library.revision || report.status.stage != Stage::Ready;
-    let mut batch_count = 0;
-    let mut last_pending = report.status.pending;
+    let mut dirty =
+        !report.status.can_message || report.status.settings != library.revision || report.status.stage != Stage::Ready;
+    let mut begin_import = !report.status.awaiting_completion || report.status.settings != library.revision;
+    if report.status.import_complete {
+        return report.finish_import(library).await;
+    }
     while library.current(node) && library.runner() && !selected.has_changed().unwrap_or(true) {
         pool.expire(library);
-        report.status.pending = if importing { 0 } else { feed.len() as u32 };
-        imports.available(&mut feed);
-        imports.describe(report);
-        report.status.waiting_source = importing && !imports.pending() && report.status.remaining != 0;
-        if importing && report.status.remaining == 0 {
-            return report.finish_import(library).await;
-        }
-        if !importing
-            && report.status.pending != 0
-            && let Some(delay) = report.limited(library)
-        {
-            report.save(library, Stage::Limited).await?;
-            wait(selected, Some(delay)).await;
-            return Ok(());
-        }
-        let wake = if !importing && let Some(candidate) = feed.next(None) {
-            let source = candidate.source.clone();
-            match work::current(node, library, &mut tracker, candidate, None).await {
-                Ok(None) => {
-                    feed.done(&source, false);
-                    continue;
-                }
-                Err(_) => {
-                    feed.defer(&source);
-                    continue;
-                }
-                Ok(Some(wake)) if wake.passages.is_empty() => {
-                    tracker.save(library, &wake.ticket.name, wake.ticket.checkpoint).await?;
-                    feed.done(&source, wake.ticket.more);
-                    continue;
-                }
-                Ok(Some(wake)) => wake,
-            }
+        report.status.pending = 0;
+        let wake = if let Some(letter) = feed.mail.next(library, None).await? {
+            letter
+        } else if begin_import {
+            imports.start()
         } else {
-            // A retry can find all input already covered, or find no
-            // eligible text. It clears a pending item without a model turn.
-            if dirty || last_pending != report.status.pending {
+            if dirty {
                 report.status.problem = None;
                 report.status.retry = None;
                 report.save(library, Stage::Ready).await?;
-                last_pending = report.status.pending;
                 dirty = false;
             }
-            if !imports.pending() {
-                tokio::select! {
-                    expired=wait(selected,pool.timeout())=>if expired{return Ok(())}else{continue},
-                    signal=feed.signal()=>{
-                        feed.update(node,library,signal?).await;
-                    }
-                }
-                continue;
+            tokio::select! {
+                expired=wait(selected,pool.timeout())=>if expired{return Ok(())},
+                signal=feed.signal()=>feed.update(node,library,signal?).await,
             }
-            let Some(wake) = imports.next(node, library, &mut feed, &mut tracker, report).await? else {
-                batch_count += 1;
-                dirty = batch_count >= 32 || !imports.pending();
-                if dirty {
-                    batch_count = 0
-                }
-                continue;
-            };
-            // A skipped or already checked source costs no turn. Do not
-            // leave a finished migration waiting for the next UTC day.
-            if let Some(delay) = report.limited(library) {
-                imports.describe(report);
-                report.save(library, Stage::Limited).await?;
-                wait(selected, Some(delay)).await;
-                return Ok(());
-            }
-            wake
+            continue;
         };
         if !enabled(node, library) {
             if !library.current(node) {
@@ -180,40 +132,25 @@ async fn follow(
             report.save(library, Stage::Waiting).await?;
             return Ok(());
         }
-        let mut runner = Runner { node, library, feed: &mut feed, tracker: &mut tracker, report };
-        let Some(outcome) = pool.process(&mut runner, wake).await? else {
+        let mut runner =
+            Runner { node, library, feed: &mut feed, tracker: &mut tracker, imports: &mut imports, report };
+        if !pool.process(&mut runner, wake).await? {
             if library.current(node) && library.runner() {
                 report.status.problem = None;
-                if let Some(delay) = report.limited(library) {
-                    report.save(library, Stage::Limited).await?;
-                    wait(selected, Some(delay)).await;
-                    return Ok(());
-                }
                 report.status.retry = Some(Timestamp::now() + SignedDuration::from_secs(2));
                 report.save(library, Stage::Waiting).await?;
                 wait(selected, Some(Duration::from_secs(1))).await;
             }
             return Ok(());
         };
-        for record in outcome.received {
-            let wake = record.wake;
-            tracker.save(library, &wake.ticket.name, wake.ticket.checkpoint).await?;
-            if wake.importing {
-                imports.settled(library, &mut tracker, report, wake.ticket.more).await?;
-            } else if let Some(source) = wake.source {
-                // A newer revision may already be waiting on its
-                // timeline. Do not erase its retry with this older receipt.
-                feed.committed(&source, wake.ticket.more);
-            }
-        }
         report.completed();
-        if importing {
-            imports.describe(report);
-            if report.status.remaining != 0 {
-                report.save(library, Stage::Ready).await?;
-            }
+        if report.status.import_complete {
+            return report.finish_import(library).await;
         }
-        dirty = !importing;
+        begin_import = false;
+        report.status.awaiting_completion = true;
+        report.save(library, Stage::Ready).await?;
+        dirty = false;
     }
     Ok(())
 }

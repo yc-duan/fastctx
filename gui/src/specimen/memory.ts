@@ -2,7 +2,7 @@
 import type { Specimen } from "./sessions";
 import { Script } from "./script";
 import type { Endpoint } from "../memories/page";
-import type { Choice, Collection, Entry, Overview, Reader, Settings, Status } from "../world/memories";
+import type { Choice, Collection, Dialogue, Entry, Overview, Reader, Settings, Status } from "../world/memories";
 
 const samples = new Map<string, Endpoint>();
 const originals = new Map<string, () => Specimen>();
@@ -42,19 +42,19 @@ function specimen(mode: string | null, english: boolean): Endpoint {
   const projects = [{ id: "sample-mark50", name: "mark50" }, { id: "sample-ingest", name: "ingest" }];
   const status: Status = {
     settings: 1, stage: mode === "busy" ? "running" : "ready", day: at().slice(0, 10),
-    runs: 12, requests: 34, joined: 4, input: 54318, cached: 48461, output: 1640, unreported: 0,
-    at: at(2), completed: at(2), requested: null, import: null, remaining: 0, imported: 0, skipped: 0,
+    can_message: true, requests: 34, input: 54318, cached: 48461, output: 1640,
+    at: at(2), completed: at(2), requested: null, import: null,
     model: "gpt-6-luna", problem: null, retry: null, changed: 2, pending: 0,
   };
   const settings: Settings = {
-    runner: { ...choices[0]!.runner, model: status.model, effort: "medium" }, daily: 120,
+    runner: { ...choices[0]!.runner, model: status.model, effort: "medium" },
     on: mode !== "paused", since: at(8640), requested: null,
   };
   const fresh = mode === "off" || mode === "classic" || mode === "past";
   const view: Overview = { version: fresh ? null : 1, projects, settings: fresh ? null : settings,
     status: fresh ? null : status, collections: [], intake: fresh ? {
       used_classic: mode !== "off", notes: mode === "classic" ? 68 : 0,
-      projects: mode === "classic" ? 7 : 0, plans: 14,
+      projects: mode === "classic" ? 7 : 0,
     } : null };
   const books = new Map<string, Collection>();
   let serial = 0;
@@ -125,44 +125,71 @@ function specimen(mode: string | null, english: boolean): Endpoint {
   }
   if (mode !== "empty" && !fresh) status.recent = [
     { at: at(2), source: { project: null, kind: "conversation" }, added: 0, updated: 1, removed: 0, topics: [1] },
-    { at: at(17), source: { project: "sample-mark50", kind: "plan" }, added: 0, updated: 0, removed: 0, topics: [] },
+    { at: at(17), source: { project: "sample-mark50", kind: "conversation" }, added: 0, updated: 0, removed: 0, topics: [] },
     { at: at(650), source: { project: "sample-mark50", kind: "conversation" }, added: 1, updated: 0, removed: 0, topics: [4] },
     { at: at(5700), source: { project: null, kind: "conversation" }, added: 1, updated: 0, removed: 0, topics: [3] },
   ];
   if (mode === "many" && status.recent) {
-    const read = (minutes: number, kind: "conversation" | "plan", project: string | null = null) => ({
+    const read = (minutes: number, kind: "conversation", project: string | null = null) => ({
       at: at(minutes), source: { project, kind }, added: 0, updated: 0, removed: 0, topics: [],
     });
     status.recent.splice(2, 0, read(21, "conversation", "sample-mark50"), read(37, "conversation"),
       { ...read(110, "conversation"), updated: 1, topics: [5] },
-      { ...read(290, "plan"), added: 1, topics: [6] });
+      { ...read(290, "conversation"), added: 1, topics: [6] });
     status.recent.splice(7, 0, { ...read(1650, "conversation"), updated: 1, removed: 1, topics: [7] },
-      read(1970, "plan"), { ...read(3150, "conversation"), added: 2, topics: [8, 9] },
+      read(1970, "conversation"), { ...read(3150, "conversation"), added: 2, topics: [8, 9] },
       read(4170, "conversation", "sample-mark50"));
   }
-  if (status.recent) status.runs = status.recent.filter((row) => row.at.startsWith(status.day)).length;
-  if (mode === "busy") status.active = { project: "sample-mark50", kind: "plan" };
+  if (mode === "busy") {
+    status.active = { project: "sample-mark50", kind: "conversation" };
+    status.active_agents = [status.active, { project: null, kind: "conversation", direct: true }];
+  }
   if (mode === "migrating" || mode === "waiting" || mode === "failed") {
     status.import = settings.import = at(12);
-    status.imported = 49;
-    status.skipped = 1;
-    status.remaining = 32;
     if (mode === "migrating") {
       status.active = { project: "sample-ingest", kind: "note" };
       status.stage = "running";
+      const source = status.active;
+      const changes = [[3, 1], [1, 4], [0, 3], [2, 2], [4, 0], [2, 1]] as const;
+      status.recent = Array.from({ length: 24 }, (_, i) => {
+        const [added, updated] = changes[i % changes.length]!;
+        return { at: at(4 * i + 1), source, added, updated, removed: 0, topics: [] };
+      });
+      status.work = { revisions: 2 };
     } else if (mode === "waiting") {
-      status.waiting_source = true;
+      status.awaiting_completion = true;
     } else {
       status.stage = "failed";
-      status.problem = "The model did not confirm all input. Unfinished changes were not saved.";
+      status.problem = "The organizer did not confirm the source. Saved changes are kept.";
     }
     for (const row of status.recent ?? []) row.source.kind = "note";
   }
 
+  const dialogues = new Map<string, Dialogue>();
+  const current = settings.import ? "personal" : status.active?.project ?? "personal";
+  dialogues.set(current, { earlier: false, letters: [{
+    id: "sample-1", sent: at(21), received: at(21),
+    text: t("同一个问题的资料尽量合在一篇里。", "Keep material about the same question together."),
+    reply: { at: at(20), text: t("会放在同一篇里，用小节保留不同方案和最后的选择。", "I’ll keep the alternatives and the final choice in sections of the same article.") },
+  }] });
   return { ask: async (_, change) => {
+    if (change.action === "dialogue") {
+      return { kind: "dialogue", key: change.key, dialogue: structuredClone(dialogues.get(change.key) ?? { earlier: false, letters: [] }) };
+    }
+    if (change.action === "tell") {
+      if (!settings.on || change.expected !== view.version) throw new Error("memory assignment changed");
+      const dialogue: Dialogue = dialogues.get(change.key) ?? { earlier: false, letters: [] };
+      if (!dialogue.letters.some(l => l.id === change.id)) {
+        dialogue.letters.push({ id: change.id, text: change.text, sent: at(), received: at(),
+          reply: { at: at(), text: t("这是离线样例，消息只在当前预览中显示。", "This is a local preview. Your message stays in this demo.") } });
+      }
+      dialogues.set(change.key, dialogue);
+      return { kind: "saved" };
+    }
     if (mode === "unavailable") throw new Error("The hub is offline");
     if (change.action === "logins") return { kind: "logins", choices: mode === "no-logins" ? [] : structuredClone(choices) };
     if (change.action === "overview") {
+      view.dialogues = [...dialogues].map(([key, log]) => ({ key, at: log.letters.at(-1)?.sent ?? at(), version: log.letters.length }));
       view.collections = [...books.values()].filter((b) => b.version !== null).map((b) => ({ key: b.key, version: b.version ?? 0, at: at() }));
       return { kind: "overview", view: structuredClone(view) };
     }
@@ -198,8 +225,8 @@ function specimen(mode: string | null, english: boolean): Endpoint {
     } else {
       if ((change.action === "migrate" ? null : change.expected) !== view.version) throw new Error("memory assignment changed");
       if (change.action === "configure" || change.action === "migrate") {
-        if (!view.settings) Object.assign(status, { runs: 0, requests: 0, input: 0, output: 0, cached: 0, completed: null });
-        Object.assign(settings, { runner: change.runner, daily: change.daily, on: true });
+        if (!view.settings) Object.assign(status, { requests: 0, input: 0, output: 0, cached: 0, completed: null });
+        Object.assign(settings, { runner: change.runner, on: true });
         view.intake = null;
       }
       if (change.action === "enable") settings.on = change.on;
@@ -211,8 +238,6 @@ function specimen(mode: string | null, english: boolean): Endpoint {
           delete citation.address;
           citation.origin = { kind: "history", name: "gallery", version: "3" };
         }
-        status.imported = 5;
-        status.remaining = 77;
         status.import = settings.import = at();
         status.stage = "running";
         status.active = { project: null, kind: "note" };
@@ -221,13 +246,11 @@ function specimen(mode: string | null, english: boolean): Endpoint {
       if (change.action === "run" || (settings.import && change.action === "enable" && change.on)) {
         status.completed = at();
         if (settings.import) {
-          status.imported += status.remaining;
-          status.remaining = 0;
           status.import_complete = true;
           status.active = null;
           status.stage = "ready";
           status.problem = null;
-          status.waiting_source = false;
+          status.awaiting_completion = false;
           settings.import = null;
         }
       }

@@ -311,11 +311,8 @@ export class AttachTray {
   }
 
   private progress(item: Attached): void {
-    const bar = this.element.querySelector<HTMLElement>(`[data-item="${item.key}"] .attach-progress`);
-    if (!bar) return;
     const sent = this.sent.get(item.key) ?? 0;
-    if (item.size) bar.style.width = `${Math.min(100, (100 * sent) / item.size)}%`;
-    const fact = bar.parentElement?.querySelector<HTMLElement>(".attach-fact");
+    const fact = this.element.querySelector<HTMLElement>(`[data-item="${item.key}"] .attach-fact`);
     if (fact) fact.textContent = transferText(this.words, this.hashing.has(item.key), sent, item.size);
   }
 
@@ -330,7 +327,6 @@ export class AttachTray {
           : item.state === "sending" ? transferText(words, this.hashing.has(item.key), this.sent.get(item.key) ?? 0, item.size)
           : item.size === null ? "" : words.size(item.size),
         why: item.why, retry: item.state === "failed" ? item.key : null, remove: item.key,
-        progress: item.state === "sending" && item.size ? 100 * (this.sent.get(item.key) ?? 0) / item.size : null,
       };
     }));
     this.changed();

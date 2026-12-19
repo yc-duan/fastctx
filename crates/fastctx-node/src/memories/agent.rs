@@ -1,6 +1,8 @@
 //! Each project gets its own Codex context. Idle threads are disposable;
 //! the durable archive, never a host's compacted synopsis, is authoritative.
 
+mod dispatch;
+
 use super::{
     Library, Node,
     bridge::Inbox,
@@ -21,8 +23,6 @@ use std::{
 
 const IDLE: Duration = Duration::from_secs(75 * 60);
 const THREADS: usize = 4;
-const MAX_JOINED: usize = 12;
-const TURN_LIMIT: Duration = Duration::from_secs(8 * 60);
 
 struct Thread {
     host: background::Background,
@@ -73,6 +73,27 @@ impl Thread {
 #[derive(Default)]
 pub(super) struct Pool(BTreeMap<String, Thread>);
 impl Pool {
+    pub fn take(&mut self, key: &str) -> Self {
+        let mut next = Self::default();
+        if let Some(thread) = self.0.remove(key) {
+            next.0.insert(key.into(), thread);
+        }
+        next
+    }
+
+    pub fn keep(&mut self, other: Self) {
+        self.0.extend(other.0);
+        while self.0.len() > THREADS {
+            let key = self
+                .0
+                .iter()
+                .min_by_key(|(_, thread)| thread.accessed)
+                .map(|(k, _)| k.clone())
+                .expect("a cached thread");
+            self.0.remove(&key);
+        }
+    }
+
     pub fn expire(&mut self, library: &Library) {
         let removed = library.removed.load(std::sync::atomic::Ordering::Acquire);
         self.0.retain(|_, t| {
@@ -86,7 +107,7 @@ impl Pool {
         self.0.values().map(|t| IDLE.saturating_sub(t.accessed.elapsed())).min()
     }
 
-    pub async fn process(&mut self, worker: &mut Runner<'_>, first: Wake) -> Result<Option<Archive>, String> {
+    pub async fn process(&mut self, worker: &mut Runner<'_>, first: Wake) -> Result<bool, String> {
         let library = worker.library;
         let node = worker.node;
         let key = first.key().to_string();
@@ -107,33 +128,45 @@ impl Pool {
             }
         };
         if !enabled(node, library) || !first.valid(node, library) {
-            return Ok(None);
+            return Ok(false);
         }
         if thread.host.take_compaction() {
             thread.directory.compacted();
         }
+        let direct = first.owner.as_ref().map(|m| m.id.clone());
+        archive.history = match &first.owner {
+            Some(owner) => owner.previous.clone(),
+            None if thread.directory.fresh() => worker.feed.mail.history(library, &key).await?,
+            None => Vec::new(),
+        };
         worker.report.status.active = Some(first.activity());
-        let input = archive.accept(first, &mut thread.directory);
+        let mut input = archive.accept(first, &mut thread.directory);
+        if library.settings.import.is_some() {
+            let mut request: serde_json::Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
+            request["migration"] = worker.imports.directory(worker.feed, 0, 96 * 1024);
+            input = request.to_string();
+        }
         let mut tools = Inbox::bind(library, &thread.grant);
-        worker.report.reserve(library).await?;
+        worker.report.working(library).await?;
         if !enabled(node, library) || !archive.valid(node, library) {
-            return Ok(None);
+            return Ok(false);
         }
         let mut turn = thread.host.start(&input, None).await.map_err(|_| "Codex could not start the memory turn")?;
-        let deadline = tokio::time::sleep(TURN_LIMIT);
-        tokio::pin!(deadline);
+        if let Some(id) = &direct {
+            super::mail::receipt(library, &key, id, None).await?;
+        }
         let mut check = tokio::time::interval(Duration::from_secs(1));
         check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut reusable = true;
         let mut recovered = false;
+        let mut broadcast = Instant::now();
         let answer = loop {
             let result = loop {
                 tokio::select! {
                     biased;
                     answer=turn.finish()=>break answer,
-                    ()=&mut deadline=>break turn.stop().await,
                     _=check.tick()=>{
-                        if !enabled(node,library) || !archive.valid(node,library) || archive.exhausted(){
+                        if !enabled(node,library) || !archive.valid(node,library){
                             break turn.stop().await;
                         }
                     }
@@ -141,10 +174,6 @@ impl Pool {
                         // A compacted host may finish without making another
                         // tool call. Offer the index as soon as it signals.
                         if !thread.host.take_compaction(){ continue; }
-                        if archive.complete(){
-                            thread.directory.compacted();
-                            continue;
-                        }
                         if !enabled(node,library) || !archive.valid(node,library) {break turn.stop().await;}
                         let input=archive.refresh(&mut thread.directory);
                         if turn.steer(&input).await.is_err(){
@@ -161,35 +190,52 @@ impl Pool {
                             if turn.steer(&input).await.is_err() {
                                 break turn.stop().await;
                             }
-                            if call.name != "read" {
-                                let _ = call.reply.send(Err("Nothing changed. Review the refreshed directory and pending wakes after compaction before retrying.".into()));
-                                continue;
+                        }
+                        let result = worker.dispatch(&mut archive, &mut thread.directory, &call.name, call.input, &mut broadcast).await;
+                        match result {
+                            Ok(reply) => {
+                                let _ = call.reply.send(reply);
+                                if library.settings.import.is_some() && worker.report.status.import_complete {
+                                    break turn.stop().await;
+                                }
+                            }
+                            Err(error) => {
+                                let _ = call.reply.send(Err("the organizer needs to reopen its latest checkpoint".into()));
+                                if let Ok(answer) = turn.stop().await {
+                                    worker.report.settle(node, library, answer).await?;
+                                }
+                                if !enabled(node, library) || !archive.valid(node, library) { return Ok(false); }
+                                return Err(error);
                             }
                         }
-                        let result=if enabled(node,library){archive.call(node,library,&call.name,call.input).await}
-                            else{Err("the assignment is no longer active".into())};
-                        let _=call.reply.send(result);
                     }
                     signal=worker.feed.signal()=>{
                         let Ok(signal)=signal else{break turn.stop().await};
                         worker.feed.update(node,library,signal).await;
-                        if library.settings.import.is_some() || archive.complete() || archive.received.len()>=MAX_JOINED || !enabled(node,library){continue}
-                        if let Some(wake)=worker.join(&key,&archive).await {
-                            if !wake.valid(node,library)||!archive.valid(node,library){break turn.stop().await}
-                            let input = if thread.host.take_compaction() {
-                                let refresh = archive.refresh(&mut thread.directory);
-                                let wake = archive.accept(wake,&mut thread.directory);
-                                format!("{refresh}\n{wake}")
-                            } else {
-                                archive.accept(wake,&mut thread.directory)
-                            };
-                            if turn.steer(&input).await.is_err(){
-                                // The directory has advanced, but this thread may never
-                                // have received those topics. Rebuild on its next wake.
-                                reusable = false;
-                                if let Some(received)=archive.received.pop()
-                                    && let Some(source)=received.wake.source{worker.feed.renew(source.address.resident)}
-                            }else{worker.report.status.joined=worker.report.status.joined.saturating_add(1);}
+                        if !enabled(node,library) { continue; }
+                        let letter = if archive.owner_id().is_none() {
+                            worker.feed.mail.next(library, Some(&key)).await?
+                        } else { None };
+                        let wake = if let Some(letter) = letter {
+                            letter
+                        } else {
+                            if library.settings.import.is_some() { continue; }
+                            let Some(next) = worker.join(&key,&archive).await else { continue };
+                            next
+                        };
+                        if !wake.valid(node, library) || !archive.valid(node,library){break turn.stop().await}
+                        let letter = wake.owner.as_ref().map(|m|m.id.clone());
+                        let input = if thread.host.take_compaction() {
+                            let refresh = archive.refresh(&mut thread.directory);
+                            format!("{refresh}\n{}",archive.accept(wake,&mut thread.directory))
+                        } else { archive.accept(wake,&mut thread.directory) };
+                        if turn.steer(&input).await.is_err(){
+                            reusable = false;
+                            let wake = archive.extract(archive.received.len()-1);
+                            if let Some(source)=wake.source{worker.feed.renew(source.address.resident)}
+                            if letter.is_some() { worker.feed.mail.retry(&key); }
+                        } else if let Some(id)=letter {
+                            super::mail::receipt(library, &key, &id, None).await?;
                         }
                     }
                 }
@@ -197,13 +243,12 @@ impl Pool {
             let answer = result?;
             // Compaction and the final host notification can arrive together.
             // One fresh turn can recover a missed steer. It has a separate
-            // reservation, shares the original deadline and reuses staged work.
+            // host request and resumes at the latest acknowledged source.
             let missed = thread.host.take_compaction();
             if recovered
-                || archive.complete()
+                || worker.report.status.import_complete && library.settings.import.is_some()
                 || answer.result.is_err()
-                || !(missed || archive.restoring())
-                || deadline.is_elapsed()
+                || !missed
                 || !enabled(node, library)
                 || !archive.valid(node, library)
             {
@@ -213,44 +258,50 @@ impl Pool {
                 break answer;
             }
             worker.report.settle(node, library, answer).await?;
-            if worker.report.limited(library).is_some() {
-                return Ok(None);
-            }
-            worker.report.reserve(library).await?;
             if !enabled(node, library) || !archive.valid(node, library) {
-                return Ok(None);
+                return Ok(false);
             }
-            let input =
-                if missed { archive.refresh(&mut thread.directory) } else { archive.restate(&mut thread.directory) };
+            let input = archive.refresh(&mut thread.directory);
             turn = thread.host.start(&input, None).await.map_err(|_| "Codex could not resume the memory turn")?;
             recovered = true;
         };
         drop(tools);
         let finished = answer.result.clone();
+        let answer_text = answer.text.clone();
         worker.report.settle(node, library, answer).await?;
         // A manual change, especially a note from the foreground, can
         // race any tool or the final response. Reopen from the committed
         // checkpoint instead of treating the cancellation as a host fault.
         if !enabled(node, library) || !archive.valid(node, library) {
-            return Ok(None);
+            return Ok(false);
+        }
+        if worker.report.status.import_complete && library.settings.import.is_some() {
+            return Ok(true);
         }
         finished?;
-        let changed = match archive.publish(node, library).await {
-            Err(_) if !archive.valid(node, library) => return Ok(None),
-            result => result?,
-        };
-        let status = &mut worker.report.status;
-        status.changed = changed.added + changed.updated + changed.removed;
-        status.recent.insert(0, changed);
-        status.recent.truncate(fastctx_types::memories::Activity::KEPT);
+        if let Some(id) = archive.owner_id() {
+            if direct.as_deref() == Some(id) {
+                if answer_text.trim().is_empty() || crate::credential_shape::in_text(&answer_text) {
+                    return Err("the organizer did not return a readable reply".into());
+                }
+                super::mail::receipt(library, &key, id, Some(&answer_text)).await?;
+            }
+            // An accepted steer can arrive after the model's final sampling.
+            // Only an explicit reply settles mail joined to other work.
+            worker.feed.mail.retry(&key);
+            archive.received.retain(|r| r.wake.owner.is_none());
+        }
+        for event in std::mem::take(&mut archive.received) {
+            if let Some(ticket) = event.wake.ticket {
+                worker.tracker.save(library, &ticket.name, ticket.checkpoint).await?;
+            }
+        }
         thread.accessed = Instant::now();
-        // A new topic is announced on the next wake. For an edited topic
-        // the worker already saw its new text through the revision tool.
-        if reusable {
+        if reusable && archive.key() == key {
             thread.directory.committed(archive.stamps());
             self.0.insert(key, thread);
         }
-        Ok(Some(archive))
+        Ok(true)
     }
 }
 
@@ -259,6 +310,7 @@ pub(super) struct Runner<'a> {
     pub library: &'a Arc<Library>,
     pub feed: &'a mut Feed,
     pub tracker: &'a mut Tracker,
+    pub imports: &'a mut super::import::Import,
     pub report: &'a mut Report,
 }
 
@@ -271,10 +323,10 @@ impl Runner<'_> {
             .iter()
             .rev()
             .find(|r| !r.wake.importing && r.wake.source.as_ref().is_some_and(|s| s.address == source.address))
-            .map(|r| r.wake.ticket.checkpoint.clone());
+            .and_then(|r| r.wake.ticket.as_ref().map(|t| t.checkpoint.clone()));
         let reading = work::current(self.node, self.library, self.tracker, candidate, staged);
         match tokio::time::timeout(Duration::from_secs(3), reading).await {
-            Ok(Ok(Some(wake))) if !wake.passages.is_empty() => {
+            Ok(Ok(Some(wake))) => {
                 self.feed.done(&source, false);
                 Some(wake)
             }

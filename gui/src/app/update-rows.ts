@@ -83,7 +83,14 @@ export class UpdateRows {
     const looked = state.looked;
     const said = (text: string, title = "", tone = "") => `<span${tone ? ` class="${tone}"` : ""}${title ? ` title="${escape(title)}"` : ""}>${escape(text)}</span>`;
     if (looked.checking) return said(words.looking);
-    const stage = state.stage ? stageMark(state.stage, lineOf(this.updates.version), this.view) : null;
+    const reported = state.stage;
+    if (offered && reported && "version" in reported && reported.version === offered.manifest.version) {
+      const shown = offered.stage;
+      if (reported.kind === "waiting_idle" && shown.kind === "waiting") return "";
+      if (reported.kind === "fetching" && shown.kind === "fetching" && reported.received === shown.received &&
+          (!reported.via || reported.via === shown.via) && (!reported.total || reported.total === shown.total)) return "";
+    }
+    const stage = reported ? stageMark(reported, lineOf(this.updates.version), this.view) : null;
     if (stage) return said(stage.said, stage.why ?? "", stage.kind === "failed" ? "settings-wrong" : "");
     if (offered) return "";
     const next = looked.next ? words.nextCheck(new Date(looked.next)) : "";

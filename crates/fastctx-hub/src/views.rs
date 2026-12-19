@@ -295,6 +295,7 @@ pub(crate) fn view_for_in(
         storage: true,
         subagents: true,
         family_prompts: true,
+        antigravity_preferences: true,
         collab_presets: true,
         versions: true,
         package_progress: true,

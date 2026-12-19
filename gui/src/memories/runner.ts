@@ -65,8 +65,8 @@ export function selectRunner(ctx: Pick<Account, "t" | "logins" | "current">, she
   const info = sheet.body.querySelector<HTMLElement>(".mem-login-info")!;
   const selected = () => choices.find((c) => c.runner.device === computer.value && c.runner.dir === login.value);
   const automatic = { label: t("自动选择", "Automatic"), value: "" };
-  const chooseLogin = { label: t("选择登录", "Choose a login"), value: "" };
-  const chooseComputer = { label: t("选择电脑", "Choose computer"), value: "" };
+  const chooseLogin = { label: t("选择登录", "Choose"), value: "" };
+  const chooseComputer = { label: t("选择电脑", "Choose"), value: "" };
   const strength = (keep = false) => {
     const levels = selected()?.efforts?.[model.value] ?? [];
     const previous = keep ? chosen?.effort : null;

@@ -39,13 +39,21 @@ pub(crate) struct ProfileArgs {
     /// Replace the allowed Codex settings with this JSON object.
     #[arg(long)]
     codex: Option<String>,
+    /// Replace Antigravity defaults with a JSON object (model, thought_level, mode: default or plan).
+    #[arg(long)]
+    antigravity: Option<String>,
     #[command(subcommand)]
     command: Option<ProfileCommand>,
 }
 
 pub(crate) fn run(args: ProfileArgs) -> anyhow::Result<()> {
     if let Some(command) = args.command {
-        if args.prompt.is_some() || args.prompt_file.is_some() || args.claude.is_some() || args.codex.is_some() {
+        if args.prompt.is_some()
+            || args.prompt_file.is_some()
+            || args.claude.is_some()
+            || args.codex.is_some()
+            || args.antigravity.is_some()
+        {
             anyhow::bail!("change these separately from the prompt and host settings");
         }
         return match command {
@@ -61,7 +69,11 @@ pub(crate) fn run(args: ProfileArgs) -> anyhow::Result<()> {
     if !view.kept {
         anyhow::bail!("upgrade hub {} to use user-level configuration", view.hub);
     }
-    let writing = args.prompt.is_some() || args.prompt_file.is_some() || args.claude.is_some() || args.codex.is_some();
+    let writing = args.prompt.is_some()
+        || args.prompt_file.is_some()
+        || args.claude.is_some()
+        || args.codex.is_some()
+        || args.antigravity.is_some();
     let prompt = match (args.prompt, args.prompt_file) {
         (Some(prompt), _) => Some(prompt),
         (None, Some(path)) => Some(std::fs::read_to_string(path)?),
@@ -91,6 +103,12 @@ pub(crate) fn run(args: ProfileArgs) -> anyhow::Result<()> {
     }
     if let Some(settings) = args.codex {
         view.profile.codex = serde_json::from_str(&settings)?;
+    }
+    if let Some(settings) = args.antigravity {
+        if !view.antigravity_preferences {
+            anyhow::bail!("update the node and hub to set Antigravity defaults");
+        }
+        view.profile.antigravity = Some(serde_json::from_str(&settings)?);
     }
     if writing {
         view.profile.validate().map_err(anyhow::Error::msg)?;

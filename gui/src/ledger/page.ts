@@ -8,6 +8,7 @@
 import type { PauseEvent, PauseState, SealedOn } from "../world/risk";
 import "./risk-tab";
 import { AgentChangeSheet, type AgentChangeTarget } from "../app/agent-change";
+import { FirstReading } from "../app/first-reading";
 import { pickables } from "../app/agent-machines";
 import { FolderPicker } from "../app/folder-picker";
 import type { AgentChangeWords } from "../app/agent-change";
@@ -202,6 +203,7 @@ export class AgentsPage implements Page {
 class AccountView {
   private readonly main: HTMLElement;
   private readonly seen = kept;
+  private readonly first = new FirstReading(() => this.rebuild());
   private readonly sheet: AgentChangeSheet;
   private readonly check = new RunSheet();
   private readonly scanning = new Set<string>();
@@ -215,6 +217,7 @@ class AccountView {
   private following: Following | null = null;
   private resized = 0;
   private reading = false;
+  private hasRead = false;
   private readAgain = false;
   private leavePage = false;
   private readonly changes = new LoginChanges(() => this.rebuild());
@@ -230,11 +233,12 @@ class AccountView {
    *  says of the mark under the pointer, there and in its legend, is the
    *  chart's own. */
   private readonly touched = new MutationObserver((changes) => {
-    const own = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest("[data-chart], .lg-legend");
+    const own = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest("[data-chart], .lg-legend, hand-bar");
     if (changes.some((change) => !own(change.target))) this.painted = "";
   });
 
   constructor(private readonly options: AgentsPageOptions, place: AppPlace, private readonly element: HTMLElement) {
+    if (this.seen.records.size) this.first.stop();
     this.element.innerHTML = `<main class="lg-main"></main>`;
     this.main = this.element.querySelector<HTMLElement>(".lg-main")!;
     this.touched.observe(this.main, { childList: true, subtree: true, characterData: true });
@@ -318,6 +322,7 @@ class AccountView {
     this.leavePage = true;
     this.check.close();
     this.sheet.dispose();
+    this.first.stop();
     this.touched.disconnect();
     this.following?.();
     this.sized.disconnect();
@@ -404,7 +409,11 @@ class AccountView {
       if (this.retrying.has(machine.id)) machine.refreshing = true;
       if (this.failed && machine.online) machine.silent = t("未收到登录记录", "No login data received");
     }
-    setNet({ ...net, unread: this.seen.records.size === 0 && !this.failed });
+    const waiting = !this.failed && this.seen.records.size === 0 && !this.hasRead;
+    const loading = net.machines.some((machine) => machine.online && machine.loading)
+      || net.logins.some((login) => login.pending);
+    const hold = this.first.hold(!this.failed && state.place.kind === "quota" && (waiting || loading));
+    setNet({ ...net, unread: waiting || hold });
     draw();
   }
 
@@ -431,6 +440,7 @@ class AccountView {
       const world = await this.options.read(null);
       if (this.leavePage || this.seen !== kept) return;
       receive(this.seen.records, world, this.changedDuringRead);
+      this.hasRead = true;
       this.failed = false;
       this.rebuild();
     } catch (error) {

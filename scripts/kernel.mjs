@@ -1,11 +1,9 @@
 // One release build shared by CI, local packaging, and the GUI's sidecar.
 // Linux archives retain legacy GNU names while carrying static musl binaries.
 //   node scripts/kernel.mjs [TARGET]
-//   node scripts/kernel.mjs --tests TARGET DIR
-// `--tests` builds the release tests for TARGET into DIR (the bundled ripgrep, the node's lifetime,
-// its line sources, job control and byte streams, the network drill, and on Linux the hub's scale drill) from the very units the kernel is built of: with the kernel's
-// package among theirs every dependency gets the kernel's features, and the same environment keeps
-// the embedded notices, so only the tests themselves are compiled.
+//   node scripts/kernel.mjs --tests TARGET DIR           (local, all applicable drills)
+//   node scripts/kernel.mjs --ci-tests TARGET DIR        (only the target's consumers)
+//   node scripts/kernel.mjs --ci-build TARGET DIR        (kernel and consumed tests together)
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,13 +11,25 @@ import { copyFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 export const toolchain = "+1.92.0";
-// The release tests, by the package each belongs to.
-const tests = {
-  offline: "fastctx-ripgrep", own_lifetime: "fastctx-node", line_sources: "fastctx-node", job_lifecycle: "fastctx-hands", network_drill: "fastctx-hub",
-  placement_drill: "fastctx-hub", letter_drill: "fastctx-net",
+// These binaries run on every architecture. Additional ones are built
+// where a job actually consumes them. The manual soak uses Linux x64.
+const platformTests = {
+  offline: "fastctx-ripgrep", own_lifetime: "fastctx-node", line_sources: "fastctx-node", job_lifecycle: "fastctx-hands",
 };
-// The hub's scale drill and the soak hold what they run with systemd, on Linux alone.
-const linuxTests = { hub_scale: "fastctx-hub", soak_drill: "fastctx-hub" };
+
+export function testTargets(target, ci, macNetwork = false) {
+  const tests = { ...platformTests };
+  const linux = target.includes("-linux-");
+  const intelLinux = linux && target.startsWith("x86_64-");
+  if (!ci || !target.endsWith("-apple-darwin") || macNetwork) tests.network_drill = "fastctx-hub";
+  if (!ci || intelLinux) tests.placement_drill = "fastctx-hub";
+  if (!ci || linux) tests.letter_drill = "fastctx-net";
+  if (intelLinux || (linux && !ci)) {
+    tests.hub_scale = "fastctx-hub";
+    tests.soak_drill = "fastctx-hub";
+  }
+  return tests;
+}
 
 /** How a release kernel for `target` is compiled: its environment and its cargo. */
 function release(target, environment) {
@@ -46,9 +56,14 @@ function release(target, environment) {
   return { env, host, target, buildTarget, linux, windows, cargo };
 }
 
-export function buildKernel(target, environment = process.env) {
+export function buildKernel(target, environment = process.env, testsOut = null) {
   const { env, host, target: bundleTarget, buildTarget, linux, windows, cargo } = release(target, environment);
-  cargo(["-p", "fastctx", "--bin", "fastctx"], { stdio: "inherit" });
+  if (testsOut) {
+    const wanted = testTargets(buildTarget, true, env.FASTCTX_MAC_NETWORK === "true");
+    compileTests(cargo, wanted, testsOut, windows, ["--bin", "fastctx"]);
+  } else {
+    cargo(["-p", "fastctx", "--bin", "fastctx"], { stdio: "inherit" });
+  }
   const directory = resolve(repo, env.CARGO_TARGET_DIR ?? "target");
   const binary = join(directory, buildTarget, "release", windows ? "fastctx.exe" : "fastctx");
   if (linux) {
@@ -80,8 +95,12 @@ export function buildKernel(target, environment = process.env) {
 /** The release tests for `target`, built after its kernel, copied into `out` by their names. */
 export function buildKernelTests(target, out, environment = process.env) {
   const { windows, cargo } = release(target, environment);
-  const wanted = target.includes("-linux-") ? { ...tests, ...linuxTests } : tests;
-  const printed = cargo(["-p", "fastctx", ...Object.entries(wanted).flatMap(([name, owner]) => ["-p", owner, "--test", name]),
+  return compileTests(cargo, testTargets(target, false), out, windows);
+}
+
+function compileTests(cargo, wanted, out, windows, extra = []) {
+  const owners = [...new Set(Object.values(wanted))];
+  const printed = cargo(["-p", "fastctx", ...extra, ...owners.flatMap(owner => ["-p", owner]), ...Object.keys(wanted).flatMap(name => ["--test", name]),
     "--message-format=json-render-diagnostics"], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", maxBuffer: 1 << 28 });
   mkdirSync(out, { recursive: true });
   const built = {};
@@ -99,5 +118,9 @@ export function buildKernelTests(target, out, environment = process.env) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === "--tests") console.log(JSON.stringify(buildKernelTests(process.argv[3], process.argv[4])));
+  else if (process.argv[2] === "--ci-tests") {
+    const { windows, cargo } = release(process.argv[3], process.env);
+    compileTests(cargo, testTargets(process.argv[3], true), process.argv[4], windows);
+  } else if (process.argv[2] === "--ci-build") buildKernel(process.argv[3], process.env, process.argv[4]);
   else console.log(JSON.stringify(buildKernel(process.argv[2])));
 }

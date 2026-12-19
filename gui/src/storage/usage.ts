@@ -50,7 +50,7 @@ function thresholds(space: Space, t: Words): string {
           )
         : ""
     }
-    <p class="stg-help">${t("到期只清理对应的文件，对话文字仍然保留。", "Only the files expire. Conversation text stays.")}</p>
+    <p class="stg-help">${t("文件到期后，对话文字仍会保留。", "Only the files expire. Conversation text stays.")}</p>
   </section>`;
 }
 
@@ -114,7 +114,7 @@ export function usage(space: Space, t: Words, ctx: Context | null, desktop: bool
     <div class="stg-measures">${visible.map((item) => meter(item, total)).join("")}</div>
     ${records && !visible.some((i) => i.action === "recordings") ? manage("recordings", t("对话占用明细", "Conversation sizes"), String(space.conversations.length)) : ""}
     ${policy && !selected ? manage("copies", t("历史缓存", "Cached history"), t("查看可清理项", "Review")) : ""}
-    ${k.host_records > 0 ? `<p class="stg-help">${t("含智能体在 Fastctx 目录外保存的记录。资料库占用中只有部分历史缓存可以清理。", "Includes agent records outside Fastctx. Only some cached history in the library may be cleared.")}</p>` : ""}
+    ${k.host_records > 0 ? `<p class="stg-help">${t("含 Fastctx 目录外的智能体记录。资料库中仅部分历史缓存可清理。", "Includes agent records outside Fastctx. Only some of the cached history can be cleared.")}</p>` : ""}
     ${local ? "" : `<p class="stg-help">${t("更新本机服务后可查看详细分类和临时文件。", "Update the local service for a full breakdown and working files.")}</p>`}
   </section>
   <div class="stg-device-actions">
@@ -124,7 +124,7 @@ export function usage(space: Space, t: Words, ctx: Context | null, desktop: bool
         ? `<section><h2>${t("账号设置", "Account settings")}</h2>
       ${manage("limits", t("历史缓存上限", "History cache limits"), sizes || t("不限", "No limit"))}
       ${manage("retention", t("闲置对话自动删除", "Automatic deletion"), t("按电脑设置", "Per computer"))}
-      <p class="stg-help">${t("清理缓存只影响本机。自动删除对话会同时移除所有设备上的记录。", "Clearing the cache affects this device. Automatic deletion removes the conversation everywhere.")}</p>
+      <p class="stg-help">${t("清理缓存只影响本机。自动删除对话会从所有设备移除记录。", "Clearing the cache affects this device. Automatic deletion removes the conversation everywhere.")}</p>
     </section>`
         : ""
     }

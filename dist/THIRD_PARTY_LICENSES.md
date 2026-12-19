@@ -9921,32 +9921,32 @@ limitations under the License.
 
 Used by:
 
-- fastctx 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-bench 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-client 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-content 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-draft 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-file-search 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-hands 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-hosts 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-hub 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-install 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-jobs 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-net 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-node 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-office 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-pdf 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-platform 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-ripgrep 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-serve 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-storage 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-sync 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-timeline-core 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-tui 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-types 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-uninstall 1.0.1-beta.33
-- fastctx-update 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-watch 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
+- fastctx 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-bench 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-client 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-content 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-draft 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-file-search 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-hands 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-hosts 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-hub 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-install 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-jobs 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-net 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-node 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-office 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-pdf 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-platform 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-ripgrep 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-serve 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-storage 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-sync 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-timeline-core 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-tui 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-types 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-uninstall 1.0.1-beta.34
+- fastctx-update 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
+- fastctx-watch 1.0.1-beta.34 (https://github.com/yc-duan/fastctx)
 - pdf_oxide 0.3.78 (https://github.com/yfedoseev/pdf_oxide)
 - allocator-api2 0.2.21 (https://github.com/zakarumych/allocator-api2)
 - anyhow 1.0.104 (https://github.com/dtolnay/anyhow)
@@ -11816,6 +11816,37 @@ SOFTWARE.
 
 Used by:
 
+- rquickjs 0.11.0 (https://github.com/DelSkayn/rquickjs.git)
+
+````text
+MIT License
+
+Copyright (c) 2020 Mees Delzenne
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+````
+
+## MIT License
+
+Used by:
+
 - jsonschema 0.33.0 (https://github.com/Stranger6667/jsonschema)
 - referencing 0.33.0 (https://github.com/Stranger6667/jsonschema)
 
@@ -12002,6 +12033,7 @@ Used by:
 
 - minisign-verify 0.2.5 (https://github.com/jedisct1/rust-minisign-verify)
 - qrcodegen 1.8.0 (https://github.com/nayuki/QR-Code-generator)
+- rquickjs-core 0.11.0 (https://github.com/DelSkayn/rquickjs.git)
 - taffy 0.14.0 (https://github.com/DioxusLabs/taffy)
 - uuid-simd 0.8.0 (https://github.com/Nugine/simd)
 - vsimd 0.8.0 (https://github.com/Nugine/simd)
@@ -12747,6 +12779,40 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+````
+
+## MIT License
+
+Used by:
+
+- rquickjs-sys 0.11.0 (https://github.com/DelSkayn/rquickjs.git)
+
+````text
+The MIT License (MIT)
+ 
+Copyright (c) 2017-2024 Fabrice Bellard
+Copyright (c) 2017-2024 Charlie Gordon
+Copyright (c) 2023-2025 Ben Noordhuis
+Copyright (c) 2023-2025 Saúl Ibarra Corretgé
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ````
 
@@ -86908,6 +86974,9 @@ Source archives for the crates.io dependencies recorded by this build follow. Ea
 - ring 0.17.14: https://static.crates.io/crates/ring/ring-0.17.14.crate
 - roxmltree 0.20.0: https://static.crates.io/crates/roxmltree/roxmltree-0.20.0.crate
 - roxmltree 0.21.1: https://static.crates.io/crates/roxmltree/roxmltree-0.21.1.crate
+- rquickjs 0.11.0: https://static.crates.io/crates/rquickjs/rquickjs-0.11.0.crate
+- rquickjs-core 0.11.0: https://static.crates.io/crates/rquickjs-core/rquickjs-core-0.11.0.crate
+- rquickjs-sys 0.11.0: https://static.crates.io/crates/rquickjs-sys/rquickjs-sys-0.11.0.crate
 - rsqlite-vfs 0.2.0: https://static.crates.io/crates/rsqlite-vfs/rsqlite-vfs-0.2.0.crate
 - rusqlite 0.41.0: https://static.crates.io/crates/rusqlite/rusqlite-0.41.0.crate
 - rustc-hash 2.1.3: https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate
@@ -87107,4 +87176,4 @@ Source archives for the crates.io dependencies recorded by this build follow. Ea
 - zvariant_derive 5.15.0: https://static.crates.io/crates/zvariant_derive/zvariant_derive-5.15.0.crate
 - zvariant_utils 4.2.0: https://static.crates.io/crates/zvariant_utils/zvariant_utils-4.2.0.crate
 
-<!-- fastctx-notices-inputs: addecc2dd300313b7c2074f7e5dae7e1189743d9839371272d0a8d16c40b46e7 -->
+<!-- fastctx-notices-inputs: cfcffc44ce6d6e8142d6f1c16724c64df638f13be8a301c73511dff0135995e3 -->

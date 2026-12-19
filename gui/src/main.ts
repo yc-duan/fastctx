@@ -75,6 +75,7 @@ import "./app/sync.css";
 import { keepLoginsFor, readerNow } from "./ledger/reader";
 import type { Bookmark } from "./memories/visit";
 import { closeTerminal } from "./terminal/dialog";
+import { runningExample } from "./specimen/running";
 import { showJob, type Job } from "./terminal/job";
 import { TaskPreferences } from "./app/task-preferences";
 import { sampleTasks, taskSample } from "./specimen/summary";
@@ -526,14 +527,19 @@ const subagentCalls = live ? profileSubagents : specimenSubagents(params.get("su
 
 /** The models an agent's logins offer across the machines this computer
  *  reaches, each once, in the order the first machine to list it gave. */
-async function agentModels(agent: "claude" | "codex"): Promise<AgentModel[]> {
+async function agentModels(agent: "claude" | "codex" | "antigravity"): Promise<AgentModel[]> {
   const world = await agentsOn(null);
   const seen = new Map<string, AgentModel>();
   for (const machine of world.machines) {
     if (machine.kind !== "answered") continue;
     for (const facts of machine.reply.agents) {
       if (agentKind(facts.agent) !== agent || facts.models.kind !== "known") continue;
-      for (const model of facts.models.value) if (!seen.has(model.model)) seen.set(model.model, model);
+      for (const model of facts.models.value) {
+        const known = seen.get(model.model);
+        if (!known || (agent === "antigravity" && !known.reasoning_efforts.length && model.reasoning_efforts.length)) {
+          seen.set(model.model, model);
+        }
+      }
     }
   }
   return [...seen.values()];
@@ -1940,11 +1946,12 @@ function specimenTalk(address: Address): DeskTalk {
     agentRecord: (agent) => specimenAgentRecord(agent),
     calls: (turn) => void openCalls(known?.about ?? { machine: address.machine, host: { agent: sample.agent } }, address, turn),
   });
+  const sampleJobs = params.has("jobs") ? runningExample(specimen!.now, params.get("jobs")) : null;
   // What it started that still runs, as the specimen World lists it.
   const runningJobs = effect(() => {
     const now = store.clock.get();
     page.running(
-      [
+      sampleJobs ?? [
         ...jobsOf(specimen!.world).filter((job) => {
           const owner = ownerResident(job.owner);
           return owner?.resident === address.resident && owner.machine === address.machine;
@@ -3161,7 +3168,7 @@ function show(next: Place): void {
             calls: profileCalls,
             models: agentModels,
             prompt: () => {
-              location.hash = link({ kind: "prompt", agent });
+              if (agent !== "antigravity") location.hash = link({ kind: "prompt", agent });
             },
             subagents:
               agent === "claude"

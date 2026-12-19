@@ -44,7 +44,7 @@ env:
   TAURI_CLI: '@tauri-apps/cli@2.12.1'
   # The release before this one: the network drill runs its hub with this one's machines on every
   # system it was published for, and its node on this one's hub on Linux.
-  EARLIER_RELEASE: 1.0.1-beta.32
+  EARLIER_RELEASE: 1.0.1-beta.33
   # The drills run on a ci/ branch, never for a version tag.
   DRILLS: ${{ github.ref_type == 'branch' }}
 
@@ -167,7 +167,7 @@ jobs:
           if-no-files-found: error
       - if: env.DRILLS == 'true'
         name: Build the release tests
-        run: node scripts/kernel.mjs --tests '${{ matrix.target }}' tests
+        run: node scripts/kernel.mjs --ci-tests '${{ matrix.target }}' tests
       - if: env.DRILLS == 'true'
         name: Upload the tests
         uses: actions/upload-artifact@v4
@@ -427,7 +427,7 @@ jobs:
           path: dist/fastctx-*.tar.gz
           if-no-files-found: error
       - name: Build the release tests
-        run: node scripts/kernel.mjs --tests '${{ matrix.target }}' tests
+        run: node scripts/kernel.mjs --ci-tests '${{ matrix.target }}' tests
       - name: Placement drill
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
@@ -710,7 +710,10 @@ jobs:
           node-version: '22'
       - if: env.DRILLS == 'true'
         run: node scripts/check-launcher.cjs "$RUNNER_TEMP"
-      - name: Build the kernel, its memory and swap sampled every 10 s
+      # Cargo schedules the independent test crates while the node is compiling.
+      - name: Build the kernel and its tests, sampling memory every 10 s
+        env:
+          FASTCTX_MAC_NETWORK: ${{ github.event_name == 'workflow_dispatch' && inputs.network_macos }}
         run: |
           mkdir -p measure
           ( set +e +o pipefail
@@ -722,7 +725,7 @@ jobs:
               sleep 10
             done ) > measure/memory.log 2>&1 &
           sampler=$!
-          if FASTCTX_CARGO_TIMINGS=1 node scripts/kernel.mjs '${{ matrix.target }}'; then built=0; else built=$?; fi
+          if FASTCTX_CARGO_TIMINGS=1 node scripts/kernel.mjs --ci-build '${{ matrix.target }}' tests; then built=0; else built=$?; fi
           kill "$sampler" || true
           sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string >> measure/memory.log || true
           cp -R target/cargo-timings measure/ || true
@@ -734,13 +737,9 @@ jobs:
           name: build-measure-${{ matrix.target }}
           path: measure
           if-no-files-found: warn
-      - name: Verify version and package the native program
+      - name: Package the verified native program
         run: |
           binary="target/${{ matrix.target }}/release/fastctx"
-          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          # An Apple silicon kernel does not run on this Intel Mac: test-macos-arm checks it.
-          if [[ '${{ matrix.target }}' != aarch64-apple-darwin ]]; then test "$("$binary" --version)" = "fastctx $version"; fi
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           python scripts/package.py platform --target '${{ matrix.target }}' --binary "$binary" --notices dist/THIRD_PARTY_LICENSES.md --output dist
           mkdir -p kernel && cp "$binary" kernel/
       - name: Upload the kernel
@@ -755,20 +754,6 @@ jobs:
           name: archive-${{ matrix.target }}
           path: dist/fastctx-*.tar.gz
           if-no-files-found: error
-      # The tests' build is timed too, to see what of it the kernel's units
-      # do not already hold.
-      - if: env.DRILLS == 'true'
-        name: Build the release tests
-        run: |
-          rm -rf target/cargo-timings
-          FASTCTX_CARGO_TIMINGS=1 node scripts/kernel.mjs --tests '${{ matrix.target }}' tests
-      - if: always() && env.DRILLS == 'true'
-        name: Upload the tests' build timings
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-measure-tests-${{ matrix.target }}
-          path: target/cargo-timings
-          if-no-files-found: warn
       - if: env.DRILLS == 'true'
         name: Upload the tests
         uses: actions/upload-artifact@v4

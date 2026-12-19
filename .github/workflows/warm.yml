@@ -119,7 +119,7 @@ jobs:
           echo "$RUNNER_TEMP/zig-bin" >> "$GITHUB_PATH"
       - run: node scripts/kernel.mjs '${{ matrix.target }}'
       - name: Build the release tests
-        run: node scripts/kernel.mjs --tests '${{ matrix.target }}' tests
+        run: node scripts/kernel.mjs --ci-tests '${{ matrix.target }}' tests
       - name: Placement drill
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |

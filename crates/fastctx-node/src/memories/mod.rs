@@ -7,15 +7,18 @@ mod batch;
 mod bridge;
 mod cache;
 mod context;
+mod daily;
 mod evidence;
 mod feed;
 mod import;
 mod inputs;
 mod inspect;
 mod listing;
+mod mail;
 mod organize;
 mod progress;
 mod report;
+mod research;
 mod source;
 mod work;
 mod worker;
@@ -52,7 +55,7 @@ struct Owner {
 fn owner(link: &Link) -> Option<Owner> {
     let Status::Online { since, .. } = link.status() else { return None };
     let view = link.view();
-    if !link.view_current() || !view.automatic_memory || !view.conversation_plans {
+    if !link.view_current() || !view.automatic_memory {
         return None;
     }
     let account = view.me()?.home.clone()?;

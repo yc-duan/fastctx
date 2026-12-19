@@ -54,7 +54,7 @@ export class PreferenceWrites {
   constructor(
     private readonly calls: ProfileCalls,
     private readonly login: Login,
-    private readonly host: "claude" | "codex",
+    private readonly host: "claude" | "codex" | "antigravity",
     private saved: Profile,
     private readonly current: () => boolean,
     private readonly display: (profile: Profile, busy: boolean, issue?: unknown) => void,

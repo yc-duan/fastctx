@@ -31,23 +31,30 @@ impl Tracker {
 
     pub async fn save(&mut self, library: &Library, subject: &str, checkpoint: Checkpoint) -> Result<(), String> {
         let (key, hash) = Progress::key(subject);
-        let entry = self.load(library, &key).await?;
-        if entry.1.positions.get(&hash) == Some(&checkpoint) {
-            return Ok(());
-        }
-        let change =
-            Progress { settings: library.revision, positions: BTreeMap::from([(hash.clone(), checkpoint.clone())]) };
-        let version = memories::write(&library.link, &library.account().account, &key, entry.0, &change).await;
-        match version {
-            Ok(version) => {
-                entry.0 = Some(version);
-                entry.1.positions.insert(hash, checkpoint);
-                Ok(())
+        for _ in 0..4 {
+            let entry = self.load(library, &key).await?;
+            if entry.1.positions.get(&hash) == Some(&checkpoint) {
+                return Ok(());
             }
-            Err(error) => {
-                self.loaded.remove(&key);
-                Err(error)
+            let change = Progress {
+                settings: library.revision,
+                positions: BTreeMap::from([(hash.clone(), checkpoint.clone())]),
+            };
+            let version = memories::write(&library.link, &library.account().account, &key, entry.0, &change).await;
+            match version {
+                Ok(version) => {
+                    entry.0 = Some(version);
+                    entry.1.positions.insert(hash, checkpoint);
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.loaded.remove(&key);
+                    if error != "memories changed while being updated" {
+                        return Err(error);
+                    }
+                }
             }
         }
+        Err("the delivery ledger changed repeatedly".into())
     }
 }

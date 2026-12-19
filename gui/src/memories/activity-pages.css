@@ -1,0 +1,67 @@
+/* Keep the date, filter and paging controls outside the moving list. */
+.ma-chronicle {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ma-nav, .ma-pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+}
+.ma-nav {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--space-2);
+}
+.ma-nav button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  min-height: 38px;
+  border-radius: var(--radius-m);
+  background: var(--fill);
+  color: var(--text);
+}
+.ma-nav button:first-child { flex: none; }
+.ma-nav button:hover, .ma-nav button[aria-expanded=true] { background: var(--fill-strong); }
+.ma-nav button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ma-nav .glyph { flex: none; }
+.ma-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-2) var(--space-3) 0;
+  scrollbar-width: thin;
+}
+.ma-scroll > .mem-muted { padding-block: var(--space-3); text-align: center; }
+.ma-chronicle > .mem-working { padding: var(--space-3) 0 0; }
+.ma-pager {
+  justify-content: end;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ma-pager span { margin-inline-end: auto; }
+.ma-pager button { width: var(--touch-target); height: var(--touch-target); }
+.ma-pager button:disabled { opacity: .38; cursor: default; }
+.ma-pager [data-mem=newer] .glyph { rotate: 90deg; }
+.ma-pager [data-mem=older] .glyph { rotate: -90deg; }
+.mem-desk[data-phase=working] .ma-chronicle { max-height: min(56dvh, 30em); }
+.mem-desk[data-phase=working] .ma-day li {
+  --ma-mark: 32px;
+  --ma-gap: var(--space-2);
+}
+.mem-desk[data-phase=working] .ma-day li:not(:last-child) { padding-bottom: var(--space-2); }
+@container memories (max-width: 35em) {
+  .ma-nav { gap: var(--space-1); }
+  .ma-nav button { min-height: 42px; gap: var(--space-1); }
+  .ma-scroll { padding-inline: 0; }
+}

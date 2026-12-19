@@ -132,7 +132,7 @@ pub(super) async fn serve(
         return Err(absent());
     }
     let proof = article.proof(cite.number)?.clone();
-    let since = source.entered.max(library.settings.since);
+    let since = source.entered;
     if proof.address.as_ref() != Some(&source.address) || proof.at < since || !authorized() || !article.valid(library) {
         return Err(absent());
     }

@@ -25,6 +25,7 @@ pub(super) struct Source {
     pub input: Option<(fastctx_types::NoticeId, Timestamp)>,
     pub ended: Option<(String, Timestamp)>,
     pub running: Option<String>,
+    pub title: Option<String>,
 }
 
 impl Source {
@@ -56,6 +57,10 @@ impl Source {
             input,
             ended,
             running: now.and_then(|n| n.turn.clone()),
+            title: now
+                .and_then(|n| n.title.as_ref())
+                .filter(|t| !super::evidence::private(t) && !super::evidence::opted_out(t))
+                .map(|t| t.chars().take(180).collect()),
         })
     }
 
@@ -101,8 +106,7 @@ impl Source {
         Self::from(library, machine, &row.about, row.town.as_ref(), row.entered_at, row.now.as_ref())
     }
 
-    /// Only wait for material that the next read actually needs. A
-    /// changed plan by itself can be read without a new conversation row.
+    /// Only wait for material that the next read actually needs.
     fn receipt(&self, after: &fastctx_types::memories::source::Cursor, since: Timestamp) -> Option<String> {
         // A follow-up turn can already be running before the last end
         // reaches the timeline. A new input takes precedence during that
@@ -197,14 +201,14 @@ pub(crate) async fn served(
     let acting = Acting::one(link.hub().clone(), account.clone());
     let library = node
         .memories
-        .for_actor(node, &acting)
+        .for_source(node, &acting, from)
         .filter(|library| Arc::ptr_eq(&library.link, link))
         .ok_or_else(|| Failure::refused("memory is off for this source"))?;
     match ask {
         Ask::Inspect { resident, cite } => super::inspect::serve(node, &library, from, &resident, cite).await,
         Ask::Read { target, after, since } => {
             let source = authorize(node, &library, from, &target)?;
-            let since = since.max(source.entered).max(library.settings.since);
+            let since = since.max(source.entered);
             if let Some(batch) = batch::receipt::first(node, &target, &after, since).await {
                 authorize(node, &library, from, &target)?;
                 return Ok(Told::Page { batch });

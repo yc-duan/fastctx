@@ -22,12 +22,12 @@ export function configureTask(source: Assignment, role: Role, view: View, t: Wor
   const { hub, account } = source.reader;
   const words = plan
     ? t(
-        "从下次保存计划起，Codex 会把已完成的步骤、当前重点和待办事项列在对话里。每段对话只保留最新一张概览。",
-        "Starting with the next saved plan, Codex lists what’s done, the current focus and next steps in the conversation. Each conversation keeps just the latest summary.",
+        "下次保存计划时，Codex 会在对话里列出进度和待办。只显示最新一张概览。",
+        "The next time you save a plan, Codex adds progress and next steps to the chat. Only the latest summary is shown.",
       )
     : t(
-        "智能体中途停下时，Codex 会检查还有哪些事能做。比如，目标是修复问题并通过测试，智能体只改了代码，Codex 就可以提醒它跑测试。复核只提建议，不会判定目标完成或撤销你的暂停。",
-        "Suppose your goal is to fix a bug and pass the tests. If the agent stops after editing the code, the Codex reviewer can suggest running the tests. It cannot declare the goal complete or restart work you paused.",
+        "智能体停下时，Codex 会对照目标检查遗漏。复核只提建议，不能判定完成或解除暂停。",
+        "When your agent stops, Codex checks for unfinished work. It can offer advice but cannot complete or resume a goal.",
       );
   const ctx = {
     t,
@@ -55,7 +55,7 @@ export function configureTask(source: Assignment, role: Role, view: View, t: Wor
     ctx,
     name,
     `<div class="task-intro"><figure aria-hidden="true">${plan ? checklist : goalDrawing}</figure><p>${words}</p></div>
-     <p class="mem-muted">${t(`适用于 ${escape(account)}@${escape(hub)} 的所有对话。所选电脑会将${materials}发给模型服务商，使用该登录的额度。`, `Applies to all conversations for ${escape(account)}@${escape(hub)}. The chosen computer sends ${materials} to the model provider using this login’s allowance.`)}</p>
+     <p class="mem-muted">${t(`适用于 ${escape(account)}@${escape(hub)} 的所有对话。所选电脑将${materials}发给模型服务商，使用该登录的额度。`, `Applies to all conversations for ${escape(account)}@${escape(hub)}. The chosen computer sends ${materials} to the model provider using this login’s allowance.`)}</p>
      ${drawing}${runnerFields(t)}`,
     on ? t("保存", "Save") : t("开启", "Enable"),
     async () => {
@@ -67,8 +67,8 @@ export function configureTask(source: Assignment, role: Role, view: View, t: Wor
     const show = () => {
       switcher.setAttribute("aria-checked", String(illustrate));
       switcher.querySelector("small")!.textContent = illustrate
-        ? t("先显示文字，需要新图时再补上。绘图会额外使用额度。", "Steps appear first. New illustrations use extra model calls.")
-        : t("只显示文字步骤，不发起绘图请求。", "Show only the steps. No drawing requests will be made.");
+        ? t("先显示文字，绘制新图会额外消耗额度。", "Steps appear first. New illustrations use extra model calls.")
+        : t("仅显示文字，不请求绘图。", "Text only. No drawing requests.");
     };
     switcher.onclick = () => { illustrate = !illustrate; show(); };
     show();

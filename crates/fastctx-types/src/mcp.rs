@@ -201,6 +201,8 @@ pub struct ProfileView {
     /// away.
     #[serde(default)]
     pub families: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub antigravity_preferences: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

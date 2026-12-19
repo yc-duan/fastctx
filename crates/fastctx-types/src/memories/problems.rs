@@ -6,7 +6,8 @@ pub const LOGIN: &str = "The Codex login needs attention. Check that it is still
 pub const MODEL: &str = "This Codex login cannot use the selected GPT model or effort.";
 pub const LIMIT: &str = "Codex reported a usage limit. Check the allowance for this login.";
 pub const FULL: &str = "This collection is full. Export it before removing old memories.";
-pub const UNCONFIRMED: &str = "The model did not confirm all input. Unfinished changes were not saved.";
-pub const UNFINISHED: &str = "Could not finish this memory update. Check the Codex login, model and source availability.";
+pub const UNCONFIRMED: &str = "The organizer did not confirm the source. Saved changes are kept.";
+pub const UNFINISHED: &str =
+    "Could not finish this memory update. Check the Codex login, model and source availability.";
 
-pub const MAX_FAILED_TURNS: u8 = 3;
+pub const MAX_FAILURES: u8 = 3;

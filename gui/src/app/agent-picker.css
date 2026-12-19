@@ -271,7 +271,7 @@ button.agent-machine:hover,
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.agent-none span { display: block; margin-top: var(--space-1); font-size: var(--size-fine); }
+.agent-none span { display: block; margin-top: var(--space-1); }
 .agent-picker + .pop-section { margin-top: var(--space-2); }
 @container logins (max-width: 30em) {
   .agent-picker { --ap-step: 14px; }

@@ -2096,9 +2096,9 @@ export class ConversationView {
       const detail = commandDetail(row);
       const label = `<span class="notice-mark${failed ? " wrong" : ""}">${mark}</span><span class="notice-said">${escape(said)}</span>`;
       const start = `<div class="notice-line command-line${failed ? " failed" : ""}">`;
-      if (!detail && row.state !== "running" && row.result?.kind !== "refused") return `${start}${label}</div>`;
+      if (!detail) return `${start}${label}</div>`;
       const open = this.openRows.has(entry.key);
-      return `${start}<button class="notice-open" type="button" data-open="${escape(entry.key)}" aria-haspopup="dialog">${label}${glyph("chevron", 14)}</button></div><div class="fold-box notice-box"${open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div>`;
+      return `${start}<button class="notice-open" type="button" data-open="${escape(entry.key)}" aria-expanded="${open}">${label}${glyph("chevron", 14)}</button></div><div class="fold-box notice-box"${open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div>`;
     };
     const cross = glyph("cross", 14);
     if (row.state === "running") return line(words.commandRunning(name), `<span class="pulse"></span>`, false);
@@ -3901,21 +3901,12 @@ export class ConversationView {
     const folded = only ? [] : (tool.run?.folded_steps ?? []);
     const cards = drawDeeds(drawn, this.deedTools(entry), printed, ending, folded, tool.machine ?? this.context.residentMachine ?? null);
     const raw = cards.element.querySelector<HTMLButtonElement>(".dd-raw");
-    // Search can still reveal a match inline without launching a modal.
-    if (raw && tool.does.as === "command") {
-      raw.setAttribute("aria-haspopup", "dialog");
-      raw.addEventListener("click", (event) => {
-        if (raw.hasAttribute("data-reveal") || raw.getAttribute("aria-expanded") === "true") return;
-        event.stopImmediatePropagation();
-        this.inspection(entry.key);
-      }, true);
-    }
     const opened = (side: number): OpenedText => ({
       get element() {
         return later[side]?.element ?? cards.element;
       },
       reveal: async (line) => {
-        if (raw && raw.getAttribute("aria-expanded") !== "true") revealRaw(raw);
+        if (raw && raw.getAttribute("aria-expanded") !== "true") raw.click();
         await later[side]?.reveal(line);
       },
       settle: () => later[side]?.settle(),
@@ -3981,6 +3972,7 @@ export class ConversationView {
     const named = own ? own.command : (scriptSaid(does.command, tool.machine ?? null) ?? does.command.split("\n")[0] ?? "");
     const printout = new Printout({
       label: shortCommand(named) || words.output.printed,
+      expand: () => this.inspection(entry.key, undefined, sent?.step),
       command,
       lines,
       notes,
@@ -4471,19 +4463,6 @@ export class ConversationView {
     }
     const key = target.dataset.open;
     if (!key) return;
-    const card = this.cards.get(key);
-    if (!this.openRows.has(key) && !this.bunches.has(key)) {
-      if (card?.kind === "command" || card?.kind === "job") {
-        const owner = card.sources[0]!.entry;
-        let step: string | undefined;
-        if (card.kind === "command" && card.on?.step) {
-          const entry = this.conversation.get(owner);
-          const scopes = new Set(entry && this.deedsOf(entry)?.flatMap((d) => d.kind === "plain" ? [d.scope] : []));
-          if (scopes.size > 1) step = card.on.step;
-        }
-        if (this.inspection(owner, card, step)) return;
-      } else if (!card && this.inspection(key)) return;
-    }
     const row = target.closest<HTMLElement>("[data-row], .block-heard, .block-agent-told, .block-command");
     const box = (target.closest(".notice-line")?.nextElementSibling as HTMLElement | null) ?? row?.querySelector<HTMLElement>(":scope > .fold-box") ?? null;
     if (!row || !box) return;
@@ -4712,12 +4691,6 @@ function userWords(text: string): string {
   return rest.startsWith("<p>") ? `<p>${chip}${rest.slice(3)}` : `<p>${chip}</p>`;
 }
 
-function revealRaw(button: HTMLButtonElement): void {
-  button.dataset.reveal = "";
-  try { button.click(); }
-  finally { delete button.dataset.reveal; }
-}
-
 /** Which of a row's card feet stand open, in order (`deeds/draw.ts`). */
 function openFeet(row: HTMLElement): boolean[] {
   return [...row.querySelectorAll<HTMLElement>(".dd-foot > .dd-foot-line > .dd-raw")].map((button) => button.getAttribute("aria-expanded") === "true");
@@ -4735,7 +4708,7 @@ function reopenFeet(row: HTMLElement, open: boolean[]): void {
     if (!open[at] || !fold || button.getAttribute("aria-expanded") === "true") return;
     fold.style.transition = "none";
     folds.push(fold);
-    revealRaw(button);
+    button.click();
   });
   requestAnimationFrame(() => {
     for (const fold of folds) fold.style.transition = "";

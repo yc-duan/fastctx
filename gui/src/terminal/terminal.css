@@ -36,7 +36,7 @@
 }
 .term-id, .term-state, .term-bar, .term-note, .term-foot, .term-tools span {
   color: var(--text-2);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
 }
 .term-id, .term-count { font-variant-numeric: tabular-nums; }
 .term-state { margin-left: auto; flex: none; }
@@ -94,7 +94,7 @@
 }
 .term-script:focus, .term-console .lv-viewport:focus { outline: none; }
 .term-output-head { padding-inline: var(--space-3) var(--space-1); margin-block: var(--space-1); }
-.term-bar .text-button, .term-foot .text-button { min-height: 32px; font-size: var(--size-fine); }
+.term-bar .text-button, .term-foot .text-button { min-height: 32px; }
 .term-tools { flex: none; margin-bottom: var(--space-2); gap: 2px; }
 .term-tools label { flex: 0 1 24em; }
 .term-tools label, .term-tools > input {
@@ -173,7 +173,7 @@
   background: var(--text-3);
 }
 .term-screen .lv-status {
-  font: var(--size-fine)/var(--leading-ui) var(--font-reading);
+  font: var(--size-text)/var(--leading-ui) var(--font-reading);
   padding-inline: var(--space-1);
 }
 .term-screen .lv-gap { color: var(--text-2); }
@@ -182,7 +182,7 @@
   top: var(--space-3);
   left: var(--space-3);
   color: var(--text-2);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
   pointer-events: none;
 }
 .term-latest {
@@ -194,7 +194,7 @@
   color: var(--text-strong);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-pop);
-  font-size: var(--size-fine);
+  font-size: var(--size-text);
 }
 .term-latest:hover { background: var(--fill-strong); }
 .term-foot {

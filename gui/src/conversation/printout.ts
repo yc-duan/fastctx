@@ -57,6 +57,8 @@ export interface PrintoutOptions {
   /** What the reader opens besides these lines: the whole output on its
    *  machine, the script as given. */
   others?: ViewerSource[];
+  /** A command can offer its live terminal for the full-screen action. */
+  expand?: () => boolean;
   layout: AnchorLayout;
   words: PrintoutWords;
 }
@@ -139,7 +141,7 @@ export class Printout {
       const tool = (event.target as HTMLElement).closest<HTMLElement>("[data-po]");
       if (!tool) return;
       if (tool.dataset.po === "copy") void this.copy(tool);
-      else this.open();
+      else if (!this.options.expand?.()) this.open();
     });
   }
 

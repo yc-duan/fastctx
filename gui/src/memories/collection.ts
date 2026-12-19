@@ -49,7 +49,7 @@ function body(entry: Entry): string {
 
 function category(head: Entry, t: Words): string {
   const kind = types[head.category];
-  return head.pinned ? t("已固定", "Pinned") : head.evidence[0]?.origin?.kind === "note" &&
+  return head.pinned ? t("手动编辑", "Edited by you") : head.evidence[0]?.origin?.kind === "note" &&
     head.evidence[0].quote === head.text ? t("主代理补记", "Agent note") : t(kind[0], kind[1]);
 }
 
@@ -108,7 +108,7 @@ export type Filter = Entry["category"] | "all" | "pinned";
 
 export function filterName(filter: Filter, t: Words): string {
   if (filter === "all") return t("全部分类", "All categories");
-  if (filter === "pinned") return t("已固定", "Pinned");
+  if (filter === "pinned") return t("手动编辑", "Edited by you");
   return t(types[filter][0], types[filter][1]);
 }
 

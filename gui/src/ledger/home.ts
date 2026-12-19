@@ -25,7 +25,7 @@ export function homePage(): string {
   const attach = state.place.kind === "attach" || !limits;
   const tab = (active: boolean, url: string, text: string) =>
     `<button type="button" class="segment${active ? " chosen" : ""}" aria-pressed="${active}" data-go="${escape(url)}">${text}</button>`;
-  const switcher = limits && machine ? `<div class="segmented">
+  const switcher = !unread && limits && machine ? `<div class="segmented">
     ${tab(attach,linkOf({kind:"attach",machine:machine.id}), t("接入","Connect"))}
     ${tab(!attach,linkOf({kind:"quota"}),t("额度","Limits"))}</div>` : "";
   const content = unread ? `<div class="lg-body lg-sheet">${waiting({label:t("正在读取","Loading"),shape:"rows",rows:4})}</div>`
@@ -34,7 +34,7 @@ export function homePage(): string {
     <header class="page-head lg-head at-head">
       <div class="page-head-title"><h1 class="page-title">${t("智能体","Agents")}</h1></div>
     </header>
-    <div class="lg-section-nav">${switcher}
+    <div class="lg-section-nav">${unread ? '<span class="lg-wait-switch" aria-hidden="true"></span>' : switcher}
       ${attach && !unread && (machine || state.machine) ? toolbar(machine) : ""}
     </div>${content}
   </div>`;
@@ -225,13 +225,16 @@ function quotaBody(): string {
   const week = t("7 天","7 days");
   const limited: [string,string,string] = [five,week,t("Fable 推算","Fable estimate")];
   const missingMachines = machines.filter((device) => device.loading || (device.silent && !logins.some((one) => one.machine === device.id)));
-  const notices = missingMachines.map((device) => `<div class="lg-reminder"><span>${escape(device.id)}　${device.silent ? t("暂时无法读取登录","Logins unavailable") : t("正在读取登录…", "Loading logins…")}</span>${device.silent ? retry(device) : ""}</div>`).join("");
+  const pending = missingMachines.filter((device) => device.loading).length;
+  const loading = pending ? `<div class="lg-reminder" role="status">${t(`正在读取 ${pending} 台机器的登录…`, `Reading logins on ${pending} more…`)}</div>` : "";
+  const notices = missingMachines.filter((device) => !device.loading)
+    .map((device) => `<div class="lg-reminder"><span>${escape(device.id)}　${t("暂时无法读取登录","Logins unavailable")}</span>${retry(device)}</div>`).join("");
   return `<div class="lg-body lg-sheet"><div class="lg-quota">
     ${group(familyName("claude"), agentGlyph("claude", 20), working.filter((login) => login.family === "claude"), limited, 1)}
     ${group(familyName("codex"), agentGlyph("codex", 20), working.filter((login) => login.family === "codex"), [five, week, ""], 2)}
     ${group(familyName("antigravity"), agentGlyph("antigravity", 20), working.filter((login) => login.family === "antigravity"), [t("按模型组", "By model group"), "", ""], 1)}
     ${group(t("协助我的","Shared logins"), glyph("colleague", 20), lent, limited, 3)}
-    ${notices}
+    ${loading}${notices}
   </div></div>`;
 }
 

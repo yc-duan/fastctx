@@ -8,6 +8,8 @@ import type { DiffRow } from "../conversation/diff";
 import { escape } from "../conversation/prose";
 import type { Page } from "../app/shell";
 import { waiting } from "../app/waiting";
+import { FirstReading } from "../app/first-reading";
+import { updateGroups } from "./update-groups";
 import type { BookAnswer, BookQuery } from "../world/book";
 import type { RowsOf } from "../files/book";
 import { changeLine, diffLines, figures, fileRow, sessionName, type Named } from "../files/changed";
@@ -88,7 +90,9 @@ export class ActivityPage implements Page {
    *  looking at an opened file without a hand to press it. */
   private wanted = import.meta.env.DEV ? new URLSearchParams(location.search).get("open") : null;
   /** What the page shows, as last written. */
+  private readonly first = new FirstReading(() => this.draw());
   private written = "";
+  private shown = "";
   private readonly body: HTMLElement;
   private epoch = 0;
   private left = false;
@@ -118,6 +122,7 @@ export class ActivityPage implements Page {
     this.feed = new ActivityFeed(options, () => SPAN_DAYS[this.span], (reading, reset) => {
       this.reading = reading;
       if (reset) {
+        this.first.reset();
         this.epoch++;
         this.visibleGroups = GROUPS;
         this.visibleFiles.clear();
@@ -137,6 +142,7 @@ export class ActivityPage implements Page {
     this.left = true;
     this.groupMenu.close();
     this.feed.stop();
+    this.first.stop();
   }
 
   private now(): number {
@@ -163,12 +169,20 @@ export class ActivityPage implements Page {
     this.element.querySelector<HTMLElement>(".ay-groupings")!.innerHTML = GROUPINGS.map((grouping) => segment("grouping", grouping, grouping === this.grouping, words.groupings[grouping])).join("");
   }
 
-  /** Draws the files changed. Drawn again only where it differs from what
-   *  is shown, so a reading that changed nothing moves nothing; `anew` says
-   *  the reader asked for another look, and what comes fades in. */
+  /** A reset forgets the previous scope immediately. Subsequent arrivals
+   *  update only the sections whose files or status have changed. */
   private draw(anew = false): void {
     const { words, files } = this.options;
     const { changes, loading, failed, waiting: offline, incomplete, more } = this.reading;
+    if (this.first.hold(loading > 0)) {
+      if (!this.body.querySelector(".wait-block")) {
+        this.body.innerHTML = `<div class="ay-sheet"><div class="ay-overview"></div><div class="ay-results">${waiting({ label: words.reading, shape: "rows", rows: 5 })}</div></div>`;
+        this.body.scrollTop = 0;
+        this.written = this.shown = "";
+        this.drawnFiles.clear();
+      }
+      return;
+    }
     const groups: (TalkGroup | MachineGroup)[] = this.grouping === "talk" ? byTalk(changes) : byMachine(changes);
     this.drawnFiles = new Map(groups.flatMap((group) => group.files.map((file): [string, ChangedFile] => [`${group.key}\n${file.key}`, file])));
     if (this.wanted) {
@@ -195,24 +209,28 @@ export class ActivityPage implements Page {
       ? `${shown.map((group) => this.group(group)).join("")}${rest}`
       : loading ? waiting({label:words.reading, shape:"rows", rows:4})
       : `<div class="ay-quiet"><p>${escape(partial ? words.noData : words.quiet)}</p></div>`;
-    const html = `<div class="ay-sheet"><div class="ay-overview">${summary}${status}</div>${content}${older}</div>`;
-    if (html === this.written && !anew) return;
-    this.written = html;
+    const overview = summary + status;
+    if (overview === this.written && content + older === this.shown && !anew) return;
     const kept = this.body.scrollTop;
     const details = !anew && this.body.querySelector<HTMLDetailsElement>(".ay-sources")?.open;
     const focused = document.activeElement as HTMLElement | null;
     const anchor = focused && this.body.contains(focused) ? focused.getAttribute("data-file") : null;
-    this.body.innerHTML = html;
+    if (!this.body.firstElementChild) {
+      this.body.innerHTML = '<div class="ay-sheet"><div class="ay-overview"></div><div class="ay-results"></div></div>';
+    }
+    if (overview !== this.written || anew) {
+      this.body.querySelector(".ay-overview")!.innerHTML = overview;
+      this.written = overview;
+    }
+    if (content + older !== this.shown || anew) {
+      updateGroups(this.body.querySelector<HTMLElement>(".ay-results")!, content + older);
+      this.shown = content + older;
+    }
     if (details) this.body.querySelector(".ay-sources")?.setAttribute("open", "");
     if (anchor) this.body.querySelector<HTMLElement>(`[data-file="${CSS.escape(anchor)}"]`)?.focus({preventScroll:true});
     this.body.scrollTop = anew ? 0 : kept;
     // An opened file's changes not yet read are read now.
     for (const key of this.opened) if (this.drawnFiles.has(key)) this.readLines(key);
-    if (anew) {
-      this.body.classList.remove("ay-in");
-      void this.body.offsetWidth;
-      this.body.classList.add("ay-in");
-    }
   }
 
   /** A group's files under its name: a conversation's, or a machine's. */
@@ -239,7 +257,7 @@ export class ActivityPage implements Page {
     const listed = all ? group.files : group.files.slice(0, count);
     const rows = listed.map((file) => this.file(group, file, talk)).join("");
     const rest = all ? "" : `<li class="cf-rest"><button type="button" class="text-button" data-whole="${escape(group.key)}">${escape(files.moreFiles(group.files.length - listed.length))}</button></li>`;
-    return `<section class="ay-group">
+    return `<section class="ay-group" data-group-key="${escape(group.key)}">
       <header class="ay-group-head">${name}<div class="ay-meta">${location}<small>${escape(files.files(group.files.length))}</small></div>${figures(group.added, group.removed)}<time>${escape(files.stamp(group.last, this.now()))}</time></header>
       <ul class="cf-files">${rows}${rest}</ul>
     </section>`;

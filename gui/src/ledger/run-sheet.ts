@@ -99,8 +99,8 @@ export class RunSheet {
     const sample = this.example && test ? t("演示环境中不会执行命令", "Preview only. No command will run.") : "";
     const platform = test ? t("从此电脑", "From this computer") : t("在此电脑的终端", "In a terminal on");
     const note = test
-      ? t("启动 Fastctx 的 MCP 服务，通过 run 打印目标机器名。检查会记入活动，不调用模型。", "Start the Fastctx MCP server and use run to print the target computer’s name. This appears in Activity and uses no model.")
-      : t("这台设备只用于查看和操作。在所选电脑的终端运行下面的命令，也可以把它复制到另一台装有 Fastctx 的电脑上。", "Run this command in a terminal on the selected computer or copy it to another computer with Fastctx installed.");
+      ? t("通过 MCP 运行 run，核对目标机器名。检查会记入活动，不调用模型。", "Check the target name with run over MCP. This is logged in Activity and uses no model.")
+      : t("请在所选电脑或其他装有 Fastctx 的电脑上执行这条命令。", "Run this command on the selected computer or another with Fastctx installed.");
     const command = `fastctx doctor run ${target.id}`;
     const status = running
       ? t("正在检查 MCP 和命令执行…", "Checking MCP and command execution…")
@@ -126,7 +126,7 @@ export class RunSheet {
         <div role="status" class="at-result${result && !verified ? " issue" : ""}">${status ? `<strong>${verified ? glyph("check", 18) : ""}${status}</strong>` : ""}${detail ? `<span>${detail}</span>` : ""}</div>
       </div>
       <footer class="at-check-foot">
-        <span>${sample || t("在智能体中新开会话后即可试用 run。", "Start a new session in your agent to try run.")}</span>
+        <span>${sample || (verified ? t("在智能体中新开会话即可使用 run。", "Open a new agent session to use run.") : "")}</span>
         ${test ? `<button type="button" class="sheet-go" data-execute ${running ? "disabled" : ""}>${running ? t("检查中","Checking") : result ? t("再次检查","Check again") : t("开始检查","Run check")}</button>` : ""}
       </footer>`;
     const position = new ChoiceField(sheet.body, "location", (value) => {
